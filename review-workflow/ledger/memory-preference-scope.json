@@ -1,0 +1,37 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-preference-scope",
+    "createdAt": "2026-11-20T10:44:48.816Z",
+    "intent": "Persist supported scope changes to existing project preferences so they can qualify for global promotion, and keep project preferences active when a global update cites them.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "5b7cdc31a21b8c982ae10c90144246f52e1b35ff",
+    "headRev": "08a3047a59a4d1447df9f4ddc2369d555ae7af97",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/dreaming/analyzer.ts",
+        "packages/lune-memory/src/dreaming/commit.ts",
+        "packages/lune-memory/src/dreaming/global.ts",
+        "packages/lune-memory/src/dreaming/organizer.ts",
+        "packages/lune-memory/test/integration/global-dreaming.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-20T10:44:48.999Z",
+            "scope": "full",
+            "base": "5b7cdc31a21b8c982ae10c90144246f52e1b35ff",
+            "head": "08a3047a59a4d1447df9f4ddc2369d555ae7af97",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-20T10:46:27.340Z"
+}
