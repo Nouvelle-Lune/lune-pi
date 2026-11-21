@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 
 import {
     QUESTION_STATE_ENTRY,
@@ -183,7 +183,7 @@ function newestSnapshot(branch: readonly FakeBranchEntry[]): AskQuestionStateSna
     return entry.data as AskQuestionStateSnapshot;
 }
 
-function renderedText(component: { render(width: number): string[] }): string {
+function renderedText(component: Pick<Component, "render">): string {
     return component
         .render(120)
         .map((line) => stripTerminalSequences(line).trim())

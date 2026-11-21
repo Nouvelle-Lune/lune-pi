@@ -2506,7 +2506,8 @@ test("clicks away from the hints, with other buttons or with mouse disabled do n
 test("hovering a hint highlights it with the accent color and moving away restores it", (t) => {
     const { runtime, render } = activityFixture(t);
     const card = render({});
-    const rawHint = (rows: string[]) => rows[0]!.slice(rows[0]!.indexOf("click to show more") - 20);
+    const rawHint = (rows: readonly string[]) =>
+        rows[0]!.slice(rows[0]!.indexOf("click to show more") - 20);
     const accent = runtime.theme.fg("accent", "click to show more");
     const dim = runtime.theme.fg("dim", "click to show more");
     const { row, column } = hintAt(card, /click to show more/);

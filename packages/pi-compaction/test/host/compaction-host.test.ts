@@ -36,6 +36,7 @@ function longHistory(): AgentMessage[] {
 
 interface PhysicalSummaryRequest {
     id: string;
+    modelMaxTokens: number | undefined;
     maxTokens: number | undefined;
     signal: AbortSignal | undefined;
 }
@@ -63,7 +64,12 @@ function registerPhysicalSummaryProvider(
             },
         ],
         streamSimple: (model, _context, options) => {
-            onRequest({ id: model.id, maxTokens: options?.maxTokens, signal: options?.signal });
+            onRequest({
+                id: model.id,
+                modelMaxTokens: model.maxTokens,
+                maxTokens: options?.maxTokens,
+                signal: options?.signal,
+            });
             if (failure) throw failure;
             const message = fauxAssistantMessage(responseText);
             const stream = createAssistantMessageEventStream();
@@ -146,9 +152,13 @@ test("host: a virtual summary model uses Pi's direct route and commits from its 
     assert.ok(summaryRequests.length > 0);
     assert.ok(
         summaryRequests.every(
-            (request) => request.id === "physical-summary" && (request.maxTokens ?? 0) > 0,
+            (request) => request.id === "physical-summary" && request.modelMaxTokens === 8_192,
         ),
-        "the routed physical model must receive the sized request",
+        "the routed physical model must receive the request with its configured output limit",
+    );
+    assert.ok(
+        summaryRequests.every((request) => request.maxTokens === undefined),
+        "Pi 1.6 applies the model's output limit instead of an explicit maxTokens override",
     );
     assert.equal(host.summary.state.callCount, 0);
     assert.equal(host.main.state.callCount, 0);
@@ -582,10 +592,10 @@ test("host: a real history plus turn-prefix split turn merges two summaries, pre
         /Additional focus: FOCUS_XYZ/,
         "custom instructions must reach the history prompt",
     );
-    assert.doesNotMatch(
+    assert.match(
         prompts[1]!,
-        /Additional focus/,
-        "custom instructions belong to the history summary only",
+        /Additional focus: FOCUS_XYZ/,
+        "custom instructions must reach the turn-prefix prompt",
     );
     assert.match(prompts[1]!, /# Instructions/);
     assert.ok(second.summary.includes("history checkpoint"));

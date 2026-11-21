@@ -93,7 +93,7 @@ class RunNotificationBox implements Component {
         return this.themed?.component.handleMouse?.(event);
     }
 
-    render(width: number): string[] {
+    render(width: number): readonly string[] {
         const renderer = luneThemeRenderer();
 
         if (renderer) {

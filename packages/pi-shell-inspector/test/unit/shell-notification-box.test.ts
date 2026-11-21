@@ -78,7 +78,7 @@ function renderRows(
     options: { expanded?: boolean; outputPad?: number } = {},
 ): {
     rows: string[];
-    lines: string[];
+    lines: readonly string[];
     fgCalls: StubTheme["fgCalls"];
     bgCalls: StubTheme["bgCalls"];
 } {

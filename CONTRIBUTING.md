@@ -77,7 +77,7 @@ The reviewed GitHub ruleset definitions live in `.github/rulesets/dev.json` and 
 
 ## Setup and validation
 
-Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.3.0` across the workspace so shared classes and branded types resolve to one version. Runtime peer ranges remain package-specific.
+Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.6.0` across the workspace so shared classes and branded types resolve to one version. Runtime peer ranges remain package-specific.
 
 ```bash
 npm run format:check
