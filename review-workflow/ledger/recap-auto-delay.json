@@ -1,0 +1,39 @@
+{
+    "schemaVersion": 1,
+    "change": "recap-auto-delay",
+    "createdAt": "2026-11-21T04:46:54.758Z",
+    "intent": "Correct early automatic recaps after restoring a session with a settle marker from an older round. Use the latest round marker or its final assistant timestamp, and expose the automatic wait in the Recap settings as integer seconds with a 180-second default. Pending timers use the updated delay from the original settle. Focused Recap tests passed (73/73). Offline fullscreen PTY runs on Pi 1.5.2 and 1.6.0 both reproduced the expected behavior after the fix and saved the new delay through the actual settings panel.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "5b7cdc31a21b8c982ae10c90144246f52e1b35ff",
+    "headRev": "dc535805a8b59355c1b3a6ba6a160a503a3a534d",
+    "files": [
+        "packages/pi-recap/CHANGELOG.md",
+        "packages/pi-recap/README.md",
+        "packages/pi-recap/docs/recap-settings.png",
+        "packages/pi-recap/docs/recap-settings.svg",
+        "packages/pi-recap/src/panel.ts",
+        "packages/pi-recap/src/runtime.ts",
+        "packages/pi-recap/src/settings.ts",
+        "packages/pi-recap/test/recap.test.ts",
+        "packages/pi-recap/test/tui/recap-smoke.py"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-21T04:46:55.227Z",
+            "scope": "full",
+            "base": "5b7cdc31a21b8c982ae10c90144246f52e1b35ff",
+            "head": "dc535805a8b59355c1b3a6ba6a160a503a3a534d",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-21T04:50:43.772Z"
+}

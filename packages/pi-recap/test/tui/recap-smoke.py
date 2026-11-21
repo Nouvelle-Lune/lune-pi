@@ -57,7 +57,7 @@ for mode in ("regular", "fullscreen"):
         settings_file.parent.mkdir()
         settings_file.write_text(json.dumps({"enabled": True}))
         environment = {**os.environ, "PI_CODING_AGENT_DIR": str(agent), "PI_RECAP_PROBE_PATH": str(probe), "TERM": "xterm-256color"}
-        args = ["--no-extensions", "-e", str(repo / "node_modules/@lune_99/pi-lune-extensions-core/dist/extension.js"),
+        args = ["--no-extensions", "--approve", "-e", str(repo / "node_modules/@lune_99/pi-lune-extensions-core/dist/extension.js"),
                 "-e", str(repo / "test/tui/recap-fixture.ts"), "-e", str(repo / "src/extension.ts"),
                 "--session", str(seed_session(root)), "--offline", "-nc", "-np", "-ns", "--no-tools", "--no-mcp",
                 "--model", "offline-recap/fixture", "--models", "offline-recap/fixture", "--tui-mode", mode]
@@ -68,6 +68,9 @@ for mode in ("regular", "fullscreen"):
             child.logfile_read = log
             try:
                 child.expect("Offline recap fixture ready")
+                # The transcript renders after the extensions finish their session_start hooks.
+                child.expect("Implement recap step 2")
+                child.expect("Settings step completed")
                 if mode == "fullscreen":
                     log.flush()
                     assert "\x1b[?1004h" in (root / "terminal.log").read_text(), "Host did not enable focus reporting"
@@ -80,9 +83,20 @@ for mode in ("regular", "fullscreen"):
                     command(child, "/recap")
                 child.expect("Offline recap: settings completed")
                 assert probe.read_text().count("request\n") == 1
-                print(f"[{mode}] 3/4 Opening scoped selector and saving a searched model", flush=True)
+                print(f"[{mode}] 3/4 Saving the automatic delay and a searched model", flush=True)
                 command(child, "/lune-core-settings recap")
                 child.expect("Automatic recap")
+                # The delay row follows Automatic recap. Replace its prefilled default,
+                # then confirm the committed JSON before moving on to Model.
+                child.send("\x1b[B\r")
+                child.expect_exact("Auto recap delay (seconds) · global")
+                child.send("\x0b")
+                child.send("90")
+                child.send("\r")
+                child.expect("Enter change")
+                settings = json.loads(settings_file.read_text())
+                assert settings["autoDelaySeconds"] == 90
+
                 child.send("\x1b[B\r")
                 child.expect("Type to search")
                 child.send("\t")

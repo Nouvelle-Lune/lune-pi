@@ -2,8 +2,16 @@ import { Type, type Static } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { defineSettings, type SettingsView } from "@lune_99/pi-lune-extensions-core/settings";
 
+// Node treats a delay above this limit as 1 ms.
+export const maxTimeoutMs = 2_147_483_647;
+
 export const recapSchema = Type.Object({
     enabled: Type.Boolean({ default: false }),
+    autoDelaySeconds: Type.Integer({
+        minimum: 0,
+        maximum: Math.floor(maxTimeoutMs / 1000),
+        default: 180,
+    }),
     maxRetries: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, default: 3 }),
     model: Type.Union(
         [
