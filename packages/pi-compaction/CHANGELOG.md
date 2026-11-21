@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Review result in the transcript**: The review result is now a saved transcript entry instead of a status notification, which Pi removed when the checkpoint committed. One row above the editor shows request progress while the review and summary run and disappears when the compaction ends, so nothing stays pinned. Drops inside fully removed calls no longer inflate the fragment count. Because the entry follows the checkpoint, an immediate second `/compact` reports Pi's "Nothing to compact" instead of "Already compacted".
 - **Reviewed `codemode` results**: A result that ran nested tools is now a review candidate when its nested record is complete, every nested call succeeded and every nested tool is in **Deletable tools**; otherwise it stays protected with a specific reason. Pi lists file operations before the review, so `readFiles`, `modifiedFiles` and the summary's file lists can still name files that only a removed call touched, as for removed `read` calls.
 - **Classifier selection copy.** The classifier field now describes what the classifier rates, and its automatic choice reads **Automatic · first available classifier**. The unavailable-classifier guidance matches Subagents and points to `/lune-core-settings → Compaction → Classifier model`; behavior is unchanged.
+- **Native summary behavior on Pi 1.6.0.** Summary requests use the selected model’s output limit. Custom `/compact` instructions apply to both summaries when Pi splits a turn.
 
 ### Fixed
 
