@@ -11,6 +11,7 @@ import {
     type AssistantMessageEventStream,
     type Context,
     type Model,
+    type ModelThinkingLevel,
     type ModelsSimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { streamSimple as streamProvider } from "@earendil-works/pi-ai/compat";
@@ -1730,6 +1731,30 @@ describe("recap input and provider validation", { concurrency: false, timeout: 1
         assert.equal(f.calls[0]!.options!.maxTokens, 1024);
         assert.equal(result.text, "done/");
     });
+    // Reasoning and the answer share maxTokens on OpenAI-compatible APIs, so a
+    // reasoning level must add answer room on top of its thinking budget.
+    const budgetCases: Array<{
+        name: string;
+        level: ModelThinkingLevel;
+        modelMaxTokens: number;
+        expected: number;
+    }> = [
+        { name: "low", level: "low", modelMaxTokens: 32768, expected: 1024 + 2048 },
+        { name: "high", level: "high", modelMaxTokens: 32768, expected: 1024 + 16384 },
+        { name: "capped by the model limit", level: "high", modelMaxTokens: 8192, expected: 8192 },
+        { name: "unknown model limit", level: "high", modelMaxTokens: 0, expected: 1024 + 16384 },
+    ];
+    for (const c of budgetCases) {
+        test(`thinking ${c.name} sends the answer room plus the thinking budget as maxTokens`, async (t) => {
+            const f = await fixture(t);
+            f.addRound();
+            const input = collectRecapInput(f.ctx);
+            const sized = { ...model, maxTokens: c.modelMaxTokens };
+            await generateRecap(f.ctx, input, sized, c.level, new AbortController().signal, 3);
+            const actual = f.calls[0]!.options!.maxTokens;
+            assert.equal(actual, c.expected);
+        });
+    }
     test("an already aborted signal rejects without a provider call", async (t) => {
         const f = await fixture(t);
         f.addRound();
