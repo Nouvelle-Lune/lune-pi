@@ -1,0 +1,65 @@
+{
+    "schemaVersion": 1,
+    "change": "streamline-memory-prompts",
+    "createdAt": "2026-11-23T03:57:10.884Z",
+    "intent": "Render compact startup entries with existing eligibility, order, budgets and navigation to individual and omitted items. Apply the approved bilingual draft’s English Session Analyzer wording and conditional input to the existing evidence pipeline, exposing update IDs only for earlier session items.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "b4f30d48fb245af3c589bd961df137723f1ebeec",
+    "headRev": "03518bb88d10b421295c63a89948f03c1d48f78c",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/README.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/dreaming/analyzer.ts",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/src/memory/projection.ts",
+        "packages/lune-memory/test/integration/cli.test.ts",
+        "packages/lune-memory/test/integration/dreaming-analyzer-input.test.ts",
+        "packages/lune-memory/test/unit/l1.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-23T03:57:11.004Z",
+            "scope": "full",
+            "base": "b4f30d48fb245af3c589bd961df137723f1ebeec",
+            "head": "03518bb88d10b421295c63a89948f03c1d48f78c",
+            "status": "ingested",
+            "findings": 1,
+            "newFindings": 1,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-23T04:02:58.331Z",
+            "scope": "diff-after-previous-round",
+            "base": "03518bb88d10b421295c63a89948f03c1d48f78c",
+            "head": "a506362c59cb237d8877f1edf1a9938291978ebc",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/src/memory/l1.ts:107:missing-guard",
+            "round": 1,
+            "severity": "important",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/src/memory/l1.ts",
+            "line": 107,
+            "summary": "Removing per-entry links makes title lookup depend on the index, but index aliases replace `[`, `]` and `|` with spaces. For `Use [strict] mode`, the preview shows that title while the index displays `Use  strict  mode`; exact lookup fails, and distinct titles can collapse to the same alias. Preserve a reliable route to the matching note.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Use the same index alias in both renderers and show the file ID only when a startup title differs or matches another alias in scope. The service test resolves bracketed, piped and duplicate titles to existing note pages and keeps ordinary and cross-scope titles compact.",
+            "resolvedAt": "2026-11-23T04:02:51.933Z"
+        }
+    ],
+    "convergedAt": "2026-11-23T04:03:49.926Z"
+}
