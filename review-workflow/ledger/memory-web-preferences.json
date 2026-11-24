@@ -1,0 +1,103 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-web-preferences",
+    "createdAt": "2026-11-24T04:46:13.384Z",
+    "intent": "Refine the Lune Memory local settings UI in its warm serif visual style, add system, light and dark appearance, and localize all UI controls, states and feedback in English, Simplified and Traditional Chinese without changing daemon configuration contracts.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "ffc3b019ca9d1df17d93a1dbc8891c42ca9d662e",
+    "headRev": "fdb43e0942dea94bb8eddca6193a3b6f41610485",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/src/daemon/server.ts",
+        "packages/lune-memory/ui/app.css",
+        "packages/lune-memory/ui/app.js",
+        "packages/lune-memory/ui/i18n.js",
+        "packages/lune-memory/ui/index.html"
+    ],
+    "state": "ready",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-24T04:46:13.514Z",
+            "scope": "full",
+            "base": "ffc3b019ca9d1df17d93a1dbc8891c42ca9d662e",
+            "head": "fdb43e0942dea94bb8eddca6193a3b6f41610485",
+            "status": "ingested",
+            "findings": 3,
+            "newFindings": 3,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-24T04:55:13.574Z",
+            "scope": "diff-after-previous-round",
+            "base": "fdb43e0942dea94bb8eddca6193a3b6f41610485",
+            "head": "455d5b2b619df09971fb8b3fd6991aa3ffaff61f",
+            "status": "ingested",
+            "findings": 1,
+            "newFindings": 1,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/ui/app.js:2453:missing-guard",
+            "round": 1,
+            "severity": "important",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/ui/app.js",
+            "line": 2453,
+            "summary": "5 instances: Chromium held each request open. Switching languages re-enabled Import, Dream, Regenerate, provider Scan and Save. Clicking each again sent two requests before either response. Locale rendering replaces disabled controls and updateSavebar re-enables Save.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Keep pending actions and config saves independent of rendered controls. Chromium holds each of the five requests open across a locale switch and confirms exactly one request and disabled config controls.",
+            "resolvedAt": "2026-11-24T04:55:13.292Z"
+        },
+        {
+            "id": "F1-2",
+            "key": "packages/lune-memory/ui/app.js:256:missing-translation",
+            "round": 1,
+            "severity": "important",
+            "class": "missing-translation",
+            "file": "packages/lune-memory/ui/app.js",
+            "line": 256,
+            "summary": "3 instances: A failed Import showed only the raw message in Traditional Chinese. The app-generated 'The daemon answered 503' toast stayed English after switching locales. Required and malformed URL fields also showed English in the translated provider form.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Render failure messages from their original error on each locale change. Chromium verifies raw diagnostics, localized HTTP status messages, and three native field constraints in the selected language.",
+            "resolvedAt": "2026-11-24T04:55:13.376Z"
+        },
+        {
+            "id": "F1-3",
+            "key": "packages/lune-memory/ui/app.js:2453:ui-instability",
+            "round": 1,
+            "severity": "nit",
+            "class": "ui-instability",
+            "file": "packages/lune-memory/ui/app.js",
+            "line": 2453,
+            "summary": "3 instances: At 390px, switching languages closed the Providers without API keys disclosure and reset horizontal table scrolling in Sessions and Runs.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Preserve the active disclosure and scroll offsets while replacing section content. Chromium verifies the disclosure and both table positions at 390 pixels.",
+            "resolvedAt": "2026-11-24T04:55:13.458Z"
+        },
+        {
+            "id": "F2-1",
+            "key": "packages/lune-memory/ui/app.js:638:ui-instability",
+            "round": 2,
+            "severity": "nit",
+            "class": "ui-instability",
+            "file": "packages/lune-memory/ui/app.js",
+            "line": 638,
+            "summary": "New keyboard-focus regression. In Chromium, pressing Control+s from #cfg-importSeconds with a held config PUT kept focus on that field at fdb43e09. At 455d5b2b, focus moved to BODY during the request and stayed there after both 200 and 400 responses.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Restore the initiating field when the configuration section and body focus still match. Chromium verifies recovery after both HTTP 200 and 400 and keeps a newly focused Theme control. The narrow follow-up is tracked under memory-web-save-focus.",
+            "resolvedAt": "2026-11-24T05:00:16.872Z"
+        }
+    ]
+}
