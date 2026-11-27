@@ -1,0 +1,81 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-project-map",
+    "createdAt": "2026-11-27T14:51:45.802Z",
+    "intent": "Show a bounded project map from active evidence in startup memory and move large flat note catalogs into a relative, complete, discoverable listing.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "7bfd3cf4f1cbb667491016df1517013d781335de",
+    "headRev": "71a3786e14f08386bb094547ce2396215b430ef1",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/src/memory/l2.ts",
+        "packages/lune-memory/src/memory/links.ts",
+        "packages/lune-memory/src/memory/projection.ts",
+        "packages/lune-memory/test/integration/projection-split.test.ts",
+        "packages/lune-memory/test/integration/projection.test.ts",
+        "packages/lune-memory/test/unit/l1-project-map.test.ts",
+        "packages/lune-memory/test/unit/l1.test.ts"
+    ],
+    "state": "ready",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-27T14:51:46.114Z",
+            "scope": "full",
+            "base": "7bfd3cf4f1cbb667491016df1517013d781335de",
+            "head": "71a3786e14f08386bb094547ce2396215b430ef1",
+            "status": "ingested",
+            "findings": 3,
+            "newFindings": 3,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/src/memory/l1.ts:139:wrong-source",
+            "round": 1,
+            "severity": "important",
+            "class": "wrong-source",
+            "file": "packages/lune-memory/src/memory/l1.ts",
+            "line": 139,
+            "summary": "Project-map links use paths relative to the memory view, but startup injects this text as additionalContext without that base. `node -e` with project cwd /work/project resolves wiki/topic-i-1.md to /work/project/wiki/topic-i-1.md, while its generated file is /memory/views/projects/demo/wiki/topic-i-1.md. Agents following these links cannot open the wiki from the project cwd.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Startup guidance identifies the absolute project index as the base of the relative wiki links. Verified with buildL1 and generated files.",
+            "resolvedAt": "2026-11-27T15:04:04.544Z"
+        },
+        {
+            "id": "F1-2",
+            "key": "packages/lune-memory/src/memory/projection.ts:367:missing-guard",
+            "round": 1,
+            "severity": "important",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/src/memory/projection.ts",
+            "line": 367,
+            "summary": "The index now excludes source-missing wiki pages, although they still have generated pages and were listed before; source-missing project indexes also lose their overview at line 357. Evaluating the exact committed wiki filter via `node -e` with [{kind:'wiki',status:'source-missing'}] returned [], leaving this recoverable content undiscoverable from the project index.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Root navigation retains source-missing pages with an explicit status. Active pages still determine the startup map and split threshold.",
+            "resolvedAt": "2026-11-27T15:04:04.640Z"
+        },
+        {
+            "id": "F1-3",
+            "key": "packages/lune-memory/src/memory/l1.ts:112:silent-fallback",
+            "round": 1,
+            "severity": "nit",
+            "class": "silent-fallback",
+            "file": "packages/lune-memory/src/memory/l1.ts",
+            "line": 112,
+            "summary": "A first sentence containing one word longer than 300 characters loses the entire summary: executing the committed projectMapSummary and firstSentence via `node -e` with 'a'.repeat(301) returned only '…'. Long URLs or other unbroken identifiers therefore leave the map without its overview.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "A first word longer than the preview budget now retains a readable prefix at a Unicode grapheme boundary.",
+            "resolvedAt": "2026-11-27T15:04:04.731Z"
+        }
+    ]
+}
