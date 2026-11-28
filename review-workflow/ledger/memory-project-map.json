@@ -32,6 +32,17 @@
             "findings": 3,
             "newFindings": 3,
             "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-27T15:07:26.003Z",
+            "scope": "diff-after-previous-round",
+            "base": "71a3786e14f08386bb094547ce2396215b430ef1",
+            "head": "9336a8d71ca6d15d2aadab26f6a01dc61fe86a00",
+            "status": "ingested",
+            "findings": 3,
+            "newFindings": 3,
+            "duplicates": 0
         }
     ],
     "findings": [
@@ -76,6 +87,48 @@
             "status": "fixed",
             "resolution": "A first word longer than the preview budget now retains a readable prefix at a Unicode grapheme boundary.",
             "resolvedAt": "2026-11-27T15:04:04.731Z"
+        },
+        {
+            "id": "F2-1",
+            "key": "packages/lune-memory/src/memory/projection.ts:490:missing-guard",
+            "round": 2,
+            "severity": "nit",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/src/memory/projection.ts",
+            "line": 490,
+            "summary": "1 instance (the previous source-missing guard is fixed): the compact overview preview calls firstSentence(wikiLinkLabels(index.body), 300), which slices by code unit; a surrogate pair at the boundary makes generated index.md contain U+FFFD. Reproduced with 298 'a's, five emoji, and a 20,000-character tail: index.md included U+FFFD, overview.md did not. Truncate on a grapheme boundary.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "The compact root uses the same grapheme-safe summary as injected startup. Unicode boundary probes produced well-formed output.",
+            "resolvedAt": "2026-11-28T07:52:58.524Z"
+        },
+        {
+            "id": "F2-2",
+            "key": "packages/lune-memory/src/memory/l1.ts:119:off-by-one",
+            "round": 2,
+            "severity": "nit",
+            "class": "off-by-one",
+            "file": "packages/lune-memory/src/memory/l1.ts",
+            "line": 119,
+            "summary": "1 instance: the grapheme fallback accepts next === PROJECT_MAP_SUMMARY_MAX_CHARS and then appends the ellipsis, so a 400-character first word produces a 301-character summary line. Reproduced with an index body of 'w'.repeat(400): the L1 summary line was 301 chars, while the normal word path and the existing <=300 assertion keep the bound. Use >= for the fallback or budget the ellipsis.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "The summary reserves room for the ellipsis. The 400-character first word produces exactly 300 code units.",
+            "resolvedAt": "2026-11-28T07:52:58.698Z"
+        },
+        {
+            "id": "F2-3",
+            "key": "packages/lune-memory/test/unit/l1.test.ts:228:test-noise",
+            "round": 2,
+            "severity": "nit",
+            "class": "test-noise",
+            "file": "packages/lune-memory/test/unit/l1.test.ts",
+            "line": 228,
+            "summary": "1 instance: the updated snapshot compares result.lines and result.bytes with values derived from the same actual text, so the assertion cannot fail independently; it previously used expected. The guidance line was removed from expected instead of being added, leaving the metrics unchecked.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Expected line and byte totals come from the expected fixture and validated link line. L1 and projection regression suites pass.",
+            "resolvedAt": "2026-11-28T07:52:58.799Z"
         }
     ]
 }
