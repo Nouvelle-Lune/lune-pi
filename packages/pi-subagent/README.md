@@ -55,7 +55,7 @@ directly.
 The inspector puts runs on the left and the selected transcript on the right. Tool calls and
 finished thinking occupy compact rows; messages and reports remain readable in full. The heading
 shows the run's state, model and thinking level. Press `d` for start values, token usage and workspace
-details.
+details. It reopens on the run you had selected.
 
 | Action                         | Keys                               |
 | ------------------------------ | ---------------------------------- |
