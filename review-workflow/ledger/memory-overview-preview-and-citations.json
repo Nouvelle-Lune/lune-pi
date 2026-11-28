@@ -1,0 +1,40 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-overview-preview-and-citations",
+    "createdAt": "2026-11-28T07:53:24.330Z",
+    "intent": "Share one Unicode-safe overview preview, keep navigation summaries complete within the startup budget, and ground literal details and uncovered-note links.",
+    "tier": "standard",
+    "tierReasons": [
+        "tier overridden on the command line"
+    ],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "ac2e02ed5f5de7faa159543813fa1d70c6fbefe3",
+    "headRev": "a8bb9071224b742be51434a699846ef47dfd88ff",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/src/dreaming/synthesizer-prompts.ts",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/src/memory/projection.ts",
+        "packages/lune-memory/test/unit/l1.test.ts",
+        "review-workflow/ledger/memory-complete-synthesis-pages.json",
+        "review-workflow/ledger/memory-l2-synthesis.json",
+        "review-workflow/ledger/memory-project-map.json"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-28T07:53:24.533Z",
+            "scope": "full",
+            "base": "ac2e02ed5f5de7faa159543813fa1d70c6fbefe3",
+            "head": "a8bb9071224b742be51434a699846ef47dfd88ff",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-28T07:54:56.494Z"
+}

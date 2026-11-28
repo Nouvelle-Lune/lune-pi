@@ -20,7 +20,7 @@
         "packages/lune-memory/test/unit/l1-project-map.test.ts",
         "packages/lune-memory/test/unit/l1.test.ts"
     ],
-    "state": "ready",
+    "state": "needs-redesign",
     "rounds": [
         {
             "round": 1,
