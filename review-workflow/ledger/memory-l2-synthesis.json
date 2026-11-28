@@ -72,7 +72,7 @@
         "packages/lune-memory/ui/views/runs.js",
         "packages/lune-memory/ui/views/state.js"
     ],
-    "state": "ready",
+    "state": "needs-redesign",
     "rounds": [
         {
             "round": 1,
