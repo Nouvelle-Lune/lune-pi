@@ -84,6 +84,17 @@
             "findings": 5,
             "newFindings": 5,
             "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-27T14:50:46.238Z",
+            "scope": "diff-after-previous-round",
+            "base": "fd534caae90459ec60339a21f5a35c386a902a22",
+            "head": "1ef07af12b33e90dd1357e92df81a2275bc4de1e",
+            "status": "ingested",
+            "findings": 1,
+            "newFindings": 1,
+            "duplicates": 0
         }
     ],
     "findings": [
@@ -156,6 +167,20 @@
             "status": "fixed",
             "resolution": "The original writer-failure and operation-cap reproductions retain one remaining dirty page after the successful index write. Integration tests cover retry, cooldown and revert.",
             "resolvedAt": "2026-11-27T14:50:45.923Z"
+        },
+        {
+            "id": "F2-1",
+            "key": "packages/lune-memory/src/dreaming/synthesizer.ts:1494:missing-guard",
+            "round": 2,
+            "severity": "important",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/src/dreaming/synthesizer.ts",
+            "line": 1494,
+            "summary": "The new oversize retry accepts an index that omits an active wiki. In the isolated retry probe the existing index linked wiki w1, yet the run returned ok after two calls and replaced its links with only uncovered item d6, with no warning. The retry instruction requires retaining every active wiki link.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Complete missing wiki navigation on a grounded index in one writer call. The regression verifies an unchanged body prefix, a resolvable link per wiki and matching sources. All 135 focused tests pass.",
+            "resolvedAt": "2026-11-28T07:46:54.437Z"
         }
     ]
 }
