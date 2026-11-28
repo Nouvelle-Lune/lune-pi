@@ -108,7 +108,8 @@ export class SubagentInspector implements Component {
         this.terminalRows = terminalRows;
         this.theme = options.ctx.ui.theme;
         this.transcripts = new TranscriptRenderer(this.theme);
-        this.selectedId = this.entries()[0]?.run.id;
+        // A remembered run that is no longer listed falls back to the first one on render.
+        this.selectedId = this.manager.inspectorRunId ?? this.entries()[0]?.run.id;
         // The list shows states only, so another run's streamed tokens change nothing on screen.
         this.unsubscribe = this.manager.subscribe((change, run) => {
             if (change === "state" || run?.id === this.selectedId) {
@@ -292,6 +293,7 @@ export class SubagentInspector implements Component {
         }
 
         this.disposed = true;
+        this.manager.inspectorRunId = this.selectedId;
         clearInterval(this.refreshTimer);
         clearTimeout(this.noticeTimer);
         this.unsubscribe?.();
@@ -327,10 +329,13 @@ export class SubagentInspector implements Component {
                     ? displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort)
                     : undefined;
             const marker = elsewhere ? "↪" : run.state === "running" ? "◐" : "●";
+            const title = this.theme.fg(elsewhere ? "muted" : "text", run.title);
             const text =
+                (index === selected ? this.theme.fg("accent", "›") : " ") +
+                " " +
                 this.theme.fg(elsewhere ? "dim" : stateColor(run.state), marker) +
                 " " +
-                this.theme.fg(elsewhere ? "muted" : "text", run.title) +
+                (index === selected ? this.theme.bold(title) : title) +
                 " " +
                 this.theme.fg(stateColor(run.state), run.state) +
                 (report ? ` ${this.theme.fg(reportColor(report), report)}` : "") +
@@ -338,11 +343,7 @@ export class SubagentInspector implements Component {
             rows.push(cell(text, width));
         }
 
-        // The bar replaces each row's last padding column, so it goes on before the selection
-        // background wraps the row in escape sequences.
-        return paintScrollbar(this.theme, rows, start, height, entries.length).map((row, offset) =>
-            start + offset === selected ? this.theme.bg("selectedBg", row) : row,
-        );
+        return paintScrollbar(this.theme, rows, start, height, entries.length);
     }
 
     private header(entries: readonly Entry[]): string {

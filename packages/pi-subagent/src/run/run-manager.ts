@@ -116,6 +116,8 @@ export class RunManager implements RunHost {
     readonly agentDir: string;
     readonly modelRuntime: ModelRuntime | undefined;
     readonly sessionId: string;
+    /** The run the inspector showed when it closed. Memory only, so it ends with the session. */
+    inspectorRunId: string | undefined;
 
     private readonly pi: ExtensionAPI;
     private readonly ctx: ExtensionContext;
