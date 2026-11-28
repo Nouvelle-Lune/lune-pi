@@ -28,5 +28,6 @@
 - **Settled rows in the review rules.** `REVIEW.md` now treats live partial output in a collapsed card, group preview row, or pinned footer as a failure, and keeps an incomplete fix that still adds rows mid-call in scope instead of `preExisting`. A fresh-context replay of `case-collapsed-group-live-output` produces the missed `ui-instability` finding, so the case is fixed and the regression set is clean.
 - **Package publishing policy.** The agent guide now prohibits creating GitHub Releases when publishing new versions.
 - **Pi SDK 1.6.0 development baseline.** Pin the Pi SDK to 1.6.0 in all nine workspaces. Settings panels and themed notifications support its read-only render output, and Lune Memory uses its updated schemas to validate custom model configuration.
+- **Review workflow paused.** The agent guide no longer requires a review ledger before a change is complete. The scripts and documents under `review-workflow/` stay available.
 
 [Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/commits/dev
