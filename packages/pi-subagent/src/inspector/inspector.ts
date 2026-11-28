@@ -321,25 +321,29 @@ export class SubagentInspector implements Component {
         height: number,
     ): string[] {
         const rows: string[] = [];
+        const contentWidth = width - 2;
 
         for (let index = start; index < Math.min(entries.length, start + height); index++) {
             const { run, elsewhere } = entries[index]!;
+            // One status per run, as in the Dock, so that it fits whole in the narrowest list.
             const report =
-                run.lastTurn && run.state !== "running"
+                run.state === "idle" && run.lastTurn
                     ? displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort)
                     : undefined;
+            const status = report ?? run.state;
             const marker = elsewhere ? "↪" : run.state === "running" ? "◐" : "●";
-            const title = this.theme.fg(elsewhere ? "muted" : "text", run.title);
+            // The cursor and marker take four columns, and one more separates title and status.
+            const name = clipToWidth(run.title, Math.max(0, contentWidth - 5 - status.length));
+            const title = this.theme.fg(elsewhere ? "muted" : "text", name);
+            const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - status.length);
             const text =
                 (index === selected ? this.theme.fg("accent", "›") : " ") +
                 " " +
                 this.theme.fg(elsewhere ? "dim" : stateColor(run.state), marker) +
                 " " +
                 (index === selected ? this.theme.bold(title) : title) +
-                " " +
-                this.theme.fg(stateColor(run.state), run.state) +
-                (report ? ` ${this.theme.fg(reportColor(report), report)}` : "") +
-                (run.readOnly ? this.theme.fg("dim", " read-only") : "");
+                " ".repeat(gap) +
+                this.theme.fg(report ? reportColor(report) : stateColor(run.state), status);
             rows.push(cell(text, width));
         }
 
@@ -376,6 +380,7 @@ export class SubagentInspector implements Component {
                 ? { text: this.theme.fg(reportColor(report), report), rank: 4 }
                 : undefined,
             entry.elsewhere ? { text: this.theme.fg("muted", "other branch"), rank: 3 } : undefined,
+            run.readOnly ? { text: this.theme.fg("muted", "read-only"), rank: 3 } : undefined,
             this.details ? { text: this.theme.fg("accent", "details"), rank: 2 } : undefined,
             newestHidden > 0
                 ? { text: this.theme.fg("accent", `↓ ${newestHidden} newer · End`), rank: 6 }

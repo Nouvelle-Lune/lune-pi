@@ -184,19 +184,23 @@ test("a run of another branch is labelled after its report", (t) => {
 });
 
 test("a turn without a report shows done when idle and only its state when it failed or was cut short", (t) => {
-    const cases: Array<[label: string, spec: RunFileSpec]> = [
-        ["idle · done", { ...named("reviewer"), turns: [turn()] }],
-        ["idle", { ...named("reviewer"), turns: [turn({ cutShort: true })] }],
-        ["failed", { ...named("reviewer"), turns: [turn({ state: "failed", error: "boom" })] }],
+    const cases: Array<[label: string, listed: string, spec: RunFileSpec]> = [
+        ["idle · done", "done", { ...named("reviewer"), turns: [turn()] }],
+        ["idle", "idle", { ...named("reviewer"), turns: [turn({ cutShort: true })] }],
+        [
+            "failed",
+            "failed",
+            { ...named("reviewer"), turns: [turn({ state: "failed", error: "boom" })] },
+        ],
     ];
 
-    for (const [label, spec] of cases) {
+    for (const [label, listed, spec] of cases) {
         const { inspector, right } = panel(t, spec);
         const screen = inspector.render(140).join("\n");
 
         assert.equal(right(140)[0], `reviewer · aaaa0001 · ${label}`);
-        // The list cell ends right after the label, so "idle" cannot pass for "idle done".
-        assert.match(screen, new RegExp(`● reviewer ${label.replace(" · ", " ")} *│`));
+        // Only padding separates title and status, so "idle done" cannot pass for either.
+        assert.match(screen, new RegExp(`● reviewer +${listed} │`));
         assert.doesNotMatch(screen, /unreported/i);
     }
 });
@@ -220,7 +224,7 @@ test("a restored run with messages after its last idle turn shows interrupted, n
     assert.equal(run.state, "interrupted");
     assert.equal(run.lastTurn?.state, "idle");
     assert.equal(right(140)[0], "reviewer · aaaa0001 · interrupted");
-    assert.match(screen, /● reviewer interrupted\s/);
+    assert.match(screen, /● reviewer +interrupted │/);
     assert.doesNotMatch(screen, /done/);
 });
 
