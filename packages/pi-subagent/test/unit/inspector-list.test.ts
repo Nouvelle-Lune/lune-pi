@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+
+import { visibleWidth } from "@earendil-works/pi-tui";
+
+import { SubagentInspector } from "../../src/inspector/inspector.ts";
+import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
+import { runSessionFile } from "../../src/paths.ts";
+import { RUN_ENTRY_TYPE, type SpawnEntryData, type TurnRecord } from "../../src/run/types.ts";
+import {
+    assistantMessage,
+    fakeCtx,
+    fakeTheme,
+    parentSession,
+    tempAgentDir,
+    turn,
+    userMessage,
+    writeRunFile,
+    type RunFileSpec,
+} from "./support.ts";
+
+const ROWS = 24;
+/** The overlay's minimum width, where the list pane is at its narrowest. */
+const NARROW = 72;
+const WIDE = 140;
+const LONG = "abcdefghijklmnopqrstuvwxyz";
+
+interface ListedRun {
+    title: string;
+    turns?: TurnRecord[];
+    /** Set on the restored run: a file cannot describe a turn that is still in progress. */
+    running?: boolean;
+    /** Spawned by another parent session, as after /fork or /clone. */
+    inherited?: boolean;
+}
+
+const reported = (status: "done" | "needs_input" | "blocked") =>
+    turn({ report: { status, summary: "ok" } });
+
+/** Runs in a real manager, listed by an inspector over a plain theme. */
+function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boolean } = {}) {
+    const agentDir = tempAgentDir(t);
+    const session = parentSession(t, agentDir);
+    const ids = runs.map((_, index) => `aaaa${String(index + 1).padStart(4, "0")}`);
+
+    runs.forEach(({ title, turns = [reported("done")], inherited }, index) => {
+        const id = ids[index]!;
+        const spec: RunFileSpec = {
+            snapshot: { title },
+            // A run without an ended turn has no messages, or it would restore as interrupted.
+            messages: turns.length > 0 ? [userMessage("Task."), assistantMessage("Answer.")] : [],
+            turns,
+        };
+
+        if (!inherited) {
+            session.spawn(id, spec);
+            return;
+        }
+
+        writeRunFile(agentDir, "other-parent", id, spec);
+
+        const data: SpawnEntryData = {
+            runId: id,
+            sessionFile: runSessionFile("other-parent", id, agentDir),
+            parentSessionId: "other-parent",
+        };
+
+        session.sessionManager.appendCustomEntry(RUN_ENTRY_TYPE, data);
+    });
+
+    const { ctx } = fakeCtx({ sessionManager: session.sessionManager, theme: fakeTheme() });
+    const manager = session.manager();
+
+    manager.branchRuns().forEach((run, index) => {
+        if (runs[index]!.running) {
+            run.state = "running";
+        }
+    });
+
+    if (options.otherBranch) {
+        session.sessionManager.resetLeaf();
+    }
+
+    const inspector = new SubagentInspector(
+        { ctx, manager, onSeen: () => undefined },
+        () => undefined,
+        () => undefined,
+        () => ROWS,
+    );
+
+    t.after(() => inspector.dispose());
+
+    const panes = (width: number) =>
+        inspector
+            .render(width)
+            .slice(BODY_TOP, BODY_TOP + paneGeometry(width, ROWS).bodyHeight)
+            .map((line) => line.split("│"));
+
+    return {
+        inspector,
+        /** The list cells with their padding, so the right edge of each status is visible. */
+        list: (width: number) =>
+            panes(width)
+                .map((parts) => parts[1]!)
+                .filter((cell) => cell.trim() !== ""),
+        heading: (width: number) => panes(width)[0]![2]!.trim(),
+    };
+}
+
+test("the narrowest list cuts only the title and shows every status whole at the right", (t) => {
+    const { list } = panel(t, [
+        { title: LONG },
+        { title: LONG, turns: [reported("needs_input")] },
+        { title: LONG, turns: [reported("blocked")] },
+        { title: LONG, running: true },
+        { title: LONG, turns: [turn({ state: "failed", error: "boom" })] },
+        { title: LONG, turns: [turn({ state: "interrupted" })] },
+        { title: LONG, turns: [turn({ cutShort: true })] },
+    ]);
+    const expected = [
+        " › ● abcdefghij… done ",
+        "   ● abc… needs_input ",
+        "   ● abcdefg… blocked ",
+        "   ◐ abcdefg… running ",
+        "   ● abcdefgh… failed ",
+        "   ● abc… interrupted ",
+        "   ● abcdefghij… idle ",
+    ];
+
+    const actual = list(NARROW);
+
+    assert.equal(paneGeometry(NARROW, ROWS).leftWidth, 22);
+    assert.deepEqual(actual, expected);
+});
+
+test("a short title is padded so that the status ends at the right edge of a wide list", (t) => {
+    const { list } = panel(t, [
+        { title: "reviewer" },
+        { title: "reviewer", turns: [reported("needs_input")] },
+    ]);
+    const expected = [
+        ` › ● reviewer${" ".repeat(18)}done `,
+        `   ● reviewer${" ".repeat(11)}needs_input `,
+    ];
+
+    const actual = list(WIDE);
+
+    assert.equal(paneGeometry(WIDE, ROWS).leftWidth, 36);
+    assert.deepEqual(actual, expected);
+});
+
+test("a title is cut only when it no longer fits one column before the status", (t) => {
+    const { list } = panel(t, [{ title: "abcdefghijk" }, { title: "abcdefghijkl" }]);
+    const expected = [" › ● abcdefghijk done ", "   ● abcdefghij… done "];
+
+    const actual = list(NARROW);
+
+    assert.deepEqual(actual, expected);
+});
+
+test("a title of double-width characters keeps the status at the right edge", (t) => {
+    const { list } = panel(t, [{ title: "审查差异并报告所有发现的问题" }]);
+
+    const row = list(NARROW)[0]!;
+
+    assert.equal(visibleWidth(row), 22);
+    assert.match(row, /^ › ● 审查差异并… +done $/);
+});
+
+test("the list shows the report only for an idle run with an ended turn", (t) => {
+    const { list } = panel(t, [
+        { title: "running", running: true, turns: [reported("blocked")] },
+        {
+            title: "failed",
+            turns: [
+                turn({ state: "failed", error: "boom", report: { status: "done", summary: "ok" } }),
+            ],
+        },
+        {
+            title: "stopped",
+            turns: [turn({ state: "interrupted", report: { status: "done", summary: "ok" } })],
+        },
+        { title: "silent", turns: [turn()] },
+        { title: "fresh", turns: [] },
+    ]);
+    const expected = [
+        "› ◐ running running",
+        "● failed failed",
+        "● stopped interrupted",
+        "● silent done",
+        "● fresh idle",
+    ];
+
+    // The padding has its own tests; here only the words of each row matter.
+    const actual = list(WIDE).map((row) => row.trim().replace(/(\S) {2,}/, "$1 "));
+
+    assert.deepEqual(actual, expected);
+});
+
+test("a run of another branch has the same row with its own marker", (t) => {
+    const { list } = panel(t, [{ title: LONG }], { otherBranch: true });
+
+    const actual = list(NARROW);
+
+    assert.deepEqual(actual, [" › ↪ abcdefghij… done "]);
+});
+
+test("a list with a scrollbar still shows every status whole", (t) => {
+    const runs = Array.from({ length: 20 }, () => ({
+        title: LONG,
+        turns: [reported("needs_input")],
+    }));
+    const { inspector } = panel(t, runs);
+    const { bodyHeight, leftWidth } = paneGeometry(NARROW, ROWS);
+
+    // The scrollbar track is drawn with the border's character, so the pane is cut by column.
+    const rows = inspector
+        .render(NARROW)
+        .slice(BODY_TOP, BODY_TOP + bodyHeight)
+        .map((line) => line.slice(1, 1 + leftWidth));
+
+    for (const row of rows) {
+        assert.match(row, /^ [› ] ● abc… needs_input[│┃]$/);
+    }
+});
+
+test("an inherited run is labelled read-only in the heading of the selection, not in the list", (t) => {
+    const { inspector, list, heading } = panel(t, [
+        { title: "inherited", inherited: true },
+        { title: "own" },
+    ]);
+    const expectedList = [` › ● inherited${" ".repeat(17)}done `, `   ● own${" ".repeat(23)}done `];
+
+    assert.deepEqual(list(WIDE), expectedList);
+    assert.equal(heading(WIDE), "inherited · aaaa0001 · idle · done · read-only");
+
+    inspector.handleInput("j");
+
+    assert.equal(heading(WIDE), "own · aaaa0002 · idle · done");
+});
+
+test("an inherited run of another branch carries both heading labels", (t) => {
+    const { heading } = panel(t, [{ title: "inherited", inherited: true }], { otherBranch: true });
+
+    const actual = heading(WIDE);
+
+    assert.equal(actual, "inherited · aaaa0001 · idle · done · other branch · read-only");
+});
