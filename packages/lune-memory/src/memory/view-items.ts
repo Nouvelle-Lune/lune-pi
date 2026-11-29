@@ -15,6 +15,12 @@ export const DURABLE_KINDS: readonly ItemKind[] = [
     "preference",
 ];
 
+export type L2Kind = Extract<ItemKind, "index" | "wiki">;
+
+export function isL2Kind(kind: ItemKind): kind is L2Kind {
+    return kind === "index" || kind === "wiki";
+}
+
 /** File name of an item page, without `.md`. The id keeps names unique. */
 export function itemFileName(item: Pick<Item, "id" | "title">): string {
     return `${slugify(item.title)}-${safeSegment(item.id)}`;
@@ -24,13 +30,13 @@ export function itemIndexAlias(item: Item): string {
     return item.title.replace(/[[\]|]/gu, " ");
 }
 
-export function itemFolder(item: Item): "notes" | "wiki" | null {
+export function itemFolder(item: Pick<Item, "kind" | "scope">): "notes" | "wiki" | null {
     if (item.kind === "index") return null;
     if (item.scope === "project" && item.kind === "wiki") return "wiki";
     return "notes";
 }
 
-export function isShown(item: Item): boolean {
+export function isShown(item: Pick<Item, "status">): boolean {
     return SHOWN_STATUSES.some((status) => status === item.status);
 }
 

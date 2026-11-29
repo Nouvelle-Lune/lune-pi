@@ -1,0 +1,42 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-complete-synthesis-pages",
+    "createdAt": "2026-11-28T07:47:07.272Z",
+    "intent": "Preserve full grounded synthesis pages, use one writer call per page, and complete navigation only after a valid index draft.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "1ef07af12b33e90dd1357e92df81a2275bc4de1e",
+    "headRev": "c6ac0c88cccde9b61bfc667f6978f2e775a98715",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/src/dreaming/commit.ts",
+        "packages/lune-memory/src/dreaming/synthesizer-prompts.ts",
+        "packages/lune-memory/src/dreaming/synthesizer.ts",
+        "packages/lune-memory/test/harness/synthesis.ts",
+        "packages/lune-memory/test/integration/synthesizer-index-drafts.test.ts",
+        "packages/lune-memory/test/integration/synthesizer-links.test.ts",
+        "packages/lune-memory/test/integration/synthesizer-long-bodies.test.ts",
+        "packages/lune-memory/test/integration/synthesizer-row-pairs.test.ts",
+        "packages/lune-memory/test/integration/synthesizer-wiki-drafts.test.ts",
+        "packages/lune-memory/test/integration/synthesizer-wiki-inputs.test.ts",
+        "review-workflow/ledger/memory-l2-synthesis.json"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-28T07:47:07.398Z",
+            "scope": "full",
+            "base": "1ef07af12b33e90dd1357e92df81a2275bc4de1e",
+            "head": "c6ac0c88cccde9b61bfc667f6978f2e775a98715",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-28T07:48:32.119Z"
+}

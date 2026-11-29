@@ -11,7 +11,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 
 import {
@@ -187,32 +187,40 @@ describe("buildL1", () => {
             "### Working state on main",
             "- Lexer (trust inference) — Fixing the lexer.",
         ];
-        const expected = [
-            `<${MEMORY_CONTEXT_TAG}>`,
-            "# Lune Memory",
-            "",
-            "The user's current request takes precedence over past memory.",
-            "Trust labels identify user statements, tool results, and agent inferences.",
-            "The memory files are read-only. The wiki and notes provide more context when the current task needs it.",
-            `[Project wiki and notes](<${projectViewPaths(paths, projectId).index}>)`,
-            `[Global memory and project directory](<${globalViewPaths(paths).index}>)`,
-            "If you need details from a past session, you can use `transcript_search` to look them up.",
-            "Save a durable fact, decision or lesson with the `note_write` tool.",
-            "This session id is s1. Give it as `session_id` to the note tools so that only this session can change its notes.",
-            "",
-            "## Memory items",
-            ...entries,
-            `</${MEMORY_CONTEXT_TAG}>`,
-            "",
-        ].join("\n");
+        const expectedEntries = ["## Memory items", ...entries].join("\n");
 
         const actual = result.text;
+        const lines = actual.split("\n");
 
-        assert.equal(actual, expected);
-        assert.deepEqual(
-            [result.lines, result.bytes],
-            [expected.split("\n").length - 1, Buffer.byteLength(expected)],
+        // Editable guidance wording is not part of this snapshot. Its structure and link targets
+        // stay locatable, especially the base that resolves the relative Project map links.
+        assert.equal(lines[0], `<${MEMORY_CONTEXT_TAG}>`);
+        assert.equal(lines[1], "# Lune Memory");
+        const projectIndex = projectViewPaths(paths, projectId).index;
+        const projectGuideLines = lines.filter((line) => line.includes(projectIndex));
+        assert.equal(projectGuideLines.length, 1, "startup must name the project index once");
+        const projectTarget = /\]\(<([^>]+)>\)/u.exec(projectGuideLines[0]!)?.[1];
+        assert.equal(projectTarget, projectIndex);
+        assert.ok(isAbsolute(projectTarget!));
+        assert.equal(dirname(projectTarget!), projectViewPaths(paths, projectId).root);
+        assert.ok(
+            lines.some((line) => line.includes(globalViewPaths(paths).index)),
+            "startup must link the global memory",
         );
+        assert.ok(actual.includes("session_id"));
+        assert.ok(actual.includes("s1"));
+
+        const itemsStart = actual.indexOf("## Memory items");
+        assert.notEqual(itemsStart, -1);
+        const closing = actual.indexOf(`\n</${MEMORY_CONTEXT_TAG}>`);
+        assert.equal(
+            actual.slice(itemsStart, closing),
+            expectedEntries,
+            "the entries block must keep its grouped order",
+        );
+        assert.equal(result.overBudget, false);
+        assert.ok(result.lines <= L1_MAX_LINES);
+        assert.ok(result.bytes <= L1_MAX_BYTES);
         // The preview points at the scope indexes; an entry names no page and no item id.
         for (const line of memoryBullets(actual)) {
             assert.doesNotMatch(line, /\]\(</u, line);
@@ -221,13 +229,10 @@ describe("buildL1", () => {
         for (const id of ["i-global", "i-tabs", "i-chinese", "i-lexer", "i-exporter"]) {
             assert.ok(!actual.includes(id), `preview names ${id}`);
         }
-        // The approved wording removes the session list and the old how-to-use section.
+        // The approved layout removes the session list and the old how-to-use section.
         for (const obsolete of [
             "## Recent sessions not yet in memory",
             "## How to use this memory",
-            "Search past sessions with the transcript_search tool",
-            "Trust labels: user means",
-            "This is a record of earlier work",
         ]) {
             assert.ok(!actual.includes(obsolete), `still present: ${obsolete}`);
         }
@@ -326,9 +331,17 @@ describe("buildL1", () => {
             "Working state on feat/live",
             "Working state on main",
         ]);
-        for (const excluded of ["Project wide", "Draft", "Retired", "Decision", "Index"]) {
+        for (const excluded of ["Project wide", "Draft", "Retired", "Decision"]) {
             assert.ok(!result.text.includes(excluded), `still present: ${excluded}`);
         }
+        const memoryItemsStart = result.text.indexOf("## Memory items");
+        assert.notEqual(memoryItemsStart, -1);
+        const nextHeadingOffset = result.text.indexOf("\n## ", memoryItemsStart + 1);
+        const memoryItemsSection =
+            nextHeadingOffset === -1
+                ? result.text.slice(memoryItemsStart)
+                : result.text.slice(memoryItemsStart, nextHeadingOffset);
+        assert.ok(!memoryItemsSection.includes("Index"), "still present in Memory items: Index");
         assert.ok(!result.text.includes("Other project"));
         assert.equal(result.overBudget, false);
     });
@@ -452,15 +465,13 @@ describe("buildL1", () => {
         assert.equal(result.projectId, null);
         assert.deepEqual(entryTitles(result.text), ["Global"]);
         assert.deepEqual(groupHeadings(result.text), ["Global preferences"]);
-        assert.ok(!result.text.includes("Project wiki and notes"));
+        assert.ok(!result.text.includes(projectViewPaths(paths, projectId).index));
         assert.ok(!result.text.includes("Project rule"));
         assert.ok(!result.text.includes("Working state"));
     });
 
     it("announces the session id only when the caller asks for it", () => {
         add({ id: "i-one", kind: "preference", title: "One", body: "One.", updatedAt: at(1) });
-        const announcement =
-            "This session id is s1. Give it as `session_id` to the note tools so that only this session can change its notes.";
 
         const announced = buildL1(store, paths, { projectId, branch: "main" }, { sessionId: "s1" });
         const silent = buildL1(
@@ -474,9 +485,10 @@ describe("buildL1", () => {
         );
         const missing = buildL1(store, paths, { projectId, branch: "main" });
 
-        assert.ok(announced.text.includes(announcement));
-        assert.ok(!silent.text.includes("This session id is"));
-        assert.ok(!missing.text.includes("This session id is"));
+        assert.ok(announced.text.includes("s1"));
+        assert.ok(announced.text.includes("session_id"));
+        assert.ok(!silent.text.includes("s1"));
+        assert.ok(!missing.text.includes("s1"));
     });
 });
 
@@ -498,8 +510,21 @@ describe("buildL1 budget", () => {
             body: "Base.",
             updatedAt: at(1),
         });
+        const base = buildL1(store, paths, { projectId, branch: "main" }, { sessionId: "s1" });
+        assert.equal(base.overBudget, false);
+
+        // Exception entries add two lines each, so an odd base needs one single-line entry to reach
+        // the limit exactly. Keep the filler older than every exception so the recent order holds.
+        if ((L1_MAX_LINES - base.lines) % 2 === 1) {
+            add({
+                id: "i-filler",
+                kind: "preference",
+                title: "Filler",
+                body: "Filler.",
+                updatedAt: at(-1),
+            });
+        }
         const baseline = buildL1(store, paths, { projectId, branch: "main" }, { sessionId: "s1" });
-        assert.equal(baseline.overBudget, false);
 
         // Each exception entry adds its bullet and its second line to the complete compact list.
         const pairs = (L1_MAX_LINES - baseline.lines) / 2;

@@ -136,6 +136,7 @@ export interface SessionSummary {
     changedAt: string;
     revision: number;
     processed: boolean;
+    initialArchiveOnly: boolean | null;
     attempts: number;
     lastError: string | null;
 }
@@ -209,6 +210,7 @@ export interface MemoryStatus {
 export interface DreamRequest {
     trigger?: string;
     force?: boolean;
+    synthesize?: boolean;
     projectId?: string | null;
     sessions?: string[];
     signal?: AbortSignal;
@@ -455,6 +457,7 @@ export class MemoryService {
         const summary = await runDreamingPass(this.store, this.paths, this.config, {
             trigger: request.trigger ?? "manual",
             ...(request.force ? { force: true } : {}),
+            ...(request.synthesize !== undefined ? { synthesize: request.synthesize } : {}),
             ...(request.projectId !== undefined ? { projectId: request.projectId } : {}),
             ...(request.sessions ? { sessions: request.sessions } : {}),
             ...(request.signal ? { signal: request.signal } : {}),
@@ -679,6 +682,7 @@ export class MemoryService {
             changedAt: session.changedAt,
             revision: session.revision,
             processed: session.processedRevision === session.revision,
+            initialArchiveOnly: session.initialArchiveOnly,
             attempts: session.attempts,
             lastError: session.lastError,
         }));
