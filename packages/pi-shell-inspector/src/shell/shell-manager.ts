@@ -118,12 +118,12 @@ export class ShellManager {
     readonly jobsStatusStat: JobsStatusStat;
 
     /**
-     * 0-based index of the shell the inspector last showed.
+     * ID of the shell the inspector last showed.
      *
      * Memory-only view state: it stays out of the session snapshot, so a reloaded, resumed or
      * tree-restored session opens the inspector on the first shell again.
      */
-    private inspectorIndex = 0;
+    private inspectorJobId: string | undefined;
 
     constructor() {
         this.jobsStatusStat = {
@@ -202,7 +202,7 @@ export class ShellManager {
         // clear the manager status before emitting the jobs-cleared event
         this.jobs.clear();
         this.clearManagerstatus();
-        this.inspectorIndex = 0;
+        this.inspectorJobId = undefined;
         this.emit({
             type: "jobs-cleared",
         });
@@ -309,12 +309,12 @@ export class ShellManager {
         return Array.from(this.jobs.values());
     }
 
-    getInspectorIndex(): number {
-        return this.inspectorIndex;
+    getInspectorJobId(): string | undefined {
+        return this.inspectorJobId;
     }
 
-    setInspectorIndex(index: number): void {
-        this.inspectorIndex = index;
+    setInspectorJobId(id: string | undefined): void {
+        this.inspectorJobId = id;
     }
 
     getRunningJobsList(): readonly Readonly<ShellJob>[] {

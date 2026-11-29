@@ -32,6 +32,8 @@ interface ListedRun {
     running?: boolean;
     /** Spawned by another parent session, as after /fork or /clone. */
     inherited?: boolean;
+    /** On an abandoned branch; these runs come first in the list of specs. */
+    elsewhere?: boolean;
 }
 
 const reported = (status: "done" | "needs_input" | "blocked") =>
@@ -43,8 +45,14 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
     const session = parentSession(t, agentDir);
     const ids = runs.map((_, index) => `aaaa${String(index + 1).padStart(4, "0")}`);
 
-    runs.forEach(({ title, turns = [reported("done")], inherited }, index) => {
+    runs.forEach(({ title, turns = [reported("done")], inherited, elsewhere }, index) => {
         const id = ids[index]!;
+
+        // The first run after the abandoned ones starts a new branch from the root.
+        if (!elsewhere && index > 0 && runs[index - 1]!.elsewhere) {
+            session.sessionManager.resetLeaf();
+        }
+
         const spec: RunFileSpec = {
             snapshot: { title },
             // A run without an ended turn has no messages, or it would restore as interrupted.
@@ -71,9 +79,11 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
     const { ctx } = fakeCtx({ sessionManager: session.sessionManager, theme: fakeTheme() });
     const manager = session.manager();
 
-    manager.branchRuns().forEach((run, index) => {
-        if (runs[index]!.running) {
-            run.state = "running";
+    const listed = [...manager.branchRuns(), ...manager.otherBranchRuns()];
+
+    runs.forEach(({ running }, index) => {
+        if (running) {
+            listed.find((run) => run.id === ids[index])!.state = "running";
         }
     });
 
@@ -112,16 +122,17 @@ test("the narrowest list cuts only the title and shows every status whole at the
         { title: LONG },
         { title: LONG, turns: [reported("needs_input")] },
         { title: LONG, turns: [reported("blocked")] },
-        { title: LONG, running: true },
         { title: LONG, turns: [turn({ state: "failed", error: "boom" })] },
         { title: LONG, turns: [turn({ state: "interrupted" })] },
         { title: LONG, turns: [turn({ cutShort: true })] },
+        { title: LONG, running: true },
     ]);
+    // The running run leads the list; the settled runs keep their start order below it.
     const expected = [
-        " › ● abcdefghij… done ",
+        " › ◐ abcdefg… running ",
+        "   ● abcdefghij… done ",
         "   ● abc… needs_input ",
         "   ● abcdefg… blocked ",
-        "   ◐ abcdefg… running ",
         "   ● abcdefgh… failed ",
         "   ● abc… interrupted ",
         "   ● abcdefghij… idle ",
@@ -130,6 +141,22 @@ test("the narrowest list cuts only the title and shows every status whole at the
     const actual = list(NARROW);
 
     assert.equal(paneGeometry(NARROW, ROWS).leftWidth, 22);
+    assert.deepEqual(actual, expected);
+});
+
+test("running runs lead the current branch in start order, then settled runs, then other branches by the same rule", (t) => {
+    const { list } = panel(t, [
+        { title: "e1", elsewhere: true },
+        { title: "e2", elsewhere: true, running: true },
+        { title: "h1" },
+        { title: "h2", running: true },
+        { title: "h3" },
+        { title: "h4", running: true },
+    ]);
+    const expected = ["h2", "h4", "h1", "h3", "e2", "e1"];
+
+    const actual = list(WIDE).map((row) => /[●◐↪] (\S+)/.exec(row)![1]);
+
     assert.deepEqual(actual, expected);
 });
 

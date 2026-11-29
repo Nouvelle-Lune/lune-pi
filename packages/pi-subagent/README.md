@@ -52,7 +52,8 @@ directly.
 
 ![The agents inspector with a run list, live transcript and model details](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-inspector.png)
 
-The inspector puts runs on the left and the selected transcript on the right. Tool calls and
+The inspector puts runs on the left and the selected transcript on the right. Running runs move to
+the top of the list, and the selection stays on its run when the order changes. Tool calls and
 finished thinking occupy compact rows; messages and reports remain readable in full. The heading
 shows the run's state, model and thinking level. Press `d` for start values, token usage and workspace
 details. It reopens on the run you had selected.

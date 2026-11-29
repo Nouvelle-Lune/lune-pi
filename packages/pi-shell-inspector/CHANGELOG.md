@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Running shells first in `/shell`.** The job list puts running shells above settled ones, each in start order, so active work stays at the top. The selection now stays on its shell when a shell starts or settles, and reopening the inspector returns to the same shell instead of the same row.
+
 ## [1.3.0] - 2026-11-05
 
 ### Changed

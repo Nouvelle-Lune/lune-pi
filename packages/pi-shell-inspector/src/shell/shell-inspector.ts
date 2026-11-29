@@ -27,7 +27,7 @@ import { OutputViewport } from "./inspector/output-viewport.ts";
 import { renderDetails, renderEmptyList, renderJobList } from "./inspector/panes.ts";
 import { ScrollbarVisibility } from "./inspector/scrollbar.ts";
 import { formatShellCommand } from "./shell-command.ts";
-import type { ShellManager } from "./shell-manager.ts";
+import type { ShellJob, ShellManager } from "./shell-manager.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
 
@@ -71,6 +71,8 @@ export async function openShellInspector(
 interface FrameLayout {
     geometry: PaneGeometry;
     listStart: number;
+    /** Job IDs as the list showed them, so a click selects the shell the user saw in that row. */
+    order: readonly string[];
     /** Columns of the back-to-bottom label on the bottom separator, while one is drawn. */
     backToBottom?: { start: number; end: number };
 }
@@ -83,6 +85,8 @@ export class ShellInspector implements Component {
     private readonly terminalRows: () => number;
     private readonly theme: Theme;
 
+    private selectedId: string | undefined;
+    /** Row of the selection in the last frame, which a cleared shell leaves to the next one. */
     private selectedIndex = 0;
     private unsubscribeJobs: (() => void) | undefined;
     private refreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -113,9 +117,9 @@ export class ShellInspector implements Component {
         this.scrollbars = new ScrollbarVisibility(() => this.requestRender());
         this.footerNotice = new FooterNotice(() => this.requestRender());
 
-        // The index is memory-only state on the manager: reopening the overlay resumes the last
-        // selection, while a fresh session starts on the first shell.
-        this.selectedIndex = this.manager.getInspectorIndex();
+        // The selection is memory-only state on the manager: reopening the overlay resumes the last
+        // shell, while a fresh session starts on the first shell.
+        this.selectedId = this.manager.getInspectorJobId();
 
         this.unsubscribeJobs = this.manager.subscribe(() => {
             this.syncRefreshTimer();
@@ -132,26 +136,22 @@ export class ShellInspector implements Component {
             return;
         }
 
-        const jobs = this.manager.getAllJobsList();
+        const selected = this.selectedJob();
 
-        if (jobs.length === 0) {
+        if (!selected) {
             return;
         }
 
         if (data === "x") {
-            const chosenJob = jobs[this.selectedIndex];
-
-            if (chosenJob) {
-                this.manager.settleJob(chosenJob.id, {
-                    type: "killed",
-                    error: "Shell killed by user",
-                });
-            }
+            this.manager.settleJob(selected.id, {
+                type: "killed",
+                error: "Shell killed by user",
+            });
             return;
         }
 
         if (data === "c") {
-            this.clearSelectedJob(jobs[this.selectedIndex]);
+            this.clearSelectedJob(selected);
             return;
         }
 
@@ -228,45 +228,48 @@ export class ShellInspector implements Component {
         }
 
         const row = event.y - BODY_TOP;
-        const index = layout.listStart + row;
-        const jobCount = this.manager.getAllJobsList().length;
 
-        if (
-            event.x < 1 ||
-            event.x >= rightStart - 1 ||
-            row < 0 ||
-            row >= bodyHeight ||
-            index >= jobCount
-        ) {
+        if (event.x < 1 || event.x >= rightStart - 1 || row < 0 || row >= bodyHeight) {
             return undefined;
         }
 
-        this.selectJob(index, jobCount);
+        const jobs = this.listedJobs();
+        const index = jobs.findIndex((job) => job.id === layout.order[layout.listStart + row]);
+
+        if (index === -1) {
+            return undefined;
+        }
+
+        this.selectJob(jobs, index);
 
         return { handled: true };
     }
 
     render(width: number): string[] {
-        const jobs = this.manager.getAllJobsList();
+        const jobs = this.listedJobs();
         const hasJobs = jobs.length > 0;
 
         this.syncRefreshTimer();
 
+        const index = this.selectionIndex(jobs);
+
         if (hasJobs) {
-            this.selectedIndex = Math.min(this.selectedIndex, jobs.length - 1);
+            this.selectedIndex = index;
+            this.selectedId = jobs[index]!.id;
         } else {
             this.selectedIndex = 0;
+            this.selectedId = undefined;
             this.viewport.reset();
         }
 
-        // The clamped index is what the user sees, so it is also what a later reopen should restore.
-        this.manager.setInspectorIndex(this.selectedIndex);
+        // The shell the user sees is also what a later reopen should restore.
+        this.manager.setInspectorJobId(this.selectedId);
 
         const geometry = paneGeometry(width, this.terminalRows());
         const { bodyHeight, leftWidth, rightWidth } = geometry;
         const listStart = listWindowStart(this.selectedIndex, jobs.length, bodyHeight);
 
-        const layout: FrameLayout = { geometry, listStart };
+        const layout: FrameLayout = { geometry, listStart, order: jobs.map((job) => job.id) };
         this.layout = layout;
 
         const left = hasJobs
@@ -372,29 +375,61 @@ export class ShellInspector implements Component {
         this.requestRender();
     }
 
-    private moveSelection(step: number): void {
-        const jobCount = this.manager.getAllJobsList().length;
+    /**
+     * Running shells first. Both parts keep start order, so rows move only as shells start or settle.
+     */
+    private listedJobs(): readonly Readonly<ShellJob>[] {
+        const jobs = this.manager.getAllJobsList();
 
-        if (jobCount === 0 || step === 0) {
-            return;
-        }
-
-        this.selectJob(Math.min(jobCount - 1, Math.max(0, this.selectedIndex + step)), jobCount);
+        return [
+            ...jobs.filter((job) => job.status === "running"),
+            ...jobs.filter((job) => job.status !== "running"),
+        ];
     }
 
-    private selectJob(index: number, jobCount: number): void {
-        if (index === this.selectedIndex) {
+    /**
+     * The selected shell's row, or -1 without shells. A cleared shell leaves its row to the next one.
+     */
+    private selectionIndex(jobs: readonly Readonly<ShellJob>[]): number {
+        const index = jobs.findIndex((job) => job.id === this.selectedId);
+
+        return index === -1 ? Math.min(this.selectedIndex, jobs.length - 1) : index;
+    }
+
+    private selectedJob(): Readonly<ShellJob> | undefined {
+        const jobs = this.listedJobs();
+
+        return jobs[this.selectionIndex(jobs)];
+    }
+
+    private moveSelection(step: number): void {
+        const jobs = this.listedJobs();
+
+        if (jobs.length === 0 || step === 0) {
             return;
         }
 
+        const index = this.selectionIndex(jobs);
+
+        this.selectJob(jobs, Math.min(jobs.length - 1, Math.max(0, index + step)));
+    }
+
+    private selectJob(jobs: readonly Readonly<ShellJob>[], index: number): void {
+        const job = jobs[index];
+
+        if (!job || job.id === this.selectedId) {
+            return;
+        }
+
+        this.selectedId = job.id;
         this.selectedIndex = index;
-        this.manager.setInspectorIndex(index);
+        this.manager.setInspectorJobId(job.id);
 
         // A different job has a different output; reading it from the middle would be confusing.
         this.viewport.follow();
         this.scrollbars.hide("output");
 
-        if (this.layout && jobCount > this.layout.geometry.bodyHeight) {
+        if (this.layout && jobs.length > this.layout.geometry.bodyHeight) {
             this.scrollbars.show("jobs");
         }
 
@@ -402,7 +437,7 @@ export class ShellInspector implements Component {
     }
 
     private scrollOutput(step: number): void {
-        const job = this.manager.getAllJobsList()[this.selectedIndex];
+        const job = this.selectedJob();
 
         if (!job) {
             return;
