@@ -155,6 +155,11 @@ export interface TurnRecord {
     cutShort?: boolean;
     /** The user wrote to the run from the inspector during this turn. */
     userWrote: boolean;
+    /**
+     * What the user wrote during this turn, oldest first, each message cut in the middle past a
+     * limit. Turns that earlier versions recorded have only `userWrote`.
+     */
+    userMessages?: string[];
     stoppedBy?: StopSource;
     startedAt: string;
     endedAt: string;

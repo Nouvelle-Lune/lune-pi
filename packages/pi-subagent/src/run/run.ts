@@ -32,6 +32,8 @@ import { assertWorktreeUsable } from "./worktree.ts";
 
 /** The longest last message a turn without a report hands to the main agent. */
 const MAX_UNREPORTED_CHARS = 20_000;
+/** The longest user message a turn record keeps; the run's transcript keeps the whole message. */
+const MAX_USER_MESSAGE_CHARS = 20_000;
 const MAX_DIAGNOSTICS = 50;
 
 export type RunChange = "state" | "transcript";
@@ -69,7 +71,8 @@ interface ActiveTurn {
     startedAt: string;
     /** Every report of the turn, oldest first; the last one is the turn's report. */
     reports: RunReport[];
-    userWrote: boolean;
+    /** What the user wrote from the inspector during the turn, oldest first, already cut. */
+    userMessages: string[];
     stoppedBy?: StopSource;
     error?: string;
     /** The turn's last assistant reply, which the session may no longer hold. */
@@ -115,8 +118,8 @@ export class Run implements RunEventTarget {
     private opening: Promise<LiveSession> | undefined;
     private submitting: Promise<void> = Promise.resolve();
     private turn: ActiveTurn | undefined;
-    /** A user message that Pi deferred to the next turn, which has not begun yet. */
-    private deferredUserWrote = false;
+    /** User messages that Pi deferred to the next turn, which has not begun yet. */
+    private deferredUserMessages: string[] = [];
     private fileCache: { mtimeMs: number; messages: AgentMessage[] } | undefined;
 
     constructor(identity: RunIdentity, host: RunHost) {
@@ -204,6 +207,11 @@ export class Run implements RunEventTarget {
         return this.turn?.startedAt;
     }
 
+    /** What the user wrote during the turn in progress, oldest first. */
+    get turnUserMessages(): readonly string[] {
+        return this.turn?.userMessages ?? [];
+    }
+
     /** The first turn: the task goes in unchanged, as the run's first user message. */
     async startTask(task: string): Promise<void> {
         await this.send(task, "main-agent");
@@ -245,26 +253,27 @@ export class Run implements RunEventTarget {
     ): Promise<SendOutcome> {
         const session = await this.ensureLive(options);
         const message = from === "user" ? markUserMessage(text) : text;
-        const userWrote = from === "user";
+        const userText = from === "user" ? cutUserMessage(text) : undefined;
 
         if (this.state === "running") {
-            const result = outcome(await this.submit(session, message, userWrote));
+            // A message that starts a turn is recorded when that turn begins.
+            const result = await this.submit(session, message, userText);
 
-            if (userWrote) {
+            if (userText !== undefined) {
                 if (result === "deferred") {
-                    this.deferredUserWrote = true;
-                } else if (this.turn) {
-                    this.turn.userWrote = true;
+                    this.deferredUserMessages.push(userText);
+                } else if (result === "queued") {
+                    this.turn?.userMessages.push(userText);
                 }
             }
 
-            return result;
+            return outcome(result);
         }
 
-        this.beginTurn(userWrote);
+        this.beginTurn(userText);
 
         try {
-            return outcome(await this.submit(session, message, userWrote));
+            return outcome(await this.submit(session, message, undefined));
         } catch (error) {
             // The session rejected the message before its run began, so no agent_settled follows.
             // The caller gets the error, so the main agent is not notified as well.
@@ -340,7 +349,7 @@ export class Run implements RunEventTarget {
         switch (event.type) {
             case "agent_start":
                 // A run can also start without a message from here, such as a built-in's triggerTurn.
-                this.beginTurn(false);
+                this.beginTurn(undefined);
                 return;
             case "message_start":
             case "message_update":
@@ -508,11 +517,12 @@ export class Run implements RunEventTarget {
      *
      * A prompt that arrives while the session emits agent_settled is deferred by Pi and returns
      * before any preflight; it runs, and starts its own turn, once the settle finishes.
+     * `userText` goes to the turn that the message starts, if it starts one.
      */
     private submit(
         session: AgentSession,
         message: string,
-        userWrote: boolean,
+        userText: string | undefined,
     ): Promise<"started" | "queued" | "deferred"> {
         return new Promise((resolve, reject) => {
             let answered = false;
@@ -524,7 +534,7 @@ export class Run implements RunEventTarget {
                     streamingBehavior: "steer",
                     preflightResult: (disposition) => {
                         if (disposition === "started") {
-                            this.beginTurn(userWrote);
+                            this.beginTurn(userText);
                         }
 
                         if (answered) {
@@ -563,9 +573,12 @@ export class Run implements RunEventTarget {
         });
     }
 
-    private beginTurn(userWrote: boolean): void {
+    /** Begin a turn, or join the turn in progress; `userText` is what the user wrote, if anything. */
+    private beginTurn(userText: string | undefined): void {
         if (this.turn) {
-            this.turn.userWrote ||= userWrote;
+            if (userText !== undefined) {
+                this.turn.userMessages.push(userText);
+            }
             return;
         }
 
@@ -577,11 +590,15 @@ export class Run implements RunEventTarget {
         this.turn = {
             startedAt: new Date().toISOString(),
             reports: [],
-            userWrote: userWrote || this.deferredUserWrote,
+            // Deferred messages were written first.
+            userMessages: [
+                ...this.deferredUserMessages,
+                ...(userText === undefined ? [] : [userText]),
+            ],
             ended,
             end,
         };
-        this.deferredUserWrote = false;
+        this.deferredUserMessages = [];
         this.state = "running";
         this.changed("state");
     }
@@ -590,7 +607,7 @@ export class Run implements RunEventTarget {
         const turn: Omit<ActiveTurn, "ended" | "end"> = this.turn ?? {
             startedAt: new Date().toISOString(),
             reports: [],
-            userWrote: false,
+            userMessages: [],
         };
         const session = this.live?.session;
         // Pi drops a failed or cut reply from the session to recover, and may then not retry, so the
@@ -614,10 +631,14 @@ export class Run implements RunEventTarget {
 
         const record: TurnRecord = {
             state,
-            userWrote: turn.userWrote,
+            userWrote: turn.userMessages.length > 0,
             startedAt: turn.startedAt,
             endedAt: new Date().toISOString(),
         };
+
+        if (turn.userMessages.length > 0) {
+            record.userMessages = turn.userMessages;
+        }
 
         const report = turn.reports.at(-1);
 
@@ -714,6 +735,21 @@ export class Run implements RunEventTarget {
         this.revision += 1;
         this.host.onChange(this, change);
     }
+}
+
+/** A long user message keeps its start and its end; the run's transcript has all of it. */
+function cutUserMessage(text: string): string {
+    if (text.length <= MAX_USER_MESSAGE_CHARS) {
+        return text;
+    }
+
+    const half = MAX_USER_MESSAGE_CHARS / 2;
+    const omitted = text.length - MAX_USER_MESSAGE_CHARS;
+
+    return (
+        `${text.slice(0, half)}\n[${omitted} characters cut from the middle]\n` +
+        text.slice(text.length - half)
+    );
 }
 
 /** A message queued into a busy session steers the turn in progress. */

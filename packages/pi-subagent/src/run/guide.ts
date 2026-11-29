@@ -24,3 +24,8 @@ export function isUserMessage(text: string): boolean {
 export function stripUserMarker(text: string): string {
     return isUserMessage(text) ? text.slice(USER_MESSAGE_MARKER.length).replace(/^\n/, "") : text;
 }
+
+/** The heading of one user message in the main agent's view of a turn. */
+export function userMessageHeading(index: number, count: number): string {
+    return count === 1 ? "The user's message:" : `The user's message ${index + 1} of ${count}:`;
+}
