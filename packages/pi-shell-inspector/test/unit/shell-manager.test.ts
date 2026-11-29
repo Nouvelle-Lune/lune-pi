@@ -662,18 +662,18 @@ describe("ShellManager", () => {
         });
 
         it("resets the inspector's remembered shell", () => {
-            // Contract: the remembered position is memory-only view state; clearing the jobs makes it
+            // Contract: the remembered shell is memory-only view state; clearing the jobs makes it
             // meaningless, which is what keeps a new session (session_start clears) on the first shell.
             const manager = new ShellManager();
             startRunningJob(manager, { id: "job-a" });
             startRunningJob(manager, { id: "job-b" });
-            manager.setInspectorIndex(1);
+            manager.setInspectorJobId("job-b");
 
             manager.clearAllJobs();
 
             assert.equal(
-                manager.getInspectorIndex(),
-                0,
+                manager.getInspectorJobId(),
+                undefined,
                 "clearing the jobs must reset the remembered shell",
             );
         });

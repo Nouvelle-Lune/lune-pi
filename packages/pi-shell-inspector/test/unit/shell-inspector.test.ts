@@ -517,6 +517,84 @@ describe("shell inspector", () => {
         );
     });
 
+    /** The commands of the listed shells from top to bottom, as the last frame shows them. */
+    function listedCommands(): string[] {
+        return frame()
+            .lines.map((line) => /cmd-\w+/.exec(leftCell(line))?.[0])
+            .filter((command): command is string => command !== undefined);
+    }
+
+    /** The command of the highlighted shell. */
+    function highlightedCommand(): string | undefined {
+        return frame()
+            .lines.map(leftCell)
+            .find((cell) => cell.startsWith("›"))
+            ?.match(/cmd-\w+/)?.[0];
+    }
+
+    it("lists running shells first and settled shells after, each part in start order", async () => {
+        await addSettledJob("job-a", "cmd-a", "a");
+        await addJob("job-b", "cmd-b", "b");
+        await addSettledJob("job-c", "cmd-c", "c", { type: "failed", error: "x", exitCode: 1 });
+        await addJob("job-d", "cmd-d", "d");
+
+        const actual = listedCommands();
+
+        assert.deepEqual(actual, ["cmd-b", "cmd-d", "cmd-a", "cmd-c"]);
+        assert.equal(highlightedCommand(), "cmd-b", "a fresh inspector selects the first row");
+    });
+
+    it("keeps the selected running shell selected when it settles and moves below the running ones", async () => {
+        await addJob("job-a", "cmd-a", prefixedOutput("a", 3));
+        await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
+        await addJob("job-c", "cmd-c", prefixedOutput("c", 3));
+
+        press("j"); // select job-b
+        manager.settleJob("job-b", { type: "completed", exitCode: 0 });
+
+        assert.deepEqual(listedCommands(), ["cmd-a", "cmd-c", "cmd-b"]);
+        assert.equal(highlightedCommand(), "cmd-b");
+        assert.deepEqual(visibleOutput(), ["b 1", "b 2", "b 3"]);
+    });
+
+    it("keeps a shell killed with x selected after it moves below the running ones", async () => {
+        await addJob("job-a", "cmd-a", prefixedOutput("a", 3));
+        await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
+
+        press("x"); // kills job-a, the first row
+
+        assert.deepEqual(listedCommands(), ["cmd-b", "cmd-a"]);
+        assert.equal(highlightedCommand(), "cmd-a");
+        assert.deepEqual(visibleOutput(), ["a 1", "a 2", "a 3"]);
+        assert.ok(frame().lines.map(rightCell).includes("Error: Shell killed by user"));
+    });
+
+    it("keeps the selection when a new running shell starts and shifts the rows", async () => {
+        await addSettledJob("job-a", "cmd-a", prefixedOutput("a", 3));
+        await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
+
+        press("j"); // select job-a, the settled shell below job-b
+        await addJob("job-c", "cmd-c", prefixedOutput("c", 3));
+
+        assert.deepEqual(listedCommands(), ["cmd-b", "cmd-c", "cmd-a"]);
+        assert.equal(highlightedCommand(), "cmd-a");
+        assert.deepEqual(visibleOutput(), ["a 1", "a 2", "a 3"]);
+    });
+
+    it("reopens on the same shell by ID after the order changed", async () => {
+        await addJob("job-a", "cmd-a", prefixedOutput("a", 3));
+        await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
+
+        press("j"); // select job-b
+        inspector.dispose();
+        manager.settleJob("job-a", { type: "completed", exitCode: 0 });
+        inspector = createInspector();
+
+        assert.deepEqual(listedCommands(), ["cmd-b", "cmd-a"]);
+        assert.equal(highlightedCommand(), "cmd-b");
+        assert.deepEqual(visibleOutput(), ["b 1", "b 2", "b 3"]);
+    });
+
     it("reopens on the first shell after the job list was cleared", async () => {
         await addJob("job-a", "cmd-a", prefixedOutput("a", 3));
         await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
@@ -1331,6 +1409,34 @@ describe("shell inspector", () => {
                 "only the primary button selects a job",
             );
             assert.deepEqual(visibleOutput(), ["a 1", "a 2", "a 3"], "the selection must not move");
+        });
+
+        it("selects the shell its row showed in the last frame, even when the order changed after it", async () => {
+            await addJob("job-a", "cmd-a", prefixedOutput("a", 3));
+            await addJob("job-b", "cmd-b", prefixedOutput("b", 3));
+            await addSettledJob("job-c", "cmd-c", prefixedOutput("c", 3));
+            const { x, y } = jobCell("cmd-b");
+
+            // No render follows: the user still sees cmd-a, cmd-b, cmd-c, but cmd-a settles and
+            // moves, so the row under the pointer now holds cmd-a.
+            manager.settleJob("job-a", { type: "completed", exitCode: 0 });
+            const result = inspector.handleMouse({
+                type: "press",
+                button: "left",
+                x,
+                y,
+                screenX: x,
+                screenY: y,
+                width: WIDTH,
+                height: 40,
+                shift: false,
+                alt: false,
+                ctrl: false,
+            });
+
+            assert.deepEqual(result, { handled: true });
+            assert.equal(highlightedCommand(), "cmd-b");
+            assert.deepEqual(visibleOutput(), ["b 1", "b 2", "b 3"]);
         });
 
         it("keeps every mouse event harmless on an empty list", () => {

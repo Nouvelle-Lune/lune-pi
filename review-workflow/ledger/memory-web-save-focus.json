@@ -1,0 +1,55 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-web-save-focus",
+    "createdAt": "2026-11-24T05:00:16.987Z",
+    "intent": "Restore the focused config field after a shortcut-triggered save settles, while respecting any intervening focus move.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "455d5b2b619df09971fb8b3fd6991aa3ffaff61f",
+    "headRev": "3cc88dec358847ddea54b8193b53ac0433dcfc48",
+    "files": ["packages/lune-memory/ui/app.js"],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-24T05:00:17.104Z",
+            "scope": "full",
+            "base": "455d5b2b619df09971fb8b3fd6991aa3ffaff61f",
+            "head": "3cc88dec358847ddea54b8193b53ac0433dcfc48",
+            "status": "ingested",
+            "findings": 1,
+            "newFindings": 1,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-24T05:03:53.711Z",
+            "scope": "diff-after-previous-round",
+            "base": "3cc88dec358847ddea54b8193b53ac0433dcfc48",
+            "head": "807cbab276e40315eb82da8dbd0760d6e2ad875f",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/ui/app.js:656:ui-instability",
+            "round": 1,
+            "severity": "important",
+            "class": "ui-instability",
+            "file": "packages/lune-memory/ui/app.js",
+            "line": 656,
+            "summary": "A Chromium replay of a held Ctrl+S save focused Theme and then clicked the page wordmark. After the save settled, 455d5b2b left BODY active. 3cc88dec moved focus back to cfg-importSeconds. The final activeElement check misses intervening focus moves that end on BODY.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Dismiss focus restoration on focus changes or pointer interactions after submission starts. Five Chromium cases verify restore on success and failure and preserve Theme or BODY after intervening interactions.",
+            "resolvedAt": "2026-11-24T05:03:53.580Z"
+        }
+    ],
+    "convergedAt": "2026-11-24T05:05:29.214Z"
+}

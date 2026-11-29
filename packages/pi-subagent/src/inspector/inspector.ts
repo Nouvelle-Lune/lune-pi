@@ -11,7 +11,7 @@ import {
     type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 
-import { reportColor, stateColor } from "../notify/notification-box.ts";
+import { displayedStatus, reportColor, stateColor } from "../notify/notification-box.ts";
 import { clipToWidth, displayLine, fitRanked, type RankedPart } from "../render/text.ts";
 import type { RunManager } from "../run/run-manager.ts";
 import type { Run } from "../run/run.ts";
@@ -65,13 +65,16 @@ export async function openSubagentInspector(options: InspectorOptions): Promise<
 interface FrameLayout {
     geometry: PaneGeometry;
     listStart: number;
+    /** Run IDs as the list showed them, so a click selects the run the user saw in that row. */
+    order: readonly string[];
 }
 
 /**
  * The `/agents` panel: runs on the left, the selected run's live transcript on the right.
  *
  * Runs of the current branch come first; runs of other branches follow, dimmed, so their reports
- * can be copied over. Every write goes through the manager, which enforces read-only runs.
+ * can be copied over. Running runs lead each group. Every write goes through the manager, which
+ * enforces read-only runs.
  */
 export class SubagentInspector implements Component {
     private readonly ctx: ExtensionContext;
@@ -108,7 +111,8 @@ export class SubagentInspector implements Component {
         this.terminalRows = terminalRows;
         this.theme = options.ctx.ui.theme;
         this.transcripts = new TranscriptRenderer(this.theme);
-        this.selectedId = this.entries()[0]?.run.id;
+        // A remembered run that is no longer listed falls back to the first one on render.
+        this.selectedId = this.manager.inspectorRunId ?? this.entries()[0]?.run.id;
         // The list shows states only, so another run's streamed tokens change nothing on screen.
         this.unsubscribe = this.manager.subscribe((change, run) => {
             if (change === "state" || run?.id === this.selectedId) {
@@ -200,13 +204,13 @@ export class SubagentInspector implements Component {
             return undefined;
         }
 
-        const entry = this.entries()[layout.listStart + row];
+        const runId = layout.order[layout.listStart + row];
 
-        if (!entry) {
+        if (runId === undefined) {
             return undefined;
         }
 
-        this.select(entry.run.id);
+        this.select(runId);
 
         return { handled: true };
     }
@@ -259,7 +263,7 @@ export class SubagentInspector implements Component {
             right = [cell(this.theme.fg("muted", "No subagent runs in this session."), rightWidth)];
         }
 
-        this.layout = { geometry, listStart };
+        this.layout = { geometry, listStart, order: entries.map((entry) => entry.run.id) };
 
         return assembleFrame(this.theme, geometry, {
             header: cell(this.header(entries), geometry.innerWidth),
@@ -292,6 +296,7 @@ export class SubagentInspector implements Component {
         }
 
         this.disposed = true;
+        this.manager.inspectorRunId = this.selectedId;
         clearInterval(this.refreshTimer);
         clearTimeout(this.noticeTimer);
         this.unsubscribe?.();
@@ -302,8 +307,8 @@ export class SubagentInspector implements Component {
         const { here, elsewhere } = this.manager.runsByBranch();
 
         return [
-            ...here.map((run) => ({ run, elsewhere: false })),
-            ...elsewhere.map((run) => ({ run, elsewhere: true })),
+            ...runningFirst(here).map((run) => ({ run, elsewhere: false })),
+            ...runningFirst(elsewhere).map((run) => ({ run, elsewhere: true })),
         ];
     }
 
@@ -319,30 +324,33 @@ export class SubagentInspector implements Component {
         height: number,
     ): string[] {
         const rows: string[] = [];
+        const contentWidth = width - 2;
 
         for (let index = start; index < Math.min(entries.length, start + height); index++) {
             const { run, elsewhere } = entries[index]!;
+            // One status per run, as in the Dock, so that it fits whole in the narrowest list.
             const report =
-                run.lastTurn && run.state !== "running"
-                    ? (run.lastTurn.report?.status ?? "unreported")
+                run.state === "idle" && run.lastTurn
+                    ? displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort)
                     : undefined;
+            const status = report ?? run.state;
             const marker = elsewhere ? "↪" : run.state === "running" ? "◐" : "●";
+            // The cursor and marker take four columns, and one more separates title and status.
+            const name = clipToWidth(run.title, Math.max(0, contentWidth - 5 - status.length));
+            const title = this.theme.fg(elsewhere ? "muted" : "text", name);
+            const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - status.length);
             const text =
+                (index === selected ? this.theme.fg("accent", "›") : " ") +
+                " " +
                 this.theme.fg(elsewhere ? "dim" : stateColor(run.state), marker) +
                 " " +
-                this.theme.fg(elsewhere ? "muted" : "text", run.title) +
-                " " +
-                this.theme.fg(stateColor(run.state), run.state) +
-                (report ? ` ${this.theme.fg(reportColor(report), report)}` : "") +
-                (run.readOnly ? this.theme.fg("dim", " read-only") : "");
+                (index === selected ? this.theme.bold(title) : title) +
+                " ".repeat(gap) +
+                this.theme.fg(report ? reportColor(report) : stateColor(run.state), status);
             rows.push(cell(text, width));
         }
 
-        // The bar replaces each row's last padding column, so it goes on before the selection
-        // background wraps the row in escape sequences.
-        return paintScrollbar(this.theme, rows, start, height, entries.length).map((row, offset) =>
-            start + offset === selected ? this.theme.bg("selectedBg", row) : row,
-        );
+        return paintScrollbar(this.theme, rows, start, height, entries.length);
     }
 
     private header(entries: readonly Entry[]): string {
@@ -363,7 +371,9 @@ export class SubagentInspector implements Component {
     /** The run's title and every label that fits; a narrow pane leaves out the least useful first. */
     private title(entry: Entry, newestHidden: number, width: number): string {
         const { run } = entry;
-        const report = run.lastTurn?.report?.status;
+        const report =
+            run.lastTurn &&
+            displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort);
         const title = this.theme.bold(run.title);
         const parts: Array<RankedPart | undefined> = [
             // A run without a readable snapshot is already named by its ID.
@@ -373,6 +383,7 @@ export class SubagentInspector implements Component {
                 ? { text: this.theme.fg(reportColor(report), report), rank: 4 }
                 : undefined,
             entry.elsewhere ? { text: this.theme.fg("muted", "other branch"), rank: 3 } : undefined,
+            run.readOnly ? { text: this.theme.fg("muted", "read-only"), rank: 3 } : undefined,
             this.details ? { text: this.theme.fg("accent", "details"), rank: 2 } : undefined,
             newestHidden > 0
                 ? { text: this.theme.fg("accent", `↓ ${newestHidden} newer · End`), rank: 6 }
@@ -649,6 +660,14 @@ export class SubagentInspector implements Component {
             this.refreshTimer = undefined;
         }
     }
+}
+
+/** Both parts keep start order, so a row moves only when its run starts or ends a turn. */
+function runningFirst(runs: readonly Run[]): Run[] {
+    return [
+        ...runs.filter((run) => run.state === "running"),
+        ...runs.filter((run) => run.state !== "running"),
+    ];
 }
 
 interface Entry {

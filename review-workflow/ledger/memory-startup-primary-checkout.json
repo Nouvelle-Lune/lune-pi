@@ -1,0 +1,36 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-startup-primary-checkout",
+    "createdAt": "2026-11-20T16:34:14.242Z",
+    "intent": "Verify the primary worktree when Git reports only a separate metadata directory. Learn a real checkout for the same clone when it is used, recognize explicitly configured checkout paths, and keep removed checkouts out of startup memory.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "3cfcb08979b56168c70eee34c5f1e406a0c0bcd7",
+    "headRev": "e944c7ec6c7f666bfa8b39c4e43401fa8474c4c5",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/src/projects/git.ts",
+        "packages/lune-memory/src/projects/resolver.ts",
+        "packages/lune-memory/test/unit/l1.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-20T16:34:14.364Z",
+            "scope": "full",
+            "base": "3cfcb08979b56168c70eee34c5f1e406a0c0bcd7",
+            "head": "e944c7ec6c7f666bfa8b39c4e43401fa8474c4c5",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-20T16:35:53.556Z"
+}

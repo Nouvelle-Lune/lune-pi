@@ -1,0 +1,34 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-l1-preference-order",
+    "createdAt": "2026-11-26T04:31:05.129Z",
+    "intent": "Order L1 by global preferences, project preferences, then working states. Apply the startup limits after sorting and keep the full view in the same order.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "2f5308942ea274146b81edcbc9a05a1c3cc3c21b",
+    "headRev": "91e2826bcebdd35c2531c205a533c13a0fec5a1f",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/test/unit/l1.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-26T04:31:05.249Z",
+            "scope": "full",
+            "base": "2f5308942ea274146b81edcbc9a05a1c3cc3c21b",
+            "head": "91e2826bcebdd35c2531c205a533c13a0fec5a1f",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-26T04:32:08.882Z"
+}

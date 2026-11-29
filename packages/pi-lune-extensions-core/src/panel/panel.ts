@@ -716,11 +716,15 @@ class SettingsPanel implements Component, Focusable {
         // Side-by-side preview needs room; below this width it is stacked under the list.
         const split = width >= 88 && !this.input && !!field?.preview;
         const bodyWidth = split ? Math.floor((width - 3) / 2) : width;
-        let body = this.input
-            ? this.input.render(bodyWidth)
-            : this.customEditor
-              ? this.renderCustomEditor(bodyWidth)
-              : (this.choiceEditor?.renderBody(bodyWidth) ?? this.list?.render(bodyWidth) ?? []);
+        let body = [
+            ...(this.input
+                ? this.input.render(bodyWidth)
+                : this.customEditor
+                  ? this.renderCustomEditor(bodyWidth)
+                  : (this.choiceEditor?.renderBody(bodyWidth) ??
+                    this.list?.render(bodyWidth) ??
+                    [])),
+        ];
         if (!this.sections.length)
             body = [this.theme.fg("muted", "No extensions have registered settings.")];
         else if (this.section?.unavailable !== undefined)
@@ -821,7 +825,7 @@ class SettingsPanel implements Component, Focusable {
     }
 
     // A throwing editor render must not take down the shared frame; Esc still closes it.
-    private renderCustomEditor(width: number): string[] {
+    private renderCustomEditor(width: number): readonly string[] {
         try {
             return this.customEditor!.render(width);
         } catch (error) {

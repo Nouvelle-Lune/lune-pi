@@ -1,0 +1,90 @@
+{
+    "schemaVersion": 1,
+    "change": "web-monochrome-redesign",
+    "createdAt": "2026-11-26T15:36:27.212Z",
+    "intent": "Redesign the Lune Memory web console into a minimalist black-and-white palette with sharper typographic hierarchy, reduced visual clutter, and monochrome Canvas graph encoding while preserving strict CSP, read-only behavior, i18n, and existing functionality.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "b2190fa60464a67e032c0a7c66e89787ff8f2bc9",
+    "headRev": "f4afe7d4a179f9c01a2d775bf2a68e6e8219fbc4",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/ui/app.css",
+        "packages/lune-memory/ui/components/item-detail.js",
+        "packages/lune-memory/ui/graph/canvas.js",
+        "packages/lune-memory/ui/index.html",
+        "packages/lune-memory/ui/views/memory.js"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-26T15:36:27.372Z",
+            "scope": "full",
+            "base": "b2190fa60464a67e032c0a7c66e89787ff8f2bc9",
+            "head": "f4afe7d4a179f9c01a2d775bf2a68e6e8219fbc4",
+            "status": "ingested",
+            "findings": 3,
+            "newFindings": 3,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-26T15:46:08.010Z",
+            "scope": "diff-after-previous-round",
+            "base": "f4afe7d4a179f9c01a2d775bf2a68e6e8219fbc4",
+            "head": "f6db7789282667def41692e68bd1d1344d035a61",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/ui/app.css:1887:ui-contrast",
+            "round": 1,
+            "severity": "important",
+            "class": "ui-contrast",
+            "file": "packages/lune-memory/ui/app.css",
+            "line": 1887,
+            "summary": "3 instances: (1) app.css:1887 .stale-banner sets background:var(--accent), matching app.js:368 .btn.small.primary border/bg and :focus-visible outline (1:1); (2) app.css:366 .nav-item[aria-current=\"page\"] sets background:var(--accent) under inset :focus-visible outline-offset:-2px (1:1); (3) app.css:85 dark --danger:#ef4444 drops .btn.danger (#fff) contrast to 3.76:1 (<4.5:1).",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": null,
+            "resolvedAt": "2026-11-26T15:46:07.659Z"
+        },
+        {
+            "id": "F1-2",
+            "key": "packages/lune-memory/ui/app.css:1717:css-cascade",
+            "round": 1,
+            "severity": "nit",
+            "class": "css-cascade",
+            "file": "packages/lune-memory/ui/app.css",
+            "line": 1717,
+            "summary": "At viewport <=560px, app.css:1717 .stat + .stat { padding-left: 12px; } inside @media (max-width: 760px) appears after app.css:1648 .stat:nth-child(odd) { padding-left: 0; } with equal specificity (0,2,0), overriding it on the 3rd .stat and shifting row 2 col 1 right by 12px.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": null,
+            "resolvedAt": "2026-11-26T15:46:07.765Z"
+        },
+        {
+            "id": "F1-3",
+            "key": "packages/lune-memory/ui/app.css:53:dead-code",
+            "round": 1,
+            "severity": "nit",
+            "class": "dead-code",
+            "file": "packages/lune-memory/ui/app.css",
+            "line": 53,
+            "summary": "2 instances: app.css:53,131,138 defines --serif: var(--sans) with zero var(--serif) consumers left in packages/lune-memory/ui/; removing the button in views/memory.js:755 also leaves .local-graph-actions at app.css:2269 unused.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": null,
+            "resolvedAt": "2026-11-26T15:46:07.867Z"
+        }
+    ],
+    "convergedAt": "2026-11-26T15:49:42.131Z"
+}

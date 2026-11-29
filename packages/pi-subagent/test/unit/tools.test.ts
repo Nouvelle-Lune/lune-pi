@@ -118,40 +118,49 @@ test("the model enum lists the allowed models and is absent when the list is emp
     assert.equal("model" in without, false);
 });
 
-test("with Auto mode only the start schema has no model", (t) => {
+test("with Auto mode only the start schema has no model and no thinking", (t) => {
     const models = ["a/one", "b/two"];
     const on = toolsFor(t, { models, autoOnly: true }).byName("subagent_start");
     const off = toolsFor(t, { models, autoOnly: false }).byName("subagent_start");
 
     assert.equal("model" in properties(on), false);
+    assert.equal("thinking" in properties(on), false);
     assert.equal("model" in properties(off), true);
+    assert.equal("thinking" in properties(off), true);
+    assert.deepEqual(Object.keys(properties(on)), ["title", "task", "tools", "isolation"]);
 });
 
-test("under Auto mode only, SDK validation rejects a model the schema omits", (t) => {
+test("under Auto mode only, SDK validation rejects a model or a thinking level the schema omits", (t) => {
     const start = toolsFor(t, { models: ["a/one"], autoOnly: true }).byName("subagent_start");
+    const cases: Array<[string, ToolCall["arguments"]]> = [
+        ["model", { task: "one", model: "a/one" }],
+        ["thinking", { task: "one", thinking: "high" }],
+    ];
 
-    assert.throws(
-        () => validateStart(start, { task: "one", model: "a/one" }),
-        (error: Error) => {
-            assert.match(error.message, /^Validation failed for tool "subagent_start":/);
-            assert.match(error.message, /model/);
+    for (const [field, params] of cases) {
+        assert.throws(
+            () => validateStart(start, params),
+            (error: Error) => {
+                assert.match(error.message, /^Validation failed for tool "subagent_start":/);
+                assert.match(error.message, new RegExp(field));
 
-            return true;
-        },
-    );
+                return true;
+            },
+            field,
+        );
+    }
 });
 
-test("with Auto mode only the descriptions name only thinking, tools and isolation as inline settings", (t) => {
+test("with Auto mode only the descriptions name only tools and isolation as inline settings", (t) => {
     const definitions = ["reviewer"];
     const on = toolsFor(t, { definitions, autoOnly: true }).byName("subagent_start");
     const off = toolsFor(t, { definitions, autoOnly: false }).byName("subagent_start");
 
-    assert.match(on.description, /sets thinking, tools and isolation in the call/);
+    assert.match(on.description, /sets tools and isolation in the call/);
+    assert.doesNotMatch(on.description, /sets [^.;]*thinking/);
     assert.match(off.description, /sets model, thinking, tools and isolation in the call/);
-    assert.match(
-        properties(on)["agent"]!.description,
-        /set thinking, tools and isolation in this call/,
-    );
+    assert.match(properties(on)["agent"]!.description, /set tools and isolation in this call/);
+    assert.doesNotMatch(properties(on)["agent"]!.description, /set [^.;]*thinking/);
 });
 
 test("the start schema requires task and offers no tasks parameter", (t) => {
@@ -678,7 +687,7 @@ test("formatRunStatus gives the whole report; formatRunList only a clipped previ
     assert.match(list, /Call subagent_status with a runId/);
 });
 
-test("an unreported last turn is shown as having no task status", (t) => {
+test("a last turn without a report is shown as having no task status", (t) => {
     const run = restoredRun(tempAgentDir(t), "r1", {
         turns: [turn({ state: "failed", error: "boom" })],
     });
@@ -686,9 +695,83 @@ test("an unreported last turn is shown as having no task status", (t) => {
     const status = formatRunStatus(run);
     const list = formatRunList([run], 0);
 
-    assert.match(status, /Error: boom\nUnreported: the turn ended without a report/);
+    assert.match(status, /Error: boom\nNo task status: the turn ended without a report\./);
+    assert.doesNotMatch(status, /unreported/i);
+    assert.doesNotMatch(status, /Report: done/);
     assert.match(status, /The run left no message\./);
     assert.match(list, /Last message: none/);
+});
+
+test("a last turn without a report still gives the main agent its last message", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", {
+        turns: [turn({ unreportedMessage: "I stopped here." })],
+    });
+
+    const status = formatRunStatus(run);
+    const list = formatRunList([run], 0);
+
+    assert.match(
+        status,
+        /No task status: the turn ended without a report\.\nLast message:\nI stopped here\./,
+    );
+    assert.match(list, /Last message: I stopped here\./);
+    assert.doesNotMatch(`${status}\n${list}`, /unreported|Report: done/i);
+});
+
+test("a last turn the user wrote to shows each message in the status and a preview in the list", (t) => {
+    const long = `${"word ".repeat(100)}END`;
+    const one = restoredRun(tempAgentDir(t), "r1", {
+        turns: [
+            turn({
+                userWrote: true,
+                userMessages: ["why\n  is   it slow?"],
+                error: "boom",
+                state: "failed",
+            }),
+        ],
+    });
+    const many = restoredRun(tempAgentDir(t), "r2", {
+        turns: [
+            turn({
+                userWrote: true,
+                userMessages: ["first", long],
+                report: { status: "done", summary: "Fine." },
+            }),
+        ],
+    });
+
+    const oneStatus = formatRunStatus(one);
+    const manyStatus = formatRunStatus(many);
+    const oneList = formatRunList([one], 0);
+    const manyList = formatRunList([many], 0);
+
+    assert.match(
+        oneStatus,
+        /The user wrote to the run during that turn\.\n\nThe user's message:\nwhy\n {2}is {3}it slow\?\n\nError: boom/,
+    );
+    assert.match(
+        manyStatus,
+        new RegExp(
+            "during that turn\\.\n\nThe user's message 1 of 2:\nfirst\n\nThe user's message 2 of 2:\n" +
+                `${long}\n\nReport: done`,
+        ),
+    );
+    assert.match(oneList, /User message: why is it slow\?/);
+    assert.match(manyList, /User messages: 2, the last: word word .*…/);
+    assert.ok(!manyList.includes("END"));
+    assert.doesNotMatch(manyList, /first/);
+    assert.equal(manyList.match(/the last: (.*)/)![1]!.length, 201);
+});
+
+test("a last turn from an earlier version with userWrote only shows the note line", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", { turns: [turn({ userWrote: true })] });
+
+    const status = formatRunStatus(run);
+    const list = formatRunList([run], 0);
+
+    assert.match(status, /The user wrote to the run during that turn\./);
+    assert.match(list, /The user wrote to the run during that turn\./);
+    assert.doesNotMatch(`${status}\n${list}`, /The user's message|User message/);
 });
 
 test("an empty list says there are no runs here", () => {

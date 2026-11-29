@@ -15,10 +15,9 @@ import {
     RecapGenerationError,
     type RecapFailureDiagnostics,
 } from "./generate.ts";
-import { resolveRecapModel, type RecapSettingsView } from "./settings.ts";
+import { maxTimeoutMs, resolveRecapModel, type RecapSettingsView } from "./settings.ts";
 
 const entryType = "pi-recap.v1";
-const delay = 180_000;
 
 // A round counts as substantial work with this many tool results or this much
 // time from the prompt to the final reply.
@@ -87,7 +86,6 @@ export class RecapRuntime {
 
     private readonly releases: (() => void)[] = [];
 
-    // Used only to detect settings changes that affect runtime scheduling.
     private effectiveSettings: string;
 
     // Last request usage for diagnostics. Recap usage is not part of session usage.
@@ -119,14 +117,12 @@ export class RecapRuntime {
             view.subscribe(() => {
                 const next = this.settingsKey();
 
-                if (next === this.effectiveSettings) {
-                    return;
+                if (next !== this.effectiveSettings) {
+                    this.effectiveSettings = next;
+                    this.invalidate();
+                    this.bindFocus();
                 }
 
-                this.effectiveSettings = next;
-
-                this.invalidate();
-                this.bindFocus();
                 this.schedule();
             }),
         );
@@ -144,7 +140,9 @@ export class RecapRuntime {
     }
 
     private settingsKey(): string {
-        return JSON.stringify(this.settings());
+        // Changing the delay only re-arms the timer, even if a recap is already in flight.
+        const { autoDelaySeconds: _autoDelaySeconds, ...settings } = this.settings();
+        return JSON.stringify(settings);
     }
 
     /**
@@ -350,19 +348,19 @@ export class RecapRuntime {
         this.records.clear();
         this.settledAt = 0;
 
-        const { fingerprint } = this.captureInput();
+        let userId: string | undefined;
 
-        const branch = this.ctx.sessionManager.getBranch();
+        for (const entry of this.ctx.sessionManager.getBranch()) {
+            if (entry.type === "message") {
+                if (entry.message.role === "user") {
+                    userId = entry.id;
+                    this.settledAt = 0;
+                } else if (entry.message.role === "assistant") {
+                    // A restored round can lack a marker if automatic recap was off.
+                    this.settledAt = Date.parse(entry.timestamp) || 0;
+                }
+            }
 
-        const lastAssistant = branch.findLast(
-            (entry) => entry.type === "message" && entry.message.role === "assistant",
-        );
-
-        if (lastAssistant) {
-            this.settledAt = Date.parse(lastAssistant.timestamp) || 0;
-        }
-
-        for (const entry of branch) {
             if (entry.type !== "custom") {
                 continue;
             }
@@ -375,18 +373,18 @@ export class RecapRuntime {
                 }
 
                 this.records.set(data.key, data);
-
-                if (data.fingerprint === fingerprint && typeof data.settledAt === "number") {
-                    this.settledAt = data.settledAt;
-                }
-
                 continue;
             }
 
             if (entry.customType === `${entryType}.settled`) {
-                const data = entry.data as { at?: number } | undefined;
+                const data = entry.data as { userId?: string; at?: number } | undefined;
 
-                if (typeof data?.at === "number") {
+                if (
+                    userId !== undefined &&
+                    data?.userId === userId &&
+                    typeof data.at === "number" &&
+                    Number.isFinite(data.at)
+                ) {
                     this.settledAt = data.at;
                 }
             }
@@ -577,6 +575,10 @@ export class RecapRuntime {
         }
     }
 
+    private recapDeadline(): number {
+        return this.settledAt + this.view.get("autoDelaySeconds") * 1000;
+    }
+
     private schedule(): void {
         this.clearTimer();
 
@@ -591,9 +593,9 @@ export class RecapRuntime {
             return;
         }
 
-        const wait = Math.max(0, this.settledAt + delay - Date.now());
+        const wait = this.recapDeadline() - Date.now();
 
-        if (wait === 0) {
+        if (wait <= 0) {
             void this.run(false);
             return;
         }
@@ -601,10 +603,13 @@ export class RecapRuntime {
         // Timers use a monotonic clock while the delay is measured against the
         // wall clock, so a timer can fire a millisecond early or after a clock
         // adjustment. Re-evaluating keeps that from silently dropping the recap.
-        this.timer = setTimeout(() => {
-            this.timer = undefined;
-            this.schedule();
-        }, wait);
+        this.timer = setTimeout(
+            () => {
+                this.timer = undefined;
+                this.schedule();
+            },
+            Math.min(wait, maxTimeoutMs),
+        );
 
         // Automatic recap must never keep the process alive.
         this.timer.unref?.();
@@ -645,7 +650,7 @@ export class RecapRuntime {
             (!this.view.get("enabled") ||
                 this.focus !== "out" ||
                 !this.hasSubstantialRound() ||
-                Date.now() < this.settledAt + delay)
+                Date.now() < this.recapDeadline())
         ) {
             return;
         }

@@ -4,6 +4,7 @@ import type {
     SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 
+import { userMessageHeading } from "../run/guide.ts";
 import type {
     ReportStatus,
     RunReport,
@@ -53,6 +54,7 @@ export interface RunNotificationRun {
     endedAt?: string;
     state: SettledState;
     reportStatus?: ReportStatus;
+    cutShort?: boolean;
     reason?: string;
     question?: string;
     error?: string;
@@ -113,6 +115,14 @@ export function buildRunNotification(batch: readonly RunNotice[]): {
                 "The user wrote to this run during the turn, so its report may answer the user " +
                     "rather than only your task.",
             );
+
+            const userMessages = record.userMessages ?? [];
+
+            userMessages.forEach((text, index) => {
+                section.line(userMessageHeading(index, userMessages.length));
+                section.text(text);
+                section.line("");
+            });
         }
 
         if (record.error) {
@@ -146,7 +156,7 @@ export function buildRunNotification(batch: readonly RunNotice[]): {
         } else {
             const message = record.unreportedMessage ?? "";
 
-            section.line("Unreported: the turn ended without a report, so it has no task status.");
+            section.line("No task status: the turn ended without a report.");
             section.line("");
             section.line(message === "" ? "The run left no message." : "The run's last message:");
             body = section.text(message);
@@ -160,6 +170,7 @@ export function buildRunNotification(batch: readonly RunNotice[]): {
             endedAt: record.endedAt,
             state: record.state,
             reportStatus: report?.status,
+            ...(record.cutShort ? { cutShort: true } : {}),
             reason: report?.reason,
             question: report?.question,
             error: record.error,

@@ -5,6 +5,83 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-28
+
+### Changed
+
+- **Session mentions use configurable cache limits.** Core keeps the newest Pi, Codex and
+  Claude Code sessions that fit in its shared, owner-only index at
+  `<agentDir>/lune-cache/session-index.json`, defaulting to 4 MB. Each session keeps the
+  first 8,000 characters of its first message and searchable text by default; sessions beyond
+  the size budget are neither listed nor accepted as references. Configure **Session cache size**
+  (1 to 64 MB) and **Session text limit** (a positive integer) under `/lune-core-settings` ›
+  **Core › Mention**; both are global and apply at the next list load. Existing cache-size
+  overrides are preserved; changing the text limit rereads the source files to restore or trim
+  searchable text.
+- **Faster session lists.** Core reads Pi, Codex and Claude Code sessions through its
+  index and reads a session file again only when its inode, size or modification time
+  changed, so a later session start loads the list in tens of milliseconds instead of
+  reading every session file.
+
+### Fixed
+
+- **`@@` lists sessions on the first try.** Typing `@@` before the session list had loaded
+  showed nothing until you typed it again. `@@` now waits for the first load, and the next
+  keystroke ends the wait; a plain `@` still shows file matches at once.
+
+## [0.2.0] - 2026-10-28
+
+### Added
+
+- **Codex and Claude Code session mentions.** Both tools' local main sessions now appear
+  alongside Pi sessions in the same `@` and `@@` lists, with `[pi]`, `[codex]` and `[claude]`
+  source labels padded to one width, and source-specific reference tokens. References preserve
+  an exact JSONL copy and filter the active conversation into Markdown; Codex archives and
+  both tools' subagents are excluded. Existing catalog, search and reference caches are
+  reused, with unchanged external files parsed only once.
+  External parser errors are skipped silently so valid sessions and prompt submission remain
+  usable; Core Log integration is marked for follow-up.
+- **Secondary menus in the Panel.** `defineSettingsPanel({ menus })` adds rows that open a
+  nested page of fields, listed after the declared fields; custom hosts build such rows with
+  `createSettingsMenuField`. Menus nest, Esc goes back one level and the title shows the path.
+  A menu is built again on every refresh, so its fields can read and write data outside
+  Settings, such as files. A declared field with `inMenu` moves onto a menu page instead; see
+  the [Panel guide](docs/panel.md#secondary-menus).
+- **Arrow keys switch settings tabs.** In the main list, Right and Left move to the next
+  and previous section, like Tab and Shift+Tab. Text inputs, choice lists and custom
+  editors still receive the arrows while they are open.
+- **`@` session mentions.** The `@` list in the editor starts with up to three local
+  sessions from every project (`[pi]` rows with age, project and title); files whose
+  name contains the query stay above them, and file matches are Pi's own. `@@` lists only
+  sessions, searching every local session by title, project, id and message text. When you
+  send, each `@session:<id>` becomes an `@` reference to a filtered copy under
+  `<os.tmpdir()>/pi-lune-session-refs/`, so the agent reads it only when it needs it. The copy
+  comes from Pi's `SessionManager.inMemory()` and `buildSessionProjection()` (active branch,
+  compaction summary, context edits) and keeps only user prompts, assistant text and the
+  compaction summary. The list comes from `SessionManager.listAll()`, reloads in the
+  background at most once a minute, and typing never waits for it. An unknown or ambiguous id
+  stops the prompt and puts your text back in the editor.
+
+### Changed
+
+- **Release metadata and README badges.** Prepare version 0.2.0 for consumers of the new Panel menu API, including Lune Subagent. Add npm version, weekly download and license badges to match the other package READMEs.
+- **Session mention copies use the system temporary directory.** Store filtered transcripts
+  under `<os.tmpdir()>/pi-lune-session-refs/` so the operating system can reclaim them according
+  to its temporary-file policy. Existing copies under `<agentDir>/tmp/session-refs/` can be
+  removed manually once their old references are no longer needed.
+
+### Fixed
+
+- **Session mentions expose copies only.** The Markdown reference now points to a complete
+  JSONL copy beside it in the system temporary directory, so editing that file cannot modify
+  the original session. Projection runs in memory, preserving both files even when Pi upgrades
+  an older session format; missing copies are recreated on the next mention.
+- **Session scans cannot notify a retired context.** Late scan failures after reload, session
+  replacement or shutdown no longer crash Pi by accessing the previous session's UI.
+  Errors from the active session remain visible.
+
+## [0.1.0] - 2026-10-16
+
 > **⚠️ Breaking:** Replace managed extension wrappers with native Pi factories,
 > `bindSettings` and `registerSettingsPanel`. Split Panel metadata out of
 > `defineSettings`; import model controls from `/panel`, explicit leases from
@@ -21,26 +98,12 @@ All notable changes are documented here using
 
 ### Added
 
-- **Codex and Claude Code session mentions.** Both tools' local main sessions now appear
-  alongside Pi sessions in the same `@` and `@@` lists, with `[pi]`, `[codex]` and `[claude]`
-  source labels padded to one width, and source-specific reference tokens. References preserve
-  an exact JSONL copy and filter the active conversation into Markdown; Codex archives and
-  both tools' subagents are excluded. Existing catalog, search and reference caches are
-  reused, with unchanged external files parsed only once.
-  External parser errors are skipped silently so valid sessions and prompt submission remain
-  usable; Core Log integration is marked for follow-up.
 - **Grouped, conditional and custom-edited Panel fields.** `group` lists fields under a
   heading, `visible` hides a field (keeping its stored value), and `disabled` returns the
   reason a field cannot be changed right now. `customEditor` renders your own pi-tui
   component in the panel and saves through `submit`, validated at the scope fixed when it
   opened. Custom section hosts gain the matching optional `SettingsPanelField` members;
   see the [Panel guide](docs/panel.md) and [recipes](docs/recipes.md).
-- **Secondary menus in the Panel.** `defineSettingsPanel({ menus })` adds rows that open a
-  nested page of fields, listed after the declared fields; custom hosts build such rows with
-  `createSettingsMenuField`. Menus nest, Esc goes back one level and the title shows the path.
-  A menu is built again on every refresh, so its fields can read and write data outside
-  Settings, such as files. A declared field with `inMenu` moves onto a menu page instead; see
-  the [Panel guide](docs/panel.md#secondary-menus).
 - **Independent Settings and Panel definitions.** Immutable declarations separate
   persistence from presentation. Typed nested paths, dynamic/multiple choices and
   previews remain available without forcing Settings consumers to load a Panel.
@@ -80,32 +143,9 @@ All notable changes are documented here using
   `acquire` and `dispose`.
 - **Recipes and CI.** `docs/recipes.md` collects copy-pasteable examples, and a GitHub
   Actions workflow runs typecheck, tests and a package dry run.
-- **Arrow keys switch settings tabs.** In the main list, Right and Left move to the next
-  and previous section, like Tab and Shift+Tab. Text inputs, choice lists and custom
-  editors still receive the arrows while they are open.
-- **`@` session mentions.** The `@` list in the editor starts with up to three local
-  sessions from every project (`[pi]` rows with age, project and title); files whose
-  name contains the query stay above them, and file matches are Pi's own. `@@` lists only
-  sessions, searching every local session by title, project, id and message text. When you
-  send, each `@session:<id>` becomes an `@` reference to a filtered copy under
-  `<os.tmpdir()>/pi-lune-session-refs/`, so the agent reads it only when it needs it. The copy
-  comes from Pi's `SessionManager.inMemory()` and `buildSessionProjection()` (active branch,
-  compaction summary, context edits) and keeps only user prompts, assistant text and the
-  compaction summary. The list comes from `SessionManager.listAll()`, reloads in the
-  background at most once a minute, and typing never waits for it. An unknown or ambiguous id
-  stops the prompt and puts your text back in the editor.
 
 ### Changed
 
-- **Session mentions keep an index on disk.** Core saves what it read from each Pi, Codex and
-  Claude Code session file in `<agentDir>/lune-cache/session-index.json` (owner-only, since it
-  holds message text) and reads a file again only when it changes. A new session now loads the
-  list in tens of milliseconds instead of reading every session file again.
-- **Release metadata and README badges.** Prepare version 0.2.0 for consumers of the new Panel menu API, including Lune Subagent. Add npm version, weekly download and license badges to match the other package READMEs.
-- **Session mention copies use the system temporary directory.** Store filtered transcripts
-  under `<os.tmpdir()>/pi-lune-session-refs/` so the operating system can reclaim them according
-  to its temporary-file policy. Existing copies under `<agentDir>/tmp/session-refs/` can be
-  removed manually once their old references are no longer needed.
 - **Deterministic settings tabs.** The renderer pins Core first and orders the other
   sections by label using JavaScript string comparison, with section ID breaking ties,
   so tab order no longer follows registration timing. Registration and removal reapply
@@ -168,13 +208,6 @@ All notable changes are documented here using
 
 ### Fixed
 
-- **`@@` lists sessions on the first try.** Typing `@@` before the session list had loaded
-  showed nothing until you typed it again. `@@` now waits for the first load, and the next
-  keystroke ends the wait; a plain `@` still shows file matches at once.
-- **Session mentions expose copies only.** The Markdown reference now points to a complete
-  JSONL copy beside it in the system temporary directory, so editing that file cannot modify
-  the original session. Projection runs in memory, preserving both files even when Pi upgrades
-  an older session format; missing copies are recreated on the next mention.
 - **Native source entry.** Pi now loads a TypeScript source entry and implementation,
   so `/reload` replaces Core's handlers; SDK consumers keep compiled exports.
 - **Optional runtime peer boundaries.** Root and `/panel` imports no longer load
@@ -200,6 +233,3 @@ All notable changes are documented here using
   its Panel section shows the error and Ctrl+S retries, instead of the section vanishing.
 - **Incompatible Dock no longer breaks contributors.** `attach` keeps the standalone view
   and warns through `ctx.ui.notify` instead of throwing when the shared Dock is incompatible.
-- **Session scans cannot notify a retired context.** Late scan failures after reload, session
-  replacement or shutdown no longer crash Pi by accessing the previous session's UI.
-  Errors from the active session remain visible.

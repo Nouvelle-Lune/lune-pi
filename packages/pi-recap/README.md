@@ -35,7 +35,7 @@ After the current task and pending prompts finish, run:
 - **Uses the context that matters.** Recaps draw on the retained compaction summary and recent activity, leaving large tool bodies, thinking blocks and images out of the request.
 - **Lets you choose the model.** Follow the session model or select a dedicated recap model and thinking level.
 - **Reuses a matching recap.** A saved recap can reappear after reload or branch restoration without another model request.
-- **Follows the active session.** New input, navigation and model or settings changes invalidate pending generation, so a late answer cannot become a reminder for a different task.
+- **Follows the active session.** New input, navigation and changes to the recap model, thinking level, retries or automatic mode invalidate pending generation, so a late answer cannot become a reminder for a different task.
 
 ## Automatic recap
 
@@ -43,13 +43,15 @@ After the current task and pending prompts finish, run:
 
 Open `/lune-core-settings recap` and turn on **Automatic recap**. It defaults to off; `/recap` works independently of that switch.
 
-Automatic mode uses terminal focus reports. After a substantial completed round — at least five tool results or sixty seconds from prompt to final reply — it waits until three minutes after the agent settles. If the terminal reports that you are away, it can prepare a recap to show when you return. The agent must be idle and pending prompts must be closed.
+Automatic mode uses terminal focus reports. After a substantial completed round (at least five tool results or sixty seconds from prompt to final reply), the delay starts when the agent settles. When the delay elapses and the terminal reports that you are away, Recap can prepare a reminder to show when you return. The agent must be idle and pending prompts must be closed.
 
 Use `/recap` in terminals that do not report focus. A recap uses the selected model as a separate request; each attempt, including retries, can incur its normal provider charges.
 
 ## Recap settings
 
-The Recap tab controls automatic mode, the recap model, thinking level and **Maximum retries**. The default model follows the session; recap thinking defaults to `off`.
+The Recap tab controls automatic mode, its delay, the recap model, thinking level and **Maximum retries**. The default model follows the session, and recap thinking defaults to `off`.
+
+**Auto recap delay (seconds)** defaults to 180 seconds. Set it to `0` to allow automatic generation as soon as the focus and eligibility conditions are met.
 
 Maximum retries defaults to `3`: the initial request plus up to three retries, for at most four attempts. Set it to `0` to disable retries. Both manual and automatic recaps use Pi's retry policy for temporary provider errors only. Non-retryable errors, incomplete responses (including `toolUse` and `length`), tool calls and empty text end the operation without another attempt.
 

@@ -693,6 +693,22 @@ describe("custom editors in the panel", () => {
         assert.equal(ui.renders, before + 1);
     });
 
+    test("reuses an editor's cached lines across frames without mutating them or growing the frame", (t) => {
+        // Pi 1.6 editors may return the same array instance on every render.
+        const cached = ["EDITOR BODY"];
+        const editor = probeEditor({ render: () => cached });
+        const { ui } = open(t, [{ id: "Custom", customEditor: editor.customEditor }]);
+        ui.press(keys.enter);
+        const expected = ui.lines();
+        const actual = ui.lines();
+        assert.ok(
+            expected.some((line) => line.includes("EDITOR BODY")),
+            "guard: the panel rendered the editor",
+        );
+        assert.deepEqual(cached, ["EDITOR BODY"]);
+        assert.deepEqual(actual, expected);
+    });
+
     test("a throwing factory reports the failure and stays on the list", (t) => {
         const editor = probeEditor({ factoryError: "no widget" });
         const { ui } = open(t, [{ id: "Custom", customEditor: editor.customEditor }]);

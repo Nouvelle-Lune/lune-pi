@@ -1,0 +1,35 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-l1-overflow-link",
+    "createdAt": "2026-11-22T16:32:15.513Z",
+    "intent": "Keep the ten-entry, 200-line and 25 KiB startup preview. Link to the complete Markdown list whenever eligible entries are omitted and preserve the size-budget API flag. Verify that rereading L1 updates the linked contents after a revision or retirement.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "47a9ca64bc9aff7963793ebb9fa36bedbf4946b0",
+    "headRev": "260bb2296d59a7f372a391547ad61ac2b4c2c9fd",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/README.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/memory/l1.ts",
+        "packages/lune-memory/test/unit/l1.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-22T16:32:15.638Z",
+            "scope": "full",
+            "base": "47a9ca64bc9aff7963793ebb9fa36bedbf4946b0",
+            "head": "260bb2296d59a7f372a391547ad61ac2b4c2c9fd",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-22T16:33:58.901Z"
+}

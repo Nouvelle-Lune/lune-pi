@@ -1,0 +1,49 @@
+{
+    "schemaVersion": 1,
+    "change": "dreaming-agreement-scope",
+    "createdAt": "2026-11-23T05:20:23.767Z",
+    "intent": "Apply the approved Analyzer and Organizer wording byte for byte, and verify Analyzer input data and processing behavior without asserting on prompt prose.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "af66354f27158b21ee11f11ffc6d44dcf1167fbb",
+    "headRev": "98c7d9a8f295260fa7acf737bb5f3a45376e4ffa",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/src/dreaming/analyzer.ts",
+        "packages/lune-memory/src/dreaming/organizer.ts",
+        "packages/lune-memory/test/harness/dreaming.ts",
+        "packages/lune-memory/test/integration/dreaming-analyzer-input.test.ts"
+    ],
+    "state": "ready",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-23T05:20:23.892Z",
+            "scope": "full",
+            "base": "af66354f27158b21ee11f11ffc6d44dcf1167fbb",
+            "head": "98c7d9a8f295260fa7acf737bb5f3a45376e4ffa",
+            "status": "ingested",
+            "findings": 1,
+            "newFindings": 1,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/test/integration/dreaming-analyzer-input.test.ts:103:test-noise",
+            "round": 1,
+            "severity": "important",
+            "class": "test-noise",
+            "file": "packages/lune-memory/test/integration/dreaming-analyzer-input.test.ts",
+            "line": 103,
+            "summary": "The complex session test checks event IDs and text but drops coverage of role, context/new, outside-text, and abandoned-branch tags. Searching the Lune Memory tests for the previous tag checks finds none. Incorrect evidence tags could pass the suite.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "The complex-session test now asserts each event tag: e1 user/context, e2 user/new, e3 tool_result/new with the outside-text marker, e4 user/new with the abandoned-branch marker. The marker values come from EVENT_MARKERS in analyzer.ts so a wording change cannot break the test, while dropping a marker still fails it. Removing both marker pushes fails that test (not ok 2, # fail 1); restored and reran 10/10.",
+            "resolvedAt": "2026-11-23T05:26:12.448Z"
+        }
+    ]
+}

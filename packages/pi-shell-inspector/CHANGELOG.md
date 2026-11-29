@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-28
+
+### Changed
+
+- **Running shells first in `/shell`.** The job list puts running shells above settled ones, each in start order, so active work stays at the top. The selection now stays on its shell when a shell starts or settles, and reopening the inspector returns to the same shell instead of the same row.
+
+- **Core 0.2 dependency.** Require `@lune_99/pi-lune-extensions-core@^0.2.1`. The earlier `^0.1.0` range excluded Core 0.2, so an installation kept Core 0.1.0 beside the newer Core that other Lune packages load.
+
 ## [1.3.0] - 2026-11-05
 
 ### Changed
@@ -185,7 +193,8 @@
   output retention with full-output spill files, terminal-screen rendering of streamed output, and
   persistence/restore of shell state across session lifecycle events.
 
-[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v1.3.0...HEAD
+[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v1.4.0...HEAD
+[1.4.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.4.0
 [1.3.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.3.0
 [0.1.0]: https://www.npmjs.com/package/@lune_99/pi-shell-inspector/v/0.1.0
 [1.1.0]: https://github.com/Nouvelle-Lune/lune-shell-inspector/compare/v1.0.3...v1.1.0

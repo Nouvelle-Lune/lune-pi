@@ -151,7 +151,11 @@ export interface FakeUi {
     /** Content currently mounted for `key`, or `undefined` when the key is not mounted. */
     mountedWidget(placement: WidgetPlacement, key: string): WidgetContent | undefined;
     /** Lines mounted for `key`; a component factory is rendered at `width`, as pi would. */
-    renderedWidget(placement: WidgetPlacement, key: string, width?: number): string[] | undefined;
+    renderedWidget(
+        placement: WidgetPlacement,
+        key: string,
+        width?: number,
+    ): readonly string[] | undefined;
     mountedKeys(placement: WidgetPlacement): readonly string[];
 }
 

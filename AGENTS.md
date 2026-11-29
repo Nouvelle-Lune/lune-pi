@@ -30,11 +30,6 @@ Comments explain **why**, not what.
 - TODO/FIXME must state the unresolved constraint and reference an issue when available.
 - Update expired comments promptly.
 
-## Review workflow
-
-- A change is not complete until it has runnable evidence: the command and its result. Docs-only edits may skip review; every other change gets a ledger from `node review-workflow/scripts/review-round.mjs`.
-- Start with `review-workflow/README.md`. `REVIEW.md` defines what a reviewer treats as failure, and `docs/process.md` describes the loop, the tiers, and what happens when the round cap is reached.
-
 ## Tests
 
 Do not create or modify tests unless the `test-writer` skill is triggered. Existing tests can be run without changing them. Never weaken valid assertions to make an implementation pass.
@@ -49,3 +44,7 @@ Read [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) before editing a c
 - Breaking changes are not a separate subsection. Call them out with a `> **⚠️ Breaking: …**` blockquote at the top of the version section, and/or a bold `**BREAKING:**` bullet under `### Changed`, with a migration note.
 - Entries are concise — a bold lead-in stating what changed, then a sentence or two on why it changed and anything a user must do about it. Aim for 2–4 sentences; a genuinely intricate change may run longer, but length is never the goal. Do not match the density of older entries, several of which are far too long.
 - Cut what the reader doesn't need: narration of the investigation, alternatives considered and rejected, restatements of the diff, and detail recoverable from the code or the linked issue. Name a file or symbol only when it helps someone find the change.
+
+## GitHub
+
+Do not add any GitHub release when publishing new versions.

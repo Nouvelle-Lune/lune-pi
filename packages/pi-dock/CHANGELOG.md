@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- **Response token speed beside the model.** A `tok/s` segment shows the latest measured response's output tokens divided by Pi's measured response duration, dimmed after completion. Only positive, finite measurements are used; no live rate is estimated. Narrow terminals hide the entire segment before truncating the model, without changing the statistics row.
+
+### Changed
+
+- **The info row keeps every statistic in place.** Each statistic keeps its own columns whether or
+  not it has data, so bars and labels no longer move when tokens, cache or cost first arrive, and
+  the divider before the dock row's model follows the info row's bars. Cache writes have their own
+  slot on the far left, so providers that never report them leave only blank space there. All
+  statistics now need 120 columns instead of 117.
+- **The info row keeps the cache hit rate the longest.** Tokens and cost now give way before
+  `CH`, so a shrinking row keeps the hit rate beside context use and `(auto)` once cost is gone.
+  The drop order is cache writes, cache reads, tokens, cost, hit rate and `(auto)`; the hit-rate
+  slot survives down to 80 columns instead of 104, and cost down to 90 instead of 79.
+- **The speed segment uses the thinking level's bullet.** `model • max • 48.2 tok/s` replaces the
+  mixed `·` and `•` separators in the model segment.
+- **Clearer Dock selection.** The focus arrow sits beside the selected module, with a
+  background that preserves plugin status colors. Modules keep their original spacing, content
+  width and shortcut behavior.
+- **The directory gives way before statistics.** A narrowing info row first shortens the
+  working directory to its project folder (`…/project`) and keeps the git branch, then drops
+  whole statistic slots; the session name and the project folder go before the branch. The row
+  reserves at most 40 columns for the folder and branch, so at 97 columns it keeps cache reads,
+  hit rate, tokens and cost instead of only context use and `(auto)`.
+- **Core 0.2 dependency.** Require `@lune_99/pi-lune-extensions-core@^0.2.1`. The earlier
+  `^0.1.0` range excluded Core 0.2, so an installation kept Core 0.1.0 beside the newer Core
+  that other Lune packages load.
+
+### Fixed
+
+- **Right-aligned, persistent response speed.** The model and speed reach the dock's right edge without moving the statistics grid, with single spaces between thinking level, speed and unit. Hide the speed segment until a reliable measurement exists, then retain the last value through new responses, missing measurements and cancellation.
+
+## [0.1.0] - 2026-10-16
+
 ### Added
 
 - **Persistent Dock settings.** `/dock` controls on/off, base/detail/full density, plugin visibility
@@ -35,8 +72,6 @@
   global and project scopes, and `/dock` opens its section of Core's settings panel.
 - **Visual README.** Introduce the extension with feature highlights, npm installation steps and previews rendered from its real TUI components. Regenerate the SVG and PNG assets with `npm run docs:images`; Dock previews use Claude Opus 5.5 as their fixed model example.
 
-- **Response token speed beside the model.** A `tok/s` segment shows the latest measured response's output tokens divided by Pi's measured response duration, dimmed after completion. Only positive, finite measurements are used; no live rate is estimated. Narrow terminals hide the entire segment before truncating the model, without changing the statistics row.
-
 ### Fixed
 
 - **Running shells use a yellow marker.** Shell Inspector owns its running, completed and
@@ -45,15 +80,8 @@
   restoring editor focus, so the same key cannot also select the previous submitted input.
 - **Releasing a key no longer abandons dock Focus.** A terminal key-release event is ignored
   instead of falling through to the editor handoff branch, which treated it as typing.
-- **Right-aligned, persistent response speed.** The model and speed reach the dock's right edge without moving the statistics grid, with single spaces between thinking level, speed and unit. Hide the speed segment until a reliable measurement exists, then retain the last value through new responses, missing measurements and cancellation.
 
 ### Changed
-
-- **The info row keeps every statistic in place.** Each statistic keeps its own columns whether or
-  not it has data, so bars and labels no longer move when tokens, cache or cost first arrive, and
-  the divider before the dock row's model follows the info row's bars. Cache writes have their own
-  slot on the far left, so providers that never report them leave only blank space there. All
-  statistics now need 120 columns instead of 117.
 
 - **Context use reads `used/window · share`.** The cell shows the tokens in use over the window, then
   the share (`209k/272k · 76.8%`), instead of the share over the window. It is 7 columns wider, so
@@ -87,13 +115,3 @@
   instead of blank padding, so module boundaries stay readable in a wide row.
 - **Document dock rendering rules.** Explain how the 12-column estimate limits visible
   cells and how scrolling keeps the selected item in view.
-- **The info row keeps the cache hit rate the longest.** Tokens and cost now give way before
-  `CH`, so a shrinking row keeps the hit rate beside context use and `(auto)` once cost is gone.
-  The drop order is cache writes, cache reads, tokens, cost, hit rate and `(auto)`; the hit-rate
-  slot survives down to 80 columns instead of 104, and cost down to 90 instead of 79.
-
-- **The speed segment uses the thinking level's bullet.** `model • max • 48.2 tok/s` replaces the
-  mixed `·` and `•` separators in the model segment.
-- **Clearer Dock selection.** The focus arrow sits beside the selected module, with a
-  background that preserves plugin status colors. Modules keep their original spacing, content
-  width and shortcut behavior.

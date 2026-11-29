@@ -157,13 +157,15 @@ test("a blocked report lists its reason and a needs_input report its question", 
     assert.match(content, /Report: needs_input\nQuestion: Which one\?/);
 });
 
-test("a turn without a report says it is unreported and quotes the last message", () => {
+test("a turn without a report says it has no task status and quotes the last message", () => {
     const { content, details } = buildRunNotification([
         { runId: "r1", name: "a", record: turn({ unreportedMessage: "I stopped here." }) },
         { runId: "r2", name: "b", record: turn({ state: "failed", error: "boom" }) },
     ]);
 
-    assert.match(content, /Unreported: the turn ended without a report/);
+    assert.match(content, /No task status: the turn ended without a report\./);
+    assert.doesNotMatch(content, /unreported/i);
+    assert.doesNotMatch(content, /Report: done/);
     assert.match(content, /The run's last message:\nI stopped here\./);
     assert.match(content, /Error: boom/);
     assert.match(content, /The run left no message\./);
@@ -181,6 +183,55 @@ test("stops by the user or a branch change and user chat are told to the main ag
     assert.match(content, /The user stopped it from the inspector\./);
     assert.match(content, /stopped when the user left its branch/);
     assert.match(content, /The user wrote to this run during the turn/);
+});
+
+test("a turn the user wrote to shows each message under its heading, with the slices still exact", () => {
+    const { content, details } = buildRunNotification([
+        {
+            runId: "r1",
+            name: "a",
+            record: turn({
+                userWrote: true,
+                userMessages: ["first line\nsecond line"],
+                earlierReports: [{ status: "blocked", summary: "Early.", reason: "No key." }],
+                report: { status: "done", summary: "Final." },
+            }),
+        },
+        {
+            runId: "r2",
+            name: "b",
+            record: turn({
+                userWrote: true,
+                userMessages: ["one", "two"],
+                report: { status: "done", summary: "Other." },
+            }),
+        },
+    ]);
+
+    assert.match(content, /The user wrote to this run during the turn[^\n]*\n/);
+    assert.match(content, /The user's message:\nfirst line\nsecond line\n\n/);
+    assert.match(content, /The user's message 1 of 2:\none\n\nThe user's message 2 of 2:\ntwo\n\n/);
+    assert.doesNotMatch(content, /The user's message 1 of 1/);
+    assert.equal(content.slice(details.runs[0]!.body.start, details.runs[0]!.body.end), "Final.");
+    assert.equal(
+        content.slice(
+            details.runs[0]!.earlierReports![0]!.summary.start,
+            details.runs[0]!.earlierReports![0]!.summary.end,
+        ),
+        "Early.",
+    );
+    assert.equal(content.slice(details.runs[1]!.body.start, details.runs[1]!.body.end), "Other.");
+    assert.equal(details.runs[0]!.userWrote, true);
+    assert.doesNotMatch(JSON.stringify(details), /first line|"one"/);
+});
+
+test("a turn recorded without user messages by an earlier version shows only the note line", () => {
+    const { content } = buildRunNotification([
+        { runId: "r1", name: "a", record: turn({ userWrote: true }) },
+    ]);
+
+    assert.match(content, /The user wrote to this run during the turn/);
+    assert.doesNotMatch(content, /The user's message/);
 });
 
 test("a copied notice says the run belongs to another branch", () => {

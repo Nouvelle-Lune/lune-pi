@@ -1,0 +1,33 @@
+{
+    "schemaVersion": 1,
+    "change": "memory-web-asset-loading",
+    "createdAt": "2026-11-24T05:16:20.067Z",
+    "intent": "Keep localized web settings in the existing public app.js asset so a daemon launched before the UI change can load the page.",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "807cbab276e40315eb82da8dbd0760d6e2ad875f",
+    "headRev": "ac14967169754d104fd94f752054e86bd60626ca",
+    "files": [
+        "packages/lune-memory/src/daemon/server.ts",
+        "packages/lune-memory/ui/app.js",
+        "packages/lune-memory/ui/i18n.js"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-11-24T05:16:20.209Z",
+            "scope": "full",
+            "base": "807cbab276e40315eb82da8dbd0760d6e2ad875f",
+            "head": "ac14967169754d104fd94f752054e86bd60626ca",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [],
+    "convergedAt": "2026-11-24T05:17:24.093Z"
+}

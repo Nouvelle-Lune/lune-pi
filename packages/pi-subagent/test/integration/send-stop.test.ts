@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { formatRunList, formatRunStatus } from "../../src/tools/format.ts";
 import {
     createFixture,
     liveSessionOf,
@@ -104,7 +105,127 @@ test("a user message is marked as coming from the user and flagged in the notifi
     assert.match(userMessage!, /^\[From the user\]/);
     assert.match(userMessage!, /why is it slow\?/);
     assert.equal(run.lastTurn?.userWrote, true);
+    assert.deepEqual(run.lastTurn?.userMessages, ["why is it slow?"]);
     assert.match(String(sent!.message.content), /The user wrote to this run/);
+    assert.match(String(sent!.message.content), /The user's message:\nwhy is it slow\?\n/);
+});
+
+test("a main-agent message is never recorded as a user message", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const { run, gate } = await startGated(
+        fx,
+        manager,
+        { task: "first task" },
+        textResponse("working"),
+    );
+
+    fx.faux.appendResponses([reportResponse("done", "ok")]);
+    await manager.send(run, "also check B", "main-agent");
+
+    assert.deepEqual(run.turnUserMessages, []);
+
+    gate.open();
+    await waitForTurns(manager, run, 1);
+
+    assert.equal(run.lastTurn?.userWrote, false);
+    assert.equal(run.lastTurn?.userMessages, undefined);
+    assert.doesNotMatch(String((await fx.pi.waitForMessages(1))[0]!.message.content), /user/i);
+});
+
+test("a user message to an idle run starts a turn and is its first message", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+
+    fx.faux.setResponses([reportResponse("done", "first")]);
+    const run = await manager.start({ task: "first task" }, fx.ctx);
+    await waitForTurns(manager, run, 1);
+    await fx.pi.waitForMessages(1);
+
+    fx.faux.setResponses([reportResponse("done", "answered")]);
+    const outcome = await manager.send(run, "and what about C?", "user");
+    await waitForTurns(manager, run, 2);
+
+    assert.equal(outcome, "started");
+    assert.equal(run.lastTurn?.userWrote, true);
+    assert.deepEqual(run.lastTurn?.userMessages, ["and what about C?"]);
+    assert.deepEqual(run.turnUserMessages, []);
+
+    const sent = await fx.pi.waitForMessages(2);
+
+    assert.match(String(sent[1]!.message.content), /The user's message:\nand what about C\?\n/);
+});
+
+test("user messages during a running turn are kept in order, shown while it runs, and survive a restore", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const { run, gate } = await startGated(
+        fx,
+        manager,
+        { task: "first task" },
+        textResponse("working"),
+    );
+
+    fx.faux.appendResponses([reportResponse("done", "one"), reportResponse("done", "two")]);
+    await manager.send(run, "first note", "user");
+    await manager.send(run, "main agent note", "main-agent");
+    await manager.send(run, "second note", "user");
+
+    assert.deepEqual(run.turnUserMessages, ["first note", "second note"]);
+
+    const status = formatRunStatus(run);
+    const list = formatRunList([run], 0);
+
+    assert.match(
+        status,
+        /The user wrote to the run during this turn\.\n\nThe user's message 1 of 2:\nfirst note\n\nThe user's message 2 of 2:\nsecond note\n\nTask:/,
+    );
+    assert.match(
+        list,
+        /The user wrote to the run during this turn\.\nUser messages: 2, the last: second note/,
+    );
+
+    gate.open();
+    await waitForTurns(manager, run, 1);
+
+    assert.deepEqual(run.lastTurn?.userMessages, ["first note", "second note"]);
+    assert.deepEqual(run.turnUserMessages, []);
+
+    const [sent] = await fx.pi.waitForMessages(1);
+
+    assert.match(
+        String(sent!.message.content),
+        /The user's message 1 of 2:\nfirst note\n\nThe user's message 2 of 2:\nsecond note\n\n/,
+    );
+    await manager.shutdown();
+
+    const second = fx.createManager();
+
+    second.restore();
+
+    const restored = second.branchRun(run.id);
+
+    assert.equal(restored.lastTurn?.userWrote, true);
+    assert.deepEqual(restored.lastTurn?.userMessages, ["first note", "second note"]);
+});
+
+test("a user message past 20000 characters is cut in the middle in the record only", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const text = `${"a".repeat(10_000)}${"m".repeat(5_000)}${"z".repeat(10_000)}`;
+
+    fx.faux.setResponses([reportResponse("done", "first")]);
+    const run = await manager.start({ task: "first task" }, fx.ctx);
+    await waitForTurns(manager, run, 1);
+
+    fx.faux.setResponses([reportResponse("done", "second")]);
+    await manager.send(run, text, "user");
+    await waitForTurns(manager, run, 2);
+
+    const expected = `${"a".repeat(10_000)}\n[5000 characters cut from the middle]\n${"z".repeat(10_000)}`;
+
+    assert.deepEqual(run.lastTurn?.userMessages, [expected]);
+    assert.ok(userTexts(liveSessionOf(run).session.messages).at(-1)!.includes(text));
 });
 
 test("stop interrupts the turn, resolves after it ended and sends no turn-end notification", async (t) => {

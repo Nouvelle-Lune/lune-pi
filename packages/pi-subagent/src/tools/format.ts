@@ -1,3 +1,4 @@
+import { userMessageHeading } from "../run/guide.ts";
 import type { Run } from "../run/run.ts";
 import type { AutoRating, AutoRisk, RunSnapshot, RunUsage, TurnRecord } from "../run/types.ts";
 
@@ -132,6 +133,7 @@ export function formatRunStatus(run: Run): string {
     lines.push(`Turns: ${run.turns}`, `Usage: ${formatUsage(run.usage)}`);
     lines.push(...runningLines(run));
     lines.push(...diagnosticLines(run));
+    lines.push(...currentUserLines(run, false));
     lines.push("", "Task:", run.snapshot?.task ?? "");
 
     if (run.lastTurn) {
@@ -155,6 +157,7 @@ export function formatRunList(runs: readonly Run[], elsewhere: number): string {
             ...workspaceLines(run),
             `Turns: ${run.turns} · Usage: ${formatUsage(run.usage)}`,
             ...runningLines(run),
+            ...currentUserLines(run, true),
             ...diagnosticLines(run),
             ...(run.lastTurn ? turnLines(run.lastTurn, true) : []),
         ].join("\n");
@@ -256,6 +259,45 @@ function runningLines(run: Run): string[] {
     return lines;
 }
 
+/** What the user wrote during the turn in progress, which no notice has carried yet. */
+function currentUserLines(run: Run, preview: boolean): string[] {
+    const messages = run.turnUserMessages;
+
+    if (messages.length === 0) {
+        return [];
+    }
+
+    const lines = [
+        "The user wrote to the run during this turn.",
+        ...userMessageLines(messages, preview),
+    ];
+
+    return preview ? lines : ["", ...lines];
+}
+
+/** Every message in full, each after a blank line, or the last one as a preview. */
+function userMessageLines(messages: readonly string[], preview: boolean): string[] {
+    if (!preview) {
+        return messages.flatMap((text, index) => [
+            "",
+            userMessageHeading(index, messages.length),
+            text,
+        ]);
+    }
+
+    const last = messages.at(-1);
+
+    if (last === undefined) {
+        return [];
+    }
+
+    return [
+        messages.length === 1
+            ? `User message: ${clip(last)}`
+            : `User messages: ${messages.length}, the last: ${clip(last)}`,
+    ];
+}
+
 function diagnosticLines(run: Run): string[] {
     const shown = run.diagnostics
         .filter((diagnostic) => diagnostic.level !== "info")
@@ -283,7 +325,16 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
     }
 
     if (turn.userWrote) {
-        lines.push("The user wrote to the run during that turn.");
+        const messages = turn.userMessages ?? [];
+
+        lines.push(
+            "The user wrote to the run during that turn.",
+            ...userMessageLines(messages, preview),
+        );
+
+        if (!preview && messages.length > 0) {
+            lines.push("");
+        }
     }
 
     if (turn.error) {
@@ -327,7 +378,7 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
     } else {
         const message = turn.unreportedMessage ?? "";
 
-        lines.push("Unreported: the turn ended without a report, so it has no task status.");
+        lines.push("No task status: the turn ended without a report.");
 
         if (preview) {
             lines.push(`Last message: ${message === "" ? "none" : clip(message)}`);

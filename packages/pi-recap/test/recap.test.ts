@@ -11,6 +11,7 @@ import {
     type AssistantMessageEventStream,
     type Context,
     type Model,
+    type ModelThinkingLevel,
     type ModelsSimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { streamSimple as streamProvider } from "@earendil-works/pi-ai/compat";
@@ -722,6 +723,126 @@ describe("recap automatic eligibility", { concurrency: false, timeout: 10000 }, 
         f.reload();
         await f.manager.set("enabled", true);
         awayForThreeMinutes(t, f);
+        assert.equal(f.calls.length, 1);
+    });
+
+    test("an older settled marker cannot anchor a newer unmarked turn before its own delay after reload", async (t) => {
+        const f = await fixture(t);
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000000 });
+        await f.manager.set("enabled", true);
+        f.addRound();
+        t.mock.timers.tick(600000);
+
+        // The newest substantial turn settles without a marker of its own.
+        await f.manager.set("enabled", false);
+        f.addRound();
+        await f.manager.set("enabled", true);
+
+        f.reload();
+        const recapWritten = f.nextRecapRecord();
+        f.focus("\x1b[O");
+
+        // The delay starts at the newest final assistant entry, not at the old marker.
+        t.mock.timers.tick(179999);
+        const expected = { callsBeforeDelay: 0 };
+        const actual = { callsBeforeDelay: f.calls.length };
+        assert.deepEqual(actual, expected);
+
+        t.mock.timers.tick(1);
+        assert.equal(f.calls.length, 1);
+        await recapWritten;
+
+        // One recap for the turn; staying away longer must not request another.
+        t.mock.timers.tick(180000);
+        assert.equal(f.calls.length, 1);
+    });
+});
+
+describe("recap automatic delay settings", { concurrency: false, timeout: 10000 }, () => {
+    function delayField(manager: RecapSettingsView) {
+        const field = createRecapSection(manager).fields.find(
+            (candidate) => candidate.id === "autoDelaySeconds",
+        );
+        assert.ok(field, "the Recap panel must expose autoDelaySeconds");
+        return field;
+    }
+
+    test("the Recap panel exposes the delay with a 180-second default and accepts 0", async (t) => {
+        const f = await fixture(t);
+        const field = delayField(f.manager);
+        assert.equal(field.label, "Auto recap delay (seconds)");
+        const inspection = field.inspect();
+        const expected = { defaultValue: 180, value: 180 };
+        const actual = { defaultValue: inspection.defaultValue, value: inspection.value };
+        assert.deepEqual(actual, expected);
+
+        await field.set(0, "global");
+        assert.equal(f.manager.get("autoDelaySeconds"), 0);
+    });
+
+    test("a zero delay generates an eligible automatic recap as soon as focus leaves", async (t) => {
+        const f = await fixture(t);
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000000 });
+        await delayField(f.manager).set(0, "global");
+        await f.manager.set("enabled", true);
+        f.addRound();
+
+        f.focus("\x1b[O");
+        assert.equal(f.calls.length, 1);
+    });
+
+    test("editing the panel delay re-arms a pending automatic recap from its original settle time", async (t) => {
+        const f = await fixture(t);
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000000 });
+        await f.manager.set("enabled", true);
+        f.addRound();
+        f.focus("\x1b[O");
+        t.mock.timers.tick(60000);
+        assert.equal(f.calls.length, 0);
+
+        const field = delayField(f.manager);
+        await field.set(90, "global");
+        assert.equal(f.manager.get("autoDelaySeconds"), 90);
+
+        // Only 30 s remain from the settle: the edit neither restarts the delay nor keeps 180 s.
+        t.mock.timers.tick(29999);
+        assert.equal(f.calls.length, 0);
+        const recapWritten = f.nextRecapRecord();
+        t.mock.timers.tick(1);
+        assert.equal(f.calls.length, 1);
+        await recapWritten;
+
+        // Later rounds also wait the edited delay instead of the previous value.
+        f.addRound();
+        t.mock.timers.tick(89999);
+        assert.equal(f.calls.length, 1);
+        t.mock.timers.tick(1);
+        assert.equal(f.calls.length, 2);
+    });
+
+    test("a delay-only edit leaves a matching in-flight request and its mounted recap untouched", async (t) => {
+        const f = await fixture(t);
+        t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000000 });
+        f.addRound();
+        const generated = deferred<AssistantMessage>();
+        f.provider(() => generated.promise);
+        const request = f.runtime.manual(f.ctx);
+        const signal = f.calls[0]!.options!.signal!;
+        const field = delayField(f.manager);
+
+        await field.set(60, "global");
+        const aborted = signal.aborted;
+        generated.resolve(response());
+        await request;
+
+        assert.equal(aborted, false, "a delay-only edit must not cancel the request");
+        assert.equal(f.calls.length, 1);
+        const mounted = f.widget();
+        assert.ok(mounted, "the matching recap must mount after the delay edit");
+        assert.match(mounted.render(80).join("\n"), /recap · done/);
+
+        await field.set(30, "global");
+        assert.ok(f.widget(), "a delay-only edit must not unmount the matching recap");
         assert.equal(f.calls.length, 1);
     });
 });
@@ -1610,6 +1731,30 @@ describe("recap input and provider validation", { concurrency: false, timeout: 1
         assert.equal(f.calls[0]!.options!.maxTokens, 1024);
         assert.equal(result.text, "done/");
     });
+    // Reasoning and the answer share maxTokens on OpenAI-compatible APIs, so a
+    // reasoning level must add answer room on top of its thinking budget.
+    const budgetCases: Array<{
+        name: string;
+        level: ModelThinkingLevel;
+        modelMaxTokens: number;
+        expected: number;
+    }> = [
+        { name: "low", level: "low", modelMaxTokens: 32768, expected: 1024 + 2048 },
+        { name: "high", level: "high", modelMaxTokens: 32768, expected: 1024 + 16384 },
+        { name: "capped by the model limit", level: "high", modelMaxTokens: 8192, expected: 8192 },
+        { name: "unknown model limit", level: "high", modelMaxTokens: 0, expected: 1024 + 16384 },
+    ];
+    for (const c of budgetCases) {
+        test(`thinking ${c.name} sends the answer room plus the thinking budget as maxTokens`, async (t) => {
+            const f = await fixture(t);
+            f.addRound();
+            const input = collectRecapInput(f.ctx);
+            const sized = { ...model, maxTokens: c.modelMaxTokens };
+            await generateRecap(f.ctx, input, sized, c.level, new AbortController().signal, 3);
+            const actual = f.calls[0]!.options!.maxTokens;
+            assert.equal(actual, c.expected);
+        });
+    }
     test("an already aborted signal rejects without a provider call", async (t) => {
         const f = await fixture(t);
         f.addRound();

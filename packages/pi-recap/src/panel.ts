@@ -13,6 +13,12 @@ export const recapPanel = defineSettingsPanel(recapSettings, {
                 "Off by default. Automatic recap requires real terminal focus reports (e.g. fullscreen); ordinary scrollback may only support /recap.",
         },
         {
+            path: "autoDelaySeconds",
+            label: "Auto recap delay (seconds)",
+            description:
+                "Time after the agent settles before automatic recap can start while the terminal is unfocused. Defaults to 180 seconds. Set to 0 to allow it as soon as eligible.",
+        },
+        {
             path: "model",
             label: "Recap model",
             formatValue: (value) =>

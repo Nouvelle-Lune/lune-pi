@@ -1,4 +1,7 @@
-import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -29,6 +32,8 @@ import { assertWorktreeUsable } from "./worktree.ts";
 
 /** The longest last message a turn without a report hands to the main agent. */
 const MAX_UNREPORTED_CHARS = 20_000;
+/** The longest user message a turn record keeps; the run's transcript keeps the whole message. */
+const MAX_USER_MESSAGE_CHARS = 20_000;
 const MAX_DIAGNOSTICS = 50;
 
 export type RunChange = "state" | "transcript";
@@ -66,9 +71,12 @@ interface ActiveTurn {
     startedAt: string;
     /** Every report of the turn, oldest first; the last one is the turn's report. */
     reports: RunReport[];
-    userWrote: boolean;
+    /** What the user wrote from the inspector during the turn, oldest first, already cut. */
+    userMessages: string[];
     stoppedBy?: StopSource;
     error?: string;
+    /** The turn's last assistant reply, which the session may no longer hold. */
+    lastReply?: AssistantMessage;
     /** Resolves once the turn's end is recorded. */
     ended: Promise<void>;
     end: () => void;
@@ -110,8 +118,8 @@ export class Run implements RunEventTarget {
     private opening: Promise<LiveSession> | undefined;
     private submitting: Promise<void> = Promise.resolve();
     private turn: ActiveTurn | undefined;
-    /** A user message that Pi deferred to the next turn, which has not begun yet. */
-    private deferredUserWrote = false;
+    /** User messages that Pi deferred to the next turn, which has not begun yet. */
+    private deferredUserMessages: string[] = [];
     private fileCache: { mtimeMs: number; messages: AgentMessage[] } | undefined;
 
     constructor(identity: RunIdentity, host: RunHost) {
@@ -199,6 +207,11 @@ export class Run implements RunEventTarget {
         return this.turn?.startedAt;
     }
 
+    /** What the user wrote during the turn in progress, oldest first. */
+    get turnUserMessages(): readonly string[] {
+        return this.turn?.userMessages ?? [];
+    }
+
     /** The first turn: the task goes in unchanged, as the run's first user message. */
     async startTask(task: string): Promise<void> {
         await this.send(task, "main-agent");
@@ -240,26 +253,27 @@ export class Run implements RunEventTarget {
     ): Promise<SendOutcome> {
         const session = await this.ensureLive(options);
         const message = from === "user" ? markUserMessage(text) : text;
-        const userWrote = from === "user";
+        const userText = from === "user" ? cutUserMessage(text) : undefined;
 
         if (this.state === "running") {
-            const result = outcome(await this.submit(session, message, userWrote));
+            // A message that starts a turn is recorded when that turn begins.
+            const result = await this.submit(session, message, userText);
 
-            if (userWrote) {
+            if (userText !== undefined) {
                 if (result === "deferred") {
-                    this.deferredUserWrote = true;
-                } else if (this.turn) {
-                    this.turn.userWrote = true;
+                    this.deferredUserMessages.push(userText);
+                } else if (result === "queued") {
+                    this.turn?.userMessages.push(userText);
                 }
             }
 
-            return result;
+            return outcome(result);
         }
 
-        this.beginTurn(userWrote);
+        this.beginTurn(userText);
 
         try {
-            return outcome(await this.submit(session, message, userWrote));
+            return outcome(await this.submit(session, message, undefined));
         } catch (error) {
             // The session rejected the message before its run began, so no agent_settled follows.
             // The caller gets the error, so the main agent is not notified as well.
@@ -335,7 +349,7 @@ export class Run implements RunEventTarget {
         switch (event.type) {
             case "agent_start":
                 // A run can also start without a message from here, such as a built-in's triggerTurn.
-                this.beginTurn(false);
+                this.beginTurn(undefined);
                 return;
             case "message_start":
             case "message_update":
@@ -346,6 +360,11 @@ export class Run implements RunEventTarget {
                 return;
             case "message_end":
                 this.streaming = undefined;
+
+                if (this.turn && event.message.role === "assistant") {
+                    this.turn.lastReply = event.message;
+                }
+
                 this.changed("transcript");
                 return;
             case "tool_execution_start":
@@ -498,11 +517,12 @@ export class Run implements RunEventTarget {
      *
      * A prompt that arrives while the session emits agent_settled is deferred by Pi and returns
      * before any preflight; it runs, and starts its own turn, once the settle finishes.
+     * `userText` goes to the turn that the message starts, if it starts one.
      */
     private submit(
         session: AgentSession,
         message: string,
-        userWrote: boolean,
+        userText: string | undefined,
     ): Promise<"started" | "queued" | "deferred"> {
         return new Promise((resolve, reject) => {
             let answered = false;
@@ -514,7 +534,7 @@ export class Run implements RunEventTarget {
                     streamingBehavior: "steer",
                     preflightResult: (disposition) => {
                         if (disposition === "started") {
-                            this.beginTurn(userWrote);
+                            this.beginTurn(userText);
                         }
 
                         if (answered) {
@@ -553,9 +573,12 @@ export class Run implements RunEventTarget {
         });
     }
 
-    private beginTurn(userWrote: boolean): void {
+    /** Begin a turn, or join the turn in progress; `userText` is what the user wrote, if anything. */
+    private beginTurn(userText: string | undefined): void {
         if (this.turn) {
-            this.turn.userWrote ||= userWrote;
+            if (userText !== undefined) {
+                this.turn.userMessages.push(userText);
+            }
             return;
         }
 
@@ -567,11 +590,15 @@ export class Run implements RunEventTarget {
         this.turn = {
             startedAt: new Date().toISOString(),
             reports: [],
-            userWrote: userWrote || this.deferredUserWrote,
+            // Deferred messages were written first.
+            userMessages: [
+                ...this.deferredUserMessages,
+                ...(userText === undefined ? [] : [userText]),
+            ],
             ended,
             end,
         };
-        this.deferredUserWrote = false;
+        this.deferredUserMessages = [];
         this.state = "running";
         this.changed("state");
     }
@@ -580,12 +607,16 @@ export class Run implements RunEventTarget {
         const turn: Omit<ActiveTurn, "ended" | "end"> = this.turn ?? {
             startedAt: new Date().toISOString(),
             reports: [],
-            userWrote: false,
+            userMessages: [],
         };
         const session = this.live?.session;
-        const last = session?.messages.findLast(
-            (message): message is AssistantMessage => message.role === "assistant",
-        );
+        // Pi drops a failed or cut reply from the session to recover, and may then not retry, so the
+        // session's last reply can be an older one. A tracked turn goes by its own last reply.
+        const reply = this.turn
+            ? this.turn.lastReply
+            : session?.messages.findLast(
+                  (message): message is AssistantMessage => message.role === "assistant",
+              );
         let state: SettledState = "idle";
         let error = turn.error;
 
@@ -593,17 +624,21 @@ export class Run implements RunEventTarget {
             state = "interrupted";
         } else if (error) {
             state = "failed";
-        } else if (last?.stopReason === "error") {
+        } else if (reply?.stopReason === "error") {
             state = "failed";
-            error = last.errorMessage ?? "The model request failed.";
+            error = reply.errorMessage ?? "The model request failed.";
         }
 
         const record: TurnRecord = {
             state,
-            userWrote: turn.userWrote,
+            userWrote: turn.userMessages.length > 0,
             startedAt: turn.startedAt,
             endedAt: new Date().toISOString(),
         };
+
+        if (turn.userMessages.length > 0) {
+            record.userMessages = turn.userMessages;
+        }
 
         const report = turn.reports.at(-1);
 
@@ -614,7 +649,19 @@ export class Run implements RunEventTarget {
                 record.earlierReports = turn.reports.slice(0, -1);
             }
         } else {
-            record.unreportedMessage = limitText(session?.getLastAssistantText() ?? "");
+            let text = reply ? replyText(reply) : "";
+
+            // An interrupted reply can be empty and a rejected message leaves none, so the text
+            // before them is the run's last message.
+            if (text === "" && (aborted || !reply)) {
+                text = session?.getLastAssistantText() ?? "";
+            }
+
+            record.unreportedMessage = this.unreportedMessage(text);
+
+            if (state === "idle" && (reply?.stopReason === "length" || text === "")) {
+                record.cutShort = true;
+            }
         }
 
         if (error) {
@@ -654,10 +701,55 @@ export class Run implements RunEventTarget {
         }
     }
 
+    private unreportedMessage(text: string): string {
+        if (text.length <= MAX_UNREPORTED_CHARS) {
+            return text;
+        }
+
+        const preview = text.slice(0, MAX_UNREPORTED_CHARS);
+        const omitted = text.length - MAX_UNREPORTED_CHARS;
+        let location: string;
+
+        try {
+            const directory = join(tmpdir(), "pi-lune-subagent-responses");
+
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+
+            // Content hashes keep a later turn from overwriting an earlier reply's copy.
+            const hash = createHash("sha256").update(text).digest("hex");
+            const file = join(directory, `${this.id}.${hash}.md`);
+
+            writeFileSync(file, text, { encoding: "utf8", mode: 0o600 });
+            location = `full response: ${JSON.stringify(file)}`;
+        } catch (error) {
+            const diagnostic = errorDiagnostic("Writing the full response file failed", error);
+
+            this.addDiagnostic(diagnostic);
+            location = `full response file unavailable: ${diagnostic.message}`;
+        }
+
+        return `${preview}\n[${omitted} more characters in the run transcript; ${location}]`;
+    }
+
     private changed(change: RunChange): void {
         this.revision += 1;
         this.host.onChange(this, change);
     }
+}
+
+/** A long user message keeps its start and its end; the run's transcript has all of it. */
+function cutUserMessage(text: string): string {
+    if (text.length <= MAX_USER_MESSAGE_CHARS) {
+        return text;
+    }
+
+    const half = MAX_USER_MESSAGE_CHARS / 2;
+    const omitted = text.length - MAX_USER_MESSAGE_CHARS;
+
+    return (
+        `${text.slice(0, half)}\n[${omitted} characters cut from the middle]\n` +
+        text.slice(text.length - half)
+    );
 }
 
 /** A message queued into a busy session steers the turn in progress. */
@@ -665,15 +757,11 @@ function outcome(disposition: "started" | "queued" | "deferred"): SendOutcome {
     return disposition === "queued" ? "steered" : disposition;
 }
 
-function limitText(text: string): string {
-    if (text.length <= MAX_UNREPORTED_CHARS) {
-        return text;
-    }
-
-    return (
-        `${text.slice(0, MAX_UNREPORTED_CHARS)}\n` +
-        `[${text.length - MAX_UNREPORTED_CHARS} more characters in the run transcript]`
-    );
+function replyText(reply: AssistantMessage): string {
+    return reply.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("")
+        .trim();
 }
 
 function isDirectory(path: string): boolean {

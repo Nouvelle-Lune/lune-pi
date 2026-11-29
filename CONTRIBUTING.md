@@ -6,7 +6,7 @@ Each directory under `packages/` is an independently versioned npm package. Keep
 
 Core provides shared infrastructure. Feature packages depend on Core; Core must not depend on feature packages or make decisions based on their names or internal state. Keep business state and feature workflows in their owning extensions. Public APIs should expose deliberate contracts with explicit ownership and lifecycle.
 
-One exception: Core's optional Pi entry also adds local Pi, Codex and Claude Code sessions to Pi's `@` completion, in `src/mention/`. This small editor convenience builds on Pi's own completion and `SessionManager`, reads external transcripts locally, keeps no settings, and its only state is caches: a session index under `<agentDir>/lune-cache/` and caches owned by the current session. It stays out of the SDK exports. Do not add other features to Core on this basis; a feature that needs its own settings, model requests or a state machine belongs in its own package.
+One exception: Core's optional Pi entry also adds local Pi, Codex and Claude Code sessions to Pi's `@` completion, in `src/mention/`. This small editor convenience builds on Pi's own completion and `SessionManager`, reads external transcripts locally, has global settings for the cache size and per-session text limit, and its only state is caches: a session index under `<agentDir>/lune-cache/` and caches owned by the current session. It stays out of the SDK exports. Do not add other features to Core on this basis; a feature that needs its own settings, model requests or a state machine belongs in its own package.
 
 Use package imports such as `@lune_99/pi-lune-extensions-core/settings` for cross-package access. Do not import another package's private source files. Internal dependencies use normal semver ranges so the same manifests work in the workspace and in published packages.
 
@@ -77,7 +77,7 @@ The reviewed GitHub ruleset definitions live in `.github/rulesets/dev.json` and 
 
 ## Setup and validation
 
-Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.3.0` across the workspace so shared classes and branded types resolve to one version. Runtime peer ranges remain package-specific.
+Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.6.0` across the workspace so shared classes and branded types resolve to one version. Runtime peer ranges remain package-specific.
 
 ```bash
 npm run format:check
