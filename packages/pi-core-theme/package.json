@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-core-theme",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Opt-in Lune appearance for Pi: pixel-moon header, ten palettes and Lune tool cards",
     "type": "module",
     "files": [
@@ -48,7 +48,7 @@
         "node": ">=22.19.0"
     },
     "dependencies": {
-        "@lune_99/pi-lune-extensions-core": "^0.1.0",
+        "@lune_99/pi-lune-extensions-core": "^0.2.1",
         "@shikijs/cli": "^4.5.0",
         "grok-mermaid": "^0.2.3"
     },

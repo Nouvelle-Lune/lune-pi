@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-compaction",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Model-selectable native Pi compaction with classifier-reviewed tool history",
     "type": "module",
     "files": [
@@ -46,7 +46,7 @@
         "typescript": "5.9.3"
     },
     "dependencies": {
-        "@lune_99/pi-lune-extensions-core": "^0.1.0"
+        "@lune_99/pi-lune-extensions-core": "^0.2.1"
     },
     "pi": {
         "extensions": [
