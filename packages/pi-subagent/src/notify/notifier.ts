@@ -4,6 +4,7 @@ import type {
     SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 
+import { userMessageHeading } from "../run/guide.ts";
 import type {
     ReportStatus,
     RunReport,
@@ -114,6 +115,14 @@ export function buildRunNotification(batch: readonly RunNotice[]): {
                 "The user wrote to this run during the turn, so its report may answer the user " +
                     "rather than only your task.",
             );
+
+            const userMessages = record.userMessages ?? [];
+
+            userMessages.forEach((text, index) => {
+                section.line(userMessageHeading(index, userMessages.length));
+                section.text(text);
+                section.line("");
+            });
         }
 
         if (record.error) {

@@ -718,6 +718,62 @@ test("a last turn without a report still gives the main agent its last message",
     assert.doesNotMatch(`${status}\n${list}`, /unreported|Report: done/i);
 });
 
+test("a last turn the user wrote to shows each message in the status and a preview in the list", (t) => {
+    const long = `${"word ".repeat(100)}END`;
+    const one = restoredRun(tempAgentDir(t), "r1", {
+        turns: [
+            turn({
+                userWrote: true,
+                userMessages: ["why\n  is   it slow?"],
+                error: "boom",
+                state: "failed",
+            }),
+        ],
+    });
+    const many = restoredRun(tempAgentDir(t), "r2", {
+        turns: [
+            turn({
+                userWrote: true,
+                userMessages: ["first", long],
+                report: { status: "done", summary: "Fine." },
+            }),
+        ],
+    });
+
+    const oneStatus = formatRunStatus(one);
+    const manyStatus = formatRunStatus(many);
+    const oneList = formatRunList([one], 0);
+    const manyList = formatRunList([many], 0);
+
+    assert.match(
+        oneStatus,
+        /The user wrote to the run during that turn\.\n\nThe user's message:\nwhy\n {2}is {3}it slow\?\n\nError: boom/,
+    );
+    assert.match(
+        manyStatus,
+        new RegExp(
+            "during that turn\\.\n\nThe user's message 1 of 2:\nfirst\n\nThe user's message 2 of 2:\n" +
+                `${long}\n\nReport: done`,
+        ),
+    );
+    assert.match(oneList, /User message: why is it slow\?/);
+    assert.match(manyList, /User messages: 2, the last: word word .*…/);
+    assert.ok(!manyList.includes("END"));
+    assert.doesNotMatch(manyList, /first/);
+    assert.equal(manyList.match(/the last: (.*)/)![1]!.length, 201);
+});
+
+test("a last turn from an earlier version with userWrote only shows the note line", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", { turns: [turn({ userWrote: true })] });
+
+    const status = formatRunStatus(run);
+    const list = formatRunList([run], 0);
+
+    assert.match(status, /The user wrote to the run during that turn\./);
+    assert.match(list, /The user wrote to the run during that turn\./);
+    assert.doesNotMatch(`${status}\n${list}`, /The user's message|User message/);
+});
+
 test("an empty list says there are no runs here", () => {
     assert.equal(formatRunList([], 0), "No subagent runs on the current branch.");
 });
