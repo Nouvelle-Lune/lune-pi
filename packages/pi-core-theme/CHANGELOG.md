@@ -5,6 +5,82 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- **Claude Code, Cursor and Codex palettes.** Three dark palettes follow the look of these
+  tools: clay orange on warm charcoal, pastel syntax on graphite, and cyan and magenta on
+  black. Each is a standalone Pi theme (`pi-core-claude-code`, `pi-core-cursor`,
+  `pi-core-codex`) and appears under **Style · Color palette**.
+- **Cmd+click paths and links.** When the terminal supports OSC 8 links, explicit Markdown
+  file links, inline-code paths and path-tool headings open existing files and directories.
+  URLs in messages and tool output also become links. Links have no underline until the
+  pointer is on them. Terminals without OSC 8 support show the same text as before.
+- **Loaded agents at startup.** With Lune Subagent loaded, an `[Agents]` section below
+  Pi's loaded-resource lists names the reusable agents available to the session. It follows
+  the active theme, startup visibility and expansion controls, and stays hidden when empty.
+
+### Changed
+
+- **Palette background off by default.** A Lune palette now leaves the terminal's own
+  background and text colors in place unless **Style · Palette background**
+  (`paletteBackground`) is turned on, so enabling the theme no longer repaints the
+  terminal. Turn it on when a palette's page colors matter, such as a light palette on a
+  dark terminal profile.
+- **Context presentation.** The centered browser is capped at 100 columns and 24 rows,
+  with a Pi usage header and category values that follow the active theme. The solid
+  composition bar includes remaining capacity calculated from the category estimates;
+  adjustment rows, repeated totals and explanatory footer text are removed.
+- **Context browser controls.** `/context` follows Shell Inspector's pane controls:
+  Up/Down or the left-pane wheel selects a category, while the right-pane wheel,
+  Shift+Up/Down and Page Up/Down scroll its content. Context and full-output text wrap
+  to the pane width; horizontal scrolling and Tab navigation are removed, and context
+  content is no longer truncated.
+- **Header shows `@ files and sessions`.** The second hint row advertises `@` completion,
+  which Core extends with earlier sessions, in place of the model picker
+  key. That key moves to the expanded shortcut list as `select model`.
+- **Explicit file references.** Bare paths in prose and tool output now stay plain text,
+  avoiding filesystem checks for arbitrary logs and code. Use an inline-code path or a
+  Markdown file link for a clickable reference; path-tool headings and URLs remain linked.
+- **Core 0.2 dependency.** Require `@lune_99/pi-lune-extensions-core@^0.2.1`. The earlier
+  `^0.1.0` range excluded Core 0.2, so an installation kept Core 0.1.0 beside the newer Core
+  that other Lune packages load.
+
+### Fixed
+
+- **Context accounting.** `/context` uses Pi's context usage API for the same total and
+  percentage as Dock, preserving zero and unknown values. Categories use Pi's token
+  estimator, merged system sections and complete current tool declarations, so replaced
+  sections and removed tools are no longer counted from history.
+- **Codemode code flash while streaming.** A collapsed codemode card showed the streamed
+  script as raw code, then replaced it with the call tree when the first nested call
+  started, so the card flashed and jumped. The collapsed card now keeps its heading and
+  adds one row per call; expand the card to read the script.
+- **Codemode cards counting themselves as a call.** A codemode script that called no
+  tools, for example one that only used `ALL_TOOLS`, `searchTools()` or `text()`, showed
+  `1 call` with no call row under it, because the heading counted the codemode call
+  itself. The heading now counts only nested calls and shows `0 calls` for such a script.
+- **Screen jumps while tools run.** Collapsed cards and tool groups showed live output under
+  running calls, then removed it when the calls finished, so in fullscreen the whole
+  transcript moved up and back down. Collapsed call lists with more than five calls also
+  jumped from their newest calls back to the first ones when they finished, and a failed
+  card added an error row. Collapsed cards now keep one row per call, show a failure on the
+  heading, and call lists keep their newest calls; expand a card to follow its output.
+- **Underline on every copy of a path.** Pointing at a link underlined every link with the
+  same target, so the same path in a tool call or a user message was underlined too. Now only
+  the link under the pointer is underlined, with all rows of a link that wraps.
+- **Slow frames outside fullscreen.** Outside fullscreen, Pi passes the whole transcript to
+  every frame, and removing link underlines re-parsed every row each time, so frames in long
+  sessions took about four times as long, including 30 times a second while thinking. Rows
+  without a hovered link now reuse the previous frame's result.
+- **URLs in inline code were not clickable.** A URL written as inline code, such as
+  `https://example.com/path`, stayed plain code text. A span that holds exactly one complete
+  `http(s)` URL is now a link and keeps its code style. Commands that contain a URL, code
+  blocks and domains without `http(s)://` stay unchanged.
+
+## [0.1.0] - 2026-10-16
+
 ### Added
 
 - **Independent Lune appearance.** The theme ships as its own Pi extension, so
@@ -37,35 +113,10 @@ All notable changes are documented here using
   Lune Core Dark and Light under **Style · Color palette**. Each has its own crescent
   gradient, which also tints the header moon and thinking levels, and is a standalone Pi
   theme (`pi-core-aurora`, `pi-core-eclipse`, `pi-core-nebula`, `pi-core-dawn`, `pi-core-mist`).
-- **Claude Code, Cursor and Codex palettes.** Three dark palettes follow the look of these
-  tools: clay orange on warm charcoal, pastel syntax on graphite, and cyan and magenta on
-  black. Each is a standalone Pi theme (`pi-core-claude-code`, `pi-core-cursor`,
-  `pi-core-codex`) and appears under **Style · Color palette**.
 - **Visual README.** Introduce the extension with feature highlights, npm installation steps and previews rendered from its real TUI components. Regenerate the SVG and PNG assets with `npm run docs:images`.
-- **Cmd+click paths and links.** When the terminal supports OSC 8 links, explicit Markdown
-  file links, inline-code paths and path-tool headings open existing files and directories.
-  URLs in messages and tool output also become links. Links have no underline until the
-  pointer is on them. Terminals without OSC 8 support show the same text as before.
-- **Loaded agents at startup.** With Lune Subagent loaded, an `[Agents]` section below
-  Pi's loaded-resource lists names the reusable agents available to the session. It follows
-  the active theme, startup visibility and expansion controls, and stays hidden when empty.
 
 ### Changed
 
-- **Palette background off by default.** A Lune palette now leaves the terminal's own
-  background and text colors in place unless **Style · Palette background**
-  (`paletteBackground`) is turned on, so enabling the theme no longer repaints the
-  terminal. Turn it on when a palette's page colors matter, such as a light palette on a
-  dark terminal profile.
-- **Context presentation.** The centered browser is capped at 100 columns and 24 rows,
-  with a Pi usage header and category values that follow the active theme. The solid
-  composition bar includes remaining capacity calculated from the category estimates;
-  adjustment rows, repeated totals and explanatory footer text are removed.
-- **Context browser controls.** `/context` follows Shell Inspector's pane controls:
-  Up/Down or the left-pane wheel selects a category, while the right-pane wheel,
-  Shift+Up/Down and Page Up/Down scroll its content. Context and full-output text wrap
-  to the pane width; horizontal scrolling and Tab navigation are removed, and context
-  content is no longer truncated.
 - **Published Core dependency.** Require `@lune_99/pi-lune-core@^0.1.0` from npm instead of a sibling checkout. Core remains a mandatory runtime dependency for shared infrastructure and settings.
 
 - **Command-chain summaries.** Tool cards render a pipeline as one command, skip `cd` and
@@ -80,20 +131,9 @@ All notable changes are documented here using
   (`readGlobalSettings`) and ignore project overrides for that first frame. The rest of the
   theme still follows project overrides in trusted projects. Settings now live in
   `<agentDir>/lune-settings/lune-core-theme.json`.
-- **Header shows `@ files and sessions`.** The second hint row advertises `@` completion,
-  which Core extends with earlier sessions, in place of the model picker
-  key. That key moves to the expanded shortcut list as `select model`.
-
-- **Explicit file references.** Bare paths in prose and tool output now stay plain text,
-  avoiding filesystem checks for arbitrary logs and code. Use an inline-code path or a
-  Markdown file link for a clickable reference; path-tool headings and URLs remain linked.
 
 ### Fixed
 
-- **Context accounting.** `/context` uses Pi's context usage API for the same total and
-  percentage as Dock, preserving zero and unknown values. Categories use Pi's token
-  estimator, merged system sections and complete current tool declarations, so replaced
-  sections and removed tools are no longer counted from history.
 - **Expanded panels closing on their own.** A panel stays open when the next assistant round,
   its thinking or its text starts; it closes only when clicked or when another card is opened,
   and Pi's own expand toggle is never undone. A card you opened stays open when the next call
@@ -112,10 +152,10 @@ All notable changes are documented here using
   frame renders, and the incoming instance adopts it instead of rebuilding it.
 - **Dark and light palettes looking swapped.** Pi themes leave the page background to the
   terminal, so `pi-core-light` on a dark profile showed dark text on black, and
-  `pi-core-dark` washed out on a light one. While a Lune palette is applied and
-  **Style · Palette background** (`paletteBackground`) is on, the theme sets the terminal's
-  default background and text to the palette's (OSC 11/10) and restores the profile's colors
-  when the palette is turned off or Pi exits.
+  `pi-core-dark` washed out on a light one. While a Lune palette is applied, the theme now
+  sets the terminal's default background and text to the palette's (OSC 11/10) and restores
+  the profile's colors when the palette is turned off or Pi exits. Turn
+  **Style · Palette background** (`paletteBackground`) off to keep the terminal's colors.
 - **Style resets in clipped summaries.** Summaries clip plain text instead of
   `truncateToWidth`, whose trailing ANSI reset ended the card's own styling early.
 - **Lag in long sessions.** Moving the pointer in fullscreen no longer re-renders every
@@ -123,28 +163,3 @@ All notable changes are documented here using
   instead of on every re-render, so hovering, startup and theme changes stay fast as history
   grows. The thinking animation now runs at 30 fps through Pi's render throttle instead of
   forcing 120 full-transcript renders per second.
-- **Codemode code flash while streaming.** A collapsed codemode card showed the streamed
-  script as raw code, then replaced it with the call tree when the first nested call
-  started, so the card flashed and jumped. The collapsed card now keeps its heading and
-  adds one row per call; expand the card to read the script.
-- **Codemode cards counting themselves as a call.** A codemode script that called no
-  tools, for example one that only used `ALL_TOOLS`, `searchTools()` or `text()`, showed
-  `1 call` with no call row under it, because the heading counted the codemode call
-  itself. The heading now counts only nested calls and shows `0 calls` for such a script.
-- **Screen jumps while tools run.** Collapsed cards and tool groups showed live output under
-  running calls, then removed it when the calls finished, so in fullscreen the whole
-  transcript moved up and back down. Collapsed call lists with more than five calls also
-  jumped from their newest calls back to the first ones when they finished, and a failed
-  card added an error row. Collapsed cards now keep one row per call, show a failure on the
-  heading, and call lists keep their newest calls; expand a card to follow its output.
-- **Underline on every copy of a path.** Pointing at a link underlined every link with the
-  same target, so the same path in a tool call or a user message was underlined too. Now only
-  the link under the pointer is underlined, with all rows of a link that wraps.
-- **Slow frames outside fullscreen.** Outside fullscreen, Pi passes the whole transcript to
-  every frame, and removing link underlines re-parsed every row each time, so frames in long
-  sessions took about four times as long, including 30 times a second while thinking. Rows
-  without a hovered link now reuse the previous frame's result.
-- **URLs in inline code were not clickable.** A URL written as inline code, such as
-  `https://example.com/path`, stayed plain code text. A span that holds exactly one complete
-  `http(s)` URL is now a link and keeps its code style. Commands that contain a URL, code
-  blocks and domains without `http(s)://` stay unchanged.

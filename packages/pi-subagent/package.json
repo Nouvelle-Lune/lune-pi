@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-subagent",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Subagent runs for pi: delegated tasks in separate sessions, a Dock entry and an /agents inspector",
     "type": "module",
     "files": [
@@ -49,7 +49,7 @@
         "node": ">=22.19.0"
     },
     "dependencies": {
-        "@lune_99/pi-lune-extensions-core": "^0.2.0",
+        "@lune_99/pi-lune-extensions-core": "^0.2.1",
         "yaml": "^2.9.0"
     },
     "peerDependencies": {

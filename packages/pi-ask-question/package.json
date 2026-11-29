@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-ask-question",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Ask the user questions for pi via tool and command",
     "type": "module",
     "files": [
@@ -58,6 +58,6 @@
         "typescript": "5.9.3"
     },
     "dependencies": {
-        "@lune_99/pi-lune-extensions-core": "^0.1.0"
+        "@lune_99/pi-lune-extensions-core": "^0.2.1"
     }
 }

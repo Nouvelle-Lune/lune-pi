@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+> The scoped `@lune_99/pi-ask-question@0.1.0` release on 2026-10-16 already shipped the Lune Dock integration, Dock protocol, Draft 3 snapshot and simplified Dock entries below. The `0.1.0` section after this one describes the earlier unscoped `pi-ask-question@0.1.0` release.
+
 ### Added
 
 - **Optional Lune Dock integration.** Pending request counts join the unified status row when its host is active, and Enter opens the same panel as `/question`. The unified item shows the count, name and status dot without a leading module icon. Without the host, the existing question dock remains available.
@@ -12,10 +16,10 @@
 
 ### Changed
 
-- **Published Core dependency.** Require `@lune_99/pi-lune-core@^0.1.0` from npm instead of a sibling checkout. Core remains a mandatory runtime dependency for shared infrastructure and settings.
+- **Published Core dependency.** Require `@lune_99/pi-lune-extensions-core@^0.2.1` from npm instead of a sibling checkout. Core remains a mandatory runtime dependency for shared infrastructure and settings. The scoped 0.1.0 release required `^0.1.0`, which excluded Core 0.2, so an installation kept Core 0.1.0 beside the newer Core that other Lune packages load.
 
 - **Dock protocol from Core.** Use `createDockContribution` and its types from
-  `@lune_99/pi-lune-core/dock` to join the optional shared Dock. Core supplies the
+  `@lune_99/pi-lune-extensions-core/dock` to join the optional shared Dock. Core supplies the
   scoped registry and contributor lifecycle.
 
 - **BREAKING: Lune Protocol v1 Draft 3 snapshots.** Publish plugin-styled, single-line base/detail/full Components instead of business summary fields. Idle providers stay registered; Dock owns density, visibility and order, while Enter opens the existing plugin UI. Update the host and both plugins together.
