@@ -63,6 +63,17 @@
             "findings": 2,
             "newFindings": 2,
             "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-11-28T18:57:21.157Z",
+            "scope": "diff-after-previous-round",
+            "base": "320b9ffce847f6a0d0e69152894bbf729dd7c603",
+            "head": "635f19e5bcf232bf8d3553c2631fca5b266d24e2",
+            "status": "ingested",
+            "findings": 2,
+            "newFindings": 2,
+            "duplicates": 0
         }
     ],
     "findings": [
@@ -93,6 +104,34 @@
             "status": "fixed",
             "resolution": "Visible link detection uses Markdown source positions. Index completion appends missing navigation after the original draft and verifies the appended links.",
             "resolvedAt": "2026-11-28T18:57:05.293Z"
+        },
+        {
+            "id": "F2-1",
+            "key": "packages/lune-memory/src/memory/links.ts:67:wrong-source",
+            "round": 2,
+            "severity": "important",
+            "class": "wrong-source",
+            "file": "packages/lune-memory/src/memory/links.ts",
+            "line": 67,
+            "summary": "F1-2 仍存在：引用定义、HTML 块及普通 Markdown 链接中的可见 Wiki 链接会被漏掉。运行 `node --experimental-strip-types --input-type=module -e 'import {extractVisibleWikiLinks as f} from \"./packages/lune-memory/src/memory/links.ts\"; console.log(f(\"[[Foo]]\\n\\n[Foo]: /bar\"))'` 返回 []；产品渲染器却显示 Wiki 按钮。启动地图遗漏该页面，且补全也无法识别新加的同名链接，导致索引草稿被拒。",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Regression tests reproduce reference shadowing and exercise actual index synthesis. The index retains its original body and appends visible navigation after same-name reference definitions.",
+            "resolvedAt": "2026-11-29T03:03:34.282Z"
+        },
+        {
+            "id": "F2-2",
+            "key": "packages/lune-memory/src/memory/links.ts:50:wrong-source",
+            "round": 2,
+            "severity": "important",
+            "class": "wrong-source",
+            "file": "packages/lune-memory/src/memory/links.ts",
+            "line": 50,
+            "summary": "2 处，F1-2 仍有可见性偏差：普通引用定义遮蔽同名 wiki 链接；Web 渲染器仍把 HTML 注释和四空格代码中的链接显示为按钮。在包目录执行 `node --experimental-strip-types -e 'import(\"./src/memory/links.ts\").then(m=>console.log(m.extractVisibleWikiLinks(\"[[Storage]]\\n\\n[Storage]: /wiki\")))'` 返回 []，UI 却显示 Storage 按钮。补全追加同名链接后仍不可见且 closingFence 为 null，导致索引被拒；注释和缩进也使启动地图与页面不一致。",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "The item inspector returns resolved source ranges. The normal detail UI renders buttons only at those ranges, including nested blockquotes and Markdown link labels. The UI integration check covers duplicate titles inside code, comments and tag attributes.",
+            "resolvedAt": "2026-11-29T03:03:34.374Z"
         }
     ]
 }
