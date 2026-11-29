@@ -51,10 +51,14 @@ reload, session replacement or tree navigation, and is hidden for a different mo
 drop the entire speed segment before truncating the model; no part of its number or unit is clipped.
 The model visibility switch also controls speed, and `classic` leaves Pi's footer unchanged.
 
-Which slots are reserved depends on the terminal width alone: a narrow terminal drops cache writes,
-cache reads, tokens, cost, hit rate and `(auto)` in that order, always keeps context use, and gives
-the rest to the working directory, which is shortened from the left against the full reservation so
-it does not move either. Below 40 columns the model is hidden so the cells keep the whole row.
+Which slots are reserved depends on the terminal width, the project folder and the branch, never on
+the numbers. The row keeps room only for the project folder and branch (at most 40 columns, or the
+branch alone when it is longer). The statistics take the rest, so a narrowing terminal first
+shortens the directory from the left, down to `…/project`. Then it drops cache writes, cache
+reads, tokens, cost, hit rate and `(auto)` in that order, and always keeps context use. The
+directory is fitted against the full reservation, so it does not move as numbers arrive. The
+session name goes before the project folder, and the branch goes last. Below 40 columns the model
+is hidden so the cells keep the whole row.
 Provider shows only when more than one is available, and `(auto)` reflects the compaction setting
 read when the session starts.
 

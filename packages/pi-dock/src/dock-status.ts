@@ -467,15 +467,46 @@ function fitSlots(slots: StatSlot[], budget: number): StatSlot[] {
     return kept;
 }
 
-/** Keeps the trailing segments, which name the project, and elides the leading ones. */
-function shortenPath(path: string, width: number): string {
-    if (visibleWidth(path) <= width) return path;
+/** The full path first, then fewer leading segments, down to the folder that names the project. */
+function pathVariants(path: string): string[] {
     const segments = path.split(sep);
+    const variants = [path];
     for (let count = segments.length - 1; count >= 1; count--) {
         const candidate = `…${sep}${segments.slice(-count).join(sep)}`;
-        if (visibleWidth(candidate) <= width) return candidate;
+        if (visibleWidth(candidate) < visibleWidth(variants.at(-1)!)) variants.push(candidate);
     }
-    return truncateToWidth(segments.at(-1) ?? path, Math.max(0, width));
+    return variants;
+}
+
+interface WorkspaceText {
+    folder: string;
+    branch: string;
+    session: string;
+}
+
+function branchOnly(status: DockStatus): WorkspaceText | undefined {
+    return status.branch
+        ? { folder: "", branch: ` ${BRANCH_ICON} (${status.branch})`, session: "" }
+        : undefined;
+}
+
+/**
+ * The directory side of the info row, richest first. Leading path segments go first, then the
+ * session name, then the project folder; the branch stays as long as anything is drawn.
+ */
+function workspaceVariants(status: DockStatus): WorkspaceText[] {
+    const branch = status.branch ? `  ${BRANCH_ICON} (${status.branch})` : "";
+    const session = status.sessionName ? ` • ${status.sessionName}` : "";
+    const folders = pathVariants(status.cwd).map((path) => ` ${FOLDER_ICON}  ${path}`);
+    const variants = folders.map((folder) => ({ folder, branch, session: "" }));
+    if (session) variants.unshift(...folders.map((folder) => ({ folder, branch, session })));
+    const bare = branchOnly(status);
+    if (bare) variants.push(bare);
+    return variants;
+}
+
+function workspaceWidth(text: WorkspaceText): number {
+    return visibleWidth(text.folder + text.branch + text.session);
 }
 
 export interface InfoRowParts {
@@ -484,13 +515,28 @@ export interface InfoRowParts {
 }
 
 /**
- * Room kept for the directory and branch before any statistic is placed. A fixed share, not the
- * current path, so a branch switch cannot make a counter appear or vanish.
+ * The most the project folder and branch claim before any statistic is placed. Past it only the
+ * branch is reserved, so a long branch name costs the folder, not a statistic.
  */
-const MIN_WORKSPACE_WIDTH = 40;
+const MAX_WORKSPACE_RESERVE = 40;
+
+/**
+ * Room kept for the project folder and branch; the leading path segments and the session name
+ * only use what the statistics leave. Neither the folder nor the branch changes with the numbers,
+ * so a counter appears or vanishes only when the terminal width or the branch changes.
+ */
+function workspaceReserve(status: DockStatus): number {
+    const variants = workspaceVariants(status);
+    const project = variants.findLast((text) => text.folder !== "")!;
+    const bare = branchOnly(status);
+    return Math.min(
+        workspaceWidth(project),
+        Math.max(MAX_WORKSPACE_RESERVE, bare ? workspaceWidth(bare) : 0),
+    );
+}
 
 function reserveSlots(status: DockStatus, width: number, workspace: boolean): StatSlot[] {
-    return fitSlots(statSlots(status), width - (workspace ? MIN_WORKSPACE_WIDTH : 0));
+    return fitSlots(statSlots(status), width - (workspace ? workspaceReserve(status) : 0));
 }
 
 /**
@@ -504,8 +550,9 @@ export function statColumns(status: DockStatus, width: number, workspace: boolea
 
 /**
  * Working directory and branch on the left, usage statistics on a grid of reserved slots against
- * the right edge. The grid follows from the terminal width alone and every slot keeps its columns
- * whether or not it has data, so arriving or changing numbers never move a bar or a label.
+ * the right edge. The grid follows from the terminal width, project folder and branch, and every
+ * slot keeps its columns whether or not it has data, so arriving or changing numbers never move a
+ * bar or a label.
  */
 export function renderInfoRow(
     status: DockStatus,
@@ -513,10 +560,6 @@ export function renderInfoRow(
     theme: Theme,
     parts: InfoRowParts = { workspace: true, usage: true },
 ): string {
-    const branch = status.branch ? `  ${BRANCH_ICON} (${status.branch})` : "";
-    const session = status.sessionName ? ` • ${status.sessionName}` : "";
-    const fixedWidth = visibleWidth(` ${FOLDER_ICON}  ${branch}${session}`);
-
     const reserved = parts.usage ? reserveSlots(status, width, parts.workspace) : [];
     const reservedWidth = slotsWidth(reserved);
     const firstDrawn = reserved.findIndex((slot) => slot.hasData(status));
@@ -541,23 +584,17 @@ export function renderInfoRow(
 
     let left = "";
     if (parts.workspace) {
-        // Shortened against the whole grid, not the drawn slots, so the directory does not move either.
-        const cwd = shortenPath(status.cwd, width - reservedWidth - fixedWidth);
-        left =
-            ` ${theme.fg("muted", `${FOLDER_ICON}  ${cwd}`)}` +
-            (branch && theme.fg("accent", branch)) +
-            theme.fg("dim", session);
+        // Fitted against the whole grid, not the drawn slots, so the directory does not move either.
+        const room = width - reservedWidth;
+        const text = workspaceVariants(status).find((variant) => workspaceWidth(variant) <= room);
+        if (text) {
+            left =
+                (text.folder && theme.fg("muted", text.folder)) +
+                (text.branch && theme.fg("accent", text.branch)) +
+                (text.session && theme.fg("dim", text.session));
+        }
     }
-    const clipped = truncateToWidth(
-        left,
-        Math.max(0, width - visibleWidth(right)),
-        theme.fg("dim", "…"),
-    );
-    return (
-        clipped +
-        " ".repeat(Math.max(0, width - visibleWidth(clipped) - visibleWidth(right))) +
-        right
-    );
+    return left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 }
 
 /** Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them. */

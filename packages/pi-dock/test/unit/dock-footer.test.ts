@@ -72,7 +72,7 @@ describe("dock footer", () => {
         assert.equal(lines[0], rule(80));
         assert.match(lines[1]!, /^ shells │ questions/);
         assert.equal(lines[2], rule(80), "an unfocused dock draws a plain rule under its cells");
-        assert.match(lines[3]!, /\/work\/project/);
+        assert.match(lines[3]!, /…\/project/);
         assert.equal(lines[4], rule(80));
     });
 
@@ -203,11 +203,7 @@ describe("dock footer", () => {
             / 25k\/200k · 12\.3%$/,
             "the context slot keeps its whole reservation",
         );
-        assert.doesNotMatch(
-            lines[1]!,
-            /\/work\/project/,
-            "the directory gives way to the context slot",
-        );
+        assert.doesNotMatch(lines[1]!, /project/, "the directory gives way to the context slot");
         assert.equal(visibleWidth(lines[1]!), 39);
         assert.equal(lines[2], rule(39));
     });
@@ -216,7 +212,7 @@ describe("dock footer", () => {
         const lines = render(80, { entries: [], status: createStatus({ model: undefined }) });
 
         assert.match(lines[1]!, /no-model *$/);
-        assert.match(lines[3]!, /\/work\/project/);
+        assert.match(lines[3]!, /…\/project/);
     });
 
     it("marks only the selected cell and leaves an unfocused dock unmarked", () => {
@@ -285,7 +281,7 @@ describe("dock footer", () => {
             });
 
             assert.equal(lines.length, 6);
-            assert.match(lines[3]!, /\/work\/project/);
+            assert.match(lines[3]!, /…\/project/);
             assert.equal(lines[4], " alpha beta");
             assert.equal(lines[5], rule(80));
         });
@@ -459,7 +455,7 @@ describe("dock footer styles", () => {
             );
             assert.doesNotMatch(
                 lines[1]!,
-                /\/work\/project/,
+                /project/,
                 "the directory gives way to the context slot",
             );
             assert.equal(visibleWidth(lines[1]!), 39);
@@ -660,7 +656,7 @@ describe("dock footer styles", () => {
                 lines[0]!,
                 /^ shells │ questions .* │ claude-test • high │ {2}25k\/200k · 12\.3%$/,
             );
-            assert.doesNotMatch(lines[0]!, /\/work\/project/);
+            assert.doesNotMatch(lines[0]!, /project/);
         });
 
         it("adds the statuses row below the dock row", () => {
@@ -869,13 +865,13 @@ describe("dock footer styles", () => {
             const lines = renderStyle("ruled", 80, { entries: [] }, { showModel: false });
 
             assert.equal(lines.length, 3);
-            assert.match(lines[1]!, /\/work\/project/);
+            assert.match(lines[1]!, /…\/project/);
         });
 
         it("hide the directory but keep the statistics right-aligned", () => {
             const lines = renderStyle("ruled", 80, {}, { showWorkspace: false });
 
-            assert.doesNotMatch(lines.join("\n"), /\/work\/project/);
+            assert.doesNotMatch(lines.join("\n"), /project/);
             assert.match(lines[3]!, /^ + 25k\/200k · 12\.3%$/);
             assert.equal(visibleWidth(lines[3]!), 80);
         });
@@ -891,7 +887,7 @@ describe("dock footer styles", () => {
             const lines = renderStyle("ruled", 80, {}, { showWorkspace: false, showUsage: false });
 
             assert.equal(lines.length, 3);
-            assert.doesNotMatch(lines.join("\n"), /\/work\/project|12\.3%/);
+            assert.doesNotMatch(lines.join("\n"), /project|12\.3%/);
         });
     });
 });

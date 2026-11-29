@@ -26,8 +26,8 @@
   cells and the working directory, git branch and token, cache, cost and context statistics
   beneath them, all read through Pi's extension API. Each statistic has a fixed-width slot, so
   changing numbers never shift their neighbours, and a slot or counter with no data yet is not
-  drawn. Narrow terminals drop whole slots by terminal width alone, then shorten the directory
-  from the left.
+  drawn. Narrow terminals first shorten the directory to its project folder and keep the git
+  branch, then drop whole slots, so more statistics fit beside the directory.
 - **Selectable dock styles.** `ruled`, `boxed`, `compact`, `minimal` and `classic` frame the same
   rows differently, and switches hide the model, directory or usage. The panel previews the
   candidate style, focused, before it is saved.
