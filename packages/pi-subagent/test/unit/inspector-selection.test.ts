@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
@@ -92,6 +93,10 @@ function selection(view: { list(): string[]; heading(): string }) {
     };
 }
 
+/** The listed run IDs from top to bottom. */
+const listed = (view: { list(): string[] }) =>
+    view.list().map((row) => IDS.find((id) => row.includes(id)));
+
 const selected = (id: string) => ({ marked: [id], shown: id });
 
 test("reopening after the inspector was disposed returns to the run selected at that time", (t) => {
@@ -176,4 +181,57 @@ test("only the selected list row has an accent arrow and a bold title, and no ro
             assert.doesNotMatch(row, /›|<bold>/, row);
         }
     }
+});
+
+test("a first open without a remembered run selects the first row, a running run when one exists", (t) => {
+    const { manager, open } = fixture(t);
+
+    manager.branchRun("aaaa0003").state = "running";
+
+    const view = open();
+
+    assert.deepEqual(listed(view), ["aaaa0003", "aaaa0001", "aaaa0002"]);
+    assert.deepEqual(selection(view), selected("aaaa0003"));
+});
+
+test("the selected run stays selected while its row moves as it starts and ends a turn", (t) => {
+    const { manager, open } = fixture(t);
+    const view = open();
+
+    view.inspector.render(WIDTH);
+    view.inspector.handleInput("j");
+
+    manager.branchRun("aaaa0003").state = "running";
+
+    assert.deepEqual(listed(view), ["aaaa0003", "aaaa0001", "aaaa0002"]);
+    assert.deepEqual(selection(view), selected("aaaa0002"));
+
+    manager.branchRun("aaaa0002").state = "running";
+
+    assert.deepEqual(listed(view), ["aaaa0002", "aaaa0003", "aaaa0001"]);
+    assert.deepEqual(selection(view), selected("aaaa0002"));
+
+    manager.branchRun("aaaa0002").state = "idle";
+
+    assert.deepEqual(listed(view), ["aaaa0003", "aaaa0001", "aaaa0002"]);
+    assert.deepEqual(selection(view), selected("aaaa0002"));
+});
+
+test("a click selects the run its row showed in the last frame, even when the order changed after it", (t) => {
+    const { manager, open } = fixture(t);
+    const view = open();
+    view.inspector.render(WIDTH);
+
+    // No render follows, so the user still sees aaaa0001, aaaa0002, aaaa0003.
+    manager.branchRun("aaaa0003").state = "running";
+
+    const result = view.inspector.handleMouse({
+        type: "press",
+        button: "left",
+        x: 3,
+        y: BODY_TOP + 1,
+    } as TuiMouseEvent);
+
+    assert.deepEqual(result, { handled: true });
+    assert.deepEqual(selection(view), selected("aaaa0002"));
 });

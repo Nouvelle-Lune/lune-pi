@@ -65,13 +65,16 @@ export async function openSubagentInspector(options: InspectorOptions): Promise<
 interface FrameLayout {
     geometry: PaneGeometry;
     listStart: number;
+    /** Run IDs as the list showed them, so a click selects the run the user saw in that row. */
+    order: readonly string[];
 }
 
 /**
  * The `/agents` panel: runs on the left, the selected run's live transcript on the right.
  *
  * Runs of the current branch come first; runs of other branches follow, dimmed, so their reports
- * can be copied over. Every write goes through the manager, which enforces read-only runs.
+ * can be copied over. Running runs lead each group. Every write goes through the manager, which
+ * enforces read-only runs.
  */
 export class SubagentInspector implements Component {
     private readonly ctx: ExtensionContext;
@@ -201,13 +204,13 @@ export class SubagentInspector implements Component {
             return undefined;
         }
 
-        const entry = this.entries()[layout.listStart + row];
+        const runId = layout.order[layout.listStart + row];
 
-        if (!entry) {
+        if (runId === undefined) {
             return undefined;
         }
 
-        this.select(entry.run.id);
+        this.select(runId);
 
         return { handled: true };
     }
@@ -260,7 +263,7 @@ export class SubagentInspector implements Component {
             right = [cell(this.theme.fg("muted", "No subagent runs in this session."), rightWidth)];
         }
 
-        this.layout = { geometry, listStart };
+        this.layout = { geometry, listStart, order: entries.map((entry) => entry.run.id) };
 
         return assembleFrame(this.theme, geometry, {
             header: cell(this.header(entries), geometry.innerWidth),
@@ -304,8 +307,8 @@ export class SubagentInspector implements Component {
         const { here, elsewhere } = this.manager.runsByBranch();
 
         return [
-            ...here.map((run) => ({ run, elsewhere: false })),
-            ...elsewhere.map((run) => ({ run, elsewhere: true })),
+            ...runningFirst(here).map((run) => ({ run, elsewhere: false })),
+            ...runningFirst(elsewhere).map((run) => ({ run, elsewhere: true })),
         ];
     }
 
@@ -657,6 +660,14 @@ export class SubagentInspector implements Component {
             this.refreshTimer = undefined;
         }
     }
+}
+
+/** Both parts keep start order, so a row moves only when its run starts or ends a turn. */
+function runningFirst(runs: readonly Run[]): Run[] {
+    return [
+        ...runs.filter((run) => run.state === "running"),
+        ...runs.filter((run) => run.state !== "running"),
+    ];
 }
 
 interface Entry {

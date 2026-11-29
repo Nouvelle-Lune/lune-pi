@@ -78,7 +78,7 @@ Run:
 
 to open the shell inspector.
 
-The job list stays on the left, showing a job's label when it has one and its command otherwise; the selected shell's command, status, working directory, duration, exit information, and terminal output appear on the right.
+The job list stays on the left, showing a job's label when it has one and its command otherwise; the selected shell's command, status, working directory, duration, exit information, and terminal output appear on the right. Running shells come first, then settled ones, each in start order. The selection stays on its shell when the order changes.
 
 Keyboard controls:
 
@@ -94,7 +94,7 @@ Keyboard controls:
 
 Killing a running shell stops its process tree but keeps it in the list, with its output still readable. Clearing a completed, failed, or killed shell removes it from the list once you are done with it.
 
-The inspector remembers which shell you were viewing: close it and reopen `/shell` and the selection is where you left it. That position lives in memory only, so a reloaded or resumed session opens on the first shell again.
+The inspector remembers which shell you were viewing: close it and reopen `/shell` and the same shell is selected, also when the list order changed. The selection lives in memory only, so a reloaded or resumed session opens on the first shell again.
 
 In pi's fullscreen mode (the default since pi 1.0.0), the mouse works too: the wheel scrolls the output pane or moves the selection over the job list, and clicking a job selects it. Regular mode leaves the mouse to the terminal, so every action keeps its key.
 

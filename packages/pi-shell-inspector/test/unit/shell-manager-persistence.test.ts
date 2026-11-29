@@ -194,7 +194,7 @@ describe("ShellManager persistence", () => {
                 "the snapshot must carry the counters as they were written",
             );
             assert.equal(
-                "inspectorIndex" in snapshot,
+                "inspectorJobId" in snapshot,
                 false,
                 "the snapshot must not carry the inspector's remembered shell",
             );
