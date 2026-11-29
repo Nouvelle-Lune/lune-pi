@@ -525,8 +525,38 @@ const ALL_SLOTS = Object.keys(SLOT_WIDTH) as SlotName[];
 const WITHOUT_AUTO = ALL_SLOTS.filter((slot) => slot !== "auto");
 /** Every slot is introduced by its own bar, the first one dividing the statistics from the directory. */
 const BAR = 3;
-/** Columns the workspace keeps before any statistic is placed. */
-const WORKSPACE_RESERVE = 40;
+/** The most columns the project folder and branch claim before any statistic is placed. */
+const MAX_WORKSPACE_RESERVE = 40;
+
+/**
+ * Columns kept for the left side: the `…/<last segment>` folder with its branch (icons are one
+ * column each), capped at 40; once that is wider than the cap only the branch alone counts, if it
+ * is wider than the cap itself.
+ */
+function workspaceReserve(lastSegment: string, branch: string): number {
+    const projectAndBranch = 10 + visibleWidth(`…/${lastSegment}`) + visibleWidth(branch);
+    const branchOnly = 5 + visibleWidth(branch);
+    return Math.min(projectAndBranch, Math.max(MAX_WORKSPACE_RESERVE, branchOnly));
+}
+
+/** The reserve of the default test status: `…/project` and `main`. */
+const DEFAULT_RESERVE = workspaceReserve("project", "main");
+
+/** Slots that survive as the width shrinks, widest first; the last entry is the context slot alone. */
+const SURVIVORS: SlotName[][] = [
+    ALL_SLOTS,
+    ["read", "cacheHit", "tokens", "cost", "context", "auto"],
+    ["cacheHit", "tokens", "cost", "context", "auto"],
+    ["cacheHit", "cost", "context", "auto"],
+    ["cacheHit", "context", "auto"],
+    ["context", "auto"],
+    ["context"],
+];
+
+/** The slots a width reserves next to a left side that claims `reserve` columns. */
+function reservedFor(width: number, reserve: number, survivors = SURVIVORS): SlotName[] {
+    return survivors.find((slots) => reserve + blockWidth(...slots) <= width) ?? ["context"];
+}
 
 function blockWidth(...slots: SlotName[]): number {
     return slots.reduce((sum, slot) => sum + BAR + SLOT_WIDTH[slot], 0);
@@ -841,16 +871,8 @@ describe("dock info row", () => {
             }
         });
 
-        /** Thresholds follow from the reserved widths alone: 40 for the workspace plus each slot and its bar. */
-        function reservedAt(width: number): SlotName[] {
-            if (width >= 120) return ALL_SLOTS;
-            if (width >= 112) return ["read", "cacheHit", "tokens", "cost", "context", "auto"];
-            if (width >= 104) return ["cacheHit", "tokens", "cost", "context", "auto"];
-            if (width >= 90) return ["cacheHit", "cost", "context", "auto"];
-            if (width >= 80) return ["cacheHit", "context", "auto"];
-            if (width >= 69) return ["context", "auto"];
-            return ["context"];
-        }
+        /** Thresholds follow from the reserved widths alone: the workspace reserve plus each slot and its bar. */
+        const reservedAt = (width: number): SlotName[] => reservedFor(width, DEFAULT_RESERVE);
 
         const markers: Record<SlotName, string> = {
             write: "W",
@@ -1028,49 +1050,34 @@ describe("dock info row", () => {
         }
 
         it("keeps every slot once the workspace reserve and all reserved widths fit", () => {
-            const needed = WORKSPACE_RESERVE + blockWidth(...ALL_SLOTS);
+            const needed = DEFAULT_RESERVE + blockWidth(...ALL_SLOTS);
 
-            assert.equal(needed, 120);
+            assert.equal(needed, 103);
             assert.deepEqual(present(needed).sort(), Object.keys(markers).sort());
         });
 
         it("drops cache writes, then reads, then tokens, then cost, then CH, then (auto) as the width shrinks", () => {
-            const survivors: SlotName[][] = [
-                ["read", "cacheHit", "tokens", "cost", "context", "auto"],
-                ["cacheHit", "tokens", "cost", "context", "auto"],
-                ["cacheHit", "cost", "context", "auto"],
-                ["cacheHit", "context", "auto"],
-                ["context", "auto"],
-                ["context"],
-            ];
-
-            for (const remaining of survivors) {
-                const width = WORKSPACE_RESERVE + blockWidth(...remaining);
+            for (const remaining of SURVIVORS.slice(1)) {
+                const width = DEFAULT_RESERVE + blockWidth(...remaining);
 
                 assert.deepEqual(present(width).sort(), [...remaining].sort(), `${width} columns`);
             }
         });
 
         it("keeps a slot at the exact width where it fits and drops it one column earlier", () => {
+            const needed = (...slots: SlotName[]) => DEFAULT_RESERVE + blockWidth(...slots);
             const thresholds: [SlotName, number][] = [
-                ["write", WORKSPACE_RESERVE + blockWidth(...ALL_SLOTS)],
-                [
-                    "read",
-                    WORKSPACE_RESERVE +
-                        blockWidth("read", "cacheHit", "tokens", "cost", "context", "auto"),
-                ],
-                [
-                    "tokens",
-                    WORKSPACE_RESERVE + blockWidth("cacheHit", "tokens", "cost", "context", "auto"),
-                ],
-                ["cost", WORKSPACE_RESERVE + blockWidth("cacheHit", "cost", "context", "auto")],
-                ["cacheHit", WORKSPACE_RESERVE + blockWidth("cacheHit", "context", "auto")],
-                ["auto", WORKSPACE_RESERVE + blockWidth("context", "auto")],
+                ["write", needed(...ALL_SLOTS)],
+                ["read", needed("read", "cacheHit", "tokens", "cost", "context", "auto")],
+                ["tokens", needed("cacheHit", "tokens", "cost", "context", "auto")],
+                ["cost", needed("cacheHit", "cost", "context", "auto")],
+                ["cacheHit", needed("cacheHit", "context", "auto")],
+                ["auto", needed("context", "auto")],
             ];
 
             assert.deepEqual(
                 thresholds.map(([, width]) => width),
-                [120, 112, 104, 90, 80, 69],
+                [103, 95, 87, 73, 63, 52],
             );
             for (const [name, width] of thresholds) {
                 assert.ok(present(width).includes(name), `${name} at ${width}`);
@@ -1089,14 +1096,14 @@ describe("dock info row", () => {
 
         it("does not reserve room for (auto) when auto-compaction is off", () => {
             const without = createStatus({ usage: { ...fullUsage } });
-            const needed = WORKSPACE_RESERVE + blockWidth(...WITHOUT_AUTO);
+            const needed = DEFAULT_RESERVE + blockWidth(...WITHOUT_AUTO);
 
-            assert.equal(needed, 111);
+            assert.equal(needed, 94);
             assert.deepEqual(present(needed, without).sort(), [...WITHOUT_AUTO].sort());
             assert.ok(!present(needed - 1, without).includes("write"));
         });
 
-        it("shows no tokens slot however large the counts, and keeps CH once cost has given way", () => {
+        it("keeps large counts inside their slots, and keeps CH once cost has given way", () => {
             const large = createStatus({
                 autoCompact: true,
                 usage: { input: 5e8, output: 5e7, cost: 9999 },
@@ -1108,68 +1115,194 @@ describe("dock info row", () => {
             const zero = createStatus({ autoCompact: true });
 
             assert.deepEqual(slotsOf(renderInfoRow(large, 90, identityTheme)), [
+                "↑500M ↓50M ",
                 "$9999.0",
                 " 25k/200k · 12.3%",
                 "(auto)",
             ]);
             assert.deepEqual(slotsOf(renderInfoRow(large, 80, identityTheme)), [
+                "$9999.0",
                 " 25k/200k · 12.3%",
                 "(auto)",
             ]);
-            assert.deepEqual(slotsOf(renderInfoRow(cached, 80, identityTheme)), [
+            assert.deepEqual(slotsOf(renderInfoRow(large, 70, identityTheme)), [
+                " 25k/200k · 12.3%",
+                "(auto)",
+            ]);
+            assert.deepEqual(slotsOf(renderInfoRow(cached, 70, identityTheme)), [
                 "CH 50.0%",
                 " 25k/200k · 12.3%",
                 "(auto)",
             ]);
-            assert.deepEqual(slotsOf(renderInfoRow(zero, 80, identityTheme)), [
+            assert.deepEqual(slotsOf(renderInfoRow(zero, 70, identityTheme)), [
                 " 25k/200k · 12.3%",
                 "(auto)",
             ]);
         });
     });
 
-    it("shortens the directory from the left only after the statistics have given way", () => {
-        const status = createStatus({
-            cwd: "/work/a-long-directory/project",
-            branch: null,
-            usage: fullUsage,
-            autoCompact: true,
+    describe("workspace priority", () => {
+        const usage = { ...fullUsage };
+        const slotCount = (row: string) => separatorColumns(row).length;
+        const plainRow = (status: DockStatus, width: number) =>
+            stripTerminalSequences(renderInfoRow(status, width, identityTheme));
+        /** The left side: everything before the first bar, without the padding. */
+        const leftOf = (row: string) => row.split(" │ ")[0]!.trimEnd();
+
+        it("shortens the directory from the left before any statistic gives way", () => {
+            const status = createStatus({
+                cwd: "/work/a-long-directory/project",
+                branch: "main",
+                usage,
+                autoCompact: true,
+            });
+            const allFit = DEFAULT_RESERVE + blockWidth(...ALL_SLOTS);
+
+            const roomy = plainRow(status, 130);
+            const middle = plainRow(status, 120);
+            const tight = plainRow(status, allFit);
+            const oneLess = plainRow(status, allFit - 1);
+
+            assert.match(roomy, /^ \S {2}\/work\/a-long-directory\/project {2}\S \(main\) +│ /);
+            assert.match(middle, /^ \S {2}…\/a-long-directory\/project {2}\S \(main\) +│ /);
+            assert.equal(slotCount(roomy), ALL_SLOTS.length);
+            assert.equal(slotCount(middle), ALL_SLOTS.length);
+            // Down to the project folder, with every slot still reserved and drawn.
+            assert.match(tight, /^ \S {2}…\/project {2}\S \(main\) +│ /);
+            assert.equal(slotCount(tight), ALL_SLOTS.length);
+            // The first slot to give way is the only change one column earlier.
+            assert.match(oneLess, /^ \S {2}…\/project {2}\S \(main\) +│ /);
+            assert.equal(slotCount(oneLess), ALL_SLOTS.length - 1);
         });
 
-        const roomy = stripTerminalSequences(renderInfoRow(status, 130, identityTheme));
-        const onlyContextLeft = renderInfoRow(status, 60, identityTheme);
-        const shortened = stripTerminalSequences(renderInfoRow(status, 50, identityTheme));
-        const narrow = renderInfoRow(status, 37, identityTheme);
+        it("keeps the branch when the folder is dropped, down to the last column that holds it", () => {
+            const status = createStatus({ branch: "main", autoCompact: true });
+            // Below this width only the context slot is reserved, and the left side gets the rest.
+            const contextOnly = blockWidth("context");
 
-        assert.match(roomy, /\/work\/a-long-directory\/project/);
-        assert.deepEqual(slotsOf(onlyContextLeft), [" 25k/200k · 12.3%"]);
-        assert.match(
-            stripTerminalSequences(onlyContextLeft),
-            /\/work\/a-long-directory\/project/,
-            "the directory outlasts every optional counter",
-        );
-        assert.match(shortened, /…\/a-long-directory\/project/);
-        assert.match(stripTerminalSequences(narrow), /…\/project/);
-        assert.doesNotMatch(stripTerminalSequences(narrow), /a-long-directory/);
-        assert.deepEqual(slotsOf(narrow), [" 25k/200k · 12.3%"]);
-    });
+            const withFolder = plainRow(status, contextOnly + DEFAULT_RESERVE);
+            const branchOnly = plainRow(status, contextOnly + DEFAULT_RESERVE - 1);
+            const narrow = plainRow(status, 40);
 
-    it("shortens the directory against the full reservation, so it does not jump when usage arrives", () => {
-        const cwd = "/work/a-long-directory/project/packages/some-nested-module/src";
-        const populated = createStatus({
-            cwd,
-            branch: "main",
-            usage: { ...fullUsage },
-            autoCompact: true,
+            assert.match(withFolder, /^ \S {2}…\/project {2}\S \(main\) +│ /);
+            assert.match(branchOnly, /^ \S \(main\) +│ /);
+            assert.match(narrow, /^ \S \(main\) +│ /);
+            assert.doesNotMatch(branchOnly + narrow, /project|…/);
         });
-        const fresh = createStatus({ cwd, branch: "main", autoCompact: true });
-        const leftOf = (row: string) => stripTerminalSequences(row).split(" │ ")[0]!.trimEnd();
 
-        const before = leftOf(renderInfoRow(fresh, 107, identityTheme));
-        const after = leftOf(renderInfoRow(populated, 107, identityTheme));
+        it("reserves only the branch once the project folder and branch are wider than 40 columns", () => {
+            const branch = "feature/subagent-cc-user-messages";
+            const status = createStatus({ branch, usage, autoCompact: true });
+            const reserve = workspaceReserve("project", branch);
+            const needed = reserve + blockWidth(...ALL_SLOTS);
 
-        assert.match(before, /^ \S {2}…\/some-nested-module\/src {2}\S \(main\)$/);
-        assert.equal(after, before);
+            const row = plainRow(status, needed);
+            const oneLess = plainRow(status, needed - 1);
+
+            // The statistics match the old fixed reservation of 40 columns.
+            assert.equal(reserve, MAX_WORKSPACE_RESERVE);
+            assert.equal(needed, 120);
+            assert.equal(slotCount(row), ALL_SLOTS.length);
+            assert.equal(slotCount(oneLess), ALL_SLOTS.length - 1);
+            assert.match(row, /^ \S \(feature\/subagent-cc-user-messages\) +│ /);
+            assert.doesNotMatch(row, /project/);
+        });
+
+        it("shows only the branch beside CH, tokens, cost, context and (auto) for a long branch name", () => {
+            const status = createStatus({
+                branch: "feat/subagent-cc-user-messages",
+                usage,
+                autoCompact: true,
+            });
+
+            const row = plainRow(status, 110);
+
+            assert.match(row, /^ \S \(feat\/subagent-cc-user-messages\) +│ CH 50\.0% +│ ↑1\.5k/);
+            assert.doesNotMatch(row, /project/);
+            assert.equal(slotCount(row), 5);
+            assert.match(row, /\$0\.123 +│ {2}25k\/200k · 12\.3% +│ \(auto\)$/);
+        });
+
+        it("reserves the width of a branch wider than 40 columns, whatever the folder", () => {
+            const branch = "feature/subagent-cc-user-messages-and-the-follow-up-work";
+            const status = createStatus({ branch, usage, autoCompact: true });
+            const reserve = workspaceReserve("project", branch);
+            const needed = reserve + blockWidth(...ALL_SLOTS);
+
+            assert.ok(reserve > MAX_WORKSPACE_RESERVE);
+            assert.equal(slotCount(plainRow(status, needed)), ALL_SLOTS.length);
+            assert.equal(slotCount(plainRow(status, needed - 1)), ALL_SLOTS.length - 1);
+        });
+
+        it("drops the session name before the project folder, and never shows it alone", () => {
+            const status = createStatus({
+                sessionName: "my-session",
+                usage,
+                autoCompact: true,
+            });
+            // The project folder with its branch and the session name, beside every slot.
+            const withSession = DEFAULT_RESERVE + visibleWidth(" • my-session");
+            const needed = (reserve: number) => reserve + blockWidth(...ALL_SLOTS);
+
+            const kept = plainRow(status, needed(withSession));
+            const dropped = plainRow(status, needed(withSession) - 1);
+
+            assert.match(kept, /^ \S {2}…\/project {2}\S \(main\) • my-session +│ /);
+            // Losing the session name hands its columns back to the path, so the full path returns.
+            assert.match(dropped, /^ \S {2}\/work\/project {2}\S \(main\) +│ /);
+            assert.doesNotMatch(dropped, /my-session/);
+            for (let width = 1; width <= 170; width++) {
+                const row = plainRow(status, width);
+                if (row.includes("my-session")) {
+                    assert.match(row, /project/, `${width} columns`);
+                }
+            }
+        });
+
+        it("leaves the left side empty, never truncated with an ellipsis, when even the branch does not fit", () => {
+            const status = createStatus({ branch: "main" });
+            const grid = blockWidth("context");
+            const branchOnly = 5 + visibleWidth("main");
+
+            for (let room = 0; room < branchOnly; room++) {
+                const row = plainRow(status, grid + room);
+
+                assert.equal(row.trim(), "│  25k/200k · 12.3%", `${room} spare columns`);
+                assert.equal(visibleWidth(row), grid + room);
+            }
+            assert.match(plainRow(status, grid + branchOnly), /^ \S \(main\) +│ /);
+        });
+
+        it("may change the reserved slots on a branch switch, but never on new numbers", () => {
+            const longBranch = "feature/subagent-cc-user-messages-and-the-follow-up-work";
+            const shortStatus = createStatus({ branch: "main", usage, autoCompact: true });
+            const longStatus = createStatus({ branch: longBranch, usage, autoCompact: true });
+            const longFresh = createStatus({ branch: longBranch, autoCompact: true });
+            const width = 120;
+
+            const short = slotCount(plainRow(shortStatus, width));
+            const long = slotCount(plainRow(longStatus, width));
+            // The context and (auto) bars of a session with no numbers yet.
+            const populatedBars = separatorColumns(renderInfoRow(longStatus, width, identityTheme));
+            const freshBars = separatorColumns(renderInfoRow(longFresh, width, identityTheme));
+
+            assert.equal(short, reservedFor(width, DEFAULT_RESERVE).length);
+            assert.equal(long, reservedFor(width, workspaceReserve("project", longBranch)).length);
+            assert.ok(long < short, `${long} slots after the switch, ${short} before`);
+            assert.deepEqual(freshBars, populatedBars.slice(-2));
+        });
+
+        it("shortens the directory against the full reservation, so it does not jump when usage arrives", () => {
+            const cwd = "/work/a-long-directory/project/packages/some-nested-module/src";
+            const populated = createStatus({ cwd, branch: "main", usage, autoCompact: true });
+            const fresh = createStatus({ cwd, branch: "main", autoCompact: true });
+
+            const before = leftOf(plainRow(fresh, 118));
+            const after = leftOf(plainRow(populated, 118));
+
+            assert.match(before, /^ \S {2}…\/some-nested-module\/src {2}\S \(main\)$/);
+            assert.equal(after, before);
+        });
     });
 
     it("never exceeds the requested width, including with wide characters", () => {
