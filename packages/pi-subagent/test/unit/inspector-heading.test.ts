@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -8,7 +9,7 @@ import { visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-wo
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
-import { runSessionFile } from "../../src/paths.ts";
+import { definitionsDir, runSessionFile } from "../../src/paths.ts";
 import { openRunFile } from "../../src/run/run-file.ts";
 import {
     assistantMessage,
@@ -28,15 +29,44 @@ const done = { status: "done", summary: "ok" } as const;
 function panel(
     t: TestContext,
     spec: RunFileSpec,
-    options: { damage?: (file: string) => void; otherBranch?: boolean } = {},
+    options: {
+        damage?: (file: string) => void;
+        otherBranch?: boolean;
+        /** Started from a definition file of this scope. */
+        agent?: { name: string; scope: "user" | "project" };
+        tag?: boolean;
+    } = {},
 ) {
     const agentDir = tempAgentDir(t);
     const session = parentSession(t, agentDir);
 
-    session.spawn("aaaa0001", spec);
+    const { agent } = options;
+
+    session.spawn(
+        "aaaa0001",
+        agent
+            ? {
+                  ...spec,
+                  snapshot: {
+                      ...spec.snapshot,
+                      definition: {
+                          name: agent.name,
+                          body: "Review.",
+                          file:
+                              agent.scope === "user"
+                                  ? join(definitionsDir(agentDir), `${agent.name}.md`)
+                                  : `/work/.pi/lune-subagents/${agent.name}.md`,
+                      },
+                  },
+              }
+            : spec,
+    );
     options.damage?.(runSessionFile(session.parentId, "aaaa0001", agentDir));
 
-    const { ctx } = fakeCtx({ sessionManager: session.sessionManager, theme: fakeTheme() });
+    const { ctx } = fakeCtx({
+        sessionManager: session.sessionManager,
+        theme: fakeTheme({ tag: options.tag }),
+    });
     const manager = session.manager();
 
     if (options.otherBranch) {
@@ -435,4 +465,131 @@ test("in a pane too narrow for all settings on one row the parts that do not fit
         assert.deepEqual(rows, [model, "high · auto complex 71%", "high risk"], `${width}`);
         assert.ok(rows.every((row) => visibleWidth(row) <= rightWidth(width) - 2));
     }
+});
+
+// The mark of a custom agent in the heading
+
+const user = { name: "reviewer", scope: "user" } as const;
+const project = { name: "reviewer", scope: "project" } as const;
+const titled = (): RunFileSpec => ({
+    ...named("reviewer"),
+    snapshot: { name: "reviewer", title: "Security review" },
+});
+
+test("the heading of a run that is not from a custom agent has no agent part", (t) => {
+    const { right } = panel(t, named("run-1"));
+
+    assert.equal(right(140)[0], "run-1 · aaaa0001 · idle · done");
+});
+
+test("a titled user agent's heading shows the diamond and the agent name after the title", (t) => {
+    const { right } = panel(t, titled(), { agent: user });
+
+    assert.equal(right(140)[0], "Security review · ◆ reviewer · aaaa0001 · idle · done");
+});
+
+test("a titled project agent's heading adds (project) after the agent name", (t) => {
+    const { right } = panel(t, titled(), { agent: project });
+
+    assert.equal(right(140)[0], "Security review · ◆ reviewer (project) · aaaa0001 · idle · done");
+});
+
+test("an untitled agent run names the agent once, with the diamond before it", (t) => {
+    const userRun = panel(t, named("reviewer"), { agent: user });
+    const projectRun = panel(t, named("reviewer"), { agent: project });
+
+    assert.equal(userRun.right(140)[0], "◆ reviewer · aaaa0001 · idle · done");
+    assert.equal(projectRun.right(140)[0], "◆ reviewer (project) · aaaa0001 · idle · done");
+});
+
+test("a custom agent's run of another branch keeps the diamond and adds the other branch label", (t) => {
+    const { right } = panel(t, titled(), { agent: project, otherBranch: true });
+
+    assert.equal(
+        right(140)[0],
+        "Security review · ◆ reviewer (project) · aaaa0001 · idle · done · other branch",
+    );
+});
+
+test("a narrow titled agent heading drops the id, then the agent part, then the report, and never the title or state before that", (t) => {
+    const { right } = panel(t, titled(), { agent: project });
+    const cases: Array<[width: number, expected: string]> = [
+        [100, "Security review · ◆ reviewer (project) · aaaa0001 · idle · done"],
+        [92, "Security review · ◆ reviewer (project) · idle · done"],
+        [78, "Security review · idle · done"],
+    ];
+
+    for (const [width, expected] of cases) {
+        const actual = right(width)[0];
+
+        assert.equal(actual, expected, `${width}`);
+        assert.doesNotMatch(actual!, /…/);
+    }
+});
+
+test("a long title loses the agent part before the report and the state", (t) => {
+    const title = "x".repeat(36);
+    const { right } = panel(
+        t,
+        { ...named("reviewer"), snapshot: { name: "reviewer", title } },
+        { agent: user },
+    );
+
+    assert.equal(right(72)[0], `${title} · idle`);
+});
+
+test("the heading of a long title keeps the whole title and never an ellipsis at any width", (t) => {
+    const title = "t".repeat(45);
+    const { right } = panel(
+        t,
+        { ...named("reviewer"), snapshot: { name: "reviewer", title } },
+        { agent: project },
+    );
+
+    for (let width = 72; width <= 140; width += 4) {
+        const row = right(width)[0]!;
+
+        assert.ok(row.startsWith(title), `${width}: ${row}`);
+        assert.doesNotMatch(row, /…/, `${width}`);
+    }
+});
+
+test("an untitled project agent drops (project) with the rest of the agent part before the report", (t) => {
+    const { right } = panel(t, named("reviewer"), { agent: project });
+    const cases: Array<[width: number, expected: string]> = [
+        [72, "◆ reviewer (project) · aaaa0001 · idle · done"],
+        [70, "◆ reviewer (project) · idle · done"],
+        [60, "◆ reviewer · idle · done"],
+    ];
+
+    for (const [width, expected] of cases) {
+        assert.equal(right(width)[0], expected, `${width}`);
+    }
+});
+
+test("the diamond takes the state color, the agent name muted and (project) dim", (t) => {
+    const { right } = panel(t, titled(), { agent: project, tag: true });
+
+    const actual = right(260)[0]!;
+
+    assert.match(actual, /<(?:\w+):◆> <muted:reviewer> <dim:\(project\)>/);
+    assert.match(actual, /<dim:aaaa0001>/);
+});
+
+test("the diamond of an idle and a failed run follows the color of its state", (t) => {
+    const idle = panel(t, titled(), { agent: user, tag: true });
+    const failed = panel(
+        t,
+        { ...titled(), turns: [turn({ state: "failed", error: "boom" })] },
+        { agent: user, tag: true },
+    );
+    const stateTag = (row: string) => /<(\w+):◆> <muted:reviewer>/.exec(row)![1];
+    const stateWord = (row: string, word: string) => new RegExp(`<(\\w+):${word}>`).exec(row)![1];
+
+    const idleRow = idle.right(260)[0]!;
+    const failedRow = failed.right(260)[0]!;
+
+    assert.equal(stateTag(idleRow), stateWord(idleRow, "idle"));
+    assert.equal(stateTag(failedRow), stateWord(failedRow, "failed"));
+    assert.notEqual(stateTag(idleRow), stateTag(failedRow));
 });

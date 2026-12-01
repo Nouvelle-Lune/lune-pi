@@ -4,6 +4,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Custom agents marked in /agents.** A run of a custom agent has a `◆` in the run list, or `◈` while it works, where an inline run has `●` or `◐`. Its heading names the agent after the title, with `(project)` for a project agent, for example `Write retry tests · ◆ test-writer`. A run without a title shows `◆` before the agent's name instead. Runs that earlier versions wrote show the same marks.
+
 ## [0.2.0] - 2026-11-28
 
 > **⚠️ Breaking: `subagent_start` now requires `task` and starts one run per call.**

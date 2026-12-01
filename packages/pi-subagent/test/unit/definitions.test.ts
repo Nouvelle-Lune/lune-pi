@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+    definitionScope,
     formatDefinitionProblems,
     loadDefinitions,
     parseDefinition,
     renderRoster,
 } from "../../src/definitions.ts";
-import { definitionsDir } from "../../src/paths.ts";
+import { definitionsDir, projectDefinitionsDir } from "../../src/paths.ts";
 import { definition, tempAgentDir, writeDefinition } from "./support.ts";
 
 const reviewer = `---
@@ -297,4 +298,44 @@ test("a model that only starts with auto is still not a provider/id", (t) => {
     assert.deepEqual(definitions, []);
     assert.equal(problems[0]!.file, file);
     assert.match(problems[0]!.message, /Invalid model "automatic": use provider\/id or auto/);
+});
+
+test("a file directly in the user definitions folder has the user scope", (t) => {
+    const agentDir = tempAgentDir(t);
+    const file = join(definitionsDir(agentDir), "reviewer.md");
+
+    assert.equal(definitionScope(file, agentDir), "user");
+});
+
+test("a file in a project's definitions folder has the project scope", (t) => {
+    const agentDir = tempAgentDir(t);
+    const file = join(projectDefinitionsDir("/work/app"), "reviewer.md");
+
+    assert.equal(definitionScope(file, agentDir), "project");
+});
+
+test("a file in a folder nested under the user definitions folder has the project scope", (t) => {
+    const agentDir = tempAgentDir(t);
+    const file = join(definitionsDir(agentDir), "team", "reviewer.md");
+
+    assert.equal(definitionScope(file, agentDir), "project");
+});
+
+test("the scope ignores trailing slashes and dot segments in the agent directory and the file", (t) => {
+    const agentDir = tempAgentDir(t);
+    const file = `${definitionsDir(agentDir)}/../lune-subagents/./reviewer.md`;
+
+    assert.equal(definitionScope(file, `${agentDir}/`), "user");
+    assert.equal(definitionScope(`${definitionsDir(agentDir)}//reviewer.md`, agentDir), "user");
+    assert.equal(
+        definitionScope(`${definitionsDir(agentDir)}/../reviewer.md`, agentDir),
+        "project",
+    );
+});
+
+test("an agent directory that is the project's .pi folder makes its definitions user definitions", () => {
+    const agentDir = join("/work/app", ".pi");
+    const file = join(projectDefinitionsDir("/work/app"), "reviewer.md");
+
+    assert.equal(definitionScope(file, agentDir), "user");
 });
