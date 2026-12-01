@@ -289,7 +289,7 @@ test("an inherited run of another branch carries both heading labels", (t) => {
     assert.equal(actual, "inherited · aaaa0001 · idle · done · other branch · read-only");
 });
 
-test("a custom agent's run has a diamond, filled for a settled run and ringed for a running one, for both scopes", (t) => {
+test("a custom agent's run has the marker of an inline run: filled when settled, ringed when running, for both scopes", (t) => {
     const { list } = panel(t, [
         { title: "user-running", agent: "user", running: true },
         { title: "project-running", agent: "project", running: true },
@@ -302,11 +302,11 @@ test("a custom agent's run has a diamond, filled for a settled run and ringed fo
     const actual = list(WIDE).map((row) => /^ [› ] (\S) (\S+)/.exec(row)!.slice(1, 3));
 
     assert.deepEqual(actual, [
-        ["◈", "user-running"],
-        ["◈", "project-running"],
+        ["◐", "user-running"],
+        ["◐", "project-running"],
         ["◐", "inline-running"],
-        ["◆", "user-settled"],
-        ["◆", "project-settled"],
+        ["●", "user-settled"],
+        ["●", "project-settled"],
         ["●", "inline-settled"],
     ]);
 });
@@ -331,13 +331,13 @@ test("a run of another branch keeps the arrow marker whether or not a custom age
     ]);
 });
 
-test("a custom agent's row keeps the title clipping and the right-aligned status of an inline row", (t) => {
+test("a custom agent's row clips the title and aligns the status exactly like an inline row", (t) => {
     const { list } = panel(t, [
         { title: LONG, agent: "user" },
         { title: LONG, agent: "project", turns: [reported("needs_input")] },
         { title: LONG, agent: "user", running: true },
     ]);
-    const expected = [" › ◈ abcdefg… running ", "   ◆ abcdefghij… done ", "   ◆ abc… needs_input "];
+    const expected = [" › ◐ abcdefg… running ", "   ● abcdefghij… done ", "   ● abc… needs_input "];
 
     const actual = list(NARROW);
 
