@@ -32,6 +32,8 @@ import { Viewport } from "./viewport.ts";
 const REFRESH_INTERVAL_MS = 1000;
 const NOTICE_MS = 2500;
 const ERROR_NOTICE_MS = 6000;
+/** The heading's mark for a custom agent; the list uses it for a settled run. */
+const AGENT_MARK = "◆";
 
 export interface InspectorOptions {
     ctx: ExtensionContext;
@@ -334,7 +336,7 @@ export class SubagentInspector implements Component {
                     ? displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort)
                     : undefined;
             const status = report ?? run.state;
-            const marker = elsewhere ? "↪" : run.state === "running" ? "◐" : "●";
+            const marker = listMarker(run, elsewhere);
             // The cursor and marker take four columns, and one more separates title and status.
             const name = clipToWidth(run.title, Math.max(0, contentWidth - 5 - status.length));
             const title = this.theme.fg(elsewhere ? "muted" : "text", name);
@@ -368,25 +370,49 @@ export class SubagentInspector implements Component {
         return `${this.theme.bold("Subagents")}  ${this.theme.fg("muted", counts)}`;
     }
 
-    /** The run's title and every label that fits; a narrow pane leaves out the least useful first. */
+    /**
+     * The run's title and every label that fits; a narrow pane leaves out the least useful first.
+     * A custom agent's run shows `◆ name`, plus `(project)` for a project agent, after the title.
+     */
     private title(entry: Entry, newestHidden: number, width: number): string {
         const { run } = entry;
+        const agent = run.customAgent;
         const report =
             run.lastTurn &&
             displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort);
+        const separator = this.theme.fg("dim", " · ");
+        // Each part carries its own separator, so `(project)` can follow a title with a space.
+        const labeled = (text: string, rank: number): RankedPart => ({
+            text: separator + text,
+            rank,
+        });
         const title = this.theme.bold(run.title);
+        const mark = this.theme.fg(stateColor(run.state), AGENT_MARK);
+        const scope = agent?.scope === "project" ? this.theme.fg("dim", "(project)") : undefined;
+        // Without a title the run is named by its agent already; the mark goes before it instead.
+        const named = agent !== undefined && agent.name === run.title;
+        const lead = named ? `${mark} ${title}` : title;
         const parts: Array<RankedPart | undefined> = [
-            // A run without a readable snapshot is already named by its ID.
-            run.title !== run.id ? { text: this.theme.fg("dim", run.id), rank: 1 } : undefined,
-            { text: this.theme.fg(stateColor(run.state), run.state), rank: 5 },
-            report && run.state !== "running"
-                ? { text: this.theme.fg(reportColor(report), report), rank: 4 }
+            agent && !named
+                ? labeled(
+                      [mark, this.theme.fg("muted", agent.name), scope]
+                          .filter((text) => text !== undefined)
+                          .join(" "),
+                      3,
+                  )
                 : undefined,
-            entry.elsewhere ? { text: this.theme.fg("muted", "other branch"), rank: 3 } : undefined,
-            run.readOnly ? { text: this.theme.fg("muted", "read-only"), rank: 3 } : undefined,
-            this.details ? { text: this.theme.fg("accent", "details"), rank: 2 } : undefined,
+            named && scope ? { text: ` ${scope}`, rank: 3 } : undefined,
+            // A run without a readable snapshot is already named by its ID.
+            run.title !== run.id ? labeled(this.theme.fg("dim", run.id), 1) : undefined,
+            labeled(this.theme.fg(stateColor(run.state), run.state), 5),
+            report && run.state !== "running"
+                ? labeled(this.theme.fg(reportColor(report), report), 4)
+                : undefined,
+            entry.elsewhere ? labeled(this.theme.fg("muted", "other branch"), 3) : undefined,
+            run.readOnly ? labeled(this.theme.fg("muted", "read-only"), 3) : undefined,
+            this.details ? labeled(this.theme.fg("accent", "details"), 2) : undefined,
             newestHidden > 0
-                ? { text: this.theme.fg("accent", `↓ ${newestHidden} newer · End`), rank: 6 }
+                ? labeled(this.theme.fg("accent", `↓ ${newestHidden} newer · End`), 6)
                 : undefined,
         ];
 
@@ -394,7 +420,7 @@ export class SubagentInspector implements Component {
             fitRanked(
                 parts.filter((part) => part !== undefined),
                 width,
-                (texts) => [title, ...texts].join(this.theme.fg("dim", " · ")),
+                (texts) => lead + texts.join(""),
             ) ?? title
         );
     }
@@ -660,6 +686,20 @@ export class SubagentInspector implements Component {
             this.refreshTimer = undefined;
         }
     }
+}
+
+/**
+ * A custom agent's run has a diamond where an inline run has a circle, filled while it works. A run
+ * of another branch keeps `↪`: where it belongs matters more there than what started it.
+ */
+function listMarker(run: Run, elsewhere: boolean): string {
+    if (elsewhere) {
+        return "↪";
+    }
+
+    const running = run.state === "running";
+
+    return run.customAgent ? (running ? "◈" : AGENT_MARK) : running ? "◐" : "●";
 }
 
 /** Both parts keep start order, so a row moves only when its run starts or ends a turn. */

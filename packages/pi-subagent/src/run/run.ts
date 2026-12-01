@@ -12,6 +12,7 @@ import type {
     Theme,
 } from "@earendil-works/pi-coding-agent";
 
+import { definitionScope, type DefinitionScope } from "../definitions.ts";
 import type { ExtensionTool } from "../extension-tools.ts";
 import { formatModelRef, parseModelRef } from "../models.ts";
 import { markUserMessage, SUBAGENT_GUIDE } from "./guide.ts";
@@ -175,6 +176,21 @@ export class Run implements RunEventTarget {
 
     get title(): string {
         return this.snapshot?.title ?? this.name;
+    }
+
+    /**
+     * The agent whose definition the run started from. Undefined for an inline run and for a run
+     * without a readable snapshot, which the inspector treats alike.
+     */
+    get customAgent(): { name: string; scope: DefinitionScope } | undefined {
+        const definition = this.snapshot?.definition;
+
+        return (
+            definition && {
+                name: definition.name,
+                scope: definitionScope(definition.file, this.host.agentDir),
+            }
+        );
     }
 
     get isLive(): boolean {

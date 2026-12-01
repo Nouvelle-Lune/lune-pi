@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
-import { runSessionFile } from "../../src/paths.ts";
+import { definitionsDir, runSessionFile } from "../../src/paths.ts";
 import { RUN_ENTRY_TYPE, type SpawnEntryData, type TurnRecord } from "../../src/run/types.ts";
 import {
     assistantMessage,
@@ -34,6 +35,8 @@ interface ListedRun {
     inherited?: boolean;
     /** On an abandoned branch; these runs come first in the list of specs. */
     elsewhere?: boolean;
+    /** Started from an agent definition file of this scope; the title is then the agent's title. */
+    agent?: "user" | "project";
 }
 
 const reported = (status: "done" | "needs_input" | "blocked") =>
@@ -45,7 +48,7 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
     const session = parentSession(t, agentDir);
     const ids = runs.map((_, index) => `aaaa${String(index + 1).padStart(4, "0")}`);
 
-    runs.forEach(({ title, turns = [reported("done")], inherited, elsewhere }, index) => {
+    runs.forEach(({ title, turns = [reported("done")], inherited, elsewhere, agent }, index) => {
         const id = ids[index]!;
 
         // The first run after the abandoned ones starts a new branch from the root.
@@ -54,7 +57,19 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
         }
 
         const spec: RunFileSpec = {
-            snapshot: { title },
+            snapshot: {
+                title,
+                ...(agent && {
+                    definition: {
+                        name: "reviewer",
+                        body: "Review.",
+                        file:
+                            agent === "user"
+                                ? join(definitionsDir(agentDir), "reviewer.md")
+                                : "/work/.pi/lune-subagents/reviewer.md",
+                    },
+                }),
+            },
             // A run without an ended turn has no messages, or it would restore as interrupted.
             messages: turns.length > 0 ? [userMessage("Task."), assistantMessage("Answer.")] : [],
             turns,
@@ -272,4 +287,59 @@ test("an inherited run of another branch carries both heading labels", (t) => {
     const actual = heading(WIDE);
 
     assert.equal(actual, "inherited · aaaa0001 · idle · done · other branch · read-only");
+});
+
+test("a custom agent's run has a diamond, filled for a settled run and ringed for a running one, for both scopes", (t) => {
+    const { list } = panel(t, [
+        { title: "user-running", agent: "user", running: true },
+        { title: "project-running", agent: "project", running: true },
+        { title: "user-settled", agent: "user" },
+        { title: "project-settled", agent: "project" },
+        { title: "inline-running", running: true },
+        { title: "inline-settled" },
+    ]);
+
+    const actual = list(WIDE).map((row) => /^ [› ] (\S) (\S+)/.exec(row)!.slice(1, 3));
+
+    assert.deepEqual(actual, [
+        ["◈", "user-running"],
+        ["◈", "project-running"],
+        ["◐", "inline-running"],
+        ["◆", "user-settled"],
+        ["◆", "project-settled"],
+        ["●", "inline-settled"],
+    ]);
+});
+
+test("a run of another branch keeps the arrow marker whether or not a custom agent started it", (t) => {
+    const { list } = panel(
+        t,
+        [
+            { title: "agent-run", agent: "user" },
+            { title: "project-run", agent: "project", running: true },
+            { title: "inline-run" },
+        ],
+        { otherBranch: true },
+    );
+
+    const actual = list(WIDE).map((row) => /^ [› ] (\S) (\S+)/.exec(row)!.slice(1, 3));
+
+    assert.deepEqual(actual, [
+        ["↪", "project-run"],
+        ["↪", "agent-run"],
+        ["↪", "inline-run"],
+    ]);
+});
+
+test("a custom agent's row keeps the title clipping and the right-aligned status of an inline row", (t) => {
+    const { list } = panel(t, [
+        { title: LONG, agent: "user" },
+        { title: LONG, agent: "project", turns: [reported("needs_input")] },
+        { title: LONG, agent: "user", running: true },
+    ]);
+    const expected = [" › ◈ abcdefg… running ", "   ◆ abcdefghij… done ", "   ◆ abc… needs_input "];
+
+    const actual = list(NARROW);
+
+    assert.deepEqual(actual, expected);
 });

@@ -54,8 +54,9 @@ directly.
 
 The inspector puts runs on the left and the selected transcript on the right. Running runs move to
 the top of the list, and the selection stays on its run when the order changes. Tool calls and
-finished thinking occupy compact rows; messages and reports remain readable in full. The heading
-shows the run's state, model and thinking level. Press `d` for start values, token usage and workspace
+finished thinking occupy compact rows; messages and reports remain readable in full. A custom
+agent's run has a diamond in the list. The heading shows the run's state, model and thinking level,
+and a custom agent's name. Press `d` for start values, token usage and workspace
 details. It reopens on the run you had selected.
 
 | Action                         | Keys                               |

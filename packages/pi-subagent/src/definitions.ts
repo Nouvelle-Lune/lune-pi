@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
@@ -40,6 +40,15 @@ const FIELDS = new Set(["name", "description", "tools", "model", "thinking", "is
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const INLINE_NAME_PATTERN = /^run-\d+$/;
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
+
+/**
+ * The scope of a definition file, from where it sits: the user's definitions are directly in the
+ * agent directory's folder, and every other file came from a project. A run records only the file,
+ * so this rule also covers runs that earlier versions wrote.
+ */
+export function definitionScope(file: string, agentDir: string): DefinitionScope {
+    return resolve(dirname(file)) === resolve(definitionsDir(agentDir)) ? "user" : "project";
+}
 
 /**
  * User definitions and, in a trusted project, the project's own. A project definition replaces a

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
+import { definitionsDir } from "../../src/paths.ts";
 import { Run } from "../../src/run/run.ts";
 import { parentSession, restoredRun, runHost, tempAgentDir, writeRunFile } from "./support.ts";
 
@@ -81,4 +83,53 @@ test("branchRuns and otherBranchRuns return the two halves of runsByBranch", (t)
     assert.deepEqual(manager.branchRuns(), here);
     assert.deepEqual(manager.otherBranchRuns(), elsewhere);
     assert.ok(here.length + elsewhere.length >= 2);
+});
+
+test("an inline run has no custom agent", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", { snapshot: { name: "run-1" } });
+
+    assert.equal(run.customAgent, undefined);
+});
+
+test("a run whose file cannot be read has no custom agent", (t) => {
+    const agentDir = tempAgentDir(t);
+    const file = writeRunFile(agentDir, "parent", "r1", {
+        snapshot: { definition: { name: "reviewer", body: "", file: "/x/reviewer.md" } },
+    });
+
+    writeFileSync(file, "{not json at all\n");
+
+    const run = Run.restore(
+        { id: "r1", file, spawnEntryId: "spawn", parentSessionId: "parent", readOnly: false },
+        runHost(agentDir),
+    );
+
+    assert.equal(run.customAgent, undefined);
+});
+
+test("a run restored from an old snapshot with only name, body and file has the scope of its path", (t) => {
+    const agentDir = tempAgentDir(t);
+    const user = restoredRun(agentDir, "r1", {
+        snapshot: {
+            name: "reviewer",
+            definition: {
+                name: "reviewer",
+                body: "Review.",
+                file: join(definitionsDir(agentDir), "reviewer.md"),
+            },
+        },
+    });
+    const project = restoredRun(agentDir, "r2", {
+        snapshot: {
+            name: "linter",
+            definition: {
+                name: "linter",
+                body: "Lint.",
+                file: "/work/.pi/lune-subagents/linter.md",
+            },
+        },
+    });
+
+    assert.deepEqual(user.customAgent, { name: "reviewer", scope: "user" });
+    assert.deepEqual(project.customAgent, { name: "linter", scope: "project" });
 });
