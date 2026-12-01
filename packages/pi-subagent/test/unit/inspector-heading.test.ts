@@ -467,129 +467,156 @@ test("in a pane too narrow for all settings on one row the parts that do not fit
     }
 });
 
-// The mark of a custom agent in the heading
+// The heading and the Agent row of a custom agent's run
 
-const user = { name: "reviewer", scope: "user" } as const;
-const project = { name: "reviewer", scope: "project" } as const;
+const user = { name: "test-writer", scope: "user" } as const;
+const project = { name: "test-writer", scope: "project" } as const;
 const titled = (): RunFileSpec => ({
-    ...named("reviewer"),
-    snapshot: { name: "reviewer", title: "Security review" },
+    ...named("test-writer"),
+    snapshot: {
+        name: "test-writer",
+        title: "Security review",
+        model: "anthropic/claude-opus-5-5",
+        thinking: "high",
+    },
+});
+/** Long enough that the narrowest pane cannot hold `Agent <name> · project` on one row. */
+const LONG_AGENT = { name: "a".repeat(40), scope: "project" } as const;
+
+/** The widths at which the right pane's content is `content` columns wide. */
+function widthWithContent(content: number): number {
+    for (let width = 72; width <= 200; width++) {
+        if (paneGeometry(width, ROWS).rightWidth - 2 === content) {
+            return width;
+        }
+    }
+
+    throw new Error(`No overlay width gives a right pane content of ${content} columns.`);
+}
+
+test("the heading of a custom agent's run is the heading of an inline run, with no agent name, diamond or scope", (t) => {
+    const inline = panel(t, titled());
+    const expected = "Security review · aaaa0001 · idle · done";
+
+    for (const agent of [user, project]) {
+        const { right } = panel(t, titled(), { agent });
+        const actual = right(140)[0]!;
+
+        assert.equal(inline.right(140)[0], expected);
+        assert.equal(actual, expected);
+        assert.doesNotMatch(actual, /◆|\(project\)|test-writer/);
+    }
 });
 
-test("the heading of a run that is not from a custom agent has no agent part", (t) => {
-    const { right } = panel(t, named("run-1"));
+test("an untitled custom agent's run is headed by its name like an inline run", (t) => {
+    const { right } = panel(t, named("test-writer"), { agent: project });
 
-    assert.equal(right(140)[0], "run-1 · aaaa0001 · idle · done");
+    assert.equal(right(140)[0], "test-writer · aaaa0001 · idle · done");
 });
 
-test("a titled user agent's heading shows the diamond and the agent name after the title", (t) => {
-    const { right } = panel(t, titled(), { agent: user });
-
-    assert.equal(right(140)[0], "Security review · ◆ reviewer · aaaa0001 · idle · done");
-});
-
-test("a titled project agent's heading adds (project) after the agent name", (t) => {
-    const { right } = panel(t, titled(), { agent: project });
-
-    assert.equal(right(140)[0], "Security review · ◆ reviewer (project) · aaaa0001 · idle · done");
-});
-
-test("an untitled agent run names the agent once, with the diamond before it", (t) => {
-    const userRun = panel(t, named("reviewer"), { agent: user });
-    const projectRun = panel(t, named("reviewer"), { agent: project });
-
-    assert.equal(userRun.right(140)[0], "◆ reviewer · aaaa0001 · idle · done");
-    assert.equal(projectRun.right(140)[0], "◆ reviewer (project) · aaaa0001 · idle · done");
-});
-
-test("a custom agent's run of another branch keeps the diamond and adds the other branch label", (t) => {
+test("a custom agent's run of another branch has the inline heading with the other branch label", (t) => {
     const { right } = panel(t, titled(), { agent: project, otherBranch: true });
 
-    assert.equal(
-        right(140)[0],
-        "Security review · ◆ reviewer (project) · aaaa0001 · idle · done · other branch",
-    );
+    assert.equal(right(140)[0], "Security review · aaaa0001 · idle · done · other branch");
 });
 
-test("a narrow titled agent heading drops the id, then the agent part, then the report, and never the title or state before that", (t) => {
+test("a user agent's run has an Agent row right below the heading and above the Model row", (t) => {
+    const { right } = panel(t, titled(), { agent: user });
+    const rows = right(140);
+
+    assert.equal(rows[1], "Agent test-writer");
+    assert.equal(rows[2], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("a project agent's run adds the project scope after the name", (t) => {
     const { right } = panel(t, titled(), { agent: project });
-    const cases: Array<[width: number, expected: string]> = [
-        [100, "Security review · ◆ reviewer (project) · aaaa0001 · idle · done"],
-        [92, "Security review · ◆ reviewer (project) · idle · done"],
-        [78, "Security review · idle · done"],
+    const rows = right(140);
+
+    assert.equal(rows[1], "Agent test-writer · project");
+    assert.equal(rows[2], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("an untitled agent run still has the Agent row", (t) => {
+    const { right } = panel(t, named("test-writer"), { agent: project });
+    const rows = right(140);
+
+    assert.equal(rows[0], "test-writer · aaaa0001 · idle · done");
+    assert.equal(rows[1], "Agent test-writer · project");
+});
+
+test("a run that is not from a custom agent has no Agent row", (t) => {
+    const { right } = panel(t, titled());
+    const rows = right(140);
+
+    assert.doesNotMatch(rows.join("\n"), /Agent|test-writer/);
+    assert.equal(rows[1], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("the Agent row colors the label muted, the name accent, the separator dim and the scope muted", (t) => {
+    const projectRun = panel(t, titled(), { agent: project, tag: true });
+    const userRun = panel(t, titled(), { agent: user, tag: true });
+
+    // Tagged borders break the pane split, so the whole rendered screen is searched.
+    assert.match(
+        projectRun.inspector.render(140).join("\n"),
+        /<muted:Agent> <accent:test-writer><dim: · ><muted:project> /,
+    );
+    assert.match(
+        userRun.inspector.render(140).join("\n"),
+        /<muted:Agent> <accent:test-writer> +<border:/,
+    );
+});
+
+test("a narrow pane drops the Agent label, then puts the scope on its own row, and never cuts", (t) => {
+    const name = LONG_AGENT.name;
+    const { right, rightWidth } = panel(t, titled(), { agent: LONG_AGENT });
+    // Content widths: 56 holds the full row, 50 only the row without the label, 45 neither.
+    const cases: Array<[content: number, expected: string[]]> = [
+        [56, [`Agent ${name} · project`]],
+        [50, [`${name} · project`]],
+        [45, [name, "project"]],
     ];
 
-    for (const [width, expected] of cases) {
-        const actual = right(width)[0];
+    for (const [content, expected] of cases) {
+        const width = widthWithContent(content);
+        const rows = right(width);
 
-        assert.equal(actual, expected, `${width}`);
-        assert.doesNotMatch(actual!, /…/);
+        assert.equal(rightWidth(width) - 2, content);
+        assert.deepEqual(rows.slice(1, 1 + expected.length), expected, `${content}`);
+        assert.match(rows[1 + expected.length]!, /^Model|^anthropic/, `${content}`);
+        assert.doesNotMatch(rows.join("\n"), /…/, `${content}`);
     }
 });
 
-test("a long title loses the agent part before the report and the state", (t) => {
-    const title = "x".repeat(36);
-    const { right } = panel(
-        t,
-        { ...named("reviewer"), snapshot: { name: "reviewer", title } },
-        { agent: user },
-    );
+test("a name wider than the pane wraps whole and a user agent has no scope row", (t) => {
+    const name = "b".repeat(50);
+    const projectRun = panel(t, titled(), { agent: { name, scope: "project" } });
+    const userRun = panel(t, titled(), { agent: { name, scope: "user" } });
+    const width = widthWithContent(45);
+    const wrapped = wrapTextWithAnsi(name, 45);
 
-    assert.equal(right(72)[0], `${title} · idle`);
+    assert.ok(wrapped.length >= 2);
+    assert.deepEqual(projectRun.right(width).slice(1, 2 + wrapped.length), [...wrapped, "project"]);
+    assert.deepEqual(userRun.right(width).slice(1, 1 + wrapped.length), wrapped);
+    assert.doesNotMatch(userRun.right(width).join("\n"), /project|…/);
 });
 
-test("the heading of a long title keeps the whole title and never an ellipsis at any width", (t) => {
-    const title = "t".repeat(45);
-    const { right } = panel(
-        t,
-        { ...named("reviewer"), snapshot: { name: "reviewer", title } },
-        { agent: project },
-    );
+test("the Agent row takes a transcript row so the frame keeps its height", (t) => {
+    const inline = panel(t, named("test-writer"));
+    const agent = panel(t, named("test-writer"), { agent: project });
+    const first = (rows: string[]) => rows.findIndex((row) => row.includes("Review the diff."));
 
-    for (let width = 72; width <= 140; width += 4) {
-        const row = right(width)[0]!;
-
-        assert.ok(row.startsWith(title), `${width}: ${row}`);
-        assert.doesNotMatch(row, /…/, `${width}`);
-    }
+    assert.equal(agent.inspector.render(140).length, inline.inspector.render(140).length);
+    assert.equal(first(agent.right(140)) - first(inline.right(140)), 1);
+    assert.equal(agent.right(140).length, inline.right(140).length);
 });
 
-test("an untitled project agent drops (project) with the rest of the agent part before the report", (t) => {
-    const { right } = panel(t, named("reviewer"), { agent: project });
-    const cases: Array<[width: number, expected: string]> = [
-        [72, "◆ reviewer (project) · aaaa0001 · idle · done"],
-        [70, "◆ reviewer (project) · idle · done"],
-        [60, "◆ reviewer · idle · done"],
-    ];
+test("a scope row of a narrow pane takes a second transcript row", (t) => {
+    const inline = panel(t, named("test-writer"));
+    const agent = panel(t, named("test-writer"), { agent: LONG_AGENT });
+    const width = widthWithContent(45);
+    const first = (rows: string[]) => rows.findIndex((row) => row.includes("Review the diff."));
 
-    for (const [width, expected] of cases) {
-        assert.equal(right(width)[0], expected, `${width}`);
-    }
-});
-
-test("the diamond takes the state color, the agent name muted and (project) dim", (t) => {
-    const { right } = panel(t, titled(), { agent: project, tag: true });
-
-    const actual = right(260)[0]!;
-
-    assert.match(actual, /<(?:\w+):◆> <muted:reviewer> <dim:\(project\)>/);
-    assert.match(actual, /<dim:aaaa0001>/);
-});
-
-test("the diamond of an idle and a failed run follows the color of its state", (t) => {
-    const idle = panel(t, titled(), { agent: user, tag: true });
-    const failed = panel(
-        t,
-        { ...titled(), turns: [turn({ state: "failed", error: "boom" })] },
-        { agent: user, tag: true },
-    );
-    const stateTag = (row: string) => /<(\w+):◆> <muted:reviewer>/.exec(row)![1];
-    const stateWord = (row: string, word: string) => new RegExp(`<(\\w+):${word}>`).exec(row)![1];
-
-    const idleRow = idle.right(260)[0]!;
-    const failedRow = failed.right(260)[0]!;
-
-    assert.equal(stateTag(idleRow), stateWord(idleRow, "idle"));
-    assert.equal(stateTag(failedRow), stateWord(failedRow, "failed"));
-    assert.notEqual(stateTag(idleRow), stateTag(failedRow));
+    assert.equal(first(agent.right(width)) - first(inline.right(width)), 2);
+    assert.equal(agent.inspector.render(width).length, inline.inspector.render(width).length);
 });
