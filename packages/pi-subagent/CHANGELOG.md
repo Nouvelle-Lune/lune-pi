@@ -6,6 +6,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Added
 
+- **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions, reports and worktrees stay, and a message to an archived run restores it. The archive follows the session branch.
 - **Custom agent shown in /agents.** A custom agent's run has an Agent row below its heading, with the agent's name and `project` for a project agent, for example `Agent test-writer · project`. The run list keeps the same marks for every run. Runs that earlier versions wrote show the row too.
 
 ## [0.2.0] - 2026-11-28

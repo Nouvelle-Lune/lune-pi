@@ -44,10 +44,12 @@ const LATEST_RANK = 1;
 const HINT_RANK = 0;
 
 /**
- * The Dock item of the runs on the current branch, and of runs on other branches that still work
- * or whose ended turn waits for that branch. Its lines count the runs by status and never cut a part: a narrow cell
- * leaves out whole parts, then the title. A failed or blocked turn turns the marker red for a short
- * time, or until the user sees the run in the inspector; a later failure turns it red again.
+ * The Dock item of the unarchived runs on the current branch, and of unarchived runs on other
+ * branches that still work or whose ended turn waits for that branch. Its lines count the runs by
+ * status and never cut a part: a narrow cell leaves out whole parts, then the title. A failed or
+ * blocked turn turns the marker red for a short time, or until the user sees the run in the
+ * inspector or archives it; a later failure turns it red again. With only archived runs, the item
+ * looks as it does without runs.
  */
 export class SubagentDockContribution {
     private ctx: ExtensionContext | undefined;
@@ -95,7 +97,8 @@ export class SubagentDockContribution {
 
     /**
      * This branch's runs, and the runs of other branches that still work, such as runs kept running
-     * on a tree navigation, or whose ended turn waits for their branch.
+     * on a tree navigation, or whose ended turn waits for their branch. Archived runs are left out.
+     * Their alerts end too, so a restored run does not raise one that was dismissed.
      */
     private runs(): { here: Run[]; elsewhere: Run[] } {
         const manager = this.manager;
@@ -104,12 +107,19 @@ export class SubagentDockContribution {
             return { here: [], elsewhere: [] };
         }
 
-        const { here, elsewhere } = manager.runsByBranch();
+        const { here, elsewhere, archive } = manager.runsByBranch();
+
+        for (const run of here) {
+            if (archive.has(run.id) && run.needsAttention) {
+                this.alerts.acknowledge(alertKey(run));
+            }
+        }
 
         return {
-            here,
+            here: here.filter((run) => !archive.has(run.id)),
             elsewhere: elsewhere.filter(
-                (run) => run.state === "running" || manager.hasDeferred(run),
+                (run) =>
+                    !archive.has(run.id) && (run.state === "running" || manager.hasDeferred(run)),
             ),
         };
     }

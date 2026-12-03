@@ -33,6 +33,9 @@ const REFRESH_INTERVAL_MS = 1000;
 const NOTICE_MS = 2500;
 const ERROR_NOTICE_MS = 6000;
 
+/** The selection key of the fold row; no run ID looks like it. */
+const FOLD_ID = "archived";
+
 export interface InspectorOptions {
     ctx: ExtensionContext;
     manager: RunManager;
@@ -65,7 +68,7 @@ export async function openSubagentInspector(options: InspectorOptions): Promise<
 interface FrameLayout {
     geometry: PaneGeometry;
     listStart: number;
-    /** Run IDs as the list showed them, so a click selects the run the user saw in that row. */
+    /** Row keys as the list showed them, so a click selects the row the user saw. */
     order: readonly string[];
 }
 
@@ -73,8 +76,9 @@ interface FrameLayout {
  * The `/agents` panel: runs on the left, the selected run's live transcript on the right.
  *
  * Runs of the current branch come first; runs of other branches follow, dimmed, so their reports
- * can be copied over. Running runs lead each group. Every write goes through the manager, which
- * enforces read-only runs.
+ * can be copied over. Running runs lead each group. Archived runs sit behind a fold row that the
+ * user opens and closes; the manager remembers its state. Every write goes through the manager,
+ * which enforces read-only runs.
  */
 export class SubagentInspector implements Component {
     private readonly ctx: ExtensionContext;
@@ -111,8 +115,14 @@ export class SubagentInspector implements Component {
         this.terminalRows = terminalRows;
         this.theme = options.ctx.ui.theme;
         this.transcripts = new TranscriptRenderer(this.theme);
-        // A remembered run that is no longer listed falls back to the first one on render.
-        this.selectedId = this.manager.inspectorRunId ?? this.entries()[0]?.run.id;
+        // A remembered run that is not listed falls back to the first row: it left the branch, or
+        // it is archived and the fold is closed.
+        const rows = this.rows();
+        const remembered = this.manager.inspectorRunId;
+
+        this.selectedId = rows.some((row) => rowId(row) === remembered)
+            ? remembered
+            : rows[0] && rowId(rows[0]);
         // The list shows states only, so another run's streamed tokens change nothing on screen.
         this.unsubscribe = this.manager.subscribe((change, run) => {
             if (change === "state" || run?.id === this.selectedId) {
@@ -140,7 +150,9 @@ export class SubagentInspector implements Component {
             return;
         }
 
-        const entry = this.selected();
+        const rows = this.rows();
+        const row = rows[this.settle(rows)];
+        const entry = row?.kind === "run" ? row : undefined;
 
         if (matchesKey(data, Key.shift("up")) || data === "K") {
             this.scroll(-1);
@@ -156,6 +168,8 @@ export class SubagentInspector implements Component {
         } else if (matchesKey(data, Key.end)) {
             this.viewport.follow();
             this.requestRender();
+        } else if (matchesKey(data, Key.enter) && row?.kind === "fold") {
+            this.toggleFold();
         } else if (matchesKey(data, Key.enter) && entry) {
             this.startChat(entry);
         } else if (data === "d" && entry) {
@@ -166,6 +180,10 @@ export class SubagentInspector implements Component {
             this.stop(entry.run);
         } else if (data === "c" && entry) {
             this.copy(entry);
+        } else if (data === "a" && entry) {
+            this.toggleArchived(entry, rows);
+        } else if (data === "A") {
+            this.archiveSettled(rows);
         }
     }
 
@@ -204,27 +222,26 @@ export class SubagentInspector implements Component {
             return undefined;
         }
 
-        const runId = layout.order[layout.listStart + row];
+        const rowKey = layout.order[layout.listStart + row];
 
-        if (runId === undefined) {
+        if (rowKey === undefined) {
             return undefined;
         }
 
-        this.select(runId);
+        this.select(rowKey);
+
+        if (rowKey === FOLD_ID) {
+            this.toggleFold();
+        }
 
         return { handled: true };
     }
 
     render(width: number): string[] {
-        const entries = this.entries();
-        let index = entries.findIndex((entry) => entry.run.id === this.selectedId);
-
-        if (index === -1 && entries.length > 0) {
-            index = 0;
-            this.selectedId = entries[0]!.run.id;
-        }
-
-        const selected = entries[index];
+        const rows = this.rows();
+        const index = this.settle(rows);
+        const row = rows[index];
+        const selected = row?.kind === "run" ? row : undefined;
 
         this.syncRefreshTimer(selected?.run);
 
@@ -234,11 +251,19 @@ export class SubagentInspector implements Component {
 
         const geometry = paneGeometry(width, this.terminalRows());
         const { bodyHeight, leftWidth, rightWidth } = geometry;
-        const listStart = listWindowStart(Math.max(0, index), entries.length, bodyHeight);
-        const left = this.listRows(entries, listStart, index, leftWidth, bodyHeight);
+        const listStart = listWindowStart(Math.max(0, index), rows.length, bodyHeight);
+        const left = this.listRows(rows, listStart, index, leftWidth, bodyHeight);
         let right: string[];
 
-        if (selected) {
+        if (row?.kind === "fold") {
+            const text =
+                "Archived runs are hidden from the Dock and from the main agent's run list. " +
+                `Enter ${row.open ? "hides" : "shows"} them; a restores the selected run.`;
+
+            right = wrapTextWithAnsi(text, Math.max(1, rightWidth - 2)).map((line) =>
+                cell(this.theme.fg("muted", line), rightWidth),
+            );
+        } else if (selected) {
             const contentWidth = Math.max(1, rightWidth - 2);
             const transcript = this.details
                 ? detailRows(selected.run, this.theme, contentWidth)
@@ -265,13 +290,13 @@ export class SubagentInspector implements Component {
             right = [cell(this.theme.fg("muted", "No subagent runs in this session."), rightWidth)];
         }
 
-        this.layout = { geometry, listStart, order: entries.map((entry) => entry.run.id) };
+        this.layout = { geometry, listStart, order: rows.map(rowId) };
 
         return assembleFrame(this.theme, geometry, {
-            header: cell(this.header(entries), geometry.innerWidth),
+            header: cell(this.header(rows, geometry.innerWidth - 2), geometry.innerWidth),
             left,
             right,
-            footer: this.footer(geometry.innerWidth, selected),
+            footer: this.footer(geometry.innerWidth, row, rows),
         });
     }
 
@@ -305,21 +330,77 @@ export class SubagentInspector implements Component {
         this.unsubscribe = undefined;
     }
 
-    private entries(): Entry[] {
-        const { here, elsewhere } = this.manager.runsByBranch();
-
-        return [
-            ...runningFirst(here).map((run) => ({ run, elsewhere: false })),
-            ...runningFirst(elsewhere).map((run) => ({ run, elsewhere: true })),
+    /**
+     * The rows as the list shows them: the unarchived runs of this branch, those of other
+     * branches, then the fold row when any run is archived, and the archived runs when it is open.
+     */
+    private rows(): Row[] {
+        const { here, elsewhere, archive, archived } = this.manager.runsByBranch();
+        const unarchived = (runs: readonly Run[]): Run[] =>
+            runs.filter((run) => !archive.has(run.id));
+        const rows: Row[] = [
+            ...runningFirst(unarchived(here)).map((run) => runEntry(run, false, false)),
+            ...runningFirst(unarchived(elsewhere)).map((run) => runEntry(run, true, false)),
         ];
+
+        if (archived.length > 0) {
+            const open = this.manager.inspectorArchiveOpen;
+
+            rows.push({ kind: "fold", count: archived.length, open });
+
+            if (open) {
+                const other = new Set(elsewhere);
+
+                rows.push(...archived.map((run) => runEntry(run, other.has(run), true)));
+            }
+        }
+
+        return rows;
     }
 
-    private selected(): Entry | undefined {
-        return this.entries().find((entry) => entry.run.id === this.selectedId);
+    /**
+     * The index of the selected row, or -1 when no row is listed. A selected run that left the list
+     * gives way to the run that followed it in its part of the list, else the one before it, else
+     * the fold row. With no record of the earlier list, the first row is selected.
+     */
+    private settle(
+        rows: readonly Row[],
+        before: readonly string[] = this.layout?.order ?? [],
+    ): number {
+        const keys = rows.map(rowId);
+        const found = keys.indexOf(this.selectedId ?? "");
+
+        if (found !== -1 || rows.length === 0) {
+            return found;
+        }
+
+        const was = before.indexOf(this.selectedId ?? "");
+        const fold = before.indexOf(FOLD_ID);
+        let target: string | undefined;
+
+        if (was !== -1) {
+            // The fold row divides the list into two parts; the selection stays in its own part.
+            const from = fold === -1 || was < fold ? 0 : fold + 1;
+            const to = fold === -1 || was > fold ? before.length : fold;
+            const part = before.slice(from, to);
+            const at = was - from;
+            const listed = (key: string): boolean => key !== FOLD_ID && keys.includes(key);
+
+            target =
+                part.slice(at + 1).find(listed) ??
+                part.slice(0, at).reverse().find(listed) ??
+                (keys.includes(FOLD_ID) ? FOLD_ID : undefined);
+        }
+
+        this.selectedId = target ?? keys[0];
+        this.details = false;
+        this.viewport.follow();
+
+        return keys.indexOf(this.selectedId!);
     }
 
     private listRows(
-        entries: readonly Entry[],
+        entries: readonly Row[],
         start: number,
         selected: number,
         width: number,
@@ -329,7 +410,33 @@ export class SubagentInspector implements Component {
         const contentWidth = width - 2;
 
         for (let index = start; index < Math.min(entries.length, start + height); index++) {
-            const { run, elsewhere } = entries[index]!;
+            const entry = entries[index]!;
+            const cursor = index === selected ? this.theme.fg("accent", "›") : " ";
+            const emphasize = (text: string): string =>
+                index === selected ? this.theme.bold(text) : text;
+
+            if (entry.kind === "fold") {
+                // The label sits under the titles, and `show` or `hide` in the status column.
+                const action = entry.open ? "hide" : "show";
+                const label = clipToWidth(
+                    `${entry.count} archived`,
+                    Math.max(0, contentWidth - 5 - action.length),
+                );
+                const gap = Math.max(1, contentWidth - 4 - visibleWidth(label) - action.length);
+
+                rows.push(
+                    cell(
+                        `${cursor}   ${emphasize(this.theme.fg("muted", label))}` +
+                            " ".repeat(gap) +
+                            this.theme.fg("dim", action),
+                        width,
+                    ),
+                );
+                continue;
+            }
+
+            const { run, elsewhere, archived } = entry;
+            const dimmed = elsewhere || archived;
             // One status per run, as in the Dock, so that it fits whole in the narrowest list.
             const report =
                 run.state === "idle" && run.lastTurn
@@ -339,14 +446,14 @@ export class SubagentInspector implements Component {
             const marker = listMarker(run, elsewhere);
             // The cursor and marker take four columns, and one more separates title and status.
             const name = clipToWidth(run.title, Math.max(0, contentWidth - 5 - status.length));
-            const title = this.theme.fg(elsewhere ? "muted" : "text", name);
+            const title = this.theme.fg(dimmed ? "muted" : "text", name);
             const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - status.length);
             const text =
-                (index === selected ? this.theme.fg("accent", "›") : " ") +
+                cursor +
                 " " +
-                this.theme.fg(elsewhere ? "dim" : stateColor(run.state), marker) +
+                this.theme.fg(dimmed ? "dim" : stateColor(run.state), marker) +
                 " " +
-                (index === selected ? this.theme.bold(title) : title) +
+                emphasize(title) +
                 " ".repeat(gap) +
                 this.theme.fg(report ? reportColor(report) : stateColor(run.state), status);
             rows.push(cell(text, width));
@@ -355,19 +462,37 @@ export class SubagentInspector implements Component {
         return paintScrollbar(this.theme, rows, start, height, entries.length);
     }
 
-    private header(entries: readonly Entry[]): string {
-        const running = entries.filter((entry) => entry.run.state === "running").length;
-        const here = entries.filter((entry) => !entry.elsewhere).length;
-        const elsewhere = entries.length - here;
-        const counts = [
-            `${here} on this branch`,
-            elsewhere > 0 ? `${elsewhere} on other branches` : undefined,
-            running > 0 ? this.theme.fg("warning", `${running} running`) : undefined,
-        ]
-            .filter((part) => part !== undefined)
-            .join(this.theme.fg("dim", " · "));
+    /** Counts of the unarchived runs, and of the archived ones; a narrow header drops whole counts. */
+    private header(rows: readonly Row[], width: number): string {
+        const runs = rows.filter((row) => row.kind === "run");
+        const running = runs.filter((entry) => entry.run.state === "running").length;
+        const here = runs.filter((entry) => !entry.elsewhere && !entry.archived).length;
+        const elsewhere = runs.filter((entry) => entry.elsewhere && !entry.archived).length;
+        const archived = rows.find((row) => row.kind === "fold")?.count ?? 0;
+        const parts: Array<RankedPart | undefined> = [
+            { text: this.theme.fg("muted", `${here} on this branch`), rank: 4 },
+            elsewhere > 0
+                ? { text: this.theme.fg("muted", `${elsewhere} on other branches`), rank: 3 }
+                : undefined,
+            archived > 0
+                ? { text: this.theme.fg("muted", `${archived} archived`), rank: 2 }
+                : undefined,
+            running > 0
+                ? { text: this.theme.fg("warning", `${running} running`), rank: 5 }
+                : undefined,
+        ];
+        const name = this.theme.bold("Subagents");
 
-        return `${this.theme.bold("Subagents")}  ${this.theme.fg("muted", counts)}`;
+        return (
+            fitRanked(
+                parts.filter((part) => part !== undefined),
+                width,
+                (texts) =>
+                    texts.length === 0
+                        ? name
+                        : `${name}  ${texts.join(this.theme.fg("dim", " · "))}`,
+            ) ?? name
+        );
     }
 
     /** The run's title and every label that fits; a narrow pane leaves out the least useful first. */
@@ -510,7 +635,9 @@ export class SubagentInspector implements Component {
         ];
     }
 
-    private footer(width: number, entry: Entry | undefined): string {
+    private footer(width: number, row: Row | undefined, rows: readonly Row[]): string {
+        const entry = row?.kind === "run" ? row : undefined;
+
         if (this.chat) {
             const targetWidth = Math.max(0, Math.floor((width - 2) / 2) - 5);
             const target = clipToWidth(entry?.run.title ?? "run", targetWidth);
@@ -524,39 +651,62 @@ export class SubagentInspector implements Component {
             return cell(this.theme.fg(this.notice.color, this.notice.text), width);
         }
 
-        const hints = [
-            "↑↓ run",
-            "⇧↑↓ scroll",
-            "Home/End",
-            "Enter chat",
-            "d details",
-            "x stop",
-            entry?.elsewhere ? "c copy report" : undefined,
-            "Esc close",
-        ];
-
-        return cell(
-            this.theme.fg("dim", hints.filter((hint) => hint !== undefined).join(" · ")),
-            width,
+        // A narrow footer drops whole hints, the lowest rank first; the last of equals goes first.
+        const settled = rows.some(
+            (candidate) =>
+                candidate.kind === "run" &&
+                !candidate.archived &&
+                candidate.run.state !== "running",
         );
+        const hints: Array<RankedPart | undefined> =
+            row?.kind === "fold"
+                ? [
+                      { text: "↑↓ run", rank: 8 },
+                      { text: `Enter ${row.open ? "hide" : "show"}`, rank: 7 },
+                      settled ? { text: "A archive settled", rank: 3 } : undefined,
+                      { text: "Esc close", rank: 9 },
+                  ]
+                : [
+                      { text: "↑↓ run", rank: 8 },
+                      { text: "⇧↑↓ scroll", rank: 2 },
+                      { text: "Home/End", rank: 1 },
+                      { text: "Enter chat", rank: 7 },
+                      { text: "d details", rank: 4 },
+                      { text: "x stop", rank: 5 },
+                      entry?.archived
+                          ? { text: "a restore", rank: 6 }
+                          : entry && entry.run.state !== "running"
+                            ? { text: "a archive", rank: 6 }
+                            : undefined,
+                      settled ? { text: "A archive settled", rank: 3 } : undefined,
+                      entry?.elsewhere ? { text: "c copy report", rank: 5 } : undefined,
+                      { text: "Esc close", rank: 9 },
+                  ];
+        const line = fitRanked(
+            hints.filter((hint) => hint !== undefined),
+            Math.max(0, width - 2),
+            (texts) => this.theme.fg("dim", texts.join(" · ")),
+        );
+
+        return cell(line ?? "", width);
     }
 
     private moveSelection(step: number): void {
-        const entries = this.entries();
-        const index = entries.findIndex((entry) => entry.run.id === this.selectedId);
-        const next = entries[Math.min(entries.length - 1, Math.max(0, index + step))];
+        const rows = this.rows();
+        const index = this.settle(rows);
+        const next = rows[Math.min(rows.length - 1, Math.max(0, index + step))];
 
         if (next) {
-            this.select(next.run.id);
+            this.select(rowId(next));
         }
     }
 
-    private select(runId: string): void {
-        if (runId === this.selectedId) {
+    private select(key: string): void {
+        if (key === this.selectedId) {
             return;
         }
 
-        this.selectedId = runId;
+        this.selectedId = key;
         this.details = false;
         this.viewport.follow();
         this.requestRender();
@@ -641,6 +791,72 @@ export class SubagentInspector implements Component {
         );
     }
 
+    private toggleFold(): void {
+        this.manager.inspectorArchiveOpen = !this.manager.inspectorArchiveOpen;
+        this.requestRender();
+    }
+
+    /** `a`: archive a settled run, or restore an archived one. */
+    private toggleArchived(entry: Entry, rows: readonly Row[]): void {
+        const { run } = entry;
+
+        if (!entry.archived && run.state === "running") {
+            this.showNotice("A running run cannot be archived.", "warning");
+            return;
+        }
+
+        const verb = entry.archived ? "Restor" : "Archiv";
+
+        try {
+            if (entry.archived) {
+                this.manager.unarchive([run], "user");
+            } else {
+                this.manager.archive([run], "user");
+            }
+        } catch (error) {
+            this.showError(`${verb}ing ${run.title} failed`, error);
+            return;
+        }
+
+        this.settle(this.rows(), rows.map(rowId));
+        this.showNotice(`${verb}ed ${run.title}.`, "success");
+    }
+
+    /**
+     * `A`: archive, in one entry, every unarchived run that is settled and whose last report has
+     * reached the main agent. A report that still waits would vanish from the list unseen.
+     */
+    private archiveSettled(rows: readonly Row[]): void {
+        const listed = rows.filter((row): row is Entry => row.kind === "run" && !row.archived);
+        const ready = listed.filter(
+            ({ run }) => run.state !== "running" && !this.manager.reportPending(run),
+        );
+
+        if (ready.length === 0) {
+            this.showNotice("No settled runs with a delivered report to archive.", "muted");
+            return;
+        }
+
+        try {
+            this.manager.archive(
+                ready.map(({ run }) => run),
+                "user",
+            );
+        } catch (error) {
+            this.showError("Archiving settled runs failed", error);
+            return;
+        }
+
+        const kept = listed.length - ready.length;
+        const archived = `Archived ${ready.length} ${ready.length === 1 ? "run" : "runs"}.`;
+
+        this.settle(this.rows(), rows.map(rowId));
+        this.showNotice(
+            kept > 0 ? `${archived} ${kept} kept: running or report not yet delivered.` : archived,
+            "success",
+        );
+    }
+
     private copy(entry: Entry): void {
         if (!entry.elsewhere) {
             this.showNotice("Only a run of another branch has a report to copy here.", "muted");
@@ -702,7 +918,7 @@ function listMarker(run: Run, elsewhere: boolean): string {
     return run.state === "running" ? "◐" : "●";
 }
 
-/** Both parts keep start order, so a row moves only when its run starts or ends a turn. */
+/** Both groups of unarchived runs keep start order, so a row moves only when its run starts or ends a turn. */
 function runningFirst(runs: readonly Run[]): Run[] {
     return [
         ...runs.filter((run) => run.state === "running"),
@@ -711,7 +927,28 @@ function runningFirst(runs: readonly Run[]): Run[] {
 }
 
 interface Entry {
+    kind: "run";
     run: Run;
     /** The run belongs to another branch: read it, copy its report, nothing else. */
     elsewhere: boolean;
+    /** The active branch archives the run; it is listed only while the fold is open. */
+    archived: boolean;
+}
+
+/** The row that holds the archived runs back: `<n> archived`, with `show` or `hide`. */
+interface Fold {
+    kind: "fold";
+    /** Archived runs, shown or not. */
+    count: number;
+    open: boolean;
+}
+
+type Row = Entry | Fold;
+
+function runEntry(run: Run, elsewhere: boolean, archived: boolean): Entry {
+    return { kind: "run", run, elsewhere, archived };
+}
+
+function rowId(row: Row): string {
+    return row.kind === "fold" ? FOLD_ID : row.run.id;
 }

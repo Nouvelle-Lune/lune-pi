@@ -89,7 +89,7 @@ function validateStart(tool: { parameters: unknown }, args: ToolCall["arguments"
 
 const lines = (component: Component, width = 100) => component.render(width);
 
-test("the four tools are declared by name", (t) => {
+test("the five tools are declared by name", (t) => {
     const { tools } = toolsFor(t);
 
     assert.deepEqual(

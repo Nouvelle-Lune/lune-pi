@@ -1,6 +1,13 @@
 import { userMessageHeading } from "../run/guide.ts";
 import type { Run } from "../run/run.ts";
-import type { AutoRating, AutoRisk, RunSnapshot, RunUsage, TurnRecord } from "../run/types.ts";
+import type {
+    ArchiveActor,
+    AutoRating,
+    AutoRisk,
+    RunSnapshot,
+    RunUsage,
+    TurnRecord,
+} from "../run/types.ts";
 
 /** How much of a summary or task a run list shows; one run shows all of it. */
 const PREVIEW_CHARS = 200;
@@ -119,9 +126,12 @@ export function formatStarted(run: Run): string {
     ].join("\n");
 }
 
-/** One run in full: everything `subagent_status` knows, the last turn's whole report included. */
-export function formatRunStatus(run: Run): string {
-    const lines = [heading(run), ...titleLines(run)];
+/**
+ * One run in full: everything `subagent_status` knows, the last turn's whole report included.
+ * `archivedBy` is who archived the run, when the branch archives it.
+ */
+export function formatRunStatus(run: Run, archivedBy?: ArchiveActor): string {
+    const lines = [heading(run), ...titleLines(run), ...archivedLines(archivedBy)];
 
     if (run.loadError) {
         lines.push(`The run file could not be read: ${run.loadError}`);
@@ -143,9 +153,19 @@ export function formatRunStatus(run: Run): string {
     return lines.join("\n");
 }
 
-/** The runs of the current branch, one block each, with previews instead of whole reports. */
-export function formatRunList(runs: readonly Run[], elsewhere: number): string {
-    const blocks = runs.map((run) => {
+/**
+ * The unarchived runs of the current branch, one block each, with previews instead of whole
+ * reports. `runs` holds every run of the branch; `archive` says which of them are archived, and
+ * the list names those by ID only.
+ */
+export function formatRunList(
+    runs: readonly Run[],
+    elsewhere: number,
+    archive: ReadonlyMap<string, ArchiveActor> = new Map(),
+): string {
+    const listed = runs.filter((run) => !archive.has(run.id));
+    const hidden = runs.filter((run) => archive.has(run.id)).map((run) => run.id);
+    const blocks = listed.map((run) => {
         if (run.loadError) {
             return [heading(run), `The run file could not be read: ${run.loadError}`].join("\n");
         }
@@ -166,8 +186,17 @@ export function formatRunList(runs: readonly Run[], elsewhere: number): string {
 
     if (runs.length === 0) {
         notes.push("No subagent runs on the current branch.");
+    } else if (listed.length === 0) {
+        notes.push(
+            `Every run on the current branch is archived: ${hidden.join(", ")}. ` +
+                "Pass a runId to read one.",
+        );
     } else {
         notes.push("Call subagent_status with a runId for a run's whole report.");
+
+        if (hidden.length > 0) {
+            notes.push(`Archived, not listed: ${hidden.join(", ")}.`);
+        }
     }
 
     if (elsewhere > 0) {
@@ -227,6 +256,15 @@ export function formatPercent(value: number): string {
 
 function heading(run: Run): string {
     return `Run ${run.id}: ${run.state}${run.readOnly ? ", read-only" : ""}`;
+}
+
+/** One line after the heading and title of a run that the branch archives. */
+function archivedLines(archivedBy: ArchiveActor | undefined): string[] {
+    if (archivedBy === undefined) {
+        return [];
+    }
+
+    return [archivedBy === "user" ? "Archived by the user." : "Archived by you."];
 }
 
 function startedHeading(run: Run): string {

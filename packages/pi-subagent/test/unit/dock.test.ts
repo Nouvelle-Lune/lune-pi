@@ -575,3 +575,64 @@ test("the marker colors follow the priority: error in the window, then muted, th
 
     assert.equal(healthy.text("base"), "<success:●> Agents");
 });
+
+test("archived runs are not counted, and the Dock looks as without runs when all are archived", (t) => {
+    const { dock, manager, run, text } = fixture(t, { a: {}, b: {}, c: {} });
+
+    run("a").state = "running";
+    dock.refresh();
+    assert.equal(text("detail"), "◐ Agents · 1 running · 2 idle");
+
+    manager.archive([run("b")], "user");
+    dock.refresh();
+    assert.equal(text("detail"), "◐ Agents · 1 running · 1 idle");
+
+    manager.archive([run("a"), run("c")], "user");
+    dock.refresh();
+
+    for (const level of ["base", "detail", "full"] as const) {
+        assert.equal(text(level), "○ Agents");
+    }
+
+    manager.unarchive([run("c")], "user");
+    dock.refresh();
+    assert.equal(text("detail"), "● Agents · 1 idle");
+});
+
+test("an archived run on another branch that still works is not shown", (t) => {
+    const { dock, manager, text, sessionManager } = fixture(t, { a: {}, b: {} });
+
+    // An empty leaf puts every run on another branch.
+    sessionManager.resetLeaf();
+    manager.otherBranchRuns()[0]!.state = "running";
+    dock.refresh();
+
+    assert.equal(text("detail"), "◐ Agents · 1 running · 1 on another branch");
+
+    manager.archive([manager.otherBranchRuns()[0]!], "user");
+    dock.refresh();
+
+    assert.equal(text("detail"), "○ Agents");
+});
+
+test("archiving a failed run ends its alert, and restoring it does not raise the alert again", (t) => {
+    const { dock, manager, run, text } = fixture(
+        t,
+        { a: { turns: [turn(FAILED_TURN)] }, b: {} },
+        { now: SHORTLY_AFTER_TURN },
+    );
+
+    assert.equal(text("base"), "✕ Agents");
+
+    manager.archive([run("a")], "main-agent");
+    dock.refresh();
+
+    assert.equal(text("base"), "● Agents");
+    assert.equal(text("detail"), "● Agents · 1 idle");
+
+    manager.unarchive([run("a")], "user");
+    dock.refresh();
+
+    assert.equal(text("detail"), "● Agents · 1 failed · 1 idle");
+    assert.equal(text("base"), "● Agents");
+});

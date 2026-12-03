@@ -6,6 +6,9 @@ export const RUN_ENTRY_TYPE = "lune-subagent-run";
 /** Custom type of the entry a run file gets when one of its turns ends. */
 export const TURN_ENTRY_TYPE = "lune-subagent-turn";
 
+/** Custom type of the parent's entry that archives or restores runs; it never reaches the model. */
+export const ARCHIVE_ENTRY_TYPE = "lune-subagent-archive";
+
 export const ISOLATION_MODES = ["shared", "worktree"] as const;
 export type Isolation = (typeof ISOLATION_MODES)[number];
 
@@ -137,6 +140,19 @@ export interface SpawnEntryData {
     runId: string;
     sessionFile: string;
     parentSessionId: string;
+}
+
+/** Who archives or restores runs, or sends a message to one. */
+export type ArchiveActor = "main-agent" | "user";
+
+/**
+ * The parent's archive entry: one per action. A run is archived when the last entry on the active
+ * branch that names it has `archived: true`; `false` restores it.
+ */
+export interface ArchiveEntryData {
+    runIds: string[];
+    archived: boolean;
+    by: ArchiveActor;
 }
 
 /** Who stopped a turn. */
