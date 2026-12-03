@@ -57,7 +57,7 @@ test("loading registers the agents command, the notification renderer and the li
     assert.equal(pi.tools.size, 0);
 });
 
-test("session_start registers the four tools with the loaded definitions in the agent enum", async (t) => {
+test("session_start registers the five tools with the loaded definitions in the agent enum", async (t) => {
     const { agentDir, pi, fire } = load(t);
     const { ctx } = fakeCtx();
 

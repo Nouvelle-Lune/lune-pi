@@ -294,11 +294,14 @@ export interface FakePi {
     events: EventBus;
     /** The parent's tools that `getAllTools` returns; none by default. */
     allTools: ToolInfo[];
+    /** Every `appendEntry` call, in order. */
+    entries: Array<{ customType: string; data: unknown }>;
     /** Make the next `count` calls of `sendMessage` throw; `Infinity` keeps throwing. */
     failSends(count: number): void;
 }
 
-export function fakePi(): FakePi {
+/** With a session, `appendEntry` also appends a custom entry to it, as Pi does for the parent. */
+export function fakePi(session?: SessionManager): FakePi {
     let failures = 0;
     const events = createEventBus();
     const pi: FakePi = {
@@ -307,6 +310,7 @@ export function fakePi(): FakePi {
         commands: new Map(),
         renderers: new Map(),
         sent: [],
+        entries: [],
         events,
         allTools: [],
         failSends: (count) => {
@@ -340,6 +344,10 @@ export function fakePi(): FakePi {
         registerMessageRenderer(type: string, renderer: unknown) {
             pi.renderers.set(type, renderer);
         },
+        appendEntry(customType: string, data?: unknown) {
+            pi.entries.push({ customType, data });
+            session?.appendCustomEntry(customType, data);
+        },
         sendMessage(message: SentMessage, options: unknown) {
             if (failures > 0) {
                 failures -= 1;
@@ -360,7 +368,7 @@ export function fakePi(): FakePi {
 export function parentSession(t: TestContext, agentDir: string) {
     const sessionManager = SessionManager.inMemory("/work");
     const { ctx, ui } = fakeCtx({ sessionManager });
-    const pi = fakePi();
+    const pi = fakePi(sessionManager);
     const parentId = sessionManager.getSessionId();
     const managers: RunManager[] = [];
 

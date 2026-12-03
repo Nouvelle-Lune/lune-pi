@@ -426,6 +426,17 @@ export class RunNotifier {
         }
     }
 
+    /** Whether the notice of this turn is queued, or sent and not yet in the parent session. */
+    holds(runId: string, endedAt: string): boolean {
+        const named = ({ item }: Pending): boolean =>
+            item.runId === runId && item.record.endedAt === endedAt;
+
+        return (
+            this.buffer.some(named) ||
+            (this.outbox.some(named) && !this.parent.deliveredTurns().has(turnKey(runId, endedAt)))
+        );
+    }
+
     /** Stops parent-facing notifications; queued ones are dropped with the parent session. */
     dispose(): void {
         this.disposed = true;

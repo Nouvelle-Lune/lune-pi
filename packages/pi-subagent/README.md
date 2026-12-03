@@ -58,14 +58,22 @@ finished thinking occupy compact rows; messages and reports remain readable in f
 shows the run's state, model and thinking level; a custom agent's run adds the agent's name. Press
 `d` for start values, token usage and workspace details. It reopens on the run you had selected.
 
-| Action                         | Keys                               |
-| ------------------------------ | ---------------------------------- |
-| Select a run                   | `↑` / `↓` or `k` / `j`             |
-| Scroll the transcript          | `Shift+↑` / `Shift+↓` or `K` / `J` |
-| Jump to oldest / follow newest | `Home` / `End`                     |
-| Write to the selected run      | `Enter`, type, `Enter` to send     |
-| Show details / stop the turn   | `d` / `x`                          |
-| Close                          | `Esc`                              |
+Press `a` to archive a finished run, or `A` to archive every settled run whose report has reached
+the main agent. An archived run leaves the Dock and the main agent's run list. In `/agents`, archived
+runs wait behind an `archived` row at the end of the list; `Enter` on that row shows them. A message
+to an archived run restores it.
+
+| Action                                     | Keys                               |
+| ------------------------------------------ | ---------------------------------- |
+| Select a run                               | `↑` / `↓` or `k` / `j`             |
+| Scroll the transcript                      | `Shift+↑` / `Shift+↓` or `K` / `J` |
+| Jump to oldest / follow newest             | `Home` / `End`                     |
+| Write to the selected run                  | `Enter`, type, `Enter` to send     |
+| Show details / stop the turn               | `d` / `x`                          |
+| Archive or restore the selected run        | `a`                                |
+| Archive every settled run already reported | `A`                                |
+| Show or hide archived runs                 | `Enter` on the archived row        |
+| Close                                      | `Esc`                              |
 
 [Lune Dock](https://www.npmjs.com/package/@lune_99/pi-dock) adds an **Agents** entry with run counts
 and states. Without Dock, the same status appears below the editor with an `/agents` hint.
@@ -147,17 +155,20 @@ and the run uses the main agent's model. See the [full auto-model behavior](docs
 
 ## Tools and lifecycle
 
-| Tool              | Purpose                                                 |
-| ----------------- | ------------------------------------------------------- |
-| `subagent_start`  | Start one task in a new Pi session                      |
-| `subagent_send`   | Steer an active run or continue it with another message |
-| `subagent_status` | Read states, usage and reports on the current branch    |
-| `subagent_stop`   | Stop the turn while keeping its session and worktree    |
+| Tool               | Purpose                                                                    |
+| ------------------ | -------------------------------------------------------------------------- |
+| `subagent_start`   | Start one task in a new Pi session                                         |
+| `subagent_send`    | Steer an active run or continue it with another message                    |
+| `subagent_status`  | Read states, usage and reports on the current branch                       |
+| `subagent_stop`    | Stop the turn while keeping its session and worktree                       |
+| `subagent_archive` | Hide settled runs from the run lists; sessions, reports and worktrees stay |
 
 Issue separate `subagent_start` calls to start independent runs in parallel. Each call requires `task`.
 
 A run reports `done`, `blocked` or `needs_input`. Stopping it preserves its conversation. Closing
 the main session interrupts active runs; resume the session and use `subagent_send` to continue.
+Archiving a settled run only hides it from the lists. Its session, reports and worktree stay, and a
+message to the run restores it.
 
 Runs start with Pi's native tools and its codemode, tool-search and MCP built-ins. Selected tools
 from user or trusted project extensions load their owning extensions. Runs cannot start other

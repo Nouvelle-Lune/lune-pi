@@ -41,7 +41,10 @@ import { Run, type RunChange, type RunHost, type SendOutcome } from "./run.ts";
 import type { LiveSession } from "./run-session.ts";
 import { SessionSink, startRunSession } from "./session-start.ts";
 import {
+    ARCHIVE_ENTRY_TYPE,
     RUN_ENTRY_TYPE,
+    type ArchiveActor,
+    type ArchiveEntryData,
     type AutoModelChoice,
     type Isolation,
     type RunSnapshot,
@@ -106,6 +109,18 @@ export interface ProgressOptions {
 
 export type ManagerListener = (change: RunChange, run: Run | undefined) => void;
 
+/** The runs of one session split by the active branch, and which of them the branch archives. */
+export interface BranchRuns {
+    /** Runs started on the active branch, archived ones included, in start order. */
+    here: Run[];
+    /** Runs started on other branches, archived ones included, in start order. */
+    elsewhere: Run[];
+    /** Who archived each run that the active branch archives. A restored run has no entry. */
+    archive: ReadonlyMap<string, ArchiveActor>;
+    /** The runs of `archive`, from both lists, in start order. */
+    archived: Run[];
+}
+
 /**
  * All runs of one parent session, on every branch, and their lifecycle.
  *
@@ -116,8 +131,10 @@ export class RunManager implements RunHost {
     readonly agentDir: string;
     readonly modelRuntime: ModelRuntime | undefined;
     readonly sessionId: string;
-    /** The run the inspector showed when it closed. Memory only, so it ends with the session. */
+    /** The run, or the fold row, the inspector showed when it closed. Memory only, so it ends with the session. */
     inspectorRunId: string | undefined;
+    /** Whether the inspector shows the archived runs. Memory only, closed at the start. */
+    inspectorArchiveOpen = false;
 
     private readonly pi: ExtensionAPI;
     private readonly ctx: ExtensionContext;
@@ -281,21 +298,46 @@ export class RunManager implements RunHost {
         return this.runsByBranch().elsewhere;
     }
 
-    /** Both lists from one walk of the active branch, for views that redraw on every frame. */
-    runsByBranch(): { here: Run[]; elsewhere: Run[] } {
-        const ids = new Set(this.ctx.sessionManager.getBranch().map((entry) => entry.id));
+    /**
+     * Both lists and the archive state from one walk of the active branch, for views that redraw on
+     * every frame. Archived runs stay in the lists; the views leave them out or fold them.
+     */
+    runsByBranch(): BranchRuns {
+        const { ids, archive } = this.readBranch();
         const here: Run[] = [];
         const elsewhere: Run[] = [];
+        const archived: Run[] = [];
 
         for (const run of this.runs.values()) {
             (ids.has(run.spawnEntryId) ? here : elsewhere).push(run);
+
+            if (archive.has(run.id)) {
+                archived.push(run);
+            }
         }
 
-        return { here, elsewhere };
+        return { here, elsewhere, archive, archived };
     }
 
     isOnBranch(run: Run): boolean {
         return this.ctx.sessionManager.getBranch().some((entry) => entry.id === run.spawnEntryId);
+    }
+
+    /** Who archived the run on the active branch, or `undefined` when it is not archived. */
+    archivedBy(run: Run): ArchiveActor | undefined {
+        return this.readBranch().archive.get(run.id);
+    }
+
+    /**
+     * Whether the notice of the run's last ended turn still waits: queued, sent but not yet in the
+     * session, or held for its branch. A turn that owes no notice never waits.
+     */
+    reportPending(run: Run): boolean {
+        const endedAt = run.lastTurn?.endedAt;
+
+        return (
+            this.hasDeferred(run) || (endedAt !== undefined && this.notifier.holds(run.id, endedAt))
+        );
     }
 
     /** Whether an ended turn of this run waits for its branch to become active. */
@@ -568,15 +610,34 @@ export class RunManager implements RunHost {
         return run;
     }
 
+    /** A message to an archived run archives it no more, once the run has accepted the message. */
     async send(
         run: Run,
         text: string,
-        from: "main-agent" | "user",
+        from: ArchiveActor,
         options: ProgressOptions = {},
     ): Promise<SendOutcome> {
         this.assertActive();
 
-        return run.send(text, from, options);
+        const outcome = await run.send(text, from, options);
+
+        if (!this.shuttingDown && this.archivedBy(run) !== undefined) {
+            this.setArchived([run], false, from);
+        }
+
+        return outcome;
+    }
+
+    /** Hide settled runs from the run lists, in one entry. The caller checks the runs. */
+    archive(runs: readonly Run[], by: ArchiveActor): void {
+        this.assertActive();
+        this.setArchived(runs, true, by);
+    }
+
+    /** Show archived runs in the run lists again, in one entry. */
+    unarchive(runs: readonly Run[], by: ArchiveActor): void {
+        this.assertActive();
+        this.setArchived(runs, false, by);
     }
 
     async stop(run: Run, by: StopSource): Promise<boolean> {
@@ -707,6 +768,57 @@ export class RunManager implements RunHost {
         );
 
         this.listeners.clear();
+    }
+
+    /**
+     * The IDs of the entries on the active branch, and the archive state that its archive entries
+     * leave: the last entry that names a run decides. An entry may name a run of another branch.
+     */
+    private readBranch(): { ids: Set<string>; archive: Map<string, ArchiveActor> } {
+        const ids = new Set<string>();
+        const archive = new Map<string, ArchiveActor>();
+
+        for (const entry of this.ctx.sessionManager.getBranch()) {
+            ids.add(entry.id);
+
+            if (entry.type !== "custom" || entry.customType !== ARCHIVE_ENTRY_TYPE) {
+                continue;
+            }
+
+            const data = entry.data as Partial<ArchiveEntryData> | undefined;
+
+            if (
+                !Array.isArray(data?.runIds) ||
+                !data.runIds.every((runId) => typeof runId === "string") ||
+                typeof data.archived !== "boolean" ||
+                (data.by !== "main-agent" && data.by !== "user")
+            ) {
+                continue;
+            }
+
+            for (const runId of data.runIds) {
+                if (data.archived) {
+                    archive.set(runId, data.by);
+                } else {
+                    archive.delete(runId);
+                }
+            }
+        }
+
+        return { ids, archive };
+    }
+
+    private setArchived(runs: readonly Run[], archived: boolean, by: ArchiveActor): void {
+        if (runs.length === 0) {
+            return;
+        }
+
+        this.pi.appendEntry<ArchiveEntryData>(ARCHIVE_ENTRY_TYPE, {
+            runIds: runs.map((run) => run.id),
+            archived,
+            by,
+        });
+        this.emit("state", undefined);
     }
 
     private assertActive(): void {

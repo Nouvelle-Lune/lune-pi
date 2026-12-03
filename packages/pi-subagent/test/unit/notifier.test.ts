@@ -902,3 +902,37 @@ test("a turn with a single report has no earlier reports in its details", () => 
 
     assert.equal(details.runs[0]!.earlierReports, undefined);
 });
+
+test("holds is true for a buffered notice of that run and turn only", (t) => {
+    const { notifier } = fixture(t);
+    const { endedAt } = done("r1").record;
+
+    assert.equal(notifier.holds("r1", endedAt), false);
+
+    notifier.push(done("r1"));
+
+    assert.equal(notifier.holds("r1", endedAt), true);
+    assert.equal(notifier.holds("r2", endedAt), false);
+    assert.equal(notifier.holds("r1", "2026-01-01T00:01:00.000Z"), false);
+});
+
+test("holds stays true for a sent notice until the session holds it", (t) => {
+    const { notifier, parent } = sentOnce(t);
+    const { endedAt } = done("r1").record;
+
+    assert.equal(notifier.holds("r1", endedAt), true);
+
+    parent.delivered.add(key("r1"));
+
+    assert.equal(notifier.holds("r1", endedAt), false);
+});
+
+test("holds is false for a notice that was never pushed or was dropped with the notifier", (t) => {
+    const { notifier } = fixture(t);
+    const { endedAt } = done("r1").record;
+
+    notifier.push(done("r1"));
+    notifier.dispose();
+
+    assert.equal(notifier.holds("r1", endedAt), false);
+});
