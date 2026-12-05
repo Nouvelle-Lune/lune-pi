@@ -12,6 +12,7 @@ import { setTerminalColors, type TerminalWriter } from "./terminal-background.ts
 import { createThemeRendererHost } from "./renderer/index.ts";
 import markdownEnhance, { clearMarkdownCache } from "./renderer/markdown-enhance.ts";
 import { shikiHighlightCache } from "./renderer/tool/diff/shiki-highlight.ts";
+import { installPromptEditor } from "./ui/prompt-editor.ts";
 import contextInspector from "./feature/context.ts";
 import {
     createWriteMetadataAdapter,
@@ -80,6 +81,7 @@ export function registerTheme(
                         : undefined,
             });
         const paletteWidgetKey = "pi-core-theme-palette";
+        let releaseEditor: (() => void) | undefined;
         let paletteMounted = false;
         let paletteQueued = false;
         let paletteFailed = false;
@@ -176,6 +178,12 @@ export function registerTheme(
                 );
             }
             syncTerminalColors();
+            const wantEditor = enabled && context.hasUI;
+            if (wantEditor && !releaseEditor) releaseEditor = installPromptEditor(context.ui);
+            else if (!wantEditor) {
+                releaseEditor?.();
+                releaseEditor = undefined;
+            }
             // TUI fixtures and SDK bindings may expose only a header, not a transcript surface.
             enabledInTui = enabled && context.hasUI && typeof context.ui.setWidget === "function";
             if (enabledInTui) setConfig(next);
@@ -214,6 +222,7 @@ export function registerTheme(
             if (writeTimer) clearTimeout(writeTimer);
             enabledInTui = false;
             currentContext = undefined;
+            releaseEditor?.();
             if (paletteMounted) {
                 paletteMounted = false;
                 context.ui.setWidget(paletteWidgetKey, undefined);
