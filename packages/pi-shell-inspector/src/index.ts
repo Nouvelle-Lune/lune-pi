@@ -9,6 +9,7 @@ import {
     BACKGROUND_SHELL_NOTIFICATION_TYPE,
     registerBackgroundShellNotifications,
     type BackgroundShellNotificationDetails,
+    type BackgroundShellNotifier,
 } from "./shell/shell-notification.ts";
 import { renderBackgroundShellNotificationBox } from "./shell/shell-notification-box.ts";
 
@@ -35,7 +36,7 @@ export function installShellInspector(pi: ExtensionAPI): ShellManager {
 
     let unsubscribeShellManager: (() => void) | undefined;
 
-    let unsubscribeBackgroundShellNotifications: (() => void) | undefined;
+    let notifier: BackgroundShellNotifier | undefined;
 
     pi.on("session_start", (_event, ctx) => {
         // Release the old context before manager resets can notify its subscribers.
@@ -51,14 +52,8 @@ export function installShellInspector(pi: ExtensionAPI): ShellManager {
             dock.onManagerEvent(event);
         });
 
-        unsubscribeBackgroundShellNotifications?.();
-
-        // Register background shell notifications
-        unsubscribeBackgroundShellNotifications = registerBackgroundShellNotifications(
-            pi,
-            shellManager,
-            ctx,
-        );
+        notifier?.dispose();
+        notifier = registerBackgroundShellNotifications(pi, shellManager, ctx);
     });
 
     pi.on("session_shutdown", () => {
@@ -67,29 +62,33 @@ export function installShellInspector(pi: ExtensionAPI): ShellManager {
         unsubscribeShellManager?.();
         unsubscribeShellManager = undefined;
         dock.detach();
-        unsubscribeBackgroundShellNotifications?.();
-        unsubscribeBackgroundShellNotifications = undefined;
+        notifier?.dispose();
+        notifier = undefined;
         shellManager.clearAllJobs(pi);
     });
 
-    pi.on("session_before_tree", (_event, ctx) => {
-        unsubscribeBackgroundShellNotifications?.();
-        unsubscribeBackgroundShellNotifications = undefined;
-        try {
-            shellManager.clearAllJobs(pi);
-        } finally {
-            unsubscribeBackgroundShellNotifications = registerBackgroundShellNotifications(
-                pi,
-                shellManager,
-                ctx,
-            );
-        }
+    // `/tree` keeps the jobs that started on the branch it moves to and stops the others. Nothing
+    // stops before the move is done: the user can still cancel it while the summary runs.
+    pi.on("session_before_tree", (event) => {
+        notifier?.hold();
+        event.signal.addEventListener("abort", () => notifier?.release(), { once: true });
+        // The leaf has not moved yet, so this record lands on the branch Pi is leaving.
+        shellManager.persistSnapshot(pi);
     });
 
     pi.on("session_tree", (_event, ctx) => {
-        shellManager.clearAllJobs();
+        shellManager.keepBranchJobs(
+            new Set(ctx.sessionManager.getBranch().map((entry) => entry.id)),
+        );
         shellManager.restoreShellManager(ctx);
+        // After the prune, so the notices of the jobs it killed are dropped, not sent.
+        notifier?.release();
         dock.render();
+    });
+
+    // A handler that cancels `/tree`, or a failed summary, ends the move without `session_tree`.
+    pi.on("agent_start", () => {
+        notifier?.release();
     });
 
     // Register tools

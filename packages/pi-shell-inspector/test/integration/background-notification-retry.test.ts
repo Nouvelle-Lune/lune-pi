@@ -21,16 +21,16 @@ function setup(t: TestContext, send: (call: SendMessageCall) => void | Promise<v
             return send(call);
         },
     } as unknown as ExtensionAPI;
-    const unsubscribe = registerBackgroundShellNotifications(
+    const notifier = registerBackgroundShellNotifications(
         pi,
         manager,
         createFakeContext("/work", { ui }),
     );
     t.after(() => {
-        unsubscribe();
+        notifier.dispose();
         manager.clearAllJobs();
     });
-    return { calls, ui, unsubscribe };
+    return { calls, ui, notifier };
 }
 
 function complete(id: string): void {
@@ -226,12 +226,12 @@ describe("background notification batching and finite retry", () => {
     });
 
     it("dispose cancels retries and ignores new messages", async (t) => {
-        const { calls, unsubscribe } = setup(t, () => {
+        const { calls, notifier } = setup(t, () => {
             throw new Error("failed before dispose");
         });
         complete("cancel");
         await tick(t, 300);
-        unsubscribe();
+        notifier.dispose();
         complete("ignored");
         await tick(t, 10_000);
         assert.equal(calls.length, 1);
@@ -242,10 +242,10 @@ describe("background notification batching and finite retry", () => {
         const pending = new Promise<void>((_resolve, rejectPromise) => {
             reject = rejectPromise;
         });
-        const { calls, ui, unsubscribe } = setup(t, () => pending);
+        const { calls, ui, notifier } = setup(t, () => pending);
         complete("in-flight");
         await tick(t, 300);
-        unsubscribe();
+        notifier.dispose();
         reject(new Error("disposed failure"));
         await setImmediate();
         await tick(t, 10_000);
@@ -261,9 +261,9 @@ describe("background notification batching and finite retry", () => {
                 return Promise.reject(new Error("headless failure"));
             },
         } as unknown as ExtensionAPI;
-        const unsubscribe = registerBackgroundShellNotifications(pi, manager);
+        const notifier = registerBackgroundShellNotifications(pi, manager);
         t.after(() => {
-            unsubscribe();
+            notifier.dispose();
             manager.clearAllJobs();
         });
         complete("headless");
@@ -316,5 +316,67 @@ describe("background notification batching and finite retry", () => {
         assert.equal(calls.length, 3);
         assert.equal(fallback.mock.callCount(), 3);
         assert.match(String(fallback.mock.calls[2]!.arguments[0]), /Permanently failed/);
+    });
+
+    describe("hold and release", () => {
+        /** Start a job that belongs to session entry `anchor` and settle it unless `running`. */
+        function anchored(id: string, anchor: string, running = false): void {
+            manager.startJob({
+                id,
+                command: `echo ${id}`,
+                cwd: "/work",
+                anchorEntryId: anchor,
+                controller: new AbortController(),
+            });
+            if (!running) {
+                manager.settleJob(id, { type: "completed", exitCode: 0 });
+            }
+        }
+
+        it("sends nothing while held, even past MAX_BUFFER_SIZE, and sends everything on release", async (t) => {
+            const { calls, notifier } = setup(t, () => {});
+            notifier.hold();
+            const expected = Array.from({ length: 12 }, (_, index) => `job-${index}`);
+            for (const id of expected) complete(id);
+
+            await tick(t, 10_000);
+            assert.equal(calls.length, 0, "a held notifier must not send");
+
+            notifier.release();
+            await tick(t, 300);
+            await tick(t, 300);
+
+            const actual = calls.flatMap(ids).sort();
+            assert.deepEqual(actual, [...expected].sort(), "every held notice is sent once");
+        });
+
+        it("drops the held notices of jobs the manager no longer tracks on release", async (t) => {
+            const { calls, notifier } = setup(t, () => {});
+            notifier.hold();
+            anchored("kept", "on-branch");
+            anchored("pruned-done", "off-branch");
+            anchored("pruned-live", "off-branch", true);
+            manager.keepBranchJobs(new Set(["on-branch"]));
+
+            notifier.release();
+            await tick(t, 10_000);
+
+            assert.deepEqual(calls.flatMap(ids), ["kept"]);
+        });
+
+        it("does nothing when release runs without a hold", async (t) => {
+            const { calls, notifier } = setup(t, () => {});
+            anchored("untracked", "off-branch");
+            manager.keepBranchJobs(new Set());
+
+            notifier.release();
+            await tick(t, 300);
+
+            assert.deepEqual(
+                calls.flatMap(ids),
+                ["untracked"],
+                "an unheld notifier must neither filter nor resend",
+            );
+        });
     });
 });

@@ -40,6 +40,7 @@ import {
 import {
     SHELL_STATUS_ENTRY,
     appendShellStatus,
+    navigateTree,
     newSessionLog,
     type ShellStatusSnapshot,
 } from "../helpers/session-log.ts";
@@ -51,34 +52,6 @@ const WIDGET_ID = "pi-shell-inspector";
 interface ManagedJob {
     id: string;
     controller: AbortController;
-}
-
-/**
- * pi's `/tree` navigation, in pi's order: `session_before_tree` fires while the session is still on
- * the old leaf, then the leaf moves, then `session_tree` fires.
- *
- * The split matters: the extension persists the departing branch's shell state in the first event
- * (when `pi.appendEntry` still writes to that branch) and only restores in the second.
- */
-async function navigateTree(
-    host: FakePiHost,
-    ctx: ExtensionContext,
-    log: FakeSessionLog,
-    targetId: string,
-): Promise<void> {
-    const oldLeafId = log.leafId;
-    await host.emit("session_before_tree", ctx, {
-        preparation: {
-            targetId,
-            oldLeafId,
-            commonAncestorId: null,
-            entriesToSummarize: [],
-            userWantsSummary: false,
-        },
-        signal: new AbortController().signal,
-    });
-    log.setLeaf(targetId);
-    await host.emit("session_tree", ctx, { newLeafId: targetId, oldLeafId });
 }
 
 /**
@@ -714,7 +687,11 @@ describe("pi-shell-inspector session persistence", () => {
             const beforeB = log.entries().length;
             await treeDriver.tree(snapshotB);
 
-            assert.equal(a2.controller.signal.aborted, true, "leaving A must stop A's live shell");
+            assert.equal(
+                a2.controller.signal.aborted,
+                true,
+                "A's shell was already stopped at A's teardown",
+            );
             assert.deepEqual(
                 treeDriver.manager.getAllJobsList().map((job) => job.id),
                 ["B1"],

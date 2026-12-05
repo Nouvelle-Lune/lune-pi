@@ -99,6 +99,7 @@ class MessageSendBuffer<T> {
 
     private flushing = false;
     private disposed = false;
+    private held = false;
 
     private readonly MAX_BUFFER_SIZE = 10;
     private readonly MAX_DELAY_MS = 1000;
@@ -126,6 +127,10 @@ class MessageSendBuffer<T> {
         const wasEmpty = this.buffer.length === 0;
 
         this.buffer.push({ item, retryCount: 0 });
+
+        if (this.held) {
+            return;
+        }
 
         if (wasEmpty) {
             this.scheduleMaxDelayFlush();
@@ -175,8 +180,29 @@ class MessageSendBuffer<T> {
         }
     }
 
+    /** Keep new items in the buffer and send nothing until `release()`. */
+    hold(): void {
+        this.held = true;
+        this.clearTimers();
+    }
+
+    /** Send again, first dropping the held items that `keep` rejects. */
+    release(keep: (item: T) => boolean): void {
+        if (!this.held) {
+            return;
+        }
+
+        this.held = false;
+        this.buffer = this.buffer.filter(({ item }) => keep(item));
+
+        if (!this.disposed && this.buffer.length > 0) {
+            this.scheduleDelayFlush();
+            this.scheduleMaxDelayFlush();
+        }
+    }
+
     async flush(): Promise<void> {
-        if (this.flushing || this.buffer.length === 0) {
+        if (this.held || this.flushing || this.buffer.length === 0) {
             return;
         }
 
@@ -211,7 +237,7 @@ class MessageSendBuffer<T> {
         } finally {
             this.flushing = false;
 
-            if (!this.disposed && this.buffer.length > 0) {
+            if (!this.disposed && !this.held && this.buffer.length > 0) {
                 this.scheduleDelayFlush();
                 this.scheduleMaxDelayFlush();
             }
@@ -225,11 +251,28 @@ class MessageSendBuffer<T> {
     }
 }
 
+/** Delivery of settled-shell notifications for one session. */
+export interface BackgroundShellNotifier {
+    /**
+     * Keep notifications back until `release()`.
+     *
+     * A notification starts a turn when Pi is idle, and a turn that starts while `/tree` moves the
+     * leaf would run on the branch Pi is leaving.
+     */
+    hold(): void;
+
+    /** Send the held notifications of the jobs the manager still tracks; drop the others. */
+    release(): void;
+
+    /** Stop listening and drop every unsent notification. */
+    dispose(): void;
+}
+
 export function registerBackgroundShellNotifications(
     pi: ExtensionAPI,
     manager: ShellManager,
     ctx?: ExtensionContext,
-): () => void {
+): BackgroundShellNotifier {
     // Resolve the UI before the runtime can invalidate context getters during reload.
     const ui = ctx?.hasUI ? ctx.ui : undefined;
     const reportFailure = (
@@ -317,8 +360,12 @@ export function registerBackgroundShellNotifications(
         });
     });
 
-    return () => {
-        unsubscribe();
-        messageBuffer.dispose();
+    return {
+        hold: () => messageBuffer.hold(),
+        release: () => messageBuffer.release((item) => manager.getJob(item.jobId) !== undefined),
+        dispose: () => {
+            unsubscribe();
+            messageBuffer.dispose();
+        },
     };
 }

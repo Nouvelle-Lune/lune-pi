@@ -617,7 +617,7 @@ describe("pi-shell-inspector background notifications", () => {
         }
     });
 
-    it("stops notifying after the returned unsubscribe runs", async () => {
+    it("stops notifying after the returned notifier is disposed", async () => {
         const manager = new ShellManager();
         const calls: SendMessageCall[] = [];
         const pi = {
@@ -629,18 +629,18 @@ describe("pi-shell-inspector background notifications", () => {
             },
         } as unknown as ExtensionAPI;
 
-        const unsubscribe = registerBackgroundShellNotifications(pi, manager);
+        const notifier = registerBackgroundShellNotifications(pi, manager);
         startJob(manager, "job-before", "echo before");
         manager.settleJob("job-before", { type: "completed", exitCode: 0 });
         await waitFor("the completion before unsubscribe", () => calls.length === 1);
         assert.equal(calls.length, 1, "the completed job must notify before the unsubscribe");
 
-        unsubscribe();
+        notifier.dispose();
         startJob(manager, "job-after", "echo after");
         manager.settleJob("job-after", { type: "completed", exitCode: 0 });
 
         assert.equal(calls.length, 1, "an unsubscribed listener must stay silent");
-        assert.doesNotThrow(() => unsubscribe(), "unsubscribing twice must be harmless");
+        assert.doesNotThrow(() => notifier.dispose(), "unsubscribing twice must be harmless");
     });
 
     it("does not stack listeners across repeated session_start events", async () => {

@@ -1,8 +1,10 @@
 import {
     DEFAULT_MAX_LINES,
     truncateTail,
+    type CustomEntry,
     type ExtensionAPI,
     type ExtensionContext,
+    type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import xterm, { type Terminal as XtermTerminal } from "@xterm/headless";
 
@@ -44,6 +46,13 @@ export interface ShellJob {
     label?: string;
     command: string;
     cwd: string;
+
+    /**
+     * Session entry that was the leaf when the job started, so `/tree` can tell whether the job
+     * belongs to the branch it moves to. The tool call id cannot do this: a tool that codemode calls
+     * gets a fresh id that no session entry holds. Absent in snapshots older than this field.
+     */
+    anchorEntryId?: string;
 
     status: ShellJobStatus;
 
@@ -112,6 +121,28 @@ export type ShellJobOutcome =
 
 export type ShellManagerListener = (event: ShellManagerEvent) => void;
 
+const SNAPSHOT_ENTRY_TYPE = "pi-shell-inspector-view-status";
+
+/** Why a job stopped because the session moved to a branch it does not belong to. */
+const BRANCH_LEFT_REASON = "pi session moved to another branch";
+
+/** Why a restored job that was last recorded as running is shown as killed. */
+const UNTRACKED_REASON = "shell stopped while its branch was inactive";
+
+type JobSnapshot = Omit<ShellJob, "terminal" | "controller">;
+
+interface ShellSnapshot {
+    jobs: JobSnapshot[];
+    stats: JobsStatusStat;
+}
+
+/** A snapshot entry; `persistSnapshot()` is its only writer and always sets `data`. */
+type ShellSnapshotEntry = CustomEntry<ShellSnapshot> & { data: ShellSnapshot };
+
+function isSnapshotEntry(entry: SessionEntry): entry is ShellSnapshotEntry {
+    return entry.type === "custom" && entry.customType === SNAPSHOT_ENTRY_TYPE;
+}
+
 export class ShellManager {
     private readonly jobs = new Map<string, ShellJob>();
     private readonly listeners = new Set<ShellManagerListener>();
@@ -120,8 +151,8 @@ export class ShellManager {
     /**
      * ID of the shell the inspector last showed.
      *
-     * Memory-only view state: it stays out of the session snapshot, so a reloaded, resumed or
-     * tree-restored session opens the inspector on the first shell again.
+     * Memory-only view state: it stays out of the session snapshot, so a reloaded or resumed
+     * session opens the inspector on the first shell again, as does a tree move that drops it.
      */
     private inspectorJobId: string | undefined;
 
@@ -139,6 +170,7 @@ export class ShellManager {
         command: string;
         label?: string;
         cwd: string;
+        anchorEntryId?: string;
         controller: AbortController;
     }): void {
         // Ids come from tool call ids; a duplicate means a caller bug, and
@@ -154,6 +186,7 @@ export class ShellManager {
             command: input.command,
             label: input.label,
             cwd: input.cwd,
+            anchorEntryId: input.anchorEntryId,
             status: "running",
             startedAt: now,
             lastActivityAt: now,
@@ -186,12 +219,8 @@ export class ShellManager {
             this.killJob(job.id, "pi session shutdown");
         }
 
-        // Persist the current state of all jobs and their statistics to the pi session log.
         if (pi) {
-            pi.appendEntry("pi-shell-inspector-view-status", {
-                jobs: this.getAllJobsList().map((job) => this.getJobSnapshot(job.id)),
-                stats: this.getAllJobsStatusStat(),
-            });
+            this.persistSnapshot(pi);
         }
 
         // Dropping the map alone would leave every emulator and its emitters alive.
@@ -206,6 +235,51 @@ export class ShellManager {
         this.emit({
             type: "jobs-cleared",
         });
+    }
+
+    /**
+     * Record every job, as it is now, on the session's current leaf.
+     *
+     * A job that still runs is recorded as running; `restoreShellManager()` settles that record
+     * when it finds no live job for it.
+     */
+    persistSnapshot(pi: ExtensionAPI): void {
+        const snapshot: ShellSnapshot = {
+            jobs: this.getAllJobsList().map((job) => this.getJobSnapshot(job)),
+            stats: this.getAllJobsStatusStat(),
+        };
+        pi.appendEntry(SNAPSHOT_ENTRY_TYPE, snapshot);
+    }
+
+    /**
+     * Keep the jobs that started on the session branch `branchEntryIds`, and kill and drop the rest.
+     *
+     * A job without an anchor cannot be placed on a branch, so it is dropped too.
+     */
+    keepBranchJobs(branchEntryIds: ReadonlySet<string>): void {
+        const dropped = this.getAllJobsList().filter(
+            (job) => job.anchorEntryId === undefined || !branchEntryIds.has(job.anchorEntryId),
+        );
+
+        for (const job of dropped) {
+            if (job.status === "running") {
+                this.killJob(job.id, BRANCH_LEFT_REASON);
+            }
+        }
+
+        for (const job of dropped) {
+            this.jobs.delete(job.id);
+            disposeScreen(job.terminal);
+            if (this.inspectorJobId === job.id) {
+                this.inspectorJobId = undefined;
+            }
+        }
+
+        this.recountStats();
+
+        for (const job of dropped) {
+            this.emit({ type: "job-cleared", id: job.id });
+        }
     }
 
     appendOutput(id: string, chunk: string): void {
@@ -360,35 +434,53 @@ export class ShellManager {
         return true;
     }
 
+    /**
+     * Add the jobs of the newest snapshot on the current branch that the manager does not hold.
+     *
+     * A held job is live, so it is newer than any record of it. The snapshot decides which jobs the
+     * branch lists, but a job is one process whatever the branch: its state comes from its newest
+     * record in the whole session. A record that still says running has no process behind it any
+     * more, because every way a live job leaves the manager stops it first.
+     */
     restoreShellManager(ctx: ExtensionContext): void {
-        const shellStateEntry = [...ctx.sessionManager.getBranch()]
-            .reverse()
-            .find(
-                (entry) =>
-                    entry.type === "custom" &&
-                    entry.customType === "pi-shell-inspector-view-status",
-            );
+        const branch = ctx.sessionManager.getBranch();
+        const branchEntryIds = new Set(branch.map((entry) => entry.id));
+        const branchSnapshot = branch.findLast(isSnapshotEntry);
 
-        if (!shellStateEntry || shellStateEntry.type !== "custom") return;
+        if (!branchSnapshot) return;
 
-        const snapshot = shellStateEntry.data as {
-            jobs: Array<Omit<ShellJob, "terminal" | "controller">>;
-            stats: JobsStatusStat;
-        };
+        const newestRecords = new Map<string, { record: JobSnapshot; recordedAt: number }>();
+        for (const entry of ctx.sessionManager.getEntries()) {
+            if (isSnapshotEntry(entry)) {
+                const recordedAt = Date.parse(entry.timestamp);
+                for (const record of entry.data.jobs) {
+                    newestRecords.set(record.id, { record, recordedAt });
+                }
+            }
+        }
 
-        for (const saved of snapshot.jobs) {
+        for (const listed of branchSnapshot.data.jobs) {
+            if (this.jobs.has(listed.id)) continue;
+            if (listed.anchorEntryId !== undefined && !branchEntryIds.has(listed.anchorEntryId)) {
+                continue;
+            }
+
+            const { record: saved, recordedAt } = newestRecords.get(listed.id)!;
             const terminal = createScreen();
             terminal.write(saved.output.content);
 
             this.jobs.set(saved.id, {
                 ...saved,
+                ...(saved.status === "running"
+                    ? { status: "killed", error: UNTRACKED_REASON, finishedAt: recordedAt }
+                    : {}),
                 output: { ...saved.output },
                 terminal,
                 controller: new AbortController(),
             });
         }
 
-        Object.assign(this.jobsStatusStat, snapshot.stats);
+        this.recountStats();
     }
 
     private requireJob(id: string): ShellJob {
@@ -517,18 +609,34 @@ export class ShellManager {
         this.jobsStatusStat.killedCount = 0;
     }
 
-    private getJobSnapshot(jobID: string) {
-        const job = this.getJob(jobID);
-        if (!job) {
-            return {
-                id: jobID,
-            };
+    /** Count the held jobs again, after a change that touches many of them at once. */
+    private recountStats(): void {
+        this.clearManagerstatus();
+        for (const job of this.jobs.values()) {
+            switch (job.status) {
+                case "running":
+                    this.jobsStatusStat.runningCount++;
+                    break;
+                case "completed":
+                    this.jobsStatusStat.completedCount++;
+                    break;
+                case "failed":
+                    this.jobsStatusStat.failedCount++;
+                    break;
+                case "killed":
+                    this.jobsStatusStat.killedCount++;
+                    break;
+            }
         }
+    }
+
+    private getJobSnapshot(job: Readonly<ShellJob>): JobSnapshot {
         return {
             id: job.id,
             label: job.label,
             command: job.command,
             cwd: job.cwd,
+            anchorEntryId: job.anchorEntryId,
             status: job.status,
             startedAt: job.startedAt,
             finishedAt: job.finishedAt,

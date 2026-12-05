@@ -19,6 +19,21 @@ export const backgroundStartOutputSchema = Type.Object({
 const backgroundOps = createLocalBashOperations();
 
 /**
+ * Session entry of the assistant message whose tool round runs this call.
+ *
+ * Pi stores the assistant message before its tools run, and in a sequential round the results of
+ * the earlier calls after it. The anchor skips those results, so `/tree` to the assistant message
+ * keeps every shell of its round. A leaf that is not a tool result is the anchor as it is.
+ */
+function findToolRoundEntryId(ctx: ExtensionContext): string | undefined {
+    let entry = ctx.sessionManager.getLeafEntry();
+    while (entry?.type === "message" && entry.message.role === "toolResult" && entry.parentId) {
+        entry = ctx.sessionManager.getEntry(entry.parentId);
+    }
+    return entry?.id;
+}
+
+/**
  * Start a managed background shell and return before the command finishes.
  *
  * The tool call answers immediately; the detached execution below appends output to the job and
@@ -43,6 +58,7 @@ export function startBackgroundShell(input: {
         command,
         label: normalizeLabel(input.label),
         cwd: ctx.cwd,
+        anchorEntryId: findToolRoundEntryId(ctx),
         controller: controller,
     });
 
