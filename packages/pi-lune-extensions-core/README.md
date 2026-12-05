@@ -206,14 +206,15 @@ See [Dock](docs/dock.md).
 
 ## Mentions
 
-Core's Pi entry adds local Pi, Codex and Claude Code sessions to the same `@` completion list.
+Core's Pi entry adds local Pi, Codex, Claude Code and Antigravity sessions to the same `@`
+completion list.
 
 The list after `@` starts with up to three local sessions from every project, newest first.
-Each row shows its source (`[pi]`, `[codex]` or `[claude]`), age, project and title.
+Each row shows its source (`[pi]`, `[codex]`, `[claude]` or `[agy]`), age, project and title.
 Type after `@` to filter by source, title, project or id. Files whose name contains what you typed come before
 the sessions, so Tab still picks the file you typed. File matches are Pi's own.
 
-Type `@@` to list only sessions from all three tools together. It searches by source, title, project, id and
+Type `@@` to list only sessions from all four tools together. It searches by source, title, project, id and
 the text of its messages, and shows up to 50 matches.
 
 ```text
@@ -222,18 +223,26 @@ the text of its messages, and shows up to 50 matches.
   [claude]  6d  lune-recap       如果我把recap的焦点检测去掉会怎么样？
 ```
 
-Picking a row inserts `@session:<id>` for Pi, `@codex:<id>` for Codex or `@claude:<id>` for
-Claude Code. The prefixes identify references; both completion lists combine all three sources.
-Codex reads `<CODEX_HOME>/sessions/` (default `~/.codex/sessions/`) and Claude Code reads
-`<CLAUDE_CONFIG_DIR>/projects/` (default `~/.claude/projects/`). Codex archived sessions and
-both tools' subagent sessions are excluded. Codex titles come from its optional
-`session_index.jsonl`; Claude Code uses its custom or generated session title.
+Picking a row inserts `@session:<id>` for Pi, `@codex:<id>` for Codex, `@claude:<id>` for
+Claude Code or `@agy:<id>` for Antigravity. The prefixes identify references; both completion
+lists combine all four sources. Codex reads `<CODEX_HOME>/sessions/` (default
+`~/.codex/sessions/`) and Claude Code reads `<CLAUDE_CONFIG_DIR>/projects/` (default
+`~/.claude/projects/`). Antigravity reads the CLI's `~/.gemini/antigravity-cli/` and the
+IDE's `~/.gemini/antigravity/`. Each folder lists its conversations in
+`conversation_summaries.db` and keeps each transcript in
+`brain/<id>/.system_generated/logs/transcript_full.jsonl`. A listed conversation without a
+transcript in the same folder is skipped; this also skips the CLI conversations that the IDE's
+list repeats. Codex archived sessions and the subagent sessions of all three
+tools are excluded. Codex titles come from its optional `session_index.jsonl`; Claude Code uses
+its custom or generated session title. Antigravity takes the title and the project (the first
+local workspace) from its conversation list.
 
 When you send the prompt, Core saves an exact JSONL copy in the system temporary directory.
 Pi rebuilds its active branch with `SessionManager.inMemory()` and `buildSessionProjection()`,
 including compaction and context edits. Codex applies compaction replacement history and turn
 rollbacks; Claude Code follows the active parent chain and reconnects messages preserved by
-compaction. The filtered copy keeps your prompts, assistant text and readable compaction
+compaction. Antigravity drops the steps that a rewind replaced and keeps the last compaction
+summary with the messages after it. The filtered copy keeps your prompts, assistant text and readable compaction
 summaries. Thinking, images, tool calls and output, system context and encrypted compaction
 payloads are left out. The result is written to
 `<os.tmpdir()>/pi-lune-session-refs/<source>.<session id>.<snapshot hash>.md` (at most 40 KB), and the token
@@ -250,7 +259,7 @@ Core leaves both the original session file and the complete JSONL copy unchanged
 when Pi upgrades an older session format in memory. If an id matches no session or more than one, the
 prompt is not sent and your text returns to the editor.
 
-Core loads all three sources into its `SessionCatalog` when a session starts. It keeps what it
+Core loads all four sources into its `SessionCatalog` when a session starts. It keeps what it
 read from each session file in `<agentDir>/lune-cache/session-index.json`, written owner-only
 because it holds the message text, and reads a file again only when its inode, size or
 modification time changed. Because every load reads the whole index and every change rewrites

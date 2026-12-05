@@ -128,7 +128,7 @@ class TranscriptCache {
 
     async file(session: LocalSession): Promise<string | undefined> {
         const stats = await stat(session.path);
-        const version = `${stats.ino}:${stats.size}:${stats.mtimeMs}:${session.name ?? ""}`;
+        const version = `${stats.ino}:${stats.size}:${stats.mtimeMs}:${session.name ?? ""}\0${session.cwd}`;
         const cached = this.written.get(session.path);
         if (cached?.version === version) {
             if (!cached.files) return undefined;
@@ -153,11 +153,14 @@ async function writeTranscript(session: LocalSession): Promise<TranscriptFiles> 
     const content = await readFile(session.path);
     const directory = join(tmpdir(), "pi-lune-session-refs");
     await mkdir(directory, { recursive: true });
-    // Hash the full snapshot: metadata can change without moving the active branch's leaf.
+    // Hash the full snapshot: metadata can change without moving the active branch's leaf, and
+    // Antigravity keeps the title and project outside the file.
     const hash = createHash("sha256")
         .update(content)
         .update("\0")
         .update(session.name ?? "")
+        .update("\0")
+        .update(session.cwd)
         .digest("hex");
     const name = `${session.source}.${session.id}.${hash}`;
     const rawFile = join(directory, `${name}.jsonl`);

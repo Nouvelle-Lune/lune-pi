@@ -1,6 +1,6 @@
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 
-export type SessionSource = "pi" | "codex" | "claude";
+export type SessionSource = "pi" | "codex" | "claude" | "agy";
 
 export interface LocalSession extends SessionInfo {
     source: SessionSource;
@@ -10,6 +10,7 @@ export const SOURCE_NAMES: Record<SessionSource, string> = {
     pi: "pi",
     codex: "Codex",
     claude: "Claude Code",
+    agy: "Antigravity",
 };
 
 export interface ConversationMessage {

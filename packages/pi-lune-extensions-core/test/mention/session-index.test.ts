@@ -15,21 +15,26 @@ import {
     type SessionFile as IndexedFile,
 } from "../../src/mention/session-index.ts";
 import {
+    agyStep,
+    agyTranscriptPath,
+    agyUser,
     claudeMessage,
     codexMeta,
     codexMessage,
     jsonl,
+    writeAgyHome,
 } from "../harness/external-session-fixtures.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
 const CODEX_ID = "01a14931-31bb-7000-8000-cccccccccccc";
 const CLAUDE_ID = "01a14931-31bb-7000-8000-dddddddddddd";
+const AGY_ID = "01a14931-31bb-7000-8000-eeeeeeeeeeee";
 /** A whole-millisecond time, so restoring it with utimes reproduces the stored version exactly. */
 const PINNED = new Date("2026-02-10T00:00:00.000Z");
 
 async function fixture(t: TestContext) {
     const root = await mkdtemp(path.join(os.tmpdir(), "session-index-"));
-    const { agentDir, codexHome, claudeHome } = isolateExternalSessions(t, root);
+    const { agentDir, codexHome, claudeHome, agyHome } = isolateExternalSessions(t, root);
     t.after(() => rm(root, { recursive: true, force: true }));
     const customDir = path.join(root, "custom-sessions");
     await mkdir(customDir, { recursive: true });
@@ -68,6 +73,19 @@ async function fixture(t: TestContext) {
         await utimes(claudeFile, PINNED, PINNED);
         return claudeFile;
     };
+    const writeAgy = async (text: string, title = "", workspace = "/work/agy-project") => {
+        await writeAgyHome(agyHome, [
+            {
+                id: AGY_ID,
+                title,
+                workspaces: [`file://${workspace}`],
+                steps: [agyUser(0, text), agyStep(1, "PLANNER_RESPONSE", "Agy answer")],
+            },
+        ]);
+        const file = agyTranscriptPath(agyHome, AGY_ID);
+        await utimes(file, PINNED, PINNED);
+        return file;
+    };
     /** Replaces text with same-length text in place: same inode and size, then the old mtime. */
     const rewriteSameVersion = async (file: string, from: string, to: string) => {
         assert.equal(from.length, to.length);
@@ -94,6 +112,7 @@ async function fixture(t: TestContext) {
         writePi,
         writeCodex,
         writeClaude,
+        writeAgy,
         rewriteSameVersion,
         storedFiles,
     };
@@ -173,6 +192,7 @@ test("sessions restored from the index equal fresh reads for every source", asyn
     await writeChildPi(env, "pi-badtime-000003", { timestamp: "not a date" });
     await env.writeCodex("codex text");
     await env.writeClaude("claude text");
+    await env.writeAgy("agy text", "Agy title", "/work/agy-project");
     await writeFile(
         path.join(env.codexHome, "session_index.jsonl"),
         jsonl([{ id: CODEX_ID, thread_name: "Codex title" }]),
@@ -181,7 +201,7 @@ test("sessions restored from the index equal fresh reads for every source", asyn
 
     const restored = await env.open().reload();
 
-    assert.equal(fresh.length, 5);
+    assert.equal(fresh.length, 6);
     assert.deepEqual(
         restored.map((session) => ({ ...session, created: session.created.getTime() })),
         fresh.map((session) => ({ ...session, created: session.created.getTime() })),
@@ -196,6 +216,25 @@ test("sessions restored from the index equal fresh reads for every source", asyn
     assert.ok(Number.isNaN(byId.get("pi-badtime-000003")!.created.getTime()));
     assert.equal(byId.get(CODEX_ID)!.name, "Codex title");
     assert.equal(byId.get(CLAUDE_ID)!.name, undefined);
+    assert.equal(byId.get(AGY_ID)!.name, "Agy title");
+    assert.equal(byId.get(AGY_ID)!.cwd, "/work/agy-project");
+    assert.equal(byId.get(AGY_ID)!.firstMessage, "agy text");
+    assert.deepEqual(env.errors, []);
+});
+
+test("an Antigravity title and project changed between session starts are applied to the indexed transcript", async (t) => {
+    const env = await fixture(t);
+    const file = await env.writeAgy("agy AAAA", "Old title", "/work/old");
+    await env.open().reload();
+    await env.writeAgy("agy AAAA", "New title", "/work/new");
+    // The transcript keeps its version, so only the index can supply its text.
+    await env.rewriteSameVersion(file, "agy AAAA", "agy BBBB");
+
+    const [actual] = await env.open().reload();
+
+    assert.equal(actual!.name, "New title");
+    assert.equal(actual!.cwd, "/work/new");
+    assert.equal(actual!.firstMessage, "agy AAAA");
     assert.deepEqual(env.errors, []);
 });
 
@@ -332,7 +371,7 @@ for (const [description, content] of [
     ["has no format", JSON.stringify({ files: {} })],
     [
         "holds an entry without a version",
-        JSON.stringify({ format: 3, textLimit: SESSION_TEXT_LIMIT, files: { "/a": {} } }),
+        JSON.stringify({ format: 4, textLimit: SESSION_TEXT_LIMIT, files: { "/a": {} } }),
     ],
 ] as const) {
     test(`an index that ${description} is reported once, the list stays correct and the file is rewritten`, async (t) => {
@@ -347,7 +386,7 @@ for (const [description, content] of [
         assert.deepEqual(actual, ["pi-session-0000001"]);
         assert.equal(env.errors.length, 1);
         assert.match(env.errors[0]!.message, /unreadable session index/);
-        assert.equal((await env.storedFiles()).format, 3);
+        assert.equal((await env.storedFiles()).format, 4);
         assert.equal((await env.storedFiles()).textLimit, SESSION_TEXT_LIMIT);
         assert.equal(Object.keys((await env.storedFiles()).files).length, 1);
         // The rewritten index loads without further reports.
@@ -367,7 +406,7 @@ test("an index with another format number is ignored silently and rewritten", as
 
     assert.deepEqual(actual, ["pi-session-0000001"]);
     assert.deepEqual(env.errors, []);
-    assert.equal((await env.storedFiles()).format, 3);
+    assert.equal((await env.storedFiles()).format, 4);
 });
 
 test("a failed index write is reported and the list is still returned", async (t) => {
@@ -726,7 +765,7 @@ for (const omittedBytes of [-1, "12", null]) {
         await writeFile(
             env.file,
             JSON.stringify({
-                format: 3,
+                format: 4,
                 textLimit: SESSION_TEXT_LIMIT,
                 files: { "/a": { version: "1:2:3", omittedBytes } },
             }),

@@ -17,10 +17,14 @@ import { ResourceScope } from "../../src/resources/index.ts";
 import { installMentions } from "../../src/mention/index.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
 import {
+    agyStep,
+    agyTranscriptPath,
+    agyUser,
     claudeMessage,
     codexMeta,
     codexMessage,
     jsonl,
+    writeAgyHome,
 } from "../harness/external-session-fixtures.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
@@ -352,6 +356,64 @@ test("a prompt mentioning all sources keeps identical ids separate and attaches 
         originals,
     );
     assert.deepEqual(env.notices, []);
+});
+
+test("an @agy mention attaches a reference copy of the transcript and the exact JSONL", async (t) => {
+    const env = await setup(t);
+    await writeAgyHome(env.agyHome, [
+        {
+            id: ID_A,
+            title: "Agy title",
+            workspaces: ["file:///work/agy-project"],
+            steps: [
+                agyUser(0, "Agy request"),
+                agyStep(1, "PLANNER_RESPONSE", "Agy answer"),
+                agyStep(2, "GENERIC", "PRIVATE-TOOL-OUTPUT"),
+            ],
+        },
+    ]);
+    const original = await readFile(agyTranscriptPath(env.agyHome, ID_A));
+    await env.call("session_start", {});
+
+    const markdown = await readFile(
+        referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` })),
+        "utf8",
+    );
+
+    assert.match(markdown, /^# Earlier Antigravity session \(reference copy\)/);
+    assert.match(markdown, /- Title: Agy title/);
+    assert.match(markdown, /- Project: \/work\/agy-project/);
+    assert.match(markdown, /\[User\]: Agy request/);
+    assert.match(markdown, /\[Assistant\]: Agy answer/);
+    assert.doesNotMatch(markdown, /PRIVATE-TOOL-OUTPUT/);
+    assert.ok((await readFile(rawCopyFile(markdown))).equals(original));
+    assert.deepEqual(env.notices, []);
+});
+
+test("a project change in the Antigravity list creates a new reference copy for an unchanged transcript", async (t) => {
+    const env = await setup(t);
+    const steps = [agyUser(0, "Agy request"), agyStep(1, "PLANNER_RESPONSE", "Agy answer")];
+    await writeAgyHome(env.agyHome, [
+        { id: ID_A, title: "Agy title", workspaces: ["file:///work/old-project"], steps },
+    ]);
+    await env.call("session_start", {});
+    const first = referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` }));
+    const firstMarkdown = await readFile(first, "utf8");
+    const firstRawCopy = rawCopyFile(firstMarkdown);
+    await writeAgyHome(env.agyHome, [
+        { id: ID_A, title: "Agy title", workspaces: ["file:///work/new-project"] },
+    ]);
+    await env.call("session_start", {});
+
+    const second = referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` }));
+
+    assert.notEqual(second, first);
+    const secondMarkdown = await readFile(second, "utf8");
+    assert.match(secondMarkdown, /- Project: \/work\/new-project/);
+    assert.notEqual(rawCopyFile(secondMarkdown), firstRawCopy);
+    // The earlier copy keeps the project it was written with.
+    assert.equal(await readFile(first, "utf8"), firstMarkdown);
+    assert.match(firstMarkdown, /- Project: \/work\/old-project/);
 });
 
 test("an indexed Codex rename creates a new snapshot while preserving the earlier title", async (t) => {

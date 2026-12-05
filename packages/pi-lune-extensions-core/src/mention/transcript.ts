@@ -42,7 +42,7 @@ export function buildTranscript(session: LocalSession): SessionTranscript {
         conversation = piConversation(session);
     } else {
         const content = readFileSync(session.path, "utf8");
-        const parsed = parseExternalSession(session.source, content, session.path);
+        const parsed = parseExternalSession(session.source, content, session.path, session.id);
         if (!parsed || parsed.session.id !== session.id) {
             throw new ExternalSessionParseError(
                 `Session copy does not match ${session.source}:${session.id}`,
@@ -110,7 +110,9 @@ function transcriptHeader(session: LocalSession): string {
             ? "the active branch as pi rebuilds it (a compaction summary stands for older history)"
             : session.source === "codex"
               ? "the conversation after compaction checkpoints and turn rollbacks"
-              : "the active parent chain, including compaction summaries and preserved messages";
+              : session.source === "agy"
+                ? "the conversation after compaction checkpoints and rewinds"
+                : "the active parent chain, including compaction summaries and preserved messages";
     return [
         `# Earlier ${source} session (reference copy)`,
         "",

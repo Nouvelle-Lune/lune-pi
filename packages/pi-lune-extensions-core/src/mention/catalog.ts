@@ -8,9 +8,9 @@ import type { LocalSession } from "./session.ts";
 const REFRESH_AFTER_MS = 60_000;
 
 /**
- * The newest local Pi, Codex and Claude Code main sessions that fit the index budget, newest
- * activity first. Each load asks for the budget again, so a changed setting applies to the
- * next load.
+ * The newest local Pi, Codex, Claude Code and Antigravity main sessions that fit the index
+ * budget, newest activity first. Each load asks for the budget again, so a changed setting
+ * applies to the next load.
  *
  * Every load checks each session file and reads only those that changed since the saved
  * index. Lookups serve the cached list and reload it in the background. The owner disposes

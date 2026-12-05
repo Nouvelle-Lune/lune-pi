@@ -40,6 +40,8 @@ const environmentVariables = (root: string) => ({
     PI_CODING_AGENT_DIR: join(root, "agent"),
     CODEX_HOME: join(root, "codex"),
     CLAUDE_CONFIG_DIR: join(root, "claude"),
+    HOME: join(root, "home"),
+    USERPROFILE: join(root, "home"),
     TMPDIR: join(root, "tmp"),
     TMP: join(root, "tmp"),
     TEMP: join(root, "tmp"),
