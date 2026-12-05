@@ -96,6 +96,38 @@ function contextFor(log: FakeSessionLog, cwd = "/work"): ExtensionContext {
     return createFakeContext(cwd, { sessionLog: log });
 }
 
+/** Write one snapshot of `manager` onto `log`'s current leaf, through `persistSnapshot()`. */
+function recordSnapshot(
+    manager: ShellManager,
+    log: FakeSessionLog,
+): { id: string; timestamp: string; data: ShellStatusSnapshot } {
+    const { pi, calls } = recordingPi();
+    manager.persistSnapshot(pi);
+    assert.equal(calls.length, 1, "persistSnapshot must write exactly one entry");
+    assert.equal(calls[0]!.customType, SHELL_STATUS_ENTRY);
+    const entry = log.append({
+        type: "custom",
+        customType: SHELL_STATUS_ENTRY,
+        data: calls[0]!.data,
+    });
+    return {
+        id: entry.id,
+        timestamp: entry.timestamp,
+        data: calls[0]!.data as ShellStatusSnapshot,
+    };
+}
+
+/** Start a running job that belongs to the session entry `anchorEntryId`. */
+function startAnchoredJob(manager: ShellManager, id: string, anchorEntryId?: string): void {
+    manager.startJob({
+        id,
+        command: `sleep 30 # ${id}`,
+        cwd: "/work",
+        anchorEntryId,
+        controller: new AbortController(),
+    });
+}
+
 describe("ShellManager persistence", () => {
     describe("clearAllJobs(pi)", () => {
         it("kills running jobs before writing the snapshot, so the payload records them as killed", () => {
@@ -522,30 +554,29 @@ describe("ShellManager persistence", () => {
             );
         });
 
-        it("restores the stats exactly as the snapshot recorded them", () => {
-            // Contract: the dock renders counters directly from the snapshot, so restore must not
-            // recompute them from the job list - a snapshot can describe counters no longer derivable.
+        it("recounts the stats from the restored jobs, whatever the snapshot recorded", () => {
+            // Contract: the counters describe the jobs the manager holds. A restore can settle or
+            // skip records, so the recorded counters cannot be trusted and are never copied.
             const log = newSessionLog();
             const writer = new ShellManager();
             startRunningJob(writer, { id: "job-a" });
-            writer.appendOutput("job-a", "streamed\n");
-            const written = appendShellStatus(writer, log);
+            startRunningJob(writer, { id: "job-b" });
+            writer.settleJob("job-b", completed(0));
+            const written = recordSnapshot(writer, log).data;
             written.stats.completedCount = 41;
             written.stats.killedCount = 2;
 
             const manager = new ShellManager();
             manager.restoreShellManager(contextFor(log));
 
-            assert.deepEqual(
-                manager.getAllJobsStatusStat(),
-                {
-                    runningCount: 0,
-                    completedCount: 41,
-                    failedCount: 0,
-                    killedCount: 2,
-                },
-                "restore must keep the snapshot's counters as recorded",
-            );
+            const expected = {
+                runningCount: 0,
+                completedCount: 1,
+                failedCount: 0,
+                killedCount: 1,
+            };
+            const actual = manager.getAllJobsStatusStat();
+            assert.deepEqual(actual, expected, "restore must count the jobs it holds");
         });
 
         it("keeps a persisted job's output readable and its spill path intact", () => {
@@ -1023,6 +1054,194 @@ describe("ShellManager persistence", () => {
                 undefined,
                 "the pre-clear job must stay gone",
             );
+        });
+    });
+
+    describe("persistSnapshot(pi)", () => {
+        it("records running jobs as running with their anchor and leaves every job alive", () => {
+            const log = newSessionLog();
+            const anchor = log.appendMessage("anchor").id;
+            const manager = new ShellManager();
+            startAnchoredJob(manager, "live", anchor);
+            startAnchoredJob(manager, "done", anchor);
+            manager.settleJob("done", completed(0));
+
+            const written = recordSnapshot(manager, log).data;
+
+            const actual = written.jobs.map((job) => [job.id, job.status, job.anchorEntryId]);
+            assert.deepEqual(
+                actual,
+                [
+                    ["live", "running", anchor],
+                    ["done", "completed", anchor],
+                ],
+                "the snapshot must keep the status and the anchor of every job",
+            );
+            assert.equal(manager.getJob("live")!.status, "running", "persisting must not kill");
+            assert.equal(manager.getJob("live")!.controller.signal.aborted, false);
+        });
+    });
+
+    describe("keepBranchJobs(branchEntryIds)", () => {
+        it("keeps the jobs anchored on the branch and kills and removes the others", () => {
+            const manager = new ShellManager();
+            startAnchoredJob(manager, "kept", "on-branch");
+            startAnchoredJob(manager, "left", "off-branch");
+            startAnchoredJob(manager, "unanchored");
+            startAnchoredJob(manager, "left-done", "off-branch");
+            manager.settleJob("left-done", completed(0));
+            const left = manager.getJob("left")!;
+            const events: string[] = [];
+            manager.subscribe((event) => {
+                events.push(
+                    event.type === "jobs-cleared" ? event.type : `${event.type}:${event.id}`,
+                );
+            });
+
+            manager.keepBranchJobs(new Set(["on-branch"]));
+
+            assert.deepEqual(
+                manager.getAllJobsList().map((job) => [job.id, job.status]),
+                [["kept", "running"]],
+                "only the job anchored on the branch stays",
+            );
+            assert.equal(left.status, "killed");
+            assert.equal(left.error, "pi session moved to another branch");
+            assert.equal(
+                left.controller.signal.aborted,
+                true,
+                "a dropped live job must be stopped",
+            );
+            assert.deepEqual(
+                manager.getAllJobsStatusStat(),
+                { runningCount: 1, completedCount: 0, failedCount: 0, killedCount: 0 },
+                "the stats must be recounted",
+            );
+            assert.deepEqual(
+                events,
+                [
+                    "job-killed:left",
+                    "job-killed:unanchored",
+                    "job-cleared:left",
+                    "job-cleared:unanchored",
+                    "job-cleared:left-done",
+                ],
+                "a kill precedes the clear of its job, and a settled job is only cleared",
+            );
+        });
+
+        it("resets the inspector selection when it pointed at a dropped job", () => {
+            const manager = new ShellManager();
+            startAnchoredJob(manager, "kept", "on-branch");
+            startAnchoredJob(manager, "left", "off-branch");
+
+            manager.setInspectorJobId("left");
+            manager.keepBranchJobs(new Set(["on-branch"]));
+            assert.equal(manager.getInspectorJobId(), undefined);
+
+            manager.setInspectorJobId("kept");
+            manager.keepBranchJobs(new Set(["on-branch"]));
+            assert.equal(manager.getInspectorJobId(), "kept", "a kept selection must stay");
+        });
+    });
+
+    describe("restoreShellManager(ctx) across branches", () => {
+        it("takes a job's state from its newest record anywhere in the session", () => {
+            // Contract: a job is one process whatever the branch. A -> B -> A shows what happened
+            // on B, although A's own snapshot still says the job was running.
+            const log = newSessionLog();
+            const trunk = log.appendMessage("trunk").id;
+            const writer = new ShellManager();
+            startAnchoredJob(writer, "shared", trunk);
+            recordSnapshot(writer, log); // branch A: running
+            const leafA = log.leafId!;
+            log.setLeaf(trunk);
+            log.appendMessage("branch B");
+            writer.settleJob("shared", completed(0));
+            recordSnapshot(writer, log); // branch B: completed
+            log.setLeaf(leafA);
+
+            const manager = new ShellManager();
+            manager.restoreShellManager(contextFor(log));
+
+            const restored = manager.getJob("shared");
+            assert.equal(restored?.status, "completed", "the newest record must win");
+            assert.equal(restored?.exitCode, 0);
+        });
+
+        it("restores a record that still says running as killed, finished at the snapshot time", () => {
+            const log = newSessionLog();
+            const anchor = log.appendMessage("anchor").id;
+            const writer = new ShellManager();
+            startAnchoredJob(writer, "orphan", anchor);
+            const entry = recordSnapshot(writer, log);
+
+            const manager = new ShellManager();
+            manager.restoreShellManager(contextFor(log));
+
+            const restored = manager.getJob("orphan")!;
+            assert.equal(restored.status, "killed");
+            assert.equal(restored.error, "shell stopped while its branch was inactive");
+            assert.equal(restored.finishedAt, Date.parse(entry.timestamp));
+            assert.equal(restored.controller.signal.aborted, false, "a restored job is inert");
+            assert.deepEqual(manager.getAllJobsStatusStat(), {
+                runningCount: 0,
+                completedCount: 0,
+                failedCount: 0,
+                killedCount: 1,
+            });
+        });
+
+        it("does not restore a record anchored on another branch", () => {
+            const log = newSessionLog();
+            const trunk = log.appendMessage("trunk").id;
+            const other = log.appendMessage("other branch").id;
+            log.setLeaf(trunk);
+            log.appendMessage("this branch");
+            const writer = new ShellManager();
+            startAnchoredJob(writer, "elsewhere", other);
+            startAnchoredJob(writer, "here", trunk);
+            recordSnapshot(writer, log);
+
+            const manager = new ShellManager();
+            manager.restoreShellManager(contextFor(log));
+
+            assert.deepEqual(
+                manager.getAllJobsList().map((job) => job.id),
+                ["here"],
+            );
+        });
+
+        it("restores a record that has no anchor", () => {
+            const log = newSessionLog();
+            log.appendMessage("old session");
+            const writer = new ShellManager();
+            startAnchoredJob(writer, "legacy");
+            recordSnapshot(writer, log);
+
+            const manager = new ShellManager();
+            manager.restoreShellManager(contextFor(log));
+
+            assert.deepEqual(
+                manager.getAllJobsList().map((job) => job.id),
+                ["legacy"],
+            );
+        });
+
+        it("keeps a live job instead of replacing it with its record", () => {
+            const log = newSessionLog();
+            const anchor = log.appendMessage("anchor").id;
+            const manager = new ShellManager();
+            startAnchoredJob(manager, "live", anchor);
+            recordSnapshot(manager, log);
+            const live = manager.getJob("live")!;
+
+            manager.restoreShellManager(contextFor(log));
+
+            assert.equal(manager.getJob("live"), live, "the held job object must stay");
+            assert.equal(live.status, "running");
+            assert.equal(manager.getAllJobsList().length, 1);
+            assert.equal(manager.getAllJobsStatusStat().runningCount, 1);
         });
     });
 

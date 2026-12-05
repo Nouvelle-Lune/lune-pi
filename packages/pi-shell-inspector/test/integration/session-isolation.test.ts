@@ -150,7 +150,17 @@ describe("pi-shell-inspector loads in one process", () => {
             await startMainJob();
             const mainEntriesBefore = main.host.appendEntryCalls.length;
 
-            await run.host.emit(event, run.ctx);
+            // A realistic payload: the extension reads `event.signal` on session_before_tree.
+            await run.host.emit(event, run.ctx, {
+                preparation: {
+                    targetId: "run-target",
+                    oldLeafId: null,
+                    commonAncestorId: null,
+                    entriesToSummarize: [],
+                    userWantsSummary: false,
+                },
+                signal: new AbortController().signal,
+            });
 
             assertMainJobUntouched(`the run's ${event}`);
             assert.deepEqual(

@@ -1,46 +1,47 @@
 /**
  * Lifecycle kills versus agent notifications.
  *
- * A session lifecycle can stop a running background shell without any human action: leaving a
- * branch (`session_before_tree`) and ending a session (`session_shutdown`) both run
- * `clearAllJobs()`, which settles every running job as killed. Those kills are bookkeeping, not
- * results a user asked for, so the agent must not be interrupted with a completion notification
- * for them - while an explicit user kill through the inspector still notifies (covered by
- * `test/integration/inspector-kill.test.ts`).
+ * A session lifecycle can stop a running background shell without any human action: `/tree` to a
+ * branch the shell does not belong to (`session_tree`) and ending a session (`session_shutdown`).
+ * Those kills are bookkeeping, not results a user asked for, so the agent must not be interrupted
+ * with a completion notification for them - while an explicit user kill through the inspector
+ * still notifies (covered by `test/integration/inspector-kill.test.ts`).
  *
- * These tests drive the real extension and pi's own session events through `test/harness.ts`. A
- * lifecycle kill has to be silent even though the kill itself emits terminal events: the extension
- * removes the notification listener around the `clearAllJobs()` call and re-registers it afterwards,
- * and `session_shutdown` removes it for good before clearing.
+ * `/tree` also holds notifications back from `session_before_tree` until the move is over, because
+ * a notification starts a turn when pi is idle and that turn would run on the branch pi is leaving.
+ * The hold ends at `session_tree` (after the prune, which drops the notices of the jobs it killed),
+ * at an abort of the `session_before_tree` signal, or at `agent_start` when no `session_tree` comes.
+ *
+ * These tests drive the real extension and pi's own session events through `test/harness.ts`.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { FakePiHost } from "../harness.ts";
 import {
+    SHELL_STATUS_ENTRY,
+    appendAssistantMessage,
+    navigateTree,
+    type ShellStatusSnapshot,
+} from "../helpers/session-log.ts";
+import {
     FakeSessionLog,
     createTempWorkDir,
     openSession,
     removeTempWorkDir,
     startBackgroundBashCommand,
+    waitFor,
+    waitForJobSettled,
+    type ExtensionSession,
     type SendMessageCall,
 } from "../harness.ts";
 
-/** Custom entry type one persisted shell view snapshot is written under. */
-const SHELL_STATUS_ENTRY = "pi-shell-inspector-view-status";
-
-/** One persisted snapshot as the tests read it. */
-interface Snapshot {
-    jobs: Array<{ id: string; status: string; error?: string }>;
-    stats: Record<string, number>;
-}
-
 /** The newest shell view snapshot the host persisted, if any. */
-function lastSnapshot(host: FakePiHost): Snapshot | undefined {
+function lastSnapshot(host: FakePiHost): ShellStatusSnapshot | undefined {
     const call = [...host.appendEntryCalls]
         .reverse()
         .find((entry) => entry.customType === SHELL_STATUS_ENTRY);
-    return call?.data as Snapshot | undefined;
+    return call?.data as ShellStatusSnapshot | undefined;
 }
 
 /** Messages that asked pi to start an agent turn. */
@@ -48,130 +49,54 @@ function turnTriggers(host: FakePiHost): readonly SendMessageCall[] {
     return host.sendMessageCalls.filter((call) => call.options?.triggerTurn === true);
 }
 
-/** Messages sent under one custom type, in call order. */
-function notificationsOfType(host: FakePiHost, customType: string): readonly SendMessageCall[] {
-    return host.sendMessageCalls.filter((call) => call.message.customType === customType);
-}
-
-/** pi's `session_before_tree` payload, as pi emits it before moving the leaf. */
-function treePreparation(log: FakeSessionLog): Record<string, unknown> {
-    return {
-        preparation: {
-            targetId: log.leafId,
-            oldLeafId: log.leafId,
-            commonAncestorId: null,
-            entriesToSummarize: [],
-            userWantsSummary: false,
-        },
-        signal: new AbortController().signal,
-    };
-}
-
 describe("pi-shell-inspector lifecycle notifications", () => {
-    it("kills a running shell on session_before_tree without notifying the agent", async () => {
-        const workDir = createTempWorkDir("tree-kill-single");
-        const sessionLog = new FakeSessionLog({ cwd: workDir });
-        const session = await openSession(workDir, { sessionLog });
+    /** Pause long enough for a flush that is not held to have happened (debounce is 300ms). */
+    const settleDelay = () => new Promise((resolve) => setTimeout(resolve, 450));
+
+    /** An open session on `sessionLog` with an assistant message as its leaf. */
+    async function openTreeSession(label: string): Promise<{
+        session: ExtensionSession;
+        workDir: string;
+        log: FakeSessionLog;
+        branch: string;
+    }> {
+        const workDir = createTempWorkDir(label);
+        const log = new FakeSessionLog({ cwd: workDir });
+        const root = log.appendMessage("root").id;
+        const session = await openSession(workDir, { sessionLog: log });
+        return { session, workDir, log, branch: root };
+    }
+
+    it("kills a running shell of the branch pi leaves on session_tree without notifying the agent", async () => {
+        const { session, workDir, log, branch } = await openTreeSession("tree-kill-single");
 
         try {
+            appendAssistantMessage(log);
             const { jobId } = await startBackgroundBashCommand(session.tool, {
                 command: "sleep 30",
                 ctx: session.ctx,
                 toolCallId: "call-tree-kill",
             });
             const running = session.manager.getJob(jobId)!;
-            assert.equal(
-                running.status,
-                "running",
-                "the shell must be running before the tree move",
-            );
 
-            await session.host.emit(
-                "session_before_tree",
-                session.ctx,
-                treePreparation(sessionLog),
-            );
+            await navigateTree(session.host, session.ctx, log, branch);
 
-            assert.equal(
-                running.controller.signal.aborted,
-                true,
-                "leaving the branch must stop the shell",
-            );
-            assert.equal(
-                session.manager.getJob(jobId),
-                undefined,
-                "the lifecycle kill drops the runtime job",
-            );
-
-            const snapshot = lastSnapshot(session.host);
-            assert.ok(snapshot, "the lifecycle kill must persist a snapshot");
-            assert.deepEqual(
-                snapshot.jobs.map((job) => [job.id, job.status]),
-                [[jobId, "killed"]],
-                "the departing branch must record the shell as killed",
-            );
-
-            assert.deepEqual(
-                session.host.sendMessageCalls,
-                [],
-                "a lifecycle kill must not notify the agent",
-            );
-            assert.deepEqual(
-                notificationsOfType(session.host, "background-shell-notification"),
-                [],
-                "no background-shell notification may be sent for this lifecycle kill",
-            );
-            assert.deepEqual(
-                turnTriggers(session.host),
-                [],
-                "a lifecycle kill must not trigger an agent turn",
-            );
-
-            // `session_tree` restores the just-persisted branch state.
-            await session.host.emit("session_tree", session.ctx, {
-                newLeafId: sessionLog.leafId,
-                oldLeafId: sessionLog.leafId,
-            });
-
-            const restored = session.manager.getJob(jobId);
-            assert.ok(restored, "the branch's snapshot must restore the killed shell");
-            assert.equal(
-                restored.status,
-                "killed",
-                "the restored shell must keep its killed status",
-            );
-            assert.equal(
-                restored.error,
-                "pi session shutdown",
-                "the snapshot must keep the lifecycle kill reason",
-            );
-            assert.equal(
-                restored.controller.signal.aborted,
-                false,
-                "a restored job is inert state",
-            );
-            assert.deepEqual(
-                session.manager.getAllJobsStatusStat(),
-                {
-                    runningCount: 0,
-                    completedCount: 0,
-                    failedCount: 0,
-                    killedCount: 1,
-                },
-                "the restored branch must count the killed shell",
-            );
+            assert.equal(running.controller.signal.aborted, true, "leaving the branch stops it");
+            assert.equal(session.manager.getJob(jobId), undefined, "and drops the runtime job");
+            await settleDelay();
+            assert.deepEqual(session.host.sendMessageCalls, [], "a lifecycle kill must not notify");
+            assert.deepEqual(turnTriggers(session.host), [], "nor trigger an agent turn");
         } finally {
             await session.host.emit("session_shutdown", session.ctx);
             removeTempWorkDir(workDir);
         }
     });
 
-    it("kills every running shell on session_before_tree without notifying for any of them", async () => {
-        const workDir = createTempWorkDir("tree-kill-many");
-        const sessionLog = new FakeSessionLog({ cwd: workDir });
-        const session = await openSession(workDir, { sessionLog });
+    it("kills every running shell of the branch pi leaves without notifying for any of them", async () => {
+        const { session, workDir, log, branch } = await openTreeSession("tree-kill-many");
 
         try {
+            appendAssistantMessage(log);
             const ids = ["call-tree-a", "call-tree-b", "call-tree-c"];
             const controllers: AbortController[] = [];
             for (const id of ids) {
@@ -180,73 +105,149 @@ describe("pi-shell-inspector lifecycle notifications", () => {
                     ctx: session.ctx,
                     toolCallId: id,
                 });
-                assert.equal(
-                    session.manager.getJob(id)?.status,
-                    "running",
-                    "every shell must be running before the tree move",
-                );
                 controllers.push(session.manager.getJob(id)!.controller);
             }
 
-            await session.host.emit(
-                "session_before_tree",
-                session.ctx,
-                treePreparation(sessionLog),
-            );
+            await navigateTree(session.host, session.ctx, log, branch);
 
             assert.deepEqual(
                 controllers.map((controller) => controller.signal.aborted),
                 [true, true, true],
-                "every running shell must be stopped",
             );
+            assert.deepEqual(session.manager.getAllJobsList(), []);
+            await settleDelay();
+            assert.deepEqual(session.host.sendMessageCalls, [], "none of the kills may notify");
+            assert.deepEqual(turnTriggers(session.host), []);
+            // The record written while leaving the branch stays on the branch that was left.
             const snapshot = lastSnapshot(session.host);
-            assert.ok(snapshot, "the lifecycle kill must persist a snapshot");
             assert.deepEqual(
-                snapshot.jobs.map((job) => [job.id, job.status]),
-                ids.map((id) => [id, "killed"]),
-                "every killed job must be persisted as killed",
+                snapshot?.jobs.map((job) => [job.id, job.status]),
+                ids.map((id) => [id, "running"]),
             );
-            assert.equal(
-                snapshot.stats.killedCount,
-                ids.length,
-                "the snapshot must count every killed shell",
-            );
-            assert.deepEqual(
-                session.host.sendMessageCalls,
-                [],
-                "none of the lifecycle kills may notify",
-            );
-            assert.deepEqual(
-                notificationsOfType(session.host, "background-shell-notification"),
-                [],
-                "no background-shell notification may be sent for any lifecycle kill",
-            );
-            assert.deepEqual(
-                turnTriggers(session.host),
-                [],
-                "no lifecycle kill may trigger an agent turn",
-            );
+        } finally {
+            await session.host.emit("session_shutdown", session.ctx);
+            removeTempWorkDir(workDir);
+        }
+    });
 
+    it("sends no notification for a job that settles between session_before_tree and session_tree until session_tree, then sends it once", async () => {
+        const { session, workDir, log } = await openTreeSession("tree-hold");
+
+        try {
+            const anchor = appendAssistantMessage(log);
+            await startBackgroundBashCommand(session.tool, {
+                command: "sleep 0.3; printf held",
+                ctx: session.ctx,
+                toolCallId: "call-held",
+            });
+            await session.host.emit("session_before_tree", session.ctx, {
+                preparation: { targetId: anchor, oldLeafId: log.leafId },
+                signal: new AbortController().signal,
+            });
+            await waitForJobSettled(session.manager, "call-held");
+            await settleDelay();
+            assert.deepEqual(session.host.sendMessageCalls, [], "held until session_tree");
+
+            log.setLeaf(anchor);
             await session.host.emit("session_tree", session.ctx, {
-                newLeafId: sessionLog.leafId,
-                oldLeafId: sessionLog.leafId,
+                newLeafId: anchor,
+                oldLeafId: log.leafId,
+            });
+            await waitFor("the released notice", () => session.host.sendMessageCalls.length >= 1);
+            await settleDelay();
+
+            const sent: readonly SendMessageCall[] = [...session.host.sendMessageCalls];
+            assert.equal(sent.length, 1, "the kept job's notice is sent once");
+            assert.match(JSON.stringify(sent[0]!.message.details), /call-held/);
+        } finally {
+            await session.host.emit("session_shutdown", session.ctx);
+            removeTempWorkDir(workDir);
+        }
+    });
+
+    it("drops the notice of a job that the prune killed and still sends the notice of a kept job", async () => {
+        const { session, workDir, log } = await openTreeSession("tree-prune-notice");
+
+        try {
+            const keptAnchor = appendAssistantMessage(log, "kept round");
+            await startBackgroundBashCommand(session.tool, {
+                command: "sleep 0.5; printf kept",
+                ctx: session.ctx,
+                toolCallId: "call-kept",
+            });
+            appendAssistantMessage(log, "pruned round");
+            await startBackgroundBashCommand(session.tool, {
+                command: "sleep 30",
+                ctx: session.ctx,
+                toolCallId: "call-pruned",
             });
 
-            assert.deepEqual(
-                session.manager.getAllJobsList().map((job) => [job.id, job.status]),
-                ids.map((id) => [id, "killed"]),
-                "the tree must restore every killed shell",
+            await navigateTree(session.host, session.ctx, log, keptAnchor);
+            assert.equal(session.manager.getJob("call-pruned"), undefined);
+            await waitFor("the kept notice", () => session.host.sendMessageCalls.length >= 1);
+            await settleDelay();
+
+            const ids = session.host.sendMessageCalls.map((call) =>
+                JSON.stringify(call.message.details),
             );
-            assert.deepEqual(
-                session.manager.getAllJobsStatusStat(),
-                {
-                    runningCount: 0,
-                    completedCount: 0,
-                    failedCount: 0,
-                    killedCount: ids.length,
-                },
-                "the restored branch must count every killed shell",
-            );
+            assert.equal(ids.length, 1, "only one notice may come out");
+            assert.match(ids[0]!, /call-kept/);
+            assert.doesNotMatch(ids[0]!, /call-pruned/);
+        } finally {
+            await session.host.emit("session_shutdown", session.ctx);
+            removeTempWorkDir(workDir);
+        }
+    });
+
+    it("delivers a held notice after a cancelled navigation, once the signal aborts", async () => {
+        const { session, workDir, log } = await openTreeSession("tree-cancel");
+
+        try {
+            const anchor = appendAssistantMessage(log);
+            await startBackgroundBashCommand(session.tool, {
+                command: "sleep 0.3; printf cancelled",
+                ctx: session.ctx,
+                toolCallId: "call-cancel",
+            });
+            const controller = new AbortController();
+            await session.host.emit("session_before_tree", session.ctx, {
+                preparation: { targetId: anchor, oldLeafId: log.leafId },
+                signal: controller.signal,
+            });
+            await waitForJobSettled(session.manager, "call-cancel");
+            await settleDelay();
+            assert.deepEqual(session.host.sendMessageCalls, [], "held while the move may continue");
+
+            controller.abort();
+            await waitFor("the released notice", () => session.host.sendMessageCalls.length === 1);
+
+            assert.equal(session.manager.getJob("call-cancel")?.status, "completed");
+        } finally {
+            await session.host.emit("session_shutdown", session.ctx);
+            removeTempWorkDir(workDir);
+        }
+    });
+
+    it("releases held notices at agent_start when no session_tree ever comes", async () => {
+        const { session, workDir, log } = await openTreeSession("tree-agent-start");
+
+        try {
+            const anchor = appendAssistantMessage(log);
+            await startBackgroundBashCommand(session.tool, {
+                command: "sleep 0.3; printf failed-move",
+                ctx: session.ctx,
+                toolCallId: "call-agent-start",
+            });
+            await session.host.emit("session_before_tree", session.ctx, {
+                preparation: { targetId: anchor, oldLeafId: log.leafId },
+                signal: new AbortController().signal,
+            });
+            await waitForJobSettled(session.manager, "call-agent-start");
+            await settleDelay();
+            assert.deepEqual(session.host.sendMessageCalls, [], "held without a release");
+
+            await session.host.emit("agent_start", session.ctx);
+            await waitFor("the released notice", () => session.host.sendMessageCalls.length === 1);
         } finally {
             await session.host.emit("session_shutdown", session.ctx);
             removeTempWorkDir(workDir);

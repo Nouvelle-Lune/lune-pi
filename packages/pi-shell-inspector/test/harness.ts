@@ -603,6 +603,7 @@ export type PiEventName =
     | "session_start"
     | "session_before_tree"
     | "session_tree"
+    | "agent_start"
     | "session_shutdown";
 
 /** Handler shape accepted by `pi.on`; the extension's handlers take `(event, ctx)`. */
