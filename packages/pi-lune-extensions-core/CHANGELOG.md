@@ -5,6 +5,15 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Antigravity sessions in `@` and `@@`.** Core now lists conversations of the Antigravity CLI
+  (`agy`) and the Antigravity IDE next to Pi, Codex and Claude Code sessions, tagged `[agy]`.
+  Picking one inserts `@agy:<id>`, which becomes a filtered reference copy on send, like the
+  other sources. Titles and projects come from the `conversation_summaries.db` in
+  `~/.gemini/antigravity-cli` and `~/.gemini/antigravity`; subagent conversations and steps
+  replaced by a rewind are left out.
+
 ## [0.2.1] - 2026-11-28
 
 ### Changed

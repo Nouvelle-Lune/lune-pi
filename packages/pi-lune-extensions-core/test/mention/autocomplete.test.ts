@@ -12,10 +12,13 @@ import { createMentionAutocomplete, SESSION_TRIGGER } from "../../src/mention/au
 import { SessionCatalog } from "../../src/mention/catalog.ts";
 import { PiSessions } from "../../src/mention/pi.ts";
 import {
+    agyStep,
+    agyUser,
     claudeMessage,
     codexMeta,
     codexMessage,
     jsonl,
+    writeAgyHome,
 } from "../harness/external-session-fixtures.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
@@ -175,6 +178,39 @@ test("external sessions appear in @ and @@ with source labels, body search and s
     assert.deepEqual(values(await env.suggest("@@codex")), [`@codex:${id.slice(0, 13)}`]);
     const result = env.mention.applyCompletion(["@"], 0, 1, plain!.items[1]!, "@");
     assert.deepEqual(result.lines, [`@claude:${id.slice(0, 13)} `]);
+});
+
+test("Antigravity sessions show an [agy] row in the same columns and match @@agy and @@antigravity", async (t) => {
+    const env = await environment(t, { sessions: [{ id: "pi-source-session001" }] });
+    const id = "01a14931-31bb-7000-8000-eeeeeeeeeeee";
+    await writeAgyHome(env.agyHome, [
+        {
+            id,
+            title: "Plan the rollout",
+            workspaces: ["file:///work/rollout"],
+            steps: [agyUser(0, "Rollout question"), agyStep(1, "PLANNER_RESPONSE", "Answer")],
+        },
+    ]);
+    await env.catalog.reload();
+
+    const plain = await env.suggest("@");
+
+    const labels = plain!.items.map((item) => item.label);
+    assert.deepEqual(labels.map((label) => label.split(" ")[0]).sort(), ["[agy]", "[pi]"]);
+    const agyRow = labels.find((label) => label.startsWith("[agy]"))!;
+    assert.match(agyRow, /rollout/);
+    const agyItem = plain!.items.find((item) => item.label.startsWith("[agy]"))!;
+    assert.match(agyItem.description ?? "", /Plan the rollout/);
+    // The tag column keeps its width, so the agy row's age ends where the pi row's does.
+    const ageEnds = labels.map((label) => {
+        const age = /\d+[a-z]+(?= {2})/.exec(label)!;
+        return age.index + age[0].length;
+    });
+    assert.equal(new Set(ageEnds).size, 1, `age columns differ: ${ageEnds.join(",")}`);
+    assert.deepEqual(values(await env.suggest("@@agy")), [`@agy:${id.slice(0, 13)}`]);
+    assert.deepEqual(values(await env.suggest("@@antigravity")), [`@agy:${id.slice(0, 13)}`]);
+    const result = env.mention.applyCompletion(["@"], 0, 1, agyItem, "@");
+    assert.deepEqual(result.lines, [`@agy:${id.slice(0, 13)} `]);
 });
 
 test("text without an @ token goes to the underlying provider and its answer comes back as is", async (t) => {

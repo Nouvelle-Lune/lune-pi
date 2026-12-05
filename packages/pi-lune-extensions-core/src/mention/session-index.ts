@@ -7,7 +7,7 @@ import { INDEX_BUDGET_MB, megabytes, SESSION_TEXT_LIMIT } from "./budget.ts";
 import { SOURCE_NAMES, type LocalSession } from "./session.ts";
 
 /** Raise when the stored shape or what a reader takes from a session file changes. */
-const FORMAT = 3;
+const FORMAT = 4;
 /**
  * The default budget; Core settings let the user change it. The newest sessions whose entries
  * fit are indexed and listed; older ones are neither read nor listed.

@@ -126,7 +126,8 @@ function searchOf(session: LocalSession): SessionSearch {
             id: session.id.toLowerCase(),
             title: sessionTitle(session).toLowerCase(),
             project: projectName(session).toLowerCase(),
-            source: SOURCE_NAMES[session.source].toLowerCase(),
+            // The key too: `[agy]` is the tag shown, Antigravity the name.
+            source: `${session.source} ${SOURCE_NAMES[session.source]}`.toLowerCase(),
         };
         searches.set(session, search);
     }

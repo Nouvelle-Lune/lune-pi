@@ -77,22 +77,24 @@ test("mentionToken prefixes the short id with @session:", () => {
     assert.equal(mentionToken(sessions[0]!, sessions), `@session:${ID_A.slice(0, 13)}`);
 });
 
-test("source-specific tokens resolve identical ids independently across all three tools", () => {
+test("source-specific tokens resolve identical ids independently across all four tools", () => {
     const sessions = [
         sessionInfo({ id: ID_A, source: "pi" }),
         sessionInfo({ id: ID_A, source: "codex" }),
         sessionInfo({ id: ID_A, source: "claude" }),
+        sessionInfo({ id: ID_A, source: "agy" }),
     ];
     const tokens = sessions.map((session) => mentionToken(session, sessions));
     assert.deepEqual(tokens, [
         `@session:${ID_A.slice(0, 13)}`,
         `@codex:${ID_A.slice(0, 13)}`,
         `@claude:${ID_A.slice(0, 13)}`,
+        `@agy:${ID_A.slice(0, 13)}`,
     ]);
     const mentions = findMentions(tokens.join("，"));
     assert.deepEqual(
         mentions.map((mention) => mention.source),
-        ["pi", "codex", "claude"],
+        ["pi", "codex", "claude", "agy"],
     );
     assert.deepEqual(
         mentions.map((mention) => resolveMention(mention, sessions)),
@@ -101,6 +103,10 @@ test("source-specific tokens resolve identical ids independently across all thre
     assert.throws(
         () => resolveMention({ source: "claude", idPrefix: "ffff" }, sessions),
         /No local session matches @claude:ffff/,
+    );
+    assert.throws(
+        () => resolveMention({ source: "agy", idPrefix: "ffff" }, sessions),
+        /No local session matches @agy:ffff/,
     );
 });
 

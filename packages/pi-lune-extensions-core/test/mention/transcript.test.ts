@@ -6,7 +6,8 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import { buildTranscript } from "../../src/mention/transcript.ts";
-import { SessionFile, toolCall } from "../harness/session-fixtures.ts";
+import { agyStep, agyUser, jsonl } from "../harness/external-session-fixtures.ts";
+import { SessionFile, sessionInfo, toolCall } from "../harness/session-fixtures.ts";
 
 /** Writes a reference copy to disk, as buildTranscript reads it by its path. */
 function write(t: TestContext, file: SessionFile, overrides: Partial<SessionInfo> = {}) {
@@ -271,4 +272,52 @@ test("an invalid session copy is rejected instead of producing an empty transcri
     writeFileSync(info.path, "not a session");
 
     assert.throws(() => buildTranscript(info), /Session file is not a valid pi session/);
+});
+
+test("an Antigravity reference copy names its source and the compaction and rewind rule, and shows the project", (t) => {
+    const id = "01a14931-31bb-7000-8000-eeeeeeeeeeee";
+    const directory = mkdtempSync(path.join(os.tmpdir(), "session-transcript-agy-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const target = path.join(directory, "transcript_full.jsonl");
+    writeFileSync(
+        target,
+        jsonl([
+            agyUser(0, "Discarded"),
+            agyUser(0, "Ancient request"),
+            agyStep(1, "PLANNER_RESPONSE", "Ancient answer"),
+            agyStep(2, "CHECKPOINT", "Summary of the plan"),
+            agyUser(3, "Newest request"),
+            agyStep(4, "PLANNER_RESPONSE", "Newest answer"),
+        ]),
+    );
+    const info = sessionInfo({
+        source: "agy",
+        id,
+        path: target,
+        cwd: "/work/agy-project",
+        name: "Agy title",
+    });
+
+    const { markdown, leafId } = buildTranscript(info);
+
+    assert.match(markdown, /^# Earlier Antigravity session \(reference copy\)/);
+    assert.match(markdown, /\nKept: the conversation after compaction checkpoints and rewinds,/);
+    assert.match(markdown, /- Title: Agy title/);
+    assert.match(markdown, /- Project: \/work\/agy-project/);
+    assert.match(markdown, /\[Summary of the earlier conversation\]: Summary of the plan/);
+    assert.match(markdown, /\[User\]: Newest request/);
+    assert.doesNotMatch(markdown, /Discarded|Ancient answer/);
+    assert.equal(leafId, "4");
+});
+
+test("an Antigravity transcript that does not parse for the session id is refused", (t) => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "session-transcript-agy-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const target = path.join(directory, "transcript_full.jsonl");
+    writeFileSync(target, "broken\n");
+
+    assert.throws(
+        () => buildTranscript(sessionInfo({ source: "agy", path: target })),
+        /Session copy does not match agy:/,
+    );
 });

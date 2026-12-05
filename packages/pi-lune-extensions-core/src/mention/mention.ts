@@ -6,6 +6,7 @@ const TOKEN_PREFIXES: Record<SessionSource, string> = {
     pi: TOKEN_PREFIX,
     codex: "@codex:",
     claude: "@claude:",
+    agy: "@agy:",
 };
 
 /** UUIDv7 ids carry the creation time in their first 12 hex digits (`01a14931-31bb`). */
@@ -13,7 +14,7 @@ const MIN_ID_LENGTH = 13;
 
 // Session ids follow pi's assertValidSessionId(): alphanumeric at both ends, `._-` inside.
 const mentionPattern = new RegExp(
-    `(?<=${TOKEN_BOUNDARY})@(session|codex|claude):([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)`,
+    `(?<=${TOKEN_BOUNDARY})@(session|codex|claude|agy):([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)`,
     "gu",
 );
 
