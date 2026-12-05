@@ -32,6 +32,6 @@
 
 ### Removed
 
-- **Lune Memory workspace.** Lune Memory now has its own repository with separate build and installation instructions. [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory)
+- **Lune Memory workspace.** Lune Memory now builds in its own repository. The `lune-pi` lockfile covers the remaining Pi packages. [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory)
 
 [Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/commits/dev
