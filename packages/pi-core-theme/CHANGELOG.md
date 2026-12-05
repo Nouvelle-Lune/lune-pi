@@ -5,6 +5,12 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Prompt arrow in the input box.** A `❯` in the left gutter marks the first input line, and
+  the text starts at column 2, so the cursor no longer runs into the terminal margin. It is
+  skipped when another extension already provides the editor.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
