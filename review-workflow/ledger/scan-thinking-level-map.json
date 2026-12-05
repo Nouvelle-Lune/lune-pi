@@ -1,0 +1,90 @@
+{
+    "schemaVersion": 1,
+    "change": "scan-thinking-level-map",
+    "createdAt": "2026-12-05T14:57:40.876Z",
+    "intent": "Align scanModels thinkingLevelMap and Anthropic adaptive thinking compat with pi-ai so exhaustive reasoning_levels map off/none or off: null, mark unsupported xhigh/max null, recognize reasoning_effort, and set compat.forceAdaptiveThinking for Anthropic adaptive endpoints",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "b41717d6052d4fdc6c2fec06f6661cd5faf65384",
+    "headRev": "549e7e10051c9ed8aee8f3ed0752002551b4a448",
+    "files": [
+        "packages/lune-memory/CHANGELOG.md",
+        "packages/lune-memory/docs/reference.md",
+        "packages/lune-memory/src/dreaming/providers/scan.ts",
+        "packages/lune-memory/test/integration/custom-providers.test.ts",
+        "packages/lune-memory/test/unit/model-scan.test.ts",
+        "packages/lune-memory/test/unit/model.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-12-05T14:57:41.002Z",
+            "scope": "full",
+            "base": "b41717d6052d4fdc6c2fec06f6661cd5faf65384",
+            "head": "549e7e10051c9ed8aee8f3ed0752002551b4a448",
+            "status": "ingested",
+            "findings": 3,
+            "newFindings": 3,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-12-05T15:11:59.692Z",
+            "scope": "diff-after-previous-round",
+            "base": "549e7e10051c9ed8aee8f3ed0752002551b4a448",
+            "head": "b14b64bdd8893ada7b18c95b3f9df094bb1db6e7",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/lune-memory/src/dreaming/providers/scan.ts:212:missing-guard",
+            "round": 1,
+            "severity": "nit",
+            "class": "missing-guard",
+            "file": "packages/lune-memory/src/dreaming/providers/scan.ts",
+            "line": 212,
+            "summary": "capabilities.thinking.types.adaptive supports reasoning for usesAdaptiveThinking (scan.ts:237) but not for reasoningOf, so a model whose only signal is adaptive.supported=true (no thinking.supported, no supported_parameters, no effort levels) is written as non-reasoning and never reaches the compat guard at scan.ts:316; the claude-adaptive fixture has that shape.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "reasoningOf now also infers true from capabilities.thinking.types.adaptive.supported or enabled.supported when thinking.supported is omitted, with regression coverage in model-scan.test.ts.",
+            "resolvedAt": "2026-12-05T15:11:59.341Z"
+        },
+        {
+            "id": "F1-2",
+            "key": "packages/lune-memory/docs/reference.md:154:stale-doc",
+            "round": 1,
+            "severity": "nit",
+            "class": "stale-doc",
+            "file": "packages/lune-memory/docs/reference.md",
+            "line": 154,
+            "summary": "Two cases deny this sentence: a gateway that advertises capabilities.effort while setting types.adaptive.supported=false, and an effort-capable model with reasoning=false, both keep compat unset, because usesAdaptiveThinking also requires reasoning and an adaptive flag not explicitly false. Both are pinned by the claude-declined and claude-no-reasoning fixtures of the new decline test.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Clarified docs/reference.md to state Anthropic reasoning models set compat.forceAdaptiveThinking unless adaptive thinking is explicitly unsupported.",
+            "resolvedAt": "2026-12-05T15:11:59.425Z"
+        },
+        {
+            "id": "F1-3",
+            "key": "packages/lune-memory/CHANGELOG.md:86:changelog-gap",
+            "round": 1,
+            "severity": "nit",
+            "class": "changelog-gap",
+            "file": "packages/lune-memory/CHANGELOG.md",
+            "line": 86,
+            "summary": "The entry omits that a provider already in models.json keeps the old thinkingLevelMap and no compat.forceAdaptiveThinking until it is scanned again: scanProvider only rewrites entry.models, and addProvider scans only when a provider is added. A rescan note belongs here.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": "Added provider scan rescan instruction to packages/lune-memory/CHANGELOG.md.",
+            "resolvedAt": "2026-12-05T15:11:59.508Z"
+        }
+    ],
+    "convergedAt": "2026-12-05T15:17:46.103Z"
+}
