@@ -30,4 +30,8 @@
 - **Pi SDK 1.6.0 development baseline.** Pin the Pi SDK to 1.6.0 in all nine workspaces. Settings panels and themed notifications support its read-only render output, and Lune Memory uses its updated schemas to validate custom model configuration.
 - **Review workflow paused.** The agent guide no longer requires a review ledger before a change is complete. The scripts and documents under `review-workflow/` stay available.
 
+### Removed
+
+- **Lune Memory workspace.** Lune Memory now has its own repository with separate build and installation instructions. [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory)
+
 [Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/commits/dev

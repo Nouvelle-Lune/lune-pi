@@ -126,10 +126,9 @@ pi install ./packages/pi-shell-inspector
 pi install ./packages/pi-compaction
 pi install ./packages/pi-recap
 pi install ./packages/pi-subagent
-pi install ./packages/lune-memory
 ```
 
-Pi loads these packages from the checkout, so do not move or delete it.
+Pi loads these packages from the checkout, so do not move or delete it. For Memory installation, see the [Lune Memory README](https://github.com/Nouvelle-Lune/lune-memory#readme).
 
 **3. Start Pi and turn on the theme.**
 
@@ -171,7 +170,7 @@ Each package has its own README with all settings and behavior.
 | **[Compaction](packages/pi-compaction/README.md)**<br><sub>`@lune_99/pi-compaction`</sub>                | Your choice of summary model and thinking level for `/compact`, with optional review of tool history.                                         |
 | **[Recap](packages/pi-recap/README.md)**<br><sub>`@lune_99/pi-recap`</sub>                               | A short reminder above the editor with the goal, progress, blocker and next step.                                                             |
 | **[Subagent](packages/pi-subagent/README.md)**<br><sub>`@lune_99/pi-subagent`</sub>                      | Delegated tasks in separate Pi sessions with a fresh context, optional Git worktrees, reports back to the agent, and the `/agents` inspector. |
-| **[Memory](packages/lune-memory/README.md)**<br><sub>`@lune_99/lune-memory`</sub>                        | One project memory for Pi, Claude Code and Codex: session search over MCP, a session summary at start, and background Dreaming.               |
+| **[Memory](https://github.com/Nouvelle-Lune/lune-memory#readme)**<br><sub>`@lune_99/lune-memory`</sub>   | One project memory for Pi, Claude Code and Codex: session search over MCP, a session summary at start, and background Dreaming.               |
 | **[Core](packages/pi-lune-extensions-core/README.md)**<br><sub>`@lune_99/pi-lune-extensions-core`</sub>  | Shared settings, settings panels, lifecycle cleanup, Dock contracts and `@` session mentions. Other extension authors can use it too.         |
 
 <br>
