@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Type } from "typebox";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { SettingsChoiceEditor } from "../src/panel/choice-editor.ts";
 import type {
     SettingsChoice,
@@ -194,4 +194,73 @@ test("inline choice details reserve a row and wrap long descriptions", () => {
     withoutDetails.editor.dispose();
     withOneLine.editor.dispose();
     withLongDetails.editor.dispose();
+});
+
+test("renders styled header, rules, selection and fits key-hint tiers to width", () => {
+    const FG: Record<string, string> = {
+        text: "\x1b[38;5;1m",
+        muted: "\x1b[38;5;2m",
+        dim: "\x1b[38;5;3m",
+        accent: "\x1b[38;5;4m",
+        borderMuted: "\x1b[38;5;5m",
+    };
+    const tagTheme = {
+        fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+        bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+    } as unknown as Theme;
+    const field: SettingsPanelField = {
+        id: "choices",
+        label: "Model",
+        schema: Type.Array(Type.String()),
+        choiceSource: {
+            multiple: true,
+            scopes: ["configured", "all"],
+            refresh: async () => {},
+            load: () => [{ value: "fast", label: "Fast" }],
+        },
+        scopes: ["global", "project"],
+        inspect: () => ({
+            value: ["fast"],
+            defaultValue: [],
+            globalValue: ["fast"],
+            projectValue: undefined,
+            source: "global",
+        }),
+        set: async () => {},
+        reset: async () => {},
+    };
+    const editor = new SettingsChoiceEditor(
+        field,
+        {} as ExtensionContext,
+        "global",
+        tagTheme,
+        () => {},
+        async () => {},
+        () => {},
+    );
+    const wide = editor.render(100);
+    const rule = `${FG.borderMuted}${"─".repeat(100)}\x1b[39m`;
+
+    assert.equal(wide[0], rule);
+    assert.equal(
+        wide[1],
+        `\x1b[1m${FG.text}Model\x1b[39m\x1b[22m${FG.dim} · \x1b[39m${FG.muted}global\x1b[39m${FG.dim} · \x1b[39m${FG.muted}configured\x1b[39m`,
+    );
+    assert.ok(wide.some((line) => line.includes(`\x1b[1m${FG.text}→ ✓ Fast`)));
+    assert.ok(wide.at(-2)!.includes(`${FG.text}↑↓\x1b[39m ${FG.muted}select\x1b[39m`));
+
+    const helpAt = (width: number) => stripTerminalSequences(editor.renderHelp(width));
+    assert.equal(
+        helpAt(110),
+        "↑↓ select  Type search  Space toggle  Enter save  Ctrl+S save/reload  Tab scope  Ctrl+R refresh  Esc back",
+    );
+    assert.equal(
+        helpAt(75),
+        "↑↓ select  Type search  Space toggle  Enter save  Tab scope  Esc back",
+    );
+    assert.equal(helpAt(35), "↑↓ select  Enter save  Esc back");
+    assert.equal(helpAt(25), "Enter save  Esc back");
+    assert.ok(visibleWidth(helpAt(10)) <= 10);
+
+    editor.dispose();
 });

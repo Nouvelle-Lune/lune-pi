@@ -26,7 +26,7 @@ import { corePanel } from "../core/panel.ts";
 import { isSettingsNotificationError } from "../settings/types.ts";
 import type { SettingsScope } from "../settings/types.ts";
 import { getSettingsPanelRegistry, type SettingsPanelRegistry } from "./host.ts";
-import { SettingsChoiceEditor } from "./choice-editor.ts";
+import { SettingsChoiceEditor, fitKeyHints, type KeyHint } from "./choice-editor.ts";
 import { MaskedInput } from "./masked-input.ts";
 import {
     settingsEditor,
@@ -312,7 +312,7 @@ class SettingsPanel implements Component, Focusable {
         }
         this.list = new SelectList(items, 8, {
             selectedPrefix: (text) => this.theme.fg("accent", text),
-            selectedText: (text) => this.theme.fg("accent", text),
+            selectedText: (text) => this.theme.bold(this.theme.fg("text", text)),
             description: (text) => this.theme.fg("muted", text),
             scrollInfo: (text) => this.theme.fg("dim", text),
             noMatch: (text) => this.theme.fg("dim", text),
@@ -700,13 +700,13 @@ class SettingsPanel implements Component, Focusable {
     render(width: number): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
-        const rule = this.theme.fg("dim", "─".repeat(width));
+        const rule = this.theme.fg("borderMuted", "─".repeat(width));
         const tabs = this.sections
             .map((section, index) =>
                 index === this.activeSection
-                    ? this.theme.fg("accent", this.theme.bold(section.label))
+                    ? this.theme.bold(this.theme.fg("text", section.label))
                     : this.theme.fg(
-                          section.unavailable === undefined ? "dim" : "error",
+                          section.unavailable === undefined ? "muted" : "error",
                           section.label,
                       ),
             )
@@ -775,8 +775,8 @@ class SettingsPanel implements Component, Focusable {
             }
             const preview = [
                 this.theme.fg(
-                    "accent",
-                    this.input || this.choiceEditor ? "Preview · Unsaved" : "Preview",
+                    "muted",
+                    this.input || this.choiceEditor ? "PREVIEW · UNSAVED" : "PREVIEW",
                 ),
                 "",
                 ...lines.slice(0, 8),
@@ -788,7 +788,7 @@ class SettingsPanel implements Component, Focusable {
                     return (
                         left +
                         " ".repeat(Math.max(0, leftWidth - visibleWidth(left))) +
-                        this.theme.fg("dim", " │ ") +
+                        this.theme.fg("borderMuted", " │ ") +
                         (preview[index] ?? "")
                     );
                 });
@@ -798,30 +798,107 @@ class SettingsPanel implements Component, Focusable {
         if (errors.length) body.push("", ...errors.map((text) => this.theme.fg("error", text)));
         return [
             rule,
-            this.theme.fg(
-                "accent",
-                this.choiceEditor?.title ??
-                    `${this.editing ? this.editing.label : ["Lune settings", ...this.menus.map(({ field }) => field.label)].join(" › ")} · ${this.scope}${this.busy ? " · Saving / loading…" : ""}`,
-            ),
+            this.renderHeader(),
             tabs,
             rule,
             ...body,
             rule,
-            this.theme.fg(
-                "dim",
-                this.choiceEditor?.help ??
-                    (this.customEditor
-                        ? [this.customEditor.help, "Esc cancel"].filter(Boolean).join(" · ")
-                        : this.input instanceof MaskedInput
-                          ? "Enter save · empty Enter keeps current · Esc back"
-                          : this.input
-                            ? "Enter save · Ctrl+S save/reload · Esc back"
-                            : this.section?.unavailable !== undefined
-                              ? "Tab/←→ section · Ctrl+S retry · Esc close"
-                              : `↑↓ select · Enter change · Tab/←→ section · Ctrl+G scope · Ctrl+S reload section · Ctrl+R reset · ${this.menus.length ? "Esc back" : "Esc close"}`),
-            ),
+            this.renderHints(width),
             rule,
         ].map((line) => truncateToWidth(line, width));
+    }
+
+    // Scope and progress are metadata, so only the title carries emphasis.
+    private renderHeader(): string {
+        if (this.choiceEditor) return this.choiceEditor.renderTitle();
+        const title = this.editing
+            ? this.editing.label
+            : ["Lune settings", ...this.menus.map(({ field }) => field.label)].join(" › ");
+        const meta = [this.scope, ...(this.busy ? ["Saving / loading…"] : [])];
+        return [
+            this.theme.bold(this.theme.fg("text", title)),
+            ...meta.map((text) => this.theme.fg("muted", text)),
+        ].join(this.theme.fg("dim", " · "));
+    }
+
+    // Richest hint set that fits; the shortest is truncated only when nothing else does.
+    private renderHints(width: number): string {
+        if (this.choiceEditor) return this.choiceEditor.renderHelp(width);
+        if (this.customEditor) {
+            const help = this.customEditor.help;
+            const cancel = this.theme.fg("text", "Esc") + " " + this.theme.fg("muted", "cancel");
+            return help ? this.theme.fg("muted", help) + "  " + cancel : cancel;
+        }
+        let tiers: readonly (readonly KeyHint[])[];
+        if (this.input instanceof MaskedInput)
+            tiers = [
+                [
+                    ["Enter", "save"],
+                    ["empty Enter", "keep current"],
+                    ["Esc", "back"],
+                ],
+                [
+                    ["Enter", "save"],
+                    ["Esc", "back"],
+                ],
+            ];
+        else if (this.input)
+            tiers = [
+                [
+                    ["Enter", "save"],
+                    ["Ctrl+S", "save/reload"],
+                    ["Esc", "back"],
+                ],
+                [
+                    ["Enter", "save"],
+                    ["Esc", "back"],
+                ],
+            ];
+        else if (this.section?.unavailable !== undefined)
+            tiers = [
+                [
+                    ["Tab/←→", "section"],
+                    ["Ctrl+S", "retry"],
+                    ["Esc", "close"],
+                ],
+                [
+                    ["Ctrl+S", "retry"],
+                    ["Esc", "close"],
+                ],
+            ];
+        else {
+            const close = this.menus.length ? "back" : "close";
+            tiers = [
+                [
+                    ["↑↓", "select"],
+                    ["Enter", "change"],
+                    ["Tab/←→", "section"],
+                    ["Ctrl+G", "scope"],
+                    ["Ctrl+S", "reload"],
+                    ["Ctrl+R", "reset"],
+                    ["Esc", close],
+                ],
+                [
+                    ["↑↓", "select"],
+                    ["Enter", "change"],
+                    ["Tab", "section"],
+                    ["Ctrl+G", "scope"],
+                    ["Ctrl+R", "reset"],
+                    ["Esc", close],
+                ],
+                [
+                    ["↑↓", "select"],
+                    ["Enter", "change"],
+                    ["Ctrl+G", "scope"],
+                    ["Esc", close],
+                ],
+                [
+                    ["Enter", "change"],
+                    ["Esc", close],
+                ],
+            ];
+        }
+        return fitKeyHints(this.theme, tiers, width);
     }
 
     // A throwing editor render must not take down the shared frame; Esc still closes it.

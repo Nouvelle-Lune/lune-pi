@@ -41,22 +41,26 @@ The same **Theme** tab configures:
   interactions. Every collapsed card, group and thinking block is one heading row
   ending in a dim `[+] more` hint, and an open one shows `[-] less`; a hovered hint turns
   to body text on the active surface. Results summarize on the heading (`40 lines`,
-  `+2 -1`). Groups and codemode show the call total with any running, failed or
+  `+2 -1`). Groups and codemode show the call total with any running, waiting, failed or
   cancelled counts, with up to five call summaries underneath. While tools are
   running, this window follows the latest calls so each new invocation becomes
   visible. A clickable `[+] N more calls` row opens the complete list. Clicking the content of any expanded tool, group or thinking panel
-  closes it. A hidden-output tail row opens a separate full-output browser with wheel,
+  closes it. A hidden-output tail row (`[+] more output · open full output` or
+  `[+] more diff · open full diff`) opens a separate full-output browser with wheel,
   page scrolling and text wrapped to the pane width; Escape closes the browser. Scrolling, copy and close
   shortcuts share a plain bottom footer, separated from output as in Shell inspector.
   Archived native bash and codemode output is read from its complete output file.
   Commands use concise argument summaries, with status and duration directly beside
   the command. Headings and tree rows share one mark: a moon phase in a neutral color that
-  turns while running, `●` for done (success color) or failed (error color, also labelled) and
+  turns while running, `?` for waiting (warning color, also labelled `[?] waiting`), `●` for done (success color) or failed (error color, also labelled) and
   `○` for cancelled; composite headings give failures priority. Tool names stay
-  unchanged and take a stage color that names the action, not its outcome: `read` for read,
-  `grep`, `find` and `ls` for search, and `edit` and `write` for edit. Other tools keep the
-  tool title color. Night and Day use their stage colors; other palettes and Pi themes
-  use the nearest syntax colors. Expanded cards list arguments as aligned key/value rows. Codemode shows its script only when expanded;
+  unchanged and take a stage color that names the action, not its outcome: `read`,
+  `memory_location` and `subagent_status` for read; `grep`, `find`, `ls`, `web_search` and
+  `tool_search` for search; `edit`, `write` and note-writing tools for edit; `bash`,
+  `powershell`, background shell and `codemode` for run; and subagent, question and goal
+  coordination tools for agent. Other tools keep the tool title color. All ten bundled
+  palettes define explicit stage colors; external Pi themes fall back to the nearest syntax
+  and theme colors. Expanded cards list arguments as aligned key/value rows. Codemode shows its script only when expanded;
   collapsed, it adds one row per nested call as calls arrive. It merges live call events
   with partial results and keeps nested edit/write calls as summaries. Nested tool
   progress updates repaint immediately; expanded call ledgers show bounded child
@@ -67,9 +71,8 @@ The same **Theme** tab configures:
   streaming text takes precedence over stale OpenAI signatures, while completed
   signatures select the final compact summary. Collapsed thinking follows the latest
   text, and expanded thinking retains every stage and updates live. Empty thinking
-  has no expansion hint and reserves its row before the first token arrives. The
-  `THINK` label uses the thinking stage color (gold in Night and Day) without a
-  background, and has no shimmer. Its elapsed time runs on a separate 10fps clock; tool
+  has no expansion hint and reserves its row before the first token arrives. Active
+  thinking animates its `✻ Thinking` header with a 30fps gold shimmer sweep; tool
   activity retains a 300ms minimum.
   A mouse-expanded card stays open while the agent keeps working and when Pi rebuilds the
   transcript; it closes when clicked or when another card is opened, and panels opened with

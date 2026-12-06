@@ -6,7 +6,9 @@
 
 - **The Lune design language in the dock.** Key hints show their keys in body text without
   a background, with the action in muted text. The provider and `(auto)` are dim and the branch is
-  body text, so blue stays on the focus pointer and the live token speed.
+  body text, so blue stays on the focus pointer and the live token speed. Selected modules highlight
+  on the neutral `userMessageBg` surface, cell and info-row dividers use `borderMuted`, and inline
+  separators use `·` consistently across the model, speed and workspace segments.
 - **Extension statuses drop whole.** A status that does not fit is dropped from the end of the
   status row, and a dim `+N` counts the hidden ones, instead of a status cut off with `…`.
 

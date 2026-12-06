@@ -10,7 +10,7 @@
  * The renderer's own caches are render state, not session state: one `displayText` parser and
  * one preview renderer per question, both dropped by `invalidate()` when the theme changes.
  */
-import { getMarkdownTheme, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
+import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import {
     CURSOR_MARKER,
     Markdown,
@@ -186,15 +186,15 @@ export class QuestionPanelRenderer {
         });
 
         const lines = [
-            this.frame(`┌${"─".repeat(innerWidth)}┐`),
+            this.frame(`╭${"─".repeat(innerWidth)}╮`),
             this.frame("│") + this.renderHeader(innerWidth) + this.frame("│"),
-            this.frame(`├${"─".repeat(innerWidth)}┤`),
+            this.separator(innerWidth),
             ...visible.map(
                 (line) => this.frame("│") + this.cell(line, innerWidth) + this.frame("│"),
             ),
-            this.frame(`├${"─".repeat(innerWidth)}┤`),
+            this.separator(innerWidth),
             this.frame("│") + this.renderFooter(innerWidth, state.inputMode) + this.frame("│"),
-            this.frame(`└${"─".repeat(innerWidth)}┘`),
+            this.frame(`╰${"─".repeat(innerWidth)}╯`),
         ];
 
         return { lines, layout };
@@ -250,7 +250,7 @@ export class QuestionPanelRenderer {
 
     private renderHeader(width: number): string {
         const contentWidth = width - 2;
-        const title = this.theme.bold("Questions");
+        const title = this.theme.bold(this.theme.fg("text", "Questions"));
         const answered = this.view.draft.answers.filter((answer) => answer !== undefined).length;
         const status = `${answered}/${this.view.questions.length} answered`;
         const gap = Math.max(1, contentWidth - visibleWidth(title) - visibleWidth(status));
@@ -258,24 +258,79 @@ export class QuestionPanelRenderer {
         return this.cell(`${title}${" ".repeat(gap)}${this.theme.fg("muted", status)}`, width);
     }
 
-    private renderFooter(width: number, inputMode: boolean): string {
+    /** The hints of the current mode, in reading order; a narrow footer gives up the lowest rank. */
+    private footerHints(inputMode: boolean): FooterHint[] {
         const question = this.view.currentQuestion();
-
-        let hints: string;
+        const multi = this.view.isMultiQuestion;
 
         if (inputMode) {
             // Shift+S belongs to the editor while it owns the keys, so the footer must not
             // advertise skip here; Esc leaves the editor and skips from the options.
-            hints = `Enter submit${this.view.isMultiQuestion ? " · Tab switch" : ""} · Esc back to options`;
-        } else if (this.view.isSubmitTab) {
-            hints = `${this.view.isMultiQuestion ? "Tab/←→ switch · " : ""}Enter submit · ⇧S skip · Esc close`;
-        } else if (question?.multiSelect === true) {
-            hints = "↑↓ move · Space/Enter toggle · Tab next · ⇧S skip · Esc close";
-        } else {
-            hints = `↑↓ select · Enter confirm${this.view.isMultiQuestion ? " · Tab/←→ switch" : ""} · ⇧S skip · Esc close`;
+            return [
+                { key: "Enter", action: "submit", rank: 3 },
+                ...(multi ? [{ key: "Tab", action: "switch", rank: 1 }] : []),
+                { key: "Esc", action: "back to options", rank: 2 },
+            ];
         }
 
-        return this.cell(this.theme.fg("dim", hints), width);
+        if (this.view.isSubmitTab) {
+            return [
+                ...(multi ? [{ key: "Tab/←→", action: "switch", rank: 1 }] : []),
+                { key: "Enter", action: "submit", rank: 3 },
+                { key: "⇧S", action: "skip", rank: 2 },
+                { key: "Esc", action: "close", rank: 3 },
+            ];
+        }
+
+        if (question?.multiSelect === true) {
+            return [
+                { key: "↑↓", action: "move", rank: 2 },
+                { key: "Space/Enter", action: "toggle", rank: 4 },
+                { key: "Tab", action: "next", rank: 1 },
+                { key: "⇧S", action: "skip", rank: 1 },
+                { key: "Esc", action: "close", rank: 3 },
+            ];
+        }
+
+        return [
+            { key: "↑↓", action: "select", rank: 2 },
+            { key: "Enter", action: "confirm", rank: 3 },
+            ...(multi ? [{ key: "Tab/←→", action: "switch", rank: 1 }] : []),
+            { key: "⇧S", action: "skip", rank: 1 },
+            { key: "Esc", action: "close", rank: 3 },
+        ];
+    }
+
+    private renderFooter(width: number, inputMode: boolean): string {
+        return this.cell(this.fitHints(this.footerHints(inputMode), Math.max(0, width - 2)), width);
+    }
+
+    /** The richest hints that fit: the lowest rank, the last among equals, goes first. */
+    private fitHints(hints: readonly FooterHint[], budget: number): string {
+        const kept = [...hints];
+
+        for (;;) {
+            const line = kept.map((hint) => this.hintText(hint)).join("  ");
+
+            if (kept.length <= 1 || visibleWidth(line) <= budget) {
+                return line;
+            }
+
+            let lowest = 0;
+
+            for (let index = 1; index < kept.length; index++) {
+                if (kept[index]!.rank <= kept[lowest]!.rank) {
+                    lowest = index;
+                }
+            }
+
+            kept.splice(lowest, 1);
+        }
+    }
+
+    /** A key in body text with its muted action beside it, as in the Core Theme header. */
+    private hintText(hint: FooterHint): string {
+        return this.theme.fg("text", hint.key) + " " + this.theme.fg("muted", hint.action);
     }
 
     private renderBody(
@@ -561,7 +616,10 @@ export class QuestionPanelRenderer {
                 text: ` ${answered ? "■" : "□"} ${questionTabLabel(question)} `,
                 style: (text) =>
                     active
-                        ? this.theme.bg("selectedBg", this.theme.fg("text", text))
+                        ? this.theme.bg(
+                              "userMessageBg",
+                              this.theme.bold(this.theme.fg("text", text)),
+                          )
                         : this.theme.fg(answered ? "success" : "muted", text),
                 target: { kind: "tab", index },
             });
@@ -573,7 +631,10 @@ export class QuestionPanelRenderer {
                 text: " ✓ Submit ",
                 style: (text) =>
                     this.view.isSubmitTab
-                        ? this.theme.bg("selectedBg", this.theme.fg("text", text))
+                        ? this.theme.bg(
+                              "userMessageBg",
+                              this.theme.bold(this.theme.fg("text", text)),
+                          )
                         : this.theme.fg(this.view.allAnswered() ? "success" : "dim", text),
                 target: { kind: "tab", index: this.view.questions.length },
             },
@@ -606,13 +667,12 @@ export class QuestionPanelRenderer {
                     ? this.theme.fg(chosen ? "success" : "dim", chosen ? "[x]" : "[ ]")
                     : this.theme.fg(chosen ? "success" : "dim", chosen ? "●" : "○");
             const label = optionLabel(question, row.index);
-            const labelColor: ThemeColor = focused || chosen ? "accent" : "text";
 
             pushWrapped(
                 lines,
                 contentWidth,
                 `${cursor} ${marker} `,
-                this.theme.fg(labelColor, focused ? this.theme.bold(label) : label),
+                this.theme.fg("text", focused ? this.theme.bold(label) : label),
             );
 
             if (option.description) {
@@ -635,15 +695,13 @@ export class QuestionPanelRenderer {
 
             if (written !== undefined && written.length > 0) {
                 const lines: string[] = [];
+                const text = summarizeText(written, Math.max(4, contentWidth - 8));
 
                 pushWrapped(
                     lines,
                     contentWidth,
                     `${cursor} ${this.theme.fg("dim", "✎")} `,
-                    this.theme.fg(
-                        focused ? "accent" : "text",
-                        summarizeText(written, Math.max(4, contentWidth - 8)),
-                    ),
+                    this.theme.fg("text", focused ? this.theme.bold(text) : text),
                 );
 
                 return lines;
@@ -684,7 +742,7 @@ export class QuestionPanelRenderer {
             lines,
             contentWidth,
             `${cursor} ${this.theme.fg("dim", glyph)} `,
-            this.theme.fg(focused ? "accent" : "text", title),
+            this.theme.fg("text", focused ? this.theme.bold(title) : title),
         );
         pushWrapped(lines, contentWidth, "      ", this.theme.fg("muted", hint));
 
@@ -698,7 +756,7 @@ export class QuestionPanelRenderer {
             lines,
             contentWidth,
             "",
-            this.theme.fg("accent", this.theme.bold("Ready to submit")),
+            this.theme.bold(this.theme.fg("text", "Ready to submit")),
         );
         lines.push("");
 
@@ -762,9 +820,23 @@ export class QuestionPanelRenderer {
         return this.theme.fg("border", text);
     }
 
+    /** A separator under the frame: its joints stay in the frame colour, the rule steps back. */
+    private separator(innerWidth: number): string {
+        return (
+            this.frame("├") + this.theme.fg("borderMuted", "─".repeat(innerWidth)) + this.frame("┤")
+        );
+    }
+
     private cell(text: string, width: number): string {
         return ` ${truncateToWidth(text, Math.max(0, width - 2), "…", true)} `;
     }
+}
+
+/** A footer hint: the key, the action it performs, and when a narrow footer gives it up. */
+interface FooterHint {
+    key: string;
+    action: string;
+    rank: number;
 }
 
 /** Option rows, optionally with the preview block, and where each part landed. */

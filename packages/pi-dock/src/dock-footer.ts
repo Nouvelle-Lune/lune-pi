@@ -206,7 +206,8 @@ export class DockFooter {
 
         const segment =
             " ".repeat(Math.max(0, right.width - visibleWidth(right.text))) + right.text;
-        const tail = (hasCells && right.text ? theme.fg("dim", CELL_SEPARATOR) : "") + segment;
+        const tail =
+            (hasCells && right.text ? theme.fg("borderMuted", CELL_SEPARATOR) : "") + segment;
         const left = hasCells
             ? (this.cells.render(
                   input.entries,
@@ -244,7 +245,7 @@ export class DockFooter {
             const models = layout.showModel ? modelSegmentVariants(status, theme) : [""];
             for (const model of models) {
                 const combined = model
-                    ? model + theme.fg("dim", CELL_SEPARATOR) + context
+                    ? model + theme.fg("borderMuted", CELL_SEPARATOR) + context
                     : context;
                 if (visibleWidth(combined) <= budget) return flush(combined);
             }

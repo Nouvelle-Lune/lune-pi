@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 
-import type { SettledState } from "../run/types.ts";
+import type { ReportStatus, SettledState } from "../run/types.ts";
 
 /**
  * Core Theme publishes its renderer here only while it draws the transcript, so a missing value
@@ -9,7 +9,7 @@ import type { SettledState } from "../run/types.ts";
  */
 const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
-export type LuneActivityStatus = "running" | "done" | "failed" | "cancelled";
+export type LuneActivityStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
 
 /** The part of Core Theme's renderer contract this package uses; Core Theme is never a dependency. */
 export interface LuneActivity {
@@ -52,9 +52,17 @@ export function luneThemeRenderer(): LuneThemeRenderer | undefined {
 
 /**
  * The run state in the theme's vocabulary. A stopped turn was stopped on request, which the theme
- * calls cancelled rather than failed. The report status stays separate, in the entry's detail.
+ * calls cancelled rather than failed. A run that waits for the user is the theme's waiting state;
+ * the report status otherwise stays separate, in the entry's detail.
  */
-export function activityStatus(state: SettledState | "running"): LuneActivityStatus {
+export function activityStatus(
+    state: SettledState | "running",
+    reportStatus?: ReportStatus,
+): LuneActivityStatus {
+    if (state === "idle" && reportStatus === "needs_input") {
+        return "waiting";
+    }
+
     switch (state) {
         case "running":
             return "running";

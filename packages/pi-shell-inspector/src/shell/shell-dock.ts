@@ -131,7 +131,7 @@ function shellDockSummary(
         const runningJob = manager.getRunningJobsList()[0];
         const elapsedTime = Math.floor((Date.now() - runningJob!.startedAt) / 1000);
         return {
-            lead: ctx.ui.theme.fg("accent", `${status.runningCount} running shell`),
+            lead: ctx.ui.theme.fg("muted", `${status.runningCount} running shell`),
             parts: [
                 { text: collapseShellCommand(runningJob!.command), rank: COMMAND_RANK },
                 { text: `${elapsedTime}s`, rank: ELAPSED_RANK },
@@ -163,7 +163,7 @@ function shellDockSummary(
 
     if (status.runningCount > 0) {
         parts.push({
-            text: ctx.ui.theme.fg("accent", `${status.runningCount} running`),
+            text: ctx.ui.theme.fg("muted", `${status.runningCount} running`),
             rank: RUNNING_RANK,
         });
     }
@@ -181,7 +181,7 @@ function shellDockSummary(
     }
     if (status.killedCount > 0) {
         parts.push({
-            text: ctx.ui.theme.fg("error", `${status.killedCount} killed`),
+            text: ctx.ui.theme.fg("dim", `${status.killedCount} killed`),
             rank: KILLED_RANK,
         });
     }

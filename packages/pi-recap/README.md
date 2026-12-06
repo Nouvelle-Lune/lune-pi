@@ -31,7 +31,7 @@ After the current task and pending prompts finish, run:
 ## What it does
 
 - **Gets to the point.** A recap covers the active goal, concrete progress, the current blocker and at most one supported next step, following your latest correction and language.
-- **Stays close to the editor.** A dim moon-marked widget wraps to the terminal width and clears when you start the next task.
+- **Stays close to the editor.** A subtle moon-marked `RECAP` widget wraps to the terminal width and clears when you start the next task.
 - **Uses the context that matters.** Recaps draw on the retained compaction summary and recent activity, leaving large tool bodies, thinking blocks and images out of the request.
 - **Lets you choose the model.** Follow the session model or select a dedicated recap model and thinking level.
 - **Reuses a matching recap.** A saved recap can reappear after reload or branch restoration without another model request.

@@ -1,4 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export type ScrollPane = "jobs" | "output";
 
@@ -68,10 +69,12 @@ export function paintScrollbar(
 
     return rows.map((line, row) => {
         const onThumb = row >= thumb.top && row < thumb.top + thumb.size;
+        // A row may end with an escape sequence rather than the padding column, and slicing its
+        // last character would cut that sequence in half.
+        const body = line.endsWith(" ")
+            ? line.slice(0, -1)
+            : truncateToWidth(line, Math.max(0, visibleWidth(line) - 1), "");
 
-        return (
-            line.slice(0, -1) +
-            theme.fg(onThumb ? "scrollbarThumb" : "scrollbarTrack", onThumb ? "┃" : "│")
-        );
+        return body + theme.fg(onThumb ? "scrollbarThumb" : "scrollbarTrack", onThumb ? "┃" : "│");
     });
 }

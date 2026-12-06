@@ -36,7 +36,7 @@ export function renderQuestionAnswerMessage(
         const answer = formatAnswer(question, details?.answers?.[index]);
 
         if (answer !== undefined) {
-            lines.push(`    ${theme.fg("accent", answer)}`);
+            lines.push(`    ${theme.fg("text", answer)}`);
         }
     }
 

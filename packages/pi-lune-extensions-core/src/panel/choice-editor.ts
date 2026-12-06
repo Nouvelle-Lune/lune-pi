@@ -15,6 +15,7 @@ import {
     fuzzyFilter,
     matchesKey,
     truncateToWidth,
+    visibleWidth,
     wrapTextWithAnsi,
     type Component,
     type Focusable,
@@ -26,6 +27,30 @@ import {
     type SettingsChoiceSource,
     type SettingsPanelField,
 } from "./section.ts";
+
+/** A key and what it does; the key reads as body text and only its action is muted. */
+export type KeyHint = readonly [key: string, action: string];
+
+export function renderKeyHints(theme: Theme, hints: readonly KeyHint[]): string {
+    return hints
+        .map(
+            ([key, action]) =>
+                theme.fg("text", key) + (action ? " " + theme.fg("muted", action) : ""),
+        )
+        .join("  ");
+}
+
+/** The richest tier that fits; truncating the shortest one is the last resort. */
+export function fitKeyHints(
+    theme: Theme,
+    tiers: readonly (readonly KeyHint[])[],
+    width: number,
+): string {
+    const fitted = tiers
+        .map((hints) => renderKeyHints(theme, hints))
+        .find((line) => visibleWidth(line) <= width);
+    return fitted ?? truncateToWidth(renderKeyHints(theme, tiers.at(-1) ?? []), width);
+}
 
 /**
  * Borrow a field/context for one editor lifetime; no Settings/backend ownership.
@@ -169,7 +194,7 @@ export class SettingsChoiceEditor implements Component, Focusable {
             8,
             {
                 selectedPrefix: (text) => this.theme.fg("accent", text),
-                selectedText: (text) => this.theme.fg("accent", text),
+                selectedText: (text) => this.theme.bold(this.theme.fg("text", text)),
                 description: (text) => this.theme.fg("muted", text),
                 scrollInfo: (text) => this.theme.fg("dim", text),
                 noMatch: (text) => this.theme.fg("dim", text),
@@ -259,11 +284,53 @@ export class SettingsChoiceEditor implements Component, Focusable {
         }
         this.renderAgain();
     }
+    // Scope, candidate range and progress are metadata; only the field label is emphasized.
+    private get titleMeta(): string[] {
+        return [
+            this.scope,
+            ...(this.candidateScope ? [this.candidateScope] : []),
+            ...(this.busy ? ["Saving / loading…"] : []),
+        ];
+    }
     get title(): string {
-        return `${this.field.label} · ${this.scope}${this.candidateScope ? ` · ${this.candidateScope}` : ""}${this.busy ? " · Saving / loading…" : ""}`;
+        return [this.field.label, ...this.titleMeta].join(" · ");
     }
     get help(): string {
         return `↑↓ select · Type to search${this.source.multiple ? " · Space toggle" : ""} · Enter save · Ctrl+S save/reload · Esc back${this.source.scopes?.length ? " · Tab scope" : ""}${this.source.refresh ? " · Ctrl+R refresh" : ""}`;
+    }
+    renderTitle(): string {
+        return [
+            this.theme.bold(this.theme.fg("text", this.field.label)),
+            ...this.titleMeta.map((text) => this.theme.fg("muted", text)),
+        ].join(this.theme.fg("dim", " · "));
+    }
+    // Richest first, so a narrow frame keeps the keys that still lead somewhere.
+    private hintTiers(): readonly (readonly KeyHint[])[] {
+        const select: KeyHint = ["↑↓", "select"];
+        const search: KeyHint = ["Type", "search"];
+        const save: KeyHint = ["Enter", "save"];
+        const back: KeyHint = ["Esc", "back"];
+        const toggle: readonly KeyHint[] = this.source.multiple ? [["Space", "toggle"]] : [];
+        const scope: readonly KeyHint[] = this.source.scopes?.length ? [["Tab", "scope"]] : [];
+        const refresh: readonly KeyHint[] = this.source.refresh ? [["Ctrl+R", "refresh"]] : [];
+        return [
+            [
+                select,
+                search,
+                ...toggle,
+                save,
+                ["Ctrl+S", "save/reload"],
+                ...scope,
+                ...refresh,
+                back,
+            ],
+            [select, search, ...toggle, save, ...scope, back],
+            [select, save, back],
+            [save, back],
+        ];
+    }
+    renderHelp(width: number): string {
+        return fitKeyHints(this.theme, this.hintTiers(), width);
     }
     // The panel owns the surrounding frame when it composes a selector with a preview.
     renderBody(width: number): string[] {
@@ -297,19 +364,19 @@ export class SettingsChoiceEditor implements Component, Focusable {
     render(width: number): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
-        const rule = this.theme.fg("dim", "─".repeat(width));
+        const rule = this.theme.fg("borderMuted", "─".repeat(width));
         const description = this.field.description
             ? wrapTextWithAnsi(this.theme.fg("muted", this.field.description), width).slice(0, 3)
             : [];
         return [
             rule,
-            this.theme.fg("accent", this.title),
+            this.renderTitle(),
             rule,
             ...this.renderBody(width),
             "",
             ...(description.length ? description : [""]),
             rule,
-            this.theme.fg("dim", this.help),
+            this.renderHelp(width),
             rule,
         ].map((line) => truncateToWidth(line, width));
     }

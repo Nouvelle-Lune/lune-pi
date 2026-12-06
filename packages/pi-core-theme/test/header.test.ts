@@ -13,7 +13,7 @@ import {
 import { createLuneHeader } from "../src/header.ts";
 import { createPalette } from "../src/palette.ts";
 import { createThemePanel } from "../src/panel.ts";
-import { surface } from "../src/ui/style.ts";
+import { inkText, surface } from "../src/ui/style.ts";
 import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { themeSettings } from "../src/settings.ts";
@@ -190,6 +190,13 @@ test("header keys are plain body text without a background, the tagline is muted
     assert.ok(lines.includes(palette.fg("muted", "Light tools. Deeper work.")), "tagline");
     const expected = `${palette.fg("text", "!")} ${palette.fg("muted", "shell")}`;
     assert.ok(lines.includes(expected), "key");
+    assert.ok(lines.includes(palette.bold(inkText(palette, "L U N E"))), "wordmark uses inkText");
+    const external = theme();
+    const externalLines = createLuneHeader(external, headerOptions).render(120).join("\n");
+    assert.ok(
+        externalLines.includes(external.bold(inkText(external, "L U N E"))),
+        "external theme wordmark falls back to text via inkText",
+    );
 });
 
 test("the second hint row offers @ for files and sessions, and the model picker moves to the shortcut list", (t) => {

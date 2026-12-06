@@ -54,8 +54,8 @@ describe("preview renderer", () => {
         const { lines } = createRenderer().render(0, 60, 14);
 
         const rendered = text(lines);
-        assert.ok(stripTerminalSequences(lines[0]!).startsWith("┌"));
-        assert.ok(stripTerminalSequences(lines.at(-1)!).endsWith("┘"));
+        assert.ok(stripTerminalSequences(lines[0]!).startsWith("╭"));
+        assert.ok(stripTerminalSequences(lines.at(-1)!).endsWith("╯"));
         // Markdown: headings and list bullets survive, the fence markers do not.
         assert.match(rendered, /Postgres/);
         assert.match(rendered, /JSONB/);
@@ -99,7 +99,7 @@ describe("preview renderer", () => {
 
         assert.match(text(lines), /No preview available/);
         assert.ok(
-            stripTerminalSequences(lines[0]!).startsWith("┌"),
+            stripTerminalSequences(lines[0]!).startsWith("╭"),
             "the box stays for layout stability",
         );
     });
@@ -125,7 +125,20 @@ describe("preview renderer", () => {
     it("titles the box with the option label", () => {
         const { lines } = createRenderer().render(0, 60, 14);
 
-        assert.match(stripTerminalSequences(lines[0]!), /^┌─ Postgres /);
+        assert.match(stripTerminalSequences(lines[0]!), /^╭─ Postgres /);
+    });
+
+    it("draws the preview border with the borderMuted colour", () => {
+        const theme = {
+            ...createFakeTheme(),
+            fg: (color: string, value: string) => `<${color}:${value}>`,
+        } as unknown as ReturnType<typeof createFakeTheme>;
+        const renderer = new QuestionPreviewRenderer({ question: WIDE_QUESTION, theme });
+
+        const { lines } = renderer.render(0, 60, 14);
+
+        assert.ok(lines[0]!.startsWith("<borderMuted:╭─ Postgres "));
+        assert.ok(lines.at(-1)!.startsWith("<borderMuted:╰"));
     });
 
     it("drops the blank lines a preview carries around its content", () => {

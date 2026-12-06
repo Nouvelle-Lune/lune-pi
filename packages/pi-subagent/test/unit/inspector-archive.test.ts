@@ -354,7 +354,7 @@ test("the footer offers a archive on a settled run, a restore on an archived one
 
     view.inspector.handleInput("j");
 
-    assert.match(view.footer(), /· a archive ·/);
+    assert.match(view.footer(), / {2}a archive {2}/);
 
     manager.archive([run("Alpha")], "user");
     manager.inspectorArchiveOpen = true;
@@ -395,8 +395,8 @@ test("a narrow footer drops whole hints and never cuts one", (t) => {
         "A archive settled",
         "Esc close",
     ];
-    const wide = view.footer(WIDE).split(" · ");
-    const narrow = view.footer(NARROW).split(" · ");
+    const wide = view.footer(WIDE).split("  ");
+    const narrow = view.footer(NARROW).split("  ");
 
     assert.deepEqual(wide, hints);
     assert.equal(narrow.length < wide.length, true);
@@ -406,4 +406,34 @@ test("a narrow footer drops whole hints and never cuts one", (t) => {
     }
 
     assert.equal(narrow.includes("a archive"), true);
+});
+
+test("footer hints color keys with text and actions with muted", (t) => {
+    const session = parentSession(t, tempAgentDir(t));
+    session.spawn("aaaa0001", {
+        snapshot: { title: "Alpha" },
+        messages: [userMessage("Task."), assistantMessage("Answer.")],
+        turns: [done],
+    });
+    const { ctx } = fakeCtx({
+        sessionManager: session.sessionManager,
+        theme: fakeTheme({ tag: true }),
+    });
+    const inspector = new SubagentInspector(
+        { ctx, manager: session.manager(), onSeen: () => undefined },
+        () => undefined,
+        () => undefined,
+        () => ROWS,
+    );
+    t.after(() => inspector.dispose());
+
+    const footer = inspector.render(260).at(-2)!;
+    assert.match(
+        footer,
+        /<text:↑↓> <muted:run> {2}<text:⇧↑↓> <muted:scroll> {2}<text:Home\/End> {2}<text:Enter> <muted:chat>/,
+    );
+    assert.match(
+        footer,
+        /<text:a> <muted:archive> {2}<text:A> <muted:archive settled> {2}<text:Esc> <muted:close>/,
+    );
 });

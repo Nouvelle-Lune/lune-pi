@@ -557,7 +557,7 @@ test("nothing redraws after the dock detaches", (t) => {
     assert.equal(redraw.mock.callCount(), 0);
 });
 
-test("the marker colors follow the priority: error in the window, then muted, then success", (t) => {
+test("the marker colors follow the priority: error in the window, warning for needs_input, muted for running or settled failure, then success", (t) => {
     const done = { status: "done", summary: "ok" } as const;
     const failing = fixture(
         t,
@@ -570,6 +570,14 @@ test("the marker colors follow the priority: error in the window, then muted, th
     t.mock.timers.tick(ALERT_MS);
 
     assert.equal(failing.text("base"), "<muted:●> Agents");
+
+    const waiting = fixture(t, { w: { turns: [turn({ report: NEEDS_INPUT })] } }, { tag: true });
+    assert.equal(waiting.text("base"), "<warning:?> Agents");
+
+    const running = fixture(t, { r: {} }, { tag: true });
+    running.run("r").state = "running";
+    running.dock.refresh();
+    assert.equal(running.text("base"), "<muted:◐> Agents");
 
     const healthy = fixture(t, { b: { turns: [turn({ report: done })] } }, { tag: true });
 

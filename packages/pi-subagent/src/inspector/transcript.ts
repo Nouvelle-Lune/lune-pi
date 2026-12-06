@@ -509,7 +509,7 @@ export class TranscriptRenderer {
         const draft = progress === "running" || progress === "cancelled";
         const mark =
             progress === "running"
-                ? this.theme.fg("warning", "writing")
+                ? this.theme.fg("muted", "writing")
                 : progress === "cancelled"
                   ? this.theme.fg("muted", "not sent")
                   : undefined;
@@ -617,10 +617,11 @@ interface BlockContext {
 }
 
 const STATUS_STYLE: Record<LuneActivityStatus, [ThemeColor, string]> = {
-    running: ["warning", "◐"],
+    running: ["muted", "◐"],
     done: ["success", "●"],
     failed: ["error", "✕"],
-    cancelled: ["muted", "○"],
+    cancelled: ["dim", "○"],
+    waiting: ["warning", "?"],
 };
 
 /**

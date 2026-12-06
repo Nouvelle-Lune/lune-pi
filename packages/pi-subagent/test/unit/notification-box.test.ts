@@ -4,9 +4,14 @@ import { afterEach, beforeEach, test } from "node:test";
 import type { MessageRenderOptions } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
-import { displayedStatus, renderRunNotificationBox } from "../../src/notify/notification-box.ts";
+import {
+    displayedStatus,
+    renderRunNotificationBox,
+    reportColor,
+    stateColor,
+} from "../../src/notify/notification-box.ts";
 import { buildRunNotification, type RunNotice } from "../../src/notify/notifier.ts";
-import type { LuneActivity } from "../../src/render/lune-theme.ts";
+import { activityStatus, type LuneActivity } from "../../src/render/lune-theme.ts";
 import { fakeTheme, turn } from "./support.ts";
 
 const RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
@@ -368,7 +373,7 @@ test("an expanded box shows each earlier report with its reason, question and su
     assert.match(text, /Second try\./);
 });
 
-test("the earlier report rows use the muted, error and accent colours", () => {
+test("the earlier report rows use the muted, error and warning colours", () => {
     const { content, details } = message([earlierNotice()]);
     const text = renderRunNotificationBox(
         { content, details },
@@ -380,7 +385,7 @@ test("the earlier report rows use the muted, error and accent colours", () => {
 
     assert.match(text, /<muted:Earlier report: blocked/);
     assert.match(text, /<error:Reason: No key\./);
-    assert.match(text, /<accent:Question: Which\?/);
+    assert.match(text, /<warning:Question: Which\?/);
 });
 
 test("with Core Theme the entry counts the earlier reports and appends their text to its output", () => {
@@ -434,4 +439,33 @@ test("with Core Theme a single earlier report is counted in the singular", () =>
     renderRunNotificationBox({ content, details }, options(false), fakeTheme())!.render(50);
 
     assert.equal(calls[0]!.entries[0]!.detail, "done · 1 earlier report");
+});
+
+test("activityStatus maps idle + needs_input to waiting, and running/needs_input colors are muted/warning", () => {
+    assert.equal(activityStatus("idle", "needs_input"), "waiting");
+    assert.equal(activityStatus("running"), "running");
+    assert.equal(activityStatus("idle"), "done");
+    assert.equal(activityStatus("failed"), "failed");
+    assert.equal(activityStatus("interrupted"), "cancelled");
+
+    assert.equal(stateColor("running"), "muted");
+    assert.equal(reportColor("needs_input"), "warning");
+
+    const calls: LuneActivity[] = [];
+    globals[RENDERER_KEY] = {
+        version: 1,
+        renderActivity: (activity: LuneActivity) => {
+            calls.push(activity);
+            return { render: () => ["themed"], invalidate() {} };
+        },
+    };
+
+    const { content, details } = message([
+        notice(
+            "r1",
+            turn({ report: { status: "needs_input", summary: "Need choice", question: "Which?" } }),
+        ),
+    ]);
+    renderRunNotificationBox({ content, details }, options(false), fakeTheme())!.render(60);
+    assert.equal(calls[0]!.entries[0]!.status, "waiting");
 });

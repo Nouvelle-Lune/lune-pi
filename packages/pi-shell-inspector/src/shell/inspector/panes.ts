@@ -40,16 +40,18 @@ export function renderJobList(
         // reserves a gap column so it never touches the status text.
         const nameWidth = Math.max(4, contentWidth - 5 - visibleWidth(status));
         const preview = previews.fit(job.label ?? job.command, nameWidth);
-        const name = selected ? theme.bold(preview) : preview;
+        const name = selected ? theme.bold(theme.fg("text", preview)) : theme.fg("muted", preview);
 
         const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - visibleWidth(status));
 
-        return cell(
+        const row = cell(
             (selected ? theme.fg("accent", "›") : " ") +
                 ` ${theme.fg(color, "●")} ${name}` +
                 `${" ".repeat(gap)}${status}`,
             width,
         );
+
+        return selected ? paintSelectedRow(theme, row) : row;
     });
 
     return paintScrollbar(
@@ -81,7 +83,9 @@ export function renderDetails(
     const { job, output } = view;
     const contentWidth = width - 2;
     const color = statusColor(job.status);
-    const command = theme.bold(previews.fit(job.command, Math.max(4, contentWidth - 2)));
+    const command = theme.bold(
+        theme.fg("text", previews.fit(job.command, Math.max(4, contentWidth - 2))),
+    );
 
     const rows: string[] = [
         cell(`${theme.fg(color, "●")} ${command}`, width),
@@ -101,8 +105,8 @@ export function renderDetails(
     const window = view.viewport.view(output, available, view.showScrollbar);
 
     const header = [
-        theme.bold("Output"),
-        theme.fg("muted", ` · ${output.lineCount} ${output.lineCount === 1 ? "line" : "lines"}`),
+        theme.fg("muted", "OUTPUT"),
+        theme.fg("dim", ` · ${output.lineCount} ${output.lineCount === 1 ? "line" : "lines"}`),
     ];
 
     if (window.newestHidden > 0) {
@@ -135,4 +139,23 @@ export function renderDetails(
 
 function wrap(theme: Theme, text: string, width: number, color?: ThemeColor): string[] {
     return wrapTextWithAnsi(text, width).map((line) => (color ? theme.fg(color, line) : line));
+}
+
+/**
+ * Paints a whole row with the neutral raised surface the other Lune surfaces use for selection.
+ *
+ * The last column stays unpainted: the scrollbar paint replaces it, and a background reset cut
+ * there would corrupt the escape sequence.
+ */
+function paintSelectedRow(theme: Theme, row: string): string {
+    const body = row.endsWith(" ") ? row.slice(0, -1) : row;
+    // Reapply the background across ANSI resets while keeping the scrollbar column unpainted.
+    const painted = body
+        .split(/(\x1b\[[\d;:]*m)/)
+        .map((part, index) =>
+            index % 2 === 0 && part.length > 0 ? theme.bg("userMessageBg", part) : part,
+        )
+        .join("");
+
+    return `${painted}${row.slice(body.length)}`;
 }

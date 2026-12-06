@@ -12,7 +12,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import { NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
+import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
@@ -317,16 +317,23 @@ export function installTranscriptGroups(
             const label = names.size === 1 ? tools[0]!.toolName : "tools";
             this.callList.reset();
             this.childRows.length = 0;
+            const inner = Math.max(1, width - 3);
             const lines = [
-                this.callList.renderHeader(
-                    palette,
-                    width,
-                    label,
-                    statuses,
-                    this.expanded,
-                    hovered,
-                    " ",
-                ),
+                this.expanded
+                    ? framedRow(
+                          palette,
+                          this.callList.renderHeader(palette, inner, label, statuses, true, false),
+                          width,
+                      )
+                    : this.callList.renderHeader(
+                          palette,
+                          width,
+                          label,
+                          statuses,
+                          false,
+                          hovered,
+                          " ",
+                      ),
             ];
             const active = tools.findLastIndex(
                 (item, index) => item.executionStarted && statuses[index] === "running",
@@ -341,12 +348,13 @@ export function installTranscriptGroups(
             for (const [index, item] of shown.entries()) {
                 const fork = branch(palette, index === shown.length - 1);
                 if (this.expanded) {
-                    const rows = item.render(Math.max(1, width - CHILD_INDENT));
+                    const childWidth = Math.max(1, inner - 2);
+                    const rows = item.render(childWidth);
                     this.childRows.push({
                         item,
                         row: lines.length,
                         height: rows.length,
-                        width: Math.max(1, width - CHILD_INDENT),
+                        width: childWidth,
                     });
                     // Pi leads each tool with a spacer row; the branch belongs on its heading.
                     const anchor = Math.max(
@@ -355,10 +363,12 @@ export function installTranscriptGroups(
                     );
                     lines.push(
                         ...rows.map((row, rowIndex) =>
-                            truncateToWidth(
-                                `   ${rowIndex === anchor ? fork : " "}${row}`,
+                            framedRow(
+                                palette,
+                                rowIndex < anchor
+                                    ? ""
+                                    : `${rowIndex === anchor ? fork : " "} ${row}`,
                                 width,
-                                "",
                             ),
                         ),
                     );

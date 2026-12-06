@@ -16,6 +16,7 @@ import {
     type LuneThemeRenderer,
 } from "../src/protocol.ts";
 import { ActivityCard } from "../src/renderer/activity-card.ts";
+import { nestedCalls, overallStatus } from "../src/renderer/tool/activity.ts";
 import { attentionCounts, callCounts } from "../src/renderer/tool/presentation.ts";
 
 const globals = globalThis as Record<symbol, unknown>;
@@ -367,4 +368,64 @@ test("attention counts list only running, failed and cancelled calls, and call c
     assert.deepEqual(attention, ["1 running", "[X] 2 failed", "1 cancelled"]);
     assert.deepEqual(settledAttention, []);
     assert.deepEqual(totals, ["6 calls · 1 running · [X] 2 failed · 1 cancelled", "1 call"]);
+});
+
+test("waiting status has lower priority than running and failed, higher than cancelled and done, and reports [?] waiting", (t) => {
+    const theme = cardFixture(t, 2);
+    assert.equal(overallStatus(["failed", "running", "waiting", "cancelled", "done"]), "failed");
+    assert.equal(overallStatus(["running", "waiting", "cancelled", "done"]), "running");
+    assert.equal(overallStatus(["waiting", "cancelled", "done"]), "waiting");
+    assert.equal(overallStatus(["cancelled", "done"]), "cancelled");
+    assert.equal(overallStatus(["done"]), "done");
+
+    const statuses = ["done", "running", "waiting", "waiting", "failed", "cancelled"] as const;
+    const attention = attentionCounts(theme, statuses).filter(Boolean);
+    assert.deepEqual(attention, [
+        theme.fg("muted", "1 running"),
+        theme.fg("warning", "[?] 2 waiting"),
+        theme.fg("error", "[X] 1 failed"),
+        "1 cancelled",
+    ]);
+
+    const waitingCard = card(
+        theme,
+        activity([
+            entry({ name: "ask", status: "waiting", detail: "awaiting reply", output: "line 1" }),
+            entry({ name: "done", status: "done" }),
+        ]),
+        false,
+    );
+    const rendered = waitingCard.render(120);
+    assert.deepEqual(plain(rendered), [
+        "? Agents  [?] 1 waiting",
+        "   ├ ? ask · [?] waiting · awaiting reply",
+        "       line 1",
+        "   └ ● done",
+    ]);
+    assert.ok(rendered[0]!.includes(theme.fg("warning", "?")));
+    assert.ok(rendered[0]!.includes(theme.fg("warning", "[?] 1 waiting")));
+    assert.ok(rendered[1]!.includes(theme.fg("warning", "[?] waiting")));
+
+    const normalized = nestedCalls(
+        {},
+        {
+            calls: [
+                { name: "ask_user_questions", status: "waiting" },
+                { name: "goal_wait", status: "needs_input" },
+            ],
+        },
+        [],
+        false,
+        false,
+    );
+    assert.deepEqual(
+        normalized.map((call) => call.status),
+        ["waiting", "waiting"],
+    );
+});
+
+test("expanded activity output uses body text color", (t) => {
+    const theme = cardFixture(t, 2);
+    const rendered = card(theme, activity([entry({ output: "expanded-line" })]), true).render(80);
+    assert.ok(rendered.some((row) => row.includes(theme.fg("text", "expanded-line"))));
 });

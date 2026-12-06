@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Aligned `/question` panel and answer styling.** The panel and preview box now use rounded
+  `╭─╮` / `╰─╯` corners with `borderMuted` internal rules, neutral `userMessageBg` active tabs,
+  body-text option and answer labels (reserving `accent` for the `›` cursor), and body-text/muted
+  ranked footer key hints.
+
 ## [0.2.0] - 2026-11-28
 
 > The scoped `@lune_99/pi-ask-question@0.1.0` release on 2026-10-16 already shipped the Lune Dock integration, Dock protocol, Draft 3 snapshot and simplified Dock entries below. The `0.1.0` section after this one describes the earlier unscoped `pi-ask-question@0.1.0` release.

@@ -1641,5 +1641,38 @@ describe("pi-ask-question extension", () => {
             );
             assert.match(text, /selected: 2\. SQLite/);
         });
+
+        it("renders answer lines with the text colour instead of accent", () => {
+            const host = load();
+            const renderer = host.messageRenderers.get(ASK_QUESTION_ANSWER_MESSAGE);
+            assert.ok(renderer);
+
+            const taggedTheme = {
+                ...createFakeTheme(),
+                fg: (color: string, value: string) => `<${color}:${value}>`,
+                bold: (value: string) => `<bold:${value}>`,
+            } as unknown as ReturnType<typeof createFakeTheme>;
+
+            const component = renderer(
+                {
+                    role: "custom",
+                    customType: ASK_QUESTION_ANSWER_MESSAGE,
+                    content: "",
+                    display: true,
+                    timestamp: Date.now(),
+                    details: {
+                        status: "answered",
+                        questions: QUESTIONS,
+                        answers: [{ selectedIndexes: [1] }],
+                    },
+                } as never,
+                { expanded: false, outputPad: 0, ...keybindingHints },
+                taggedTheme,
+            );
+
+            const rendered = component!.render(120).join("\n");
+            assert.match(rendered, /<text:selected: 2\. SQLite>/);
+            assert.doesNotMatch(rendered, /<accent:/);
+        });
     });
 });

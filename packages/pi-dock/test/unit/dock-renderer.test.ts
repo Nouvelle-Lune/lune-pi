@@ -28,27 +28,33 @@ function modules(count: number) {
     }));
 }
 
-/** Records the focus marker and background spans, so a test can see exactly what the dock paints. */
+/** Records the focus marker, separators and background spans, so a test can see exactly what the dock paints. */
 function createSelectionTheme(): {
     theme: Theme;
     backgrounds: string[];
+    bgColors: string[];
     accents: string[];
+    separators: { color: string; text: string }[];
 } {
     const backgrounds: string[] = [];
+    const bgColors: string[] = [];
     const accents: string[] = [];
+    const separators: { color: string; text: string }[] = [];
     const theme = {
         fg: (color: string, text: string) => {
             if (color === "accent") accents.push(text);
+            if (text.includes("│")) separators.push({ color, text });
             return text;
         },
-        bg: (_color: string, text: string) => {
+        bg: (color: string, text: string) => {
+            bgColors.push(color);
             backgrounds.push(text);
             return text;
         },
         bold: (text: string) => text,
         style: (text: string) => text,
     } as unknown as Theme;
-    return { theme, backgrounds, accents };
+    return { theme, backgrounds, bgColors, accents, separators };
 }
 
 /** The blank column before the cell plus the cell's text: exactly what selection may paint. */
@@ -79,10 +85,12 @@ describe("dock renderer", () => {
         }
     });
 
-    it("composes one row from plugin-rendered cells joined by a dim separator", () => {
-        assert.deepEqual(renderDockLine([shell, ask], 120, identityTheme, undefined, "full"), [
+    it("composes one row from plugin-rendered cells joined by a borderMuted separator", () => {
+        const recording = createSelectionTheme();
+        assert.deepEqual(renderDockLine([shell, ask], 120, recording.theme, undefined, "full"), [
             " ● Shell · 3 running · npm test · 14s │ ○ Ask",
         ]);
+        assert.deepEqual(recording.separators, [{ color: "borderMuted", text: " │ " }]);
     });
 
     it("never exceeds the requested width, including with wide characters", () => {
@@ -203,6 +211,15 @@ describe("dock renderer", () => {
         const plain = stripTerminalSequences(focusedRow);
 
         assert.deepEqual(recording.accents, ["❯"], "only the pointer takes the accent color");
+        assert.ok(
+            recording.bgColors.length > 0 &&
+                recording.bgColors.every((color) => color === "userMessageBg"),
+            "selection highlight must use userMessageBg",
+        );
+        assert.deepEqual(recording.separators, [
+            { color: "borderMuted", text: " │ " },
+            { color: "borderMuted", text: " │ " },
+        ]);
         assert.ok(recording.backgrounds[0]!.startsWith("❯"), "the pointer opens the highlight");
         assert.equal(highlightedWidth(recording.backgrounds), cell.width);
         assert.equal(

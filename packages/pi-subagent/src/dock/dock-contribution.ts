@@ -235,11 +235,11 @@ export class SubagentDockContribution {
         }
 
         if (runs.some((run) => run.needsInput)) {
-            return ["accent", "?"];
+            return ["warning", "?"];
         }
 
         if (runs.some((run) => run.state === "running")) {
-            return ["warning", "◐"];
+            return ["muted", "◐"];
         }
 
         // Settled with failures: green would claim success, and red stays for new failures.

@@ -1,6 +1,7 @@
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_TOOL_DISPLAY_CONFIG, type ToolDisplayConfig } from "../../../config/config.ts";
-import { SHOW_MORE } from "../../../ui/style.ts";
+import { hoverText, SHOW_MORE } from "../../../ui/style.ts";
 import {
     buildCollapsedDiffHintText,
     clampRenderedLineToWidth,
@@ -130,10 +131,14 @@ export function applyLineLimit(
     );
     const clickLabel = SHOW_MORE;
     const clickIndex = hintText.lastIndexOf(clickLabel);
+    const hoveredLabel =
+        "style" in theme && typeof (theme as Partial<Theme>).style === "function"
+            ? hoverText(theme as Theme, clickLabel)
+            : theme.fg("text", clickLabel);
     const styledHint =
         hovered && clickIndex >= 0
             ? theme.fg("muted", hintText.slice(0, clickIndex)) +
-              theme.fg("text", clickLabel) +
+              hoveredLabel +
               theme.fg("muted", hintText.slice(clickIndex + clickLabel.length))
             : theme.fg("muted", hintText);
     return {

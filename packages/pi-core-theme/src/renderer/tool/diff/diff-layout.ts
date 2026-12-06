@@ -114,7 +114,7 @@ function renderCodeDivider(
 ): string {
     return colorizeSegment(
         theme,
-        "dim",
+        "borderMuted",
         hashlineGutter || indicatorMode !== "classic" ? "│ " : "│",
         rowBg,
     );
@@ -591,17 +591,17 @@ function renderSplitDivider(
     containerBgAnsi: string | undefined,
     separatorText: string = SPLIT_SEPARATOR,
 ): string {
-    const dimAnsi = readThemeAnsi(theme, "fg", "dim");
+    const hairlineAnsi = readThemeAnsi(theme, "fg", "borderMuted");
     if (!containerBgAnsi) {
-        return stabilizeBackgroundResets(theme.fg("dim", separatorText));
+        return stabilizeBackgroundResets(theme.fg("borderMuted", separatorText));
     }
-    if (!dimAnsi) {
+    if (!hairlineAnsi) {
         return stabilizeBackgroundResets(
-            `${containerBgAnsi}${theme.fg("dim", separatorText)}${containerBgAnsi}`,
+            `${containerBgAnsi}${theme.fg("borderMuted", separatorText)}${containerBgAnsi}`,
         );
     }
     return stabilizeBackgroundResets(
-        `${containerBgAnsi}${dimAnsi}${separatorText}\x1b[39m${containerBgAnsi}`,
+        `${containerBgAnsi}${hairlineAnsi}${separatorText}\x1b[39m${containerBgAnsi}`,
     );
 }
 function renderSplitTopBorderCell(
@@ -617,7 +617,7 @@ function renderSplitTopBorderCell(
     if (dividerIndex >= 0 && dividerIndex < chars.length) {
         chars[dividerIndex] = "┬";
     }
-    return stabilizeBackgroundResets(theme.fg("dim", chars.join("")));
+    return stabilizeBackgroundResets(theme.fg("borderMuted", chars.join("")));
 }
 function renderSplitHeaderCell(
     label: string,
@@ -635,7 +635,7 @@ function renderSplitHeaderCell(
     const lineNumberLabel = fitToWidth(label, lineNumberWidth);
     const lineNumberSpacer = hashlineGutter ? "" : " ";
     const divider = hashlineGutter || indicatorMode !== "classic" ? "│ " : "│";
-    const prefix = `${theme.fg("dim", markerPad)}${theme.fg("muted", lineNumberLabel)}${theme.fg("dim", lineNumberSpacer)}${theme.fg("dim", divider)}`;
+    const prefix = `${theme.fg("dim", markerPad)}${theme.fg("muted", lineNumberLabel)}${theme.fg("dim", lineNumberSpacer)}${theme.fg("borderMuted", divider)}`;
     const prefixWidth = visibleWidth(`${markerPad}${lineNumberLabel}${lineNumberSpacer}${divider}`);
     const contentIndicatorWidth = hashlineGutter
         ? 0
@@ -681,7 +681,7 @@ export function renderSplit(
         hunkIndex: null,
     });
     output.push({
-        text: `${renderSplitHeaderCell("old", leftWidth, splitLineNumberWidth, theme, indicatorMode, hashlineGutter)}${separator}${renderSplitHeaderCell("new", rightWidth, splitLineNumberWidth, theme, indicatorMode, hashlineGutter)}`,
+        text: `${renderSplitHeaderCell("OLD", leftWidth, splitLineNumberWidth, theme, indicatorMode, hashlineGutter)}${separator}${renderSplitHeaderCell("NEW", rightWidth, splitLineNumberWidth, theme, indicatorMode, hashlineGutter)}`,
         hunkIndex: null,
     });
     for (const row of rows) {

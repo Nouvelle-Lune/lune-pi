@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
-import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
+import {
+    BODY_TOP,
+    paintScrollbar,
+    paintSelectedRow,
+    paneGeometry,
+} from "../../src/inspector/layout.ts";
 import type { RunManager } from "../../src/run/run-manager.ts";
 import {
     assistantMessage,
@@ -65,8 +70,8 @@ function fixture(t: TestContext, theme: Theme = fakeTheme()) {
             inspector
                 .render(WIDTH)
                 .slice(BODY_TOP, BODY_TOP + paneGeometry(WIDTH, ROWS).bodyHeight)
-                // The frame borders are styled too; their marks would stay in both panes.
-                .map((line) => line.replace(/\x1b_\/?border\x07/g, "").split("│"));
+                // The frame and inner divider are styled too; their marks would stay in both panes.
+                .map((line) => line.replace(/\x1b_\/?(?:border|borderMuted)\x07/g, "").split("│"));
 
         return {
             inspector,
@@ -155,28 +160,37 @@ test("a remembered run that is no longer listed falls back to the first listed r
     assert.deepEqual(selection(view), selected("aaaa0002"));
 });
 
-test("only the selected list row has an accent arrow and a bold title, and no row has a background", (t) => {
+test("only the selected list row has an accent arrow, bold title, and userMessageBg background", (t) => {
     const { open } = fixture(t, markedTheme());
     const view = open();
 
     view.inspector.render(WIDTH);
     view.inspector.handleInput("j");
 
-    // The marks become readable tags only after layout has measured the rows.
-    const rows = view.list().map((row) => row.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"));
+    // Read the left pane cells before any slice(1) so leading background APC tags stay intact.
+    const rows = view.inspector
+        .render(WIDTH)
+        .slice(BODY_TOP, BODY_TOP + paneGeometry(WIDTH, ROWS).bodyHeight)
+        .map((line) =>
+            line
+                .replace(/\x1b_\/?(?:border|borderMuted)\x07/g, "")
+                .split("│")[1]!
+                .replace(/\x1b_([^\x07]*)\x07/g, "<$1>"),
+        )
+        .filter((row) => row.trim() !== "");
 
     assert.equal(rows.length, 3);
 
     for (const [index, row] of rows.entries()) {
         const title = `<text>${IDS[index]}</text>`;
 
-        assert.doesNotMatch(row, /<bg-/, row);
-
         if (index === 1) {
-            assert.ok(row.startsWith("<accent>›</accent> "), row);
+            assert.match(row, /^<bg-userMessageBg> <accent>›<\/accent>/);
             assert.ok(row.includes(`<bold>${title}</bold>`), row);
+            assert.match(row, /<\/bg-userMessageBg> $/);
         } else {
-            assert.ok(row.startsWith("  <"), row);
+            assert.doesNotMatch(row, /<bg-/, row);
+            assert.ok(row.startsWith("   <"), row);
             assert.ok(row.includes(title), row);
             assert.doesNotMatch(row, /›|<bold>/, row);
         }
@@ -234,4 +248,59 @@ test("a click selects the run its row showed in the last frame, even when the or
 
     assert.deepEqual(result, { handled: true });
     assert.deepEqual(selection(view), selected("aaaa0002"));
+});
+
+test("inspector frame uses rounded corners in border and inner rules/divider in borderMuted", (t) => {
+    const { open } = fixture(t, markedTheme());
+    const view = open();
+    const lines = view.inspector
+        .render(WIDTH)
+        .map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"));
+    const bodyRows = lines.slice(BODY_TOP, BODY_TOP + paneGeometry(WIDTH, ROWS).bodyHeight);
+
+    assert.match(lines[0]!, /^<border>╭─+╮<\/border>$/);
+    assert.match(lines.at(-1)!, /^<border>╰─+╯<\/border>$/);
+    assert.match(
+        lines[2]!,
+        /^<border>├<\/border><borderMuted>─+┬─+<\/borderMuted><border>┤<\/border>$/,
+    );
+    assert.match(
+        lines.at(-3)!,
+        /^<border>├<\/border><borderMuted>─+┴─+<\/borderMuted><border>┤<\/border>$/,
+    );
+    assert.ok(bodyRows.every((line) => line.includes("<borderMuted>│</borderMuted>")));
+});
+
+test("paintSelectedRow reapplies userMessageBg across ANSI resets and leaves the scrollbar column unpainted", () => {
+    const theme = {
+        ...fakeTheme(),
+        bg: (color: string, value: string) => `[${color}:${value}]`,
+    } as unknown as Theme;
+
+    const row = " \x1b[33m›\x1b[39m \x1b[1maaaa0001\x1b[0m    ";
+    const actual = paintSelectedRow(theme, row);
+
+    assert.equal(
+        actual,
+        "[userMessageBg: ]\x1b[33m[userMessageBg:›]\x1b[39m[userMessageBg: ]\x1b[1m[userMessageBg:aaaa0001]\x1b[0m[userMessageBg:   ] ",
+    );
+});
+
+test("paintScrollbar replaces the last column safely when a row ends with an ANSI reset", () => {
+    const theme = {
+        ...fakeTheme(),
+        fg: (color: string, value: string) =>
+            color === "scrollbarThumb" ? `\x1b[37m${value}\x1b[39m` : `\x1b[90m${value}\x1b[39m`,
+    } as unknown as Theme;
+
+    const rows = ["\x1b[48;5;236mselected\x1b[49m", "plain     ", "tail      "];
+    const actual = paintScrollbar(theme, rows, 0, 3, 10);
+
+    assert.equal(visibleWidth(actual[0]!), visibleWidth(rows[0]!));
+    assert.equal(visibleWidth(actual[1]!), visibleWidth(rows[1]!));
+    assert.equal(visibleWidth(actual[2]!), visibleWidth(rows[2]!));
+    assert.ok(actual[0]!.endsWith("\x1b[37m┃\x1b[39m"));
+    assert.ok(actual[1]!.endsWith("\x1b[37m┃\x1b[39m"));
+    assert.ok(actual[2]!.endsWith("\x1b[90m│\x1b[39m"));
+    assert.doesNotMatch(actual[0]!, /\x1b\[48;5;236mselecte[^\x1b]*\x1b\[49/);
 });

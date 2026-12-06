@@ -94,8 +94,8 @@ export function framedRow(theme: Theme, content: string, width: number, hovered 
 }
 // Nested previews start under the call name, past the tree branch and status mark.
 const NESTED_INDENT = "    ";
-export const HIDDEN_OUTPUT = "… more output · click to view full output";
-const HIDDEN_DIFF = "… more diff · click to view full output";
+export const HIDDEN_OUTPUT = "[+] more output · open full output";
+const HIDDEN_DIFF = "[+] more diff · open full diff";
 const sameKeys = (left: readonly unknown[] | undefined, right: readonly unknown[]) =>
     left?.length === right.length && left.every((value, index) => value === right[index]);
 const MAX_CARD_TEXT_CHARACTERS = 64_000;
@@ -143,7 +143,7 @@ function argumentRows(
         const label = truncateToWidth(name, keyWidth, "…");
         wrapped.forEach((line, index) =>
             rows.push(
-                `${index ? " ".repeat(keyWidth) : theme.fg("dim", label + " ".repeat(keyWidth - visibleWidth(label)))}  ${theme.fg("muted", line)}`,
+                `${index ? " ".repeat(keyWidth) : theme.fg("muted", label + " ".repeat(keyWidth - visibleWidth(label)))}  ${theme.fg("text", line)}`,
             ),
         );
     }
@@ -297,7 +297,7 @@ class ToolCard implements Component {
                 lines.push(
                     ...preview.lines.map(
                         (row) =>
-                            `${NESTED_INDENT}${this.theme.fg(call.status === "failed" ? "error" : "toolOutput", row)}`,
+                            `${NESTED_INDENT}${this.theme.fg(call.status === "failed" ? "error" : "text", row)}`,
                     ),
                 );
                 if (preview.hidden || fullOutputPath(call.result))
@@ -381,14 +381,14 @@ class ToolCard implements Component {
         }
         return lines;
     }
-    private input(width: number): string[] {
-        const key = [width, this.context.args, this.theme.colors, configRevision()];
+    private input(width: number, grouped = false): string[] {
+        const key = [width, grouped, this.context.args, this.theme.colors, configRevision()];
         if (sameKeys(this.inputCache?.key, key)) return this.inputCache!.lines;
         const script =
             this.name === "codemode" && typeof this.context.args.code === "string"
                 ? this.context.args.code
                 : undefined;
-        const inner = Math.max(1, width - 3);
+        const inner = grouped ? Math.max(1, width) : Math.max(1, width - 3);
         const budget = previewCharacters(width, config.expandedInputMaxLines);
         const lines =
             script === undefined
@@ -412,7 +412,12 @@ class ToolCard implements Component {
             (script !== undefined && script.length > budget)
         )
             rows.push(this.theme.fg("dim", "… more input"));
-        this.inputCache = { key, lines: rows.map((line) => framedRow(this.theme, line, width)) };
+        this.inputCache = {
+            key,
+            lines: grouped
+                ? rows.map((line) => truncateToWidth(line, inner, "…"))
+                : rows.map((line) => framedRow(this.theme, line, width)),
+        };
         return this.inputCache.lines;
     }
     render(width: number): string[] {
@@ -446,17 +451,20 @@ class ToolCard implements Component {
     private renderLines(width: number, open: boolean, grouped: boolean): string[] {
         const theme = this.theme;
         const context = this.context;
+        const inner = grouped ? Math.max(1, width) : Math.max(1, width - 3);
         if (this.slot === "call") {
             const status = callStatus(context.isPartial, context.isError);
             const lines = [this.heading(width, open, grouped, status)];
             // Collapsed codemode has no script preview: its first nested call would replace the
             // streamed code, so the card would flash code and then jump to a call tree.
-            if (open) lines.push(...this.input(width));
+            if (open) lines.push(...this.input(width, grouped));
             if (!state(context).result) {
                 lines.push(
-                    ...this.callRows(Math.max(1, width - 3), open, lines.length).map((row) =>
+                    ...this.callRows(inner, open, lines.length).map((row) =>
                         open
-                            ? framedRow(theme, row, width)
+                            ? grouped
+                                ? truncateToWidth(row, inner, "…")
+                                : framedRow(theme, row, width)
                             : truncateToWidth(`   ${row}`, width, ""),
                     ),
                 );
@@ -465,7 +473,7 @@ class ToolCard implements Component {
             return lines;
         }
         if (!this.result) return [];
-        const calls = this.callRows(Math.max(1, width - 3), open);
+        const calls = this.callRows(inner, open);
         const bodyKey = [
             context.args,
             this.result.content,
@@ -507,15 +515,15 @@ class ToolCard implements Component {
         }
         const lines = [...calls];
         if (rich || output.trim())
-            lines.push("", sectionLabel(theme, rich ? "diff" : "output", Math.max(1, width - 3)));
+            lines.push("", sectionLabel(theme, rich ? "diff" : "output", inner));
         if (rich) {
             // The diff owns its cached array; attach the browsing action to a copy.
-            const body = [...rich.render(Math.max(1, width - 3))];
+            const body = [...rich.render(inner)];
             const hidden = diffHiddenRow(rich, body);
             if (hidden >= 0)
                 body[hidden] = this.hiddenLine(
                     "diff",
-                    Math.max(1, width - 3),
+                    inner,
                     lines.length + hidden,
                     HIDDEN_DIFF,
                     () =>
@@ -531,27 +539,23 @@ class ToolCard implements Component {
         } else {
             const preview = outputPreview(
                 output,
-                Math.max(1, width - 3),
+                inner,
                 config.expandedOutputMaxLines,
                 context.isPartial,
             );
             lines.push(
-                ...preview.lines.map((row) =>
-                    theme.fg(context.isError ? "error" : "toolOutput", row),
-                ),
+                ...preview.lines.map((row) => theme.fg(context.isError ? "error" : "text", row)),
             );
             if (preview.hidden || fullOutputPath(this.result!))
                 lines.push(
-                    this.hiddenLine(
-                        "output",
-                        Math.max(1, width - 3),
-                        lines.length,
-                        HIDDEN_OUTPUT,
-                        () => fullResultText(this.result!),
+                    this.hiddenLine("output", inner, lines.length, HIDDEN_OUTPUT, () =>
+                        fullResultText(this.result!),
                     ),
                 );
         }
-        const rows = lines.map((line) => framedRow(theme, line, width));
+        const rows = grouped
+            ? lines.map((line) => truncateToWidth(line, inner, "…"))
+            : lines.map((line) => framedRow(theme, line, width));
         if (!grouped) this.addControls(rows, width, true);
         return rows;
     }
@@ -622,7 +626,8 @@ class ToolCard implements Component {
         }
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? visibleWidth(SEPARATOR) + visibleWidth(hint) : 0;
-        const line = renderToolLine(theme, (open ? inner : width - 1) - reserve, {
+        const contentWidth = grouped ? Math.max(1, width) : open ? inner : width - 1;
+        const line = renderToolLine(theme, contentWidth - reserve, {
             name: this.name,
             summary: toolSummary(this.name, context.args, context.cwd),
             href: toolHref(this.name, context.args, context.cwd),
@@ -630,7 +635,10 @@ class ToolCard implements Component {
             durationMs: durationMs(context),
             detail: this.detail(status, open, width),
         });
-        if (open) return framedRow(theme, hint ? openHint(theme, inner, line) : line, width);
+        if (open)
+            return grouped
+                ? truncateToWidth(line, contentWidth, "…")
+                : framedRow(theme, hint ? openHint(theme, inner, line) : line, width);
         if (!hint) return truncateToWidth(` ${line}`, width, "");
         return this.disclosure.render(theme, width, 0, this.hovered, ` ${line}`);
     }

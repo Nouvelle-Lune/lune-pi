@@ -552,19 +552,39 @@ test("a run that is not from a custom agent has no Agent row", (t) => {
     assert.equal(rows[1], "Model anthropic/claude-opus-5-5 · high");
 });
 
-test("the Agent row colors the label muted, the name accent, the separator dim and the scope muted", (t) => {
+test("the Agent row colors the label muted, the name text, the separator dim and the scope muted", (t) => {
     const projectRun = panel(t, titled(), { agent: project, tag: true });
     const userRun = panel(t, titled(), { agent: user, tag: true });
 
     // Tagged borders break the pane split, so the whole rendered screen is searched.
     assert.match(
         projectRun.inspector.render(140).join("\n"),
-        /<muted:Agent> <accent:test-writer><dim: · ><muted:project> /,
+        /<muted:Agent> <text:test-writer><dim: · ><muted:project> /,
     );
     assert.match(
         userRun.inspector.render(140).join("\n"),
-        /<muted:Agent> <accent:test-writer> +<border:/,
+        /<muted:Agent> <text:test-writer> +<border:/,
     );
+});
+
+test("header, running count, details, auto tier, newer indicator, and chat prompt use neutral text/muted tokens", (t) => {
+    const { inspector, run } = panel(t, autoRun(tierRating()), { tag: true });
+    run.state = "running";
+    inspector.handleInput("d");
+
+    const screen = inspector.render(140).join("\n");
+    assert.match(screen, /<text:Subagents> {2}<muted:1 on this branch><dim: · ><muted:1 running>/);
+    assert.match(screen, /<muted:details>/);
+    assert.match(screen, /<muted:auto complex 71%>/);
+
+    // Scroll up while in details view to trigger the newer indicator, then open chat prompt.
+    inspector.handleInput("\x1b[1;2A");
+    const scrolledScreen = inspector.render(140).join("\n");
+    assert.match(scrolledScreen, /<text:↓ \d+ newer · End>/);
+
+    inspector.handleInput("\r");
+    const chatScreen = inspector.render(140).join("\n");
+    assert.match(chatScreen, /<text:To security-reviewer: >/);
 });
 
 test("a narrow pane drops the Agent label, then puts the scope on its own row, and never cuts", (t) => {

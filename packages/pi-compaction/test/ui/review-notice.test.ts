@@ -340,9 +340,12 @@ test("progress line: a zero width renders nothing", () => {
 });
 
 test("progress line: colors are resolved at render time from the theme", () => {
-    const line = reviewProgressLine({ state: "preparing" }, 120, markerTheme());
-    assert.ok(line.includes("<accent>◐"), line);
-    assert.ok(line.includes("<muted>preparing"), line);
+    const theme = markerTheme();
+    const line = reviewProgressLine({ state: "preparing" }, 120, theme);
+    assert.ok(line.includes("<muted>◐</muted> <text>Tool review</text>"), line);
+    assert.ok(line.includes("<muted>preparing</muted>"), line);
+    const marker = theme.fg("muted", "◐");
+    assert.equal(reviewProgressLine({ state: "preparing" }, visibleWidth(marker), theme), marker);
 });
 
 test("entry: the collapsed row shows the edits and the size", () => {
@@ -435,7 +438,7 @@ test("entry: sizes are rounded and savings carry their sign", () => {
 
 test("entry: colors are resolved at render time from the theme", () => {
     const rows = reviewEntryLines(exampleRecord(), 120, markerTheme(), true).join("\n");
-    assert.ok(rows.includes("<accent>◇"), rows);
+    assert.ok(rows.includes("<muted>◇</muted> <text>Tool review</text>"), rows);
     assert.ok(rows.includes("<muted>provider/jev-latest"), rows);
 });
 
@@ -723,7 +726,7 @@ test("renderer: the theme passed at render time colors the rows", () => {
     const piece = stubPi();
     createReviewNotice(piece.pi);
     const rows = renderEntry(piece, exampleRecord(), false, markerTheme()).render(100);
-    assert.ok(rows[0]!.startsWith(" <accent>◇"), rows[0]);
+    assert.ok(rows[0]!.startsWith(" <muted>◇</muted> <text>Tool review</text>"), rows[0]);
 });
 
 test("renderer: malformed entry data makes the renderer throw", () => {

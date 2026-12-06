@@ -21,9 +21,11 @@ function statusColor(status: CallStatus) {
         ? "muted"
         : status === "failed"
           ? "error"
-          : status === "cancelled"
-            ? "dim"
-            : "success";
+          : status === "waiting"
+            ? "warning"
+            : status === "cancelled"
+              ? "dim"
+              : "success";
 }
 
 export function statusMark(status: CallStatus, theme: Theme): string {
@@ -32,21 +34,25 @@ export function statusMark(status: CallStatus, theme: Theme): string {
             ? MOON_PHASES[animationFrame() % MOON_PHASES.length]!
             : status === "cancelled"
               ? "○"
-              : "●";
+              : status === "waiting"
+                ? "?"
+                : "●";
     return theme.fg(statusColor(status), mark);
 }
 
 /** A stage names the kind of action, never its outcome. */
-export type Stage = "thinking" | "search" | "read" | "edit";
-const STAGES: readonly Stage[] = ["thinking", "search", "read", "edit"];
-// Palettes without stage vars borrow the nearest syntax role, so stages stay apart in any theme.
+export type Stage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
+const STAGES: readonly Stage[] = ["thinking", "search", "read", "edit", "run", "agent"];
+// Palettes without stage vars borrow the nearest semantic role, so stages stay apart in any theme.
 const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
     thinking: "warning",
     search: "syntaxString",
     read: "syntaxFunction",
     edit: "syntaxKeyword",
+    run: "bashMode",
+    agent: "syntaxType",
 };
-/** Raised layers by elevation: the prompt and open cards sit on `raised`, hover on `active`. */
+/** Raised layers by elevation: open cards sit on `raised`, hover and selected items on `active`. */
 export type Surface = "surfaceRaised" | "surfaceActive";
 const SURFACES: readonly Surface[] = ["surfaceRaised", "surfaceActive"];
 // Palettes without elevation vars use Pi's nearest backgrounds, which they already tune.
@@ -54,11 +60,13 @@ const SURFACE_FALLBACK: Readonly<Record<Surface, ThemeBg>> = {
     surfaceRaised: "userMessageBg",
     surfaceActive: "selectedBg",
 };
-type PaletteVar = Stage | Surface;
+const CHROME_VARS = ["ink", "controlBorder"] as const;
+type ChromeVar = (typeof CHROME_VARS)[number];
+type PaletteVar = Stage | Surface | ChromeVar;
 const paletteVars = new Map<string, Partial<Record<PaletteVar, Color>>>(
     Object.entries(palettes).map(([name, { definition }]) => {
         const vars: Readonly<Record<string, string>> = definition.vars;
-        const known = [...STAGES, ...SURFACES]
+        const known = [...STAGES, ...SURFACES, ...CHROME_VARS]
             .filter((key) => vars[key])
             .map((key) => [key, parseColor(vars[key]!)]);
         return [name, Object.fromEntries(known)];
@@ -68,6 +76,18 @@ const paletteVar = (theme: Theme, key: PaletteVar) => paletteVars.get(theme.name
 
 export function stageColor(theme: Theme, stage: Stage): Color {
     return paletteVar(theme, stage) ?? theme.colors[STAGE_FALLBACK[stage]];
+}
+
+export function inkColor(theme: Theme): Color {
+    return paletteVar(theme, "ink") ?? theme.colors.text;
+}
+
+export function inkText(theme: Theme, text: string): string {
+    return theme.style(text, { fg: inkColor(theme) });
+}
+
+export function controlBorderColor(theme: Theme): Color {
+    return paletteVar(theme, "controlBorder") ?? theme.colors.border;
 }
 
 export function surface(theme: Theme, layer: Surface): Color | ThemeBg {
@@ -89,14 +109,36 @@ export function stageText(theme: Theme, stage: Stage, text: string): string {
 
 const TOOL_STAGES = new Map<string, Stage>([
     ["read", "read"],
+    ["memory_location", "read"],
+    ["subagent_status", "read"],
     ["grep", "search"],
     ["find", "search"],
     ["ls", "search"],
+    ["brave_web_search", "search"],
+    ["web_search", "search"],
+    ["tool_search", "search"],
     ["edit", "edit"],
     ["write", "edit"],
+    ["note_write", "edit"],
+    ["note_update", "edit"],
+    ["note_retract", "edit"],
+    ["bash", "run"],
+    ["powershell", "run"],
+    ["background_shell", "run"],
+    ["kill_background_shell", "run"],
+    ["codemode", "run"],
+    ["subagent_start", "agent"],
+    ["subagent_send", "agent"],
+    ["subagent_stop", "agent"],
+    ["subagent_archive", "agent"],
+    ["ask_user_questions", "agent"],
+    ["withdraw_user_questions", "agent"],
+    ["goal_complete", "agent"],
+    ["goal_blocked", "agent"],
+    ["goal_wait", "agent"],
 ]);
 
-/** Built-in tools by base name, so namespaced calls such as `fs.read` keep their stage. */
+/** Built-in and Lune tools by base name, so namespaced calls such as `fs.read` keep their stage. */
 export function toolStage(name: string): Stage | undefined {
     return TOOL_STAGES.get(name.slice(name.lastIndexOf(".") + 1));
 }
@@ -106,6 +148,8 @@ const STAGE_LABELS: Readonly<Record<Stage, string>> = {
     search: "SEARCH",
     read: "READ",
     edit: "EDIT",
+    run: "RUN",
+    agent: "AGENT",
 };
 
 /**
@@ -127,21 +171,30 @@ export function keyLabel(theme: Theme, key: string): string {
 }
 
 /** Uppercase parts joined by " / ", such as `OUTPUT` or `LUNE / CONTEXT`. */
-export function indexLabel(theme: Theme, parts: readonly string[], color: ThemeColor = "muted") {
-    return theme.fg(color, parts.map((part) => part.toUpperCase()).join(LABEL_SEPARATOR));
+export function indexLabel(
+    theme: Theme,
+    parts: readonly string[],
+    color: ThemeColor | Color = "muted",
+) {
+    return theme.style(parts.map((part) => part.toUpperCase()).join(LABEL_SEPARATOR), {
+        fg: color,
+    });
 }
 
 /**
  * Outcome markers stay readable without color. Done is implied by its mark, and running and
- * queued stay neutral, so only failures and cancellations name themselves.
+ * queued stay neutral, so only failures, input waits and cancellations name themselves.
  */
 export const OUTCOME_FAILED = "[X]";
+export const OUTCOME_WAITING = "[?]";
 export function statusLabel(status: CallStatus, theme: Theme): string {
     return status === "failed"
         ? theme.fg("error", `${OUTCOME_FAILED} failed`)
-        : status === "cancelled"
-          ? theme.fg("dim", "cancelled")
-          : "";
+        : status === "waiting"
+          ? theme.fg("warning", `${OUTCOME_WAITING} waiting`)
+          : status === "cancelled"
+            ? theme.fg("dim", "cancelled")
+            : "";
 }
 
 /** Plain parts are dimmed; pre-styled parts keep their own color. */

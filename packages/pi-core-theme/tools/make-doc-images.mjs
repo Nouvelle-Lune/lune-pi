@@ -9,6 +9,7 @@ import { ActivityCard } from "../src/renderer/activity-card.ts";
 import { DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { renderEditDiffResult } from "../src/renderer/tool/diff/diff-edit-render.ts";
 import { palettes } from "../src/palettes/index.ts";
+import { stageText } from "../src/ui/style.ts";
 import { makeTheme, writeFrames } from "./doc-images.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -84,7 +85,7 @@ function gallery() {
         const info = [
             `${theme.bold(theme.fg("text", label))}  ${theme.fg("muted", description)}  ${theme.fg("dim", definition.name)}`,
             `${theme.fg("syntaxKeyword", "const")} ${theme.fg("syntaxVariable", "delay")} ${theme.fg("syntaxOperator", "=")} ${theme.fg("syntaxFunction", "backoff")}${theme.fg("syntaxPunctuation", "(")}${theme.fg("syntaxString", '"retry"')}${theme.fg("syntaxPunctuation", ",")} ${theme.fg("syntaxNumber", "500")}${theme.fg("syntaxPunctuation", ")")} ${theme.fg("syntaxComment", "// ms")}`,
-            `${theme.fg("success", "●")} ${theme.fg("toolTitle", "read")} ${theme.fg("muted", "src/retry.ts")} ${theme.fg("dim", "· 8ms")}   ${theme.fg("error", "●")} ${theme.fg("toolTitle", "bash")} ${theme.fg("muted", "npm test")} ${theme.fg("dim", "· 1 failed")}   ${theme.fg("warning", "▲ rate limited")}`,
+            `${theme.fg("success", "●")} ${stageText(theme, "read", "read")} ${theme.fg("muted", "src/retry.ts")} ${theme.fg("dim", "· 8ms")}   ${theme.fg("success", "●")} ${stageText(theme, "edit", "edit")} ${theme.fg("muted", "src/retry.ts")}   ${theme.fg("error", "●")} ${stageText(theme, "run", "bash")} ${theme.fg("muted", "npm test")} ${theme.fg("error", "· [X] failed")}`,
             `${theme.fg("toolDiffAdded", "+ attempts: 3")}   ${theme.fg("toolDiffRemoved", "- attempts: 1")}   ${theme.fg("mdLink", "docs/retry.md")}`,
             `${thinking.map((token) => theme.fg(token, "━━━")).join("")} ${theme.fg("dim", "thinking off → max")}`,
         ];

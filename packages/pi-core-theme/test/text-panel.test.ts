@@ -5,6 +5,8 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { TextPanel, type TextPanelItem } from "../src/ui/text-panel.ts";
+import { createPalette } from "../src/palette.ts";
+import { inkText, paintRow, surface } from "../src/ui/style.ts";
 
 function fixture(items: TextPanelItem[], copy = async (_text: string) => {}) {
     initTheme("dark");
@@ -258,15 +260,57 @@ test("copy failures are reported without closing the selected category or claimi
 
 const footer = (lines: string[]) => lines.at(-2)!;
 
-test("a single output footer shows plain keys with dim actions", () => {
+test("a single output footer shows text key caps with muted actions and separates outer frame from inner dividers", () => {
     const runtime = fixture([{ label: "Output", content: numbered(5) }]);
+    const theme = getThemeByName("dark")!;
     const raw = runtime.panel.render(120);
-    const text = stripVTControlCharacters(footer(raw));
+    const rawFooter = footer(raw);
+    const text = stripVTControlCharacters(rawFooter);
     assert.match(text, / ↑↓ scroll/);
     assert.match(text, / c copy/);
     assert.match(text, / Esc close/);
     // Keys are unpadded, so each hint is separated from the next by two spaces.
     assert.match(text, /copy {2}Esc close/);
+    assert.ok(rawFooter.includes(`${theme.fg("text", "c")} ${theme.fg("muted", "copy")}`));
+    assert.ok(rawFooter.includes(`${theme.fg("text", "Esc")} ${theme.fg("muted", "close")}`));
+    const borderPrefix = theme.fg("border", "╭").split("╭")[0]!;
+    const dividerPrefix = theme.fg("borderMuted", "─").split("─")[0]!;
+    assert.ok(raw[0]!.startsWith(`${borderPrefix}╭`));
+    assert.ok(raw.at(-1)!.startsWith(`${borderPrefix}╰`));
+    assert.ok(raw[2]!.includes(`${dividerPrefix}─`));
+    assert.ok(raw[1]!.includes(theme.bold(inkText(theme, "Fixture"))));
+});
+
+test("categorized TextPanel uses inkText for titles and selected labels and paints surfaceActive on selected sidebar rows", () => {
+    initTheme("dark");
+    const theme = createPalette("pi-core-dark", getThemeByName("dark")!);
+    const panel = new TextPanel({
+        title: "Panel Title",
+        navigationTitle: "Categories",
+        items: [
+            { label: "First", content: "first-body" },
+            { label: "Second", content: "second-body" },
+        ],
+        theme: () => theme,
+        rows: () => 24,
+        repaint() {},
+        close() {},
+        copy: async () => {},
+        notify() {},
+    });
+    const rows = panel.render(100);
+    const joined = rows.join("\n");
+    assert.ok(joined.includes(theme.bold(inkText(theme, "Panel Title"))));
+    assert.ok(joined.includes(theme.bold(inkText(theme, "First"))));
+    assert.ok(joined.includes(theme.fg("muted", "Second")));
+    const active = surface(theme, "surfaceActive");
+    const activePrefix = paintRow(theme, "X", active).split("X")[0]!;
+    assert.ok(
+        rows.some(
+            (row) =>
+                row.includes(activePrefix) && stripVTControlCharacters(row).includes("› First"),
+        ),
+    );
 });
 
 test("the category footer lists category navigation and closes with Esc", () => {

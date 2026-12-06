@@ -172,7 +172,7 @@ gets focus. A session shutdown, reload or tree jump invalidates pending focus re
 
 Shell Inspector supplies base identity, a detail summary of running/completed/failed jobs, and
 a full summary with the latest command and elapsed time. Unseen failures remain red; running
-work uses yellow and completed history uses green. Opening and closing the inspector
+work uses neutral muted styling and completed history uses green. Opening and closing the inspector
 acknowledges failures present at open, while later failures remain unseen. Only-failed history
 stays red. This is plugin-owned, ephemeral view state.
 

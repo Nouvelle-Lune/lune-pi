@@ -29,7 +29,7 @@ function highlight(theme: Theme, text: string): string {
     // Reapply selection after ANSI style changes so plugin resets cannot clear its background.
     return text
         .split(/(\x1b\[[\d;:]*m)/)
-        .map((part, index) => (index % 2 === 0 ? theme.bg("selectedBg", part) : part))
+        .map((part, index) => (index % 2 === 0 ? theme.bg("userMessageBg", part) : part))
         .join("");
 }
 
@@ -96,8 +96,8 @@ export class DockView {
                         ? pointer
                         : " "
                     : active
-                      ? theme.fg("dim", " │") + pointer
-                      : theme.fg("dim", " │ ");
+                      ? theme.fg("borderMuted", " │") + pointer
+                      : theme.fg("borderMuted", " │ ");
             return prefix + (active ? highlight(theme, text) : text);
         });
 

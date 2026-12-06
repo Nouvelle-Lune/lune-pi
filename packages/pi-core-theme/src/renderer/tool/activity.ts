@@ -6,7 +6,7 @@ import { singleLine, toolHref, toolSummary } from "./summary.ts";
 
 type ToolResult = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 
-export type CallStatus = "running" | "done" | "failed" | "cancelled";
+export type CallStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
 export interface NestedCall {
     id?: string;
     name: string;
@@ -23,6 +23,7 @@ export const animationFrame = () => Math.floor(Date.now() / animationInterval())
 export function overallStatus(statuses: readonly CallStatus[]): CallStatus {
     if (statuses.includes("failed")) return "failed";
     if (statuses.includes("running") || !statuses.length) return "running";
+    if (statuses.includes("waiting")) return "waiting";
     return statuses.includes("cancelled") ? "cancelled" : "done";
 }
 export function callStatus(partial: boolean, error = false): CallStatus {
@@ -33,9 +34,11 @@ const status = (value: unknown): CallStatus =>
         ? "done"
         : value === "error" || value === "failed"
           ? "failed"
-          : value === "cancelled"
-            ? "cancelled"
-            : "running";
+          : value === "waiting" || value === "needs_input"
+            ? "waiting"
+            : value === "cancelled"
+              ? "cancelled"
+              : "running";
 
 /** Nested execution events supplement tools that do not publish their own calls in details. */
 export class ToolActivity {

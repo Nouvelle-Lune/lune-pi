@@ -4,6 +4,7 @@ import { config } from "../../config/config.ts";
 import {
     meta,
     OUTCOME_FAILED,
+    OUTCOME_WAITING,
     SEPARATOR,
     stageText,
     statusLabel,
@@ -58,10 +59,12 @@ export function renderToolLine(
 export function attentionCounts(theme: Theme, statuses: readonly CallStatus[]): string[] {
     const count = (status: CallStatus) => statuses.filter((value) => value === status).length;
     const running = count("running");
+    const waiting = count("waiting");
     const failed = count("failed");
     const cancelled = count("cancelled");
     return [
         running ? theme.fg("muted", `${running} running`) : "",
+        waiting ? theme.fg("warning", `${OUTCOME_WAITING} ${waiting} waiting`) : "",
         failed ? theme.fg("error", `${OUTCOME_FAILED} ${failed} failed`) : "",
         cancelled ? `${cancelled} cancelled` : "",
     ];

@@ -23,6 +23,7 @@ import {
     cell,
     listWindowStart,
     paintScrollbar,
+    paintSelectedRow,
     paneGeometry,
     type PaneGeometry,
 } from "./layout.ts";
@@ -414,6 +415,9 @@ export class SubagentInspector implements Component {
             const cursor = index === selected ? this.theme.fg("accent", "›") : " ";
             const emphasize = (text: string): string =>
                 index === selected ? this.theme.bold(text) : text;
+            const pushRow = (line: string): void => {
+                rows.push(index === selected ? paintSelectedRow(this.theme, line) : line);
+            };
 
             if (entry.kind === "fold") {
                 // The label sits under the titles, and `show` or `hide` in the status column.
@@ -424,7 +428,7 @@ export class SubagentInspector implements Component {
                 );
                 const gap = Math.max(1, contentWidth - 4 - visibleWidth(label) - action.length);
 
-                rows.push(
+                pushRow(
                     cell(
                         `${cursor}   ${emphasize(this.theme.fg("muted", label))}` +
                             " ".repeat(gap) +
@@ -456,7 +460,7 @@ export class SubagentInspector implements Component {
                 emphasize(title) +
                 " ".repeat(gap) +
                 this.theme.fg(report ? reportColor(report) : stateColor(run.state), status);
-            rows.push(cell(text, width));
+            pushRow(cell(text, width));
         }
 
         return paintScrollbar(this.theme, rows, start, height, entries.length);
@@ -478,10 +482,10 @@ export class SubagentInspector implements Component {
                 ? { text: this.theme.fg("muted", `${archived} archived`), rank: 2 }
                 : undefined,
             running > 0
-                ? { text: this.theme.fg("warning", `${running} running`), rank: 5 }
+                ? { text: this.theme.fg("muted", `${running} running`), rank: 5 }
                 : undefined,
         ];
-        const name = this.theme.bold("Subagents");
+        const name = this.theme.bold(this.theme.fg("text", "Subagents"));
 
         return (
             fitRanked(
@@ -501,7 +505,7 @@ export class SubagentInspector implements Component {
         const report =
             run.lastTurn &&
             displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort);
-        const title = this.theme.bold(run.title);
+        const title = this.theme.bold(this.theme.fg("text", run.title));
         const parts: Array<RankedPart | undefined> = [
             // A run without a readable snapshot is already named by its ID.
             run.title !== run.id ? { text: this.theme.fg("dim", run.id), rank: 1 } : undefined,
@@ -511,9 +515,9 @@ export class SubagentInspector implements Component {
                 : undefined,
             entry.elsewhere ? { text: this.theme.fg("muted", "other branch"), rank: 3 } : undefined,
             run.readOnly ? { text: this.theme.fg("muted", "read-only"), rank: 3 } : undefined,
-            this.details ? { text: this.theme.fg("accent", "details"), rank: 2 } : undefined,
+            this.details ? { text: this.theme.fg("muted", "details"), rank: 2 } : undefined,
             newestHidden > 0
-                ? { text: this.theme.fg("accent", `↓ ${newestHidden} newer · End`), rank: 6 }
+                ? { text: this.theme.fg("text", `↓ ${newestHidden} newer · End`), rank: 6 }
                 : undefined,
         ];
 
@@ -540,7 +544,7 @@ export class SubagentInspector implements Component {
 
         const label = `${this.theme.fg("muted", "Agent")} `;
         const separator = this.theme.fg("dim", " · ");
-        const name = this.theme.fg("accent", agent.name);
+        const name = this.theme.fg("text", agent.name);
         const scope = agent.scope === "project" ? this.theme.fg("muted", "project") : undefined;
         const text = scope === undefined ? name : `${name}${separator}${scope}`;
         const row = [`${label}${text}`, text].find((candidate) => visibleWidth(candidate) <= width);
@@ -620,7 +624,7 @@ export class SubagentInspector implements Component {
         }
 
         if (auto.by !== "rating") {
-            return [this.theme.fg("accent", "auto")];
+            return [this.theme.fg("muted", "auto")];
         }
 
         const { tier, risk } = auto;
@@ -628,7 +632,7 @@ export class SubagentInspector implements Component {
 
         return [
             this.theme.fg(
-                "accent",
+                "muted",
                 `auto ${tier.used}${share === undefined ? "" : ` ${formatPercent(share)}`}`,
             ),
             ...(risk?.high ? [this.theme.fg("warning", "high risk")] : []),
@@ -641,7 +645,7 @@ export class SubagentInspector implements Component {
         if (this.chat) {
             const targetWidth = Math.max(0, Math.floor((width - 2) / 2) - 5);
             const target = clipToWidth(entry?.run.title ?? "run", targetWidth);
-            const prompt = this.theme.fg("accent", `To ${target}: `);
+            const prompt = this.theme.fg("text", `To ${target}: `);
             const input = this.chat.render(Math.max(1, width - 2 - visibleWidth(prompt)))[0] ?? "";
 
             return ` ${prompt}${input}`;
@@ -658,37 +662,47 @@ export class SubagentInspector implements Component {
                 !candidate.archived &&
                 candidate.run.state !== "running",
         );
-        const hints: Array<RankedPart | undefined> =
+        const hints: Array<KeyHint | undefined> =
             row?.kind === "fold"
                 ? [
-                      { text: "↑↓ run", rank: 8 },
-                      { text: `Enter ${row.open ? "hide" : "show"}`, rank: 7 },
-                      settled ? { text: "A archive settled", rank: 3 } : undefined,
-                      { text: "Esc close", rank: 9 },
+                      { key: "↑↓", action: "run", rank: 8 },
+                      { key: "Enter", action: row.open ? "hide" : "show", rank: 7 },
+                      settled ? { key: "A", action: "archive settled", rank: 3 } : undefined,
+                      { key: "Esc", action: "close", rank: 9 },
                   ]
                 : [
-                      { text: "↑↓ run", rank: 8 },
-                      { text: "⇧↑↓ scroll", rank: 2 },
-                      { text: "Home/End", rank: 1 },
-                      { text: "Enter chat", rank: 7 },
-                      { text: "d details", rank: 4 },
-                      { text: "x stop", rank: 5 },
+                      { key: "↑↓", action: "run", rank: 8 },
+                      { key: "⇧↑↓", action: "scroll", rank: 2 },
+                      { key: "Home/End", rank: 1 },
+                      { key: "Enter", action: "chat", rank: 7 },
+                      { key: "d", action: "details", rank: 4 },
+                      { key: "x", action: "stop", rank: 5 },
                       entry?.archived
-                          ? { text: "a restore", rank: 6 }
+                          ? { key: "a", action: "restore", rank: 6 }
                           : entry && entry.run.state !== "running"
-                            ? { text: "a archive", rank: 6 }
+                            ? { key: "a", action: "archive", rank: 6 }
                             : undefined,
-                      settled ? { text: "A archive settled", rank: 3 } : undefined,
-                      entry?.elsewhere ? { text: "c copy report", rank: 5 } : undefined,
-                      { text: "Esc close", rank: 9 },
+                      settled ? { key: "A", action: "archive settled", rank: 3 } : undefined,
+                      entry?.elsewhere ? { key: "c", action: "copy report", rank: 5 } : undefined,
+                      { key: "Esc", action: "close", rank: 9 },
                   ];
         const line = fitRanked(
-            hints.filter((hint) => hint !== undefined),
+            hints.filter((hint) => hint !== undefined).map((hint) => this.hintPart(hint)),
             Math.max(0, width - 2),
-            (texts) => this.theme.fg("dim", texts.join(" · ")),
+            (texts) => texts.join("  "),
         );
 
         return cell(line ?? "", width);
+    }
+
+    /** One hint: the key in body text with its muted action beside it, as in the Dock footer. */
+    private hintPart(hint: KeyHint): RankedPart {
+        return {
+            text:
+                this.theme.fg("text", hint.key) +
+                (hint.action === undefined ? "" : " " + this.theme.fg("muted", hint.action)),
+            rank: hint.rank,
+        };
     }
 
     private moveSelection(step: number): void {
@@ -933,6 +947,13 @@ interface Entry {
     elsewhere: boolean;
     /** The active branch archives the run; it is listed only while the fold is open. */
     archived: boolean;
+}
+
+/** A footer hint: the key, the action it performs, and when a narrow footer gives it up. */
+interface KeyHint {
+    key: string;
+    action?: string;
+    rank: number;
 }
 
 /** The row that holds the archived runs back: `<n> archived`, with `show` or `hide`. */

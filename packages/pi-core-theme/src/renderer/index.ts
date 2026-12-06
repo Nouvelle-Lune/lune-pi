@@ -27,7 +27,7 @@ import { installThinking } from "./thinking.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { publishThemeRenderer } from "../protocol.ts";
 import { animationInterval, ToolActivity } from "./tool/activity.ts";
-import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-clock.ts";
+import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
     INSTRUMENTED_WRITE_RENDERER,
     type InstrumentedWriteRenderer,

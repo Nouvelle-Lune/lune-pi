@@ -36,13 +36,17 @@ import {
     setThemeInstance,
 } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { THINKING_FPS, THINKING_FRAME_MS, thinkingFrame } from "../src/renderer/thinking-clock.ts";
+import {
+    THINKING_FPS,
+    THINKING_FRAME_MS,
+    thinkingFrame,
+} from "../src/renderer/thinking-animation.ts";
 import { commandSummary, fitSummary } from "../src/renderer/tool/summary.ts";
 import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import { hoverText, stageBadge } from "../src/ui/style.ts";
+import { hoverText, stageText } from "../src/ui/style.ts";
 import { framedRow } from "../src/renderer/cards.ts";
 import { richDiffSummary } from "../src/renderer/tool/diff/index.ts";
 import {
@@ -300,8 +304,8 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
 // A running call shows a moon phase instead of a status word.
 const RUNNING_MARK = "[◐◓◑◒]";
 // Expanded cards frame their section labels; matching the whole row avoids hits on prose.
-const INPUT_LABEL = /^\s*│ INPUT ─+/m;
-const SCRIPT_LABEL = /^\s*│ SCRIPT ─+/m;
+const INPUT_LABEL = /^│ (?: {2})?INPUT ─+/m;
+const SCRIPT_LABEL = /^│ (?: {2})?SCRIPT ─+/m;
 function lines(component: Component, width = 120) {
     return component.render(width).map(stripVTControlCharacters);
 }
@@ -980,11 +984,15 @@ test("thinking follows streamed tokens and animation frames request throttled re
         return nativeRender.call(this, width);
     });
     const requestsBefore = runtime.requests();
+    const animatedHeading = () =>
+        assistant.render(120).find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
     const ticks = 120;
+    const animatedFrames = new Set<string>([animatedHeading()]);
     for (let index = 0; index < ticks; index++) {
         t.mock.timers.tick(THINKING_FRAME_MS);
-        output(assistant);
+        animatedFrames.add(animatedHeading());
     }
+    assert.ok(animatedFrames.size > 1, "Active thinking animates its gold shimmer across frames");
     assert.equal(layouts, 0, "Animation frames reuse unchanged text and Markdown layouts");
     assert.equal(runtime.immediateFrames(), 0, "Animation never forces an immediate render");
     const requested = runtime.requests() - requestsBefore;
@@ -992,7 +1000,7 @@ test("thinking follows streamed tokens and animation frames request throttled re
         requested >= ticks - 2 && requested <= ticks + 2,
         `Animation requests about one render per tick, got ${requested}`,
     );
-    assert.equal(THINKING_FPS, 10, "The thinking clock runs at 10fps");
+    assert.equal(THINKING_FPS, 30, "The thinking clock runs at 30fps");
     const frame = thinkingFrame();
     t.mock.timers.tick(THINKING_FRAME_MS);
     assert.equal(thinkingFrame(), frame + 1, "The clock advances one frame per frame interval");
@@ -1085,11 +1093,11 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
         message,
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
-    assert.match(output(assistant), /THINK\b/);
+    assert.match(output(assistant), /Thinking\b/);
     assert.doesNotMatch(output(assistant), /\[\+\] more|Collapse/);
     const initialThinking = (
         assistant as unknown as { contentContainer: Container }
-    ).contentContainer.children.find((component) => /THINK\b/.test(output(component)));
+    ).contentContainer.children.find((component) => /Thinking\b/.test(output(component)));
     const thinking = { type: "thinking" as const, thinking: "```mermaid\ngraph TD; newest_token" };
     message.content[0] = thinking;
     runtime.emit("message_update", {
@@ -1098,16 +1106,16 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     });
     assert.match(output(assistant), /newest_token/);
     assert.match(output(assistant), /\[\+\] more/);
-    const heading = lines(assistant).findIndex((line) => /THINK\b/.test(line));
+    const heading = lines(assistant).findIndex((line) => /Thinking\b/.test(line));
     assert.match(
         lines(assistant)[heading]!,
-        / THINK · ([\d.]+s · )?\[\+\] more$/,
+        / Thinking · ([\d.]+s · )?\[\+\] more$/,
         "The hint trails the heading row",
     );
     assert.match(lines(assistant)[heading + 1]!, /^ {3}\S/, "Preview rows are indented 3 columns");
     assert.equal(
         (assistant as unknown as { contentContainer: Container }).contentContainer.children.find(
-            (component) => /THINK\b/.test(output(component)),
+            (component) => /Thinking\b/.test(output(component)),
         ),
         initialThinking,
     );
@@ -1125,17 +1133,20 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     runtime.emit("message_end", { message });
     assert.match(
         output(assistant),
-        /^ ✻ THINK/m,
-        "Completed thinking keeps a plain ✻ mark before its chip",
+        /^ ✻ Thinking/m,
+        "Completed thinking keeps a dim ✻ mark before Thinking",
     );
+    const settledRow = assistant.render(120).find((line) => /Thinking\b/.test(line))!;
     assert.ok(
-        assistant.render(120).join("\n").includes(stageBadge(runtime.theme, "thinking")),
-        "The settled heading chip names THINK in the thinking stage color with no background",
+        settledRow.includes(
+            `${runtime.theme.fg("dim", "✻")} ${stageText(runtime.theme, "thinking", "Thinking")}`,
+        ),
+        "The settled heading renders ✻ in dim and Thinking in the thinking stage color",
     );
     assert.doesNotMatch(
-        assistant.render(120).find((line) => /THINK\b/.test(line))!,
+        settledRow,
         /\x1b\[(?:4[0-8]|10[0-7])[;m]/,
-        "The THINK chip paints no background in the settled state",
+        "The settled Thinking heading paints no background",
     );
     assert.doesNotMatch(output(assistant), /✓/);
     assert.deepEqual(message, stateBefore, "Rendering never changes the model's thinking content");
@@ -1364,7 +1375,7 @@ for (const mode of ["on", "compact"] as const) {
             isError: false,
         });
         runtime.emit("tool_execution_end", { toolCallId: "tool-6", isError: false });
-        assert.match(output(group), /● bash {2}7 calls · \[-\] less$/m);
+        assert.match(output(group), /● bash {2}7 calls · \[-\] less\s*$/m);
         click(group, 0, 100);
         const settled = lines(group);
         assert.equal(settled.length, running.length, "Settling keeps the collapsed row count");
@@ -1615,7 +1626,7 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
         assert.match(output(card), /newest-nested-token/);
         assert.doesNotMatch(output(card), /nested-line-0\b/);
         const hidden = lines(card).findIndex((line) =>
-            line.includes("more output · click to view full output"),
+            line.includes("[+] more output · open full output"),
         );
         assert.ok(hidden >= 0);
         const ready = runtime.nextOutput();
@@ -1632,7 +1643,7 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
             /nested-line-39/,
             "Browsing a child output preserves its expanded parent",
         );
-        assert.doesNotMatch(parent, /\[\+\] more/);
+        assert.doesNotMatch(lines(card)[0]!, /\[\+\] more/);
         runtime.emit("tool_execution_end", {
             toolCallId: "child",
             parentToolCallId: "tool-0",
@@ -1661,7 +1672,7 @@ test("thinking uses live summary stages, reserves its initial row and retains al
         message: initial,
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
-    const expectedRow = lines(assistant).findIndex((line) => /THINK\b/.test(line));
+    const expectedRow = lines(assistant).findIndex((line) => /Thinking\b/.test(line));
     assert.doesNotMatch(output(assistant), /\[\+\] more/);
     const first = structuredClone(initial);
     first.content[0] = { type: "thinking", thinking: "**First stage**\n\nfirst-stage-body" };
@@ -1671,7 +1682,7 @@ test("thinking uses live summary stages, reserves its initial row and retains al
     });
     assistant.updateContent(first, true);
     assert.equal(
-        lines(assistant).findIndex((line) => /THINK\b/.test(line)),
+        lines(assistant).findIndex((line) => /Thinking\b/.test(line)),
         expectedRow,
     );
     const latest = structuredClone(first);
@@ -1780,7 +1791,7 @@ test("thinking run assembly preserves interleaved native prose, streamed bodies 
     const before = output(assistant);
     assert.match(before, /Native assistant prose/);
     assert.match(before, /earlier-thinking/);
-    const expectedRow = lines(assistant).findLastIndex((line) => /THINK\b/.test(line));
+    const expectedRow = lines(assistant).findLastIndex((line) => /Thinking\b/.test(line));
     const latest = structuredClone(initial);
     latest.content[2] = { type: "thinking", thinking: "latest-thinking-after-prose" };
     runtime.emit("message_update", {
@@ -1790,7 +1801,7 @@ test("thinking run assembly preserves interleaved native prose, streamed bodies 
     assistant.updateContent(latest, true);
     const actual = output(assistant);
     assert.equal(
-        lines(assistant).findLastIndex((line) => /THINK\b/.test(line)),
+        lines(assistant).findLastIndex((line) => /Thinking\b/.test(line)),
         expectedRow,
     );
     assert.equal((actual.match(/Native assistant prose/g) ?? []).length, 1);
@@ -2071,11 +2082,11 @@ test("expanded tool and group hidden rows open wrapped output and scrolling reac
         assert.doesNotMatch(output(target), /output-6999/);
         const rendered = lines(target);
         const hidden = rendered.findIndex((line) =>
-            line.includes("more output · click to view full output"),
+            line.includes("[+] more output · open full output"),
         );
         assert.ok(hidden >= 0);
         const ready = runtime.nextOutput();
-        click(target, hidden, rendered[hidden]!.indexOf("click to view"));
+        click(target, hidden, rendered[hidden]!.indexOf("open full"));
         assert.ok(
             runtime.outputPanel(),
             "The hidden-output row opens a browser instead of collapsing its parent",
@@ -2142,7 +2153,7 @@ test("hidden edit and write diff rows browse changes outside the inline preview"
         clickDisclosure(card);
         const rendered = lines(card);
         const hidden = rendered.findIndex((line) =>
-            line.includes("more diff · click to view full output"),
+            line.includes("[+] more diff · open full diff"),
         );
         assert.ok(hidden >= 0, name);
         const ready = runtime.nextOutput();
@@ -2176,7 +2187,7 @@ test("archived native output is loaded in full and disposal closes its output ov
     clickDisclosure(card);
     const rendered = lines(card);
     const hidden = rendered.findIndex((line) =>
-        line.includes("more output · click to view full output"),
+        line.includes("[+] more output · open full output"),
     );
     const ready = runtime.nextOutput();
     click(card, hidden, 40);
@@ -2245,7 +2256,7 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
     sendClick("[+] more");
     assert.match(output(runtime.chat), INPUT_LABEL);
     const ready = runtime.nextOutput();
-    sendClick("more output · click to view full output");
+    sendClick("[+] more output · open full output");
     assert.ok(runtime.outputPanel());
     const panel = await ready;
     native.renderNow();
@@ -2609,7 +2620,7 @@ test("an activity card without a key has no click targets", (t) => {
     assert.match(output(card), /\[\+\] 3 earlier lines · ctrl\+o to expand/);
 });
 
-const FULL_OUTPUT_ROW = "… more output · click to view full output";
+const FULL_OUTPUT_ROW = "[+] more output · open full output";
 
 function numbered(prefix: string, count: number) {
     return Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`).join("\n");
@@ -2658,7 +2669,7 @@ test("an expanded keyed card whose output fits shows no full-output row", (t) =>
     const actual = output(card);
 
     assert.match(actual, /out 1\b/);
-    assert.doesNotMatch(actual, /click to view full output/);
+    assert.doesNotMatch(actual, /open full output/);
 });
 
 test("with two entries only the one whose output is cut gets a full-output row, placed after its own output", (t) => {
@@ -2684,7 +2695,7 @@ test("with two entries only the one whose output is cut gets a full-output row, 
 test("clicking the full-output row opens the complete output under the entry's title and keeps the card expanded", async (t) => {
     const full = numbered("out", 6);
     const { runtime, card } = expandedActivity(t, [{ name: "run", output: full }], 3);
-    const { row, column } = hintAt(card, /click to view full output/);
+    const { row, column } = hintAt(card, /open full output/);
     const ready = runtime.nextOutput();
 
     const result = mouse(card, "click", row, column);
@@ -2695,8 +2706,8 @@ test("clicking the full-output row opens the complete output under the entry's t
     assert.match(output(panel), /run · full output/);
     assert.match(output(panel), /out 1\b[\s\S]*out 6\b/);
     assert.match(output(card), /out 4\b/);
-    assert.match(output(card), /click to view full output/);
-    assert.doesNotMatch(output(card), /\[\+\] more/);
+    assert.match(output(card), /open full output/);
+    assert.doesNotMatch(lines(card)[0]!, /\[\+\] more/);
 });
 
 test("clicking an expanded card away from its full-output row still collapses it", (t) => {
@@ -2707,7 +2718,7 @@ test("clicking an expanded card away from its full-output row still collapses it
     assert.equal(result?.handled, true);
     assert.equal(runtime.outputPanel(), undefined);
     assert.match(output(card), /\[\+\] more/);
-    assert.doesNotMatch(output(card), /click to view full output/);
+    assert.doesNotMatch(output(card), /open full output/);
 });
 
 test("hovering one entry's full-output row lights only that row and moving away restores it", (t) => {
@@ -2732,7 +2743,7 @@ test("hovering one entry's full-output row lights only that row and moving away 
     const count = (text: string, part: string) => text.split(part).length - 1;
     assert.equal(count(card.render(120).join("\n"), dim), 2);
 
-    const over = mouse(card, "move", second, rows[second]!.indexOf("click to view"));
+    const over = mouse(card, "move", second, rows[second]!.indexOf("open full"));
     const hovered = card.render(120);
     const off = mouse(card, "move", 1, 5);
     const restored = card.render(120).join("\n");
@@ -2778,12 +2789,12 @@ test("an expanded card without a key shows all output and no full-output row", (
     const actual = output(card);
 
     assert.match(actual, /out 1\b[\s\S]*out 8\b/);
-    assert.doesNotMatch(actual, /click to view full output/);
+    assert.doesNotMatch(actual, /open full output/);
 });
 
 test("with mouse disabled the full-output row neither opens the browser nor highlights", (t) => {
     const { runtime, card } = expandedActivity(t, [{ name: "run", output: numbered("out", 6) }], 3);
-    const { row, column } = hintAt(card, /click to view full output/);
+    const { row, column } = hintAt(card, /open full output/);
     const baseline = card.render(120).join("\n");
     setConfig({ ...config, fullscreenMouse: false });
 
@@ -2829,7 +2840,7 @@ test("clicking the full-output row of an entry with a spilled log browses the fi
         [{ name: "run", output: numbered("tail", 2), fullOutputPath }],
         6,
     );
-    const { row, column } = hintAt(card, /click to view full output/);
+    const { row, column } = hintAt(card, /open full output/);
     assert.ok(row >= 0, "The spilled log has a full-output row");
     const ready = runtime.nextOutput();
 
@@ -2852,7 +2863,7 @@ test("an unreadable spilled log reports the failure and closes the full-output b
         [{ name: "run", output: numbered("out", 2), fullOutputPath }],
         6,
     );
-    const { row, column } = hintAt(card, /click to view full output/);
+    const { row, column } = hintAt(card, /open full output/);
     assert.ok(row >= 0, "The spilled log has a full-output row");
 
     mouse(card, "click", row, column);
@@ -2880,7 +2891,7 @@ test("a keyless card with a spilled log shows no full-output row", async (t) => 
         runtime.theme,
     );
 
-    assert.doesNotMatch(output(card), /click to view full output/);
+    assert.doesNotMatch(output(card), /open full output/);
 });
 
 test("a click-opened tool card is expanded again after Pi rebuilds the transcript", (t) => {
@@ -2912,6 +2923,7 @@ test("a click-opened group re-forms expanded after a rebuild, whether it has two
         assert.notEqual(group, rebuiltFirst, `${extra + 1} calls form a group`);
         assert.match(output(group), INPUT_LABEL);
         assert.doesNotMatch(output(group), /\[\+\] more/);
+        runtime.mounted.dispose();
     }
 });
 
@@ -3047,30 +3059,43 @@ test("write diff stats in a group row follow in-place changes to the reused deta
     assert.match(rows, /\+0 -1/);
 });
 
-test("tool rows color staged tool names with the palette stage color and other tools with toolTitle", () => {
+test("tool rows color all staged tool names with the palette stage color and unknown tools with toolTitle", () => {
     const row = (theme: Theme, name: string) =>
         renderToolLine(theme, 120, { name, summary: "", status: "done" });
     const builtin = getThemeByName("dark")!;
-    for (const palette of ["pi-core-dark", "pi-core-light"] as const) {
+    for (const palette of Object.keys(palettes) as (keyof typeof palettes)[]) {
         const theme = createPalette(palette, builtin);
         const { vars } = palettes[palette].definition;
-        const stages = { read: vars.read, grep: vars.search, edit: vars.edit } as const;
+        const stages = {
+            read: vars.read,
+            grep: vars.search,
+            edit: vars.edit,
+            bash: vars.run,
+            subagent_start: vars.agent,
+        } as const;
         for (const [name, hex] of Object.entries(stages)) {
             const expected = theme.style(name, { fg: parseColor(hex!) });
             assert.ok(row(theme, name).includes(expected), `${palette} ${name}`);
         }
-        assert.ok(row(theme, "bash").includes(theme.fg("toolTitle", "bash")), `${palette} bash`);
+        assert.ok(
+            row(theme, "mcp__server__tool").includes(theme.fg("toolTitle", "mcp__server__tool")),
+            `${palette} mcp__server__tool`,
+        );
     }
-    // Without stage vars the syntax tokens apply, in Lune palettes and Pi's own themes alike.
-    for (const theme of [builtin, createPalette("pi-core-aurora", builtin)]) {
-        const read = theme.style("read", { fg: theme.colors.syntaxFunction });
-        const grep = theme.style("grep", { fg: theme.colors.syntaxString });
-        const edit = theme.style("fs.edit", { fg: theme.colors.syntaxKeyword });
-        assert.ok(row(theme, "read").includes(read), `${theme.name} read`);
-        assert.ok(row(theme, "grep").includes(grep), `${theme.name} grep`);
-        assert.ok(row(theme, "fs.edit").includes(edit), `${theme.name} fs.edit`);
-        assert.ok(row(theme, "bash").includes(theme.fg("toolTitle", "bash")));
-    }
+    // Without palette stage vars, external themes fall back to semantic and syntax tokens.
+    const read = builtin.style("read", { fg: builtin.colors.syntaxFunction });
+    const grep = builtin.style("grep", { fg: builtin.colors.syntaxString });
+    const edit = builtin.style("fs.edit", { fg: builtin.colors.syntaxKeyword });
+    const bash = builtin.style("bash", { fg: builtin.colors.bashMode });
+    const agent = builtin.style("subagent_start", { fg: builtin.colors.syntaxType });
+    assert.ok(row(builtin, "read").includes(read), "builtin read");
+    assert.ok(row(builtin, "grep").includes(grep), "builtin grep");
+    assert.ok(row(builtin, "fs.edit").includes(edit), "builtin fs.edit");
+    assert.ok(row(builtin, "bash").includes(bash), "builtin bash");
+    assert.ok(row(builtin, "subagent_start").includes(agent), "builtin subagent_start");
+    assert.ok(
+        row(builtin, "mcp__server__tool").includes(builtin.fg("toolTitle", "mcp__server__tool")),
+    );
 });
 
 test("the running status mark and the running count use the muted color", () => {
@@ -3081,4 +3106,184 @@ test("the running status mark and the running count use the muted color", () => 
     assert.ok(line.includes(theme.fg("muted", mark)), "running mark is muted");
     const counts = attentionCounts(theme, ["running", "running", "done"]);
     assert.ok(counts.includes(theme.fg("muted", "2 running")));
+});
+
+test("grouped staged tools color the group header with their stage color while mixed groups use toolTitle", (t) => {
+    const runtime = fixture(t, "compact");
+    const bashA = runtime.add("bash", { command: "echo a" });
+    runtime.add("bash", { command: "echo b" }, undefined, false);
+    const bashGroup = runtime.target(bashA);
+    assert.ok(
+        bashGroup
+            .render(120)[0]!
+            .includes(runtime.theme.bold(stageText(runtime.theme, "run", "bash"))),
+        "homogeneous bash group header uses run stage color",
+    );
+
+    const readA = runtime.add("read", { path: "a.ts" });
+    runtime.add("grep", { pattern: "foo" }, undefined, false);
+    const mixedGroup = runtime.target(readA);
+    assert.ok(
+        mixedGroup
+            .render(120)[0]!
+            .includes(runtime.theme.bold(runtime.theme.fg("toolTitle", "tools"))),
+        "mixed tool group header uses toolTitle",
+    );
+});
+
+test("expanded ToolGroup uses one continuous outer frame, body colors for args/output, and accurate child hit testing", async (t) => {
+    const runtime = fixture(t, "compact");
+    setConfig({ ...config, expandedOutputMaxLines: 2 });
+    const longOutput = Array.from({ length: 10 }, (_, index) => `group-out-${index}`).join("\n");
+    const first = runtime.add(
+        "read",
+        { path: "alpha.ts" },
+        { content: [{ type: "text", text: longOutput }], details: undefined },
+    );
+    runtime.add(
+        "bash",
+        { command: "echo beta" },
+        { content: [{ type: "text", text: "beta-ok" }], details: undefined },
+        false,
+    );
+    const group = runtime.target(first);
+    clickDisclosure(group);
+
+    const colored = group.render(100);
+    const plainRows = colored.map(stripVTControlCharacters);
+    assert.ok(
+        plainRows.every((row) => row.startsWith("│ ") && !row.slice(2).includes("│ ")),
+        "Expanded group wraps header and children in one outer frame without inner child frames",
+    );
+    assert.ok(
+        plainRows.some((row) => /^│ ├ ● read/.test(row)),
+        "First child anchor keeps branch and alignment inside the outer frame",
+    );
+    assert.ok(
+        plainRows.some((row) => /^│ {3}INPUT /.test(row)),
+        "Child sections align at CHILD_INDENT = 4 inside the outer frame",
+    );
+    // Expanded argument values and non-error output use text color, while arg keys use muted.
+    const argRow = colored.find((row) => stripVTControlCharacters(row).includes("path  alpha.ts"))!;
+    assert.ok(argRow.includes(runtime.theme.fg("muted", "path")), "expanded arg key uses muted");
+    assert.ok(
+        argRow.includes(runtime.theme.fg("text", "alpha.ts")),
+        "expanded arg value uses text",
+    );
+    const outRow = colored.find((row) => stripVTControlCharacters(row).includes("group-out-0"))!;
+    assert.ok(
+        outRow.includes(runtime.theme.fg("text", "group-out-0")),
+        "expanded output uses text",
+    );
+
+    // Clicking the child's hidden-output disclosure opens the full output browser via CHILD_INDENT hit-testing.
+    const hiddenRow = plainRows.findIndex((row) =>
+        row.includes("[+] more output · open full output"),
+    );
+    assert.ok(hiddenRow >= 0);
+    const ready = runtime.nextOutput();
+    click(group, hiddenRow, plainRows[hiddenRow]!.indexOf("[+] more"));
+    const panel = await ready;
+    assert.match(output(panel), /group-out-0/);
+    panel.handleInput?.("\x1b");
+    assert.equal(runtime.outputPanel(), undefined);
+    // Clicking away from the disclosure on a child row collapses the group.
+    click(group, hiddenRow - 1, 8);
+    assert.match(output(group), /\[\+\] more$/m);
+});
+
+test("active thinking animates rotating star and gold shimmer sweep until message_end settles it", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1000 });
+    const runtime = fixture(t);
+    const message = {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "pondering" }],
+        timestamp: 9999,
+    } as AssistantMessage;
+    const assistant = new AssistantMessageComponent(message, false, getMarkdownTheme());
+    runtime.chat.addChild(assistant);
+    runtime.emit("message_update", {
+        message,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+
+    const firstHeading = assistant
+        .render(120)
+        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    assert.match(stripVTControlCharacters(firstHeading), /^ [·✢✳✶✻✽] Thinking/);
+    t.mock.timers.tick(120);
+    const laterHeading = assistant
+        .render(120)
+        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    assert.notEqual(
+        laterHeading,
+        firstHeading,
+        "30fps shimmer and star rotation update ANSI heading",
+    );
+
+    t.mock.timers.tick(300);
+    runtime.emit("message_end", { message });
+    const settled = assistant
+        .render(120)
+        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    assert.match(stripVTControlCharacters(settled), /^ ✻ Thinking · 0\.4s · \[\+\] more$/);
+    assert.ok(
+        settled.includes(
+            `${runtime.theme.fg("dim", "✻")} ${stageText(runtime.theme, "thinking", "Thinking")}`,
+        ),
+    );
+});
+
+test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hunks, and hoverText disclosure", (t) => {
+    const runtime = fixture(t);
+    setConfig({ ...config, diffViewMode: "split", expandedPreviewMaxLines: 8 });
+    const before = Array.from({ length: 40 }, (_, index) => `const line_${index} = "old";`).join(
+        "\n",
+    );
+    const after = Array.from({ length: 40 }, (_, index) => `const line_${index} = "new";`).join(
+        "\n",
+    );
+    const diffText = [
+        ...before.split("\n").map((line, index) => `-${index + 1} ${line}`),
+        ...after.split("\n").map((line, index) => `+${index + 1} ${line}`),
+    ].join("\n");
+    const card = runtime.add(
+        "edit",
+        { path: "sample.ts" },
+        { content: [{ type: "text", text: "updated" }], details: { diff: diffText } },
+    );
+    clickDisclosure(card);
+    const rendered = card.render(120);
+    const plainRows = rendered.map(stripVTControlCharacters);
+    assert.ok(plainRows.some((row) => row.includes("OLD") && row.includes("NEW")));
+    assert.ok(
+        rendered.some((row) => row.includes(runtime.theme.fg("borderMuted", "─┬─"))),
+        "split top hairline uses borderMuted",
+    );
+    const hunkRow = rendered.find((row) => stripVTControlCharacters(row).includes("@@"));
+    if (hunkRow) {
+        assert.ok(hunkRow.includes(runtime.theme.fg("muted", "@@")), "@@ hunk header uses muted");
+    }
+    const diffHintRow = plainRows.findIndex((row) =>
+        row.includes("[+] more diff · open full diff"),
+    );
+    assert.ok(diffHintRow >= 0);
+    const col = plainRows[diffHintRow]!.indexOf("[+] more diff · open full diff");
+    card.handleMouse?.({
+        type: "move",
+        x: col + 2,
+        y: diffHintRow,
+        screenX: col + 2,
+        screenY: diffHintRow,
+        width: 120,
+        height: rendered.length,
+    } as TuiMouseEvent);
+    const hoveredRow = card.render(120)[diffHintRow]!;
+    const hoverStart = hoverText(runtime.theme, "[+] more diff · open full diff").split(
+        "\x1b[49m",
+    )[0]!;
+    assert.ok(
+        hoveredRow.includes(hoverStart),
+        "hovered diff disclosure uses hoverText on surfaceActive",
+    );
 });

@@ -5,15 +5,24 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { Disclosure, openHint } from "../src/ui/disclosure.ts";
+import { CallList } from "../src/ui/call-list.ts";
+import { createPalette } from "../src/palette.ts";
+import { palettes } from "../src/palettes/index.ts";
+import { colorToHex } from "@earendil-works/pi-tui";
 import {
     badge,
     hoverText,
     indexLabel,
+    inkColor,
+    inkText,
     keyLabel,
     paintRow,
     sectionLabel,
     stageBadge,
     stageColor,
+    stageText,
+    statusLabel,
+    statusMark,
     surface,
 } from "../src/ui/style.ts";
 
@@ -112,4 +121,48 @@ test("a collapsed disclosure hint is clickable and hover repaints it on the acti
     assert.equal(disclosure.contains(at(7, 3)), true);
     assert.equal(disclosure.contains(at(8, 3)), false);
     assert.equal(disclosure.contains(at(0, 4)), false);
+});
+
+test("inkColor and inkText use the palette ink var when defined and fall back to text otherwise", () => {
+    const builtin = themeFixture();
+    const darkPalette = createPalette("pi-core-dark", builtin);
+    const auroraPalette = createPalette("pi-core-aurora", builtin);
+    assert.equal(
+        colorToHex(inkColor(darkPalette)).toLowerCase(),
+        palettes["pi-core-dark"].definition.vars.ink!.toLowerCase(),
+    );
+    assert.equal(
+        inkText(darkPalette, "L U N E"),
+        darkPalette.style("L U N E", { fg: inkColor(darkPalette) }),
+    );
+    assert.equal(
+        colorToHex(inkColor(auroraPalette)).toLowerCase(),
+        colorToHex(auroraPalette.colors.text).toLowerCase(),
+    );
+    assert.equal(
+        colorToHex(inkColor(builtin)).toLowerCase(),
+        colorToHex(builtin.colors.text).toLowerCase(),
+    );
+});
+
+test("waiting status renders a warning ? mark and [?] waiting outcome label", () => {
+    const theme = themeFixture();
+    assert.equal(statusMark("waiting", theme), theme.fg("warning", "?"));
+    assert.equal(statusLabel("waiting", theme), theme.fg("warning", "[?] waiting"));
+});
+
+test("CallList.renderHeader colors staged group labels with their stage color and generic labels with toolTitle", () => {
+    const builtin = themeFixture();
+    for (const theme of [builtin, createPalette("pi-core-dark", builtin)]) {
+        const list = new CallList();
+        const bashHeader = list.renderHeader(theme, 80, "bash", ["done", "done"], false, false);
+        const readHeader = list.renderHeader(theme, 80, "read", ["running"], false, false);
+        const codemodeHeader = list.renderHeader(theme, 80, "codemode", ["waiting"], true, false);
+        const genericHeader = list.renderHeader(theme, 80, "tools", ["done", "done"], false, false);
+        assert.ok(bashHeader.includes(theme.bold(stageText(theme, "run", "bash"))));
+        assert.ok(readHeader.includes(theme.bold(stageText(theme, "read", "read"))));
+        assert.ok(codemodeHeader.includes(theme.bold(stageText(theme, "run", "codemode"))));
+        assert.ok(codemodeHeader.includes(theme.fg("warning", "?")));
+        assert.ok(genericHeader.includes(theme.bold(theme.fg("toolTitle", "tools"))));
+    }
 });

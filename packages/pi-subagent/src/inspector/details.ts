@@ -14,7 +14,15 @@ export function detailRows(run: Run, theme: Theme, width: number): string[] {
             rows.push("");
         }
 
-        rows.push(theme.bold(theme.fg("mdHeading", title)));
+        // The rule fills the row, so a section reads as a band rather than a line of prose.
+        const label = title.toUpperCase();
+        const rule = width - label.length - 1;
+
+        rows.push(
+            rule > 0
+                ? `${theme.fg("muted", label)} ${theme.fg("borderMuted", "─".repeat(rule))}`
+                : theme.fg("muted", label),
+        );
     };
     const line = (text: string, color: ThemeColor = "text"): void => {
         for (const part of displayLines(text)) {

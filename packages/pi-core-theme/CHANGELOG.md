@@ -25,18 +25,22 @@ All notable changes are documented here using
   blue kept for the crescent, focus and links. Header keys and the tagline are neutral too.
   The theme names `pi-core-dark` and `pi-core-light` stay the same, so saved settings keep
   working.
-- **Stage colors in tool rows.** Tool names show the kind of action: `read` in ice blue,
-  `grep`, `find` and `ls` in mint, and `edit` and `write` in lavender; other tools stay
-  neutral. Running marks and the running count are neutral instead of blue, and the
-  `Thinking` label is gold. Palettes without stage colors use their syntax colors.
-- **Lune design language across the interface.** Open cards sit on the raised
-  surface; a hovered row or hint shows body text on the active surface instead of blue. Cards
-  open with `[+] more` and show `[-] less` while open, and a long call list opens with
-  `[+] N more calls`. Thinking is a `THINK` label in the thinking stage color, with no shimmer;
-  its elapsed time runs on a 10fps clock. A failed count reads `[X] N failed`. Input and output
-  sections are uppercase labels with a hairline rule, header shortcuts show their keys in body
-  text, and the `/context` browser uses uppercase index labels and the active surface for the
-  selected category.
+- **Stage colors in tool rows.** Tool names show the kind of action across six stages (`thinking`,
+  `search`, `read`, `edit`, `run` and `agent`), covering built-in, shell, subagent, question,
+  search and memory tools in both individual cards and grouped call-list headers. Running marks
+  and the running count stay neutral instead of blue, while waiting states render `?` and
+  `[?] N waiting` in warning color. All ten bundled palettes define explicit stage, surface and
+  control-border tokens; external Pi themes fall back to syntax and theme roles.
+- **Lune design language across the interface.** Open cards and expanded tool groups sit on the
+  raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
+  active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`
+  / `[+] more diff · open full diff`, show `[-] less` while open, and open long call lists with
+  `[+] N more calls`. Active thinking restores the animated `✻ Thinking` gold shimmer sweep on a
+  30fps clock, a failed count reads `[X] N failed`, input/output and diff headers use uppercase
+  muted labels with `borderMuted` hairlines, GitHub admonitions use `[i]`/`[+]`/`[!]`/`[X]`
+  markers, header shortcuts show their keys in body text, and the `/context` browser uses
+  high-emphasis ink headings, rounded borders, six stage category colors and Dock-matching usage
+  meter thresholds.
 
 ## [0.2.0] - 2026-11-28
 

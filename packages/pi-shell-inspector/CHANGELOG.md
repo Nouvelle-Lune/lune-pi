@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Aligned `/shell` inspector and Dock styling.** The inspector frame now uses rounded `╭─╮` /
+  `╰─╯` corners with `borderMuted` inner dividers, neutral `userMessageBg` selection rows with
+  ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running
+  states render in `muted` and killed states in `dim` across the inspector and Dock.
+
 ### Fixed
 
 - **`/tree` keeps the shells of the branch it moves to.** Each background shell now records the assistant message that started it. After `/tree`, the shells that started on the new branch keep running and stay listed, and only the others are stopped. Nothing stops before the move is done, so cancelling the summary no longer kills every shell. Completion notices wait until the move ends and are dropped for stopped shells, so a shell that ends during the summary cannot start a turn on the branch being left.

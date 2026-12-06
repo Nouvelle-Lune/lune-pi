@@ -854,8 +854,16 @@ export class RecapRuntime {
  */
 export function showRecap(ctx: ExtensionContext, text: string): void {
     ctx.ui.setWidget("pi-recap", (_tui, theme) => ({
-        render: (width) =>
-            wrapTextWithAnsi(`☾ recap · ${text}`, width).map((line) => theme.fg("dim", line)),
+        // The marker and separator recede so the summary body stays readable, not faint.
+        render: (width) => {
+            const lead =
+                theme.fg("dim", "☾") +
+                " " +
+                theme.fg("muted", "RECAP") +
+                theme.fg("dim", " · ") +
+                theme.fg("muted", text);
+            return wrapTextWithAnsi(lead, width);
+        },
         invalidate() {},
     }));
 }

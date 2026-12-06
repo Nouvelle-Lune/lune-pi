@@ -8,7 +8,7 @@ import {
     type Component,
 } from "@earendil-works/pi-tui";
 import { palettes, type PaletteDefinition } from "./palettes/index.ts";
-import { indexLabel, keyLabel } from "./ui/style.ts";
+import { indexLabel, inkText, keyLabel } from "./ui/style.ts";
 
 type MoonKey = "w" | "i" | "p" | "b" | "d";
 type MoonColors = Readonly<Record<MoonKey, Color>>;
@@ -159,7 +159,7 @@ export function createLuneHeader(
 
             // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
             const identity = [
-                `${theme.bold(theme.fg("text", "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
+                `${theme.bold(inkText(theme, "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
                 theme.fg("muted", "Light tools. Deeper work."),
             ];
             const hintGroups = [

@@ -93,6 +93,32 @@ export function createThemePanel(header: HeaderOptions) {
                                             detail: "12 lines",
                                         })}`,
                                     ),
+                                    new Disclosure().render(
+                                        theme,
+                                        width,
+                                        1,
+                                        false,
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "edit",
+                                            summary: "src/greet.ts",
+                                            status: "done",
+                                            durationMs: 12,
+                                            detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
+                                        })}`,
+                                    ),
+                                    new Disclosure().render(
+                                        theme,
+                                        width,
+                                        2,
+                                        false,
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "bash",
+                                            summary: "npm test",
+                                            status: "done",
+                                            durationMs: 842,
+                                            detail: "24 lines",
+                                        })}`,
+                                    ),
                                 ],
                 }),
             }),
@@ -108,11 +134,38 @@ export function createThemePanel(header: HeaderOptions) {
                         description: palettes[value].description,
                     })),
                 ],
-                preview: ({ value, theme }) =>
-                    createLuneHeader(
-                        value === "inherit" ? theme : createPalette(value, theme),
-                        header,
-                    ),
+                preview: ({ value, theme }) => {
+                    const resolved = value === "inherit" ? theme : createPalette(value, theme);
+                    const previewHeader = createLuneHeader(resolved, header);
+                    return {
+                        invalidate() {
+                            previewHeader.invalidate();
+                        },
+                        render: (width) => [
+                            ...previewHeader.render(width).slice(0, 6),
+                            truncateToWidth(
+                                ` ${renderToolLine(resolved, Math.max(1, width - 1), {
+                                    name: "read",
+                                    summary: "src/greet.ts",
+                                    status: "done",
+                                    durationMs: 8,
+                                })}`,
+                                width,
+                                "",
+                            ),
+                            truncateToWidth(
+                                ` ${renderToolLine(resolved, Math.max(1, width - 1), {
+                                    name: "bash",
+                                    summary: "npm test",
+                                    status: "done",
+                                    durationMs: 420,
+                                })}`,
+                                width,
+                                "",
+                            ),
+                        ],
+                    };
+                },
             }),
             field("paletteBackground", {
                 label: "Style · Palette background",
@@ -186,7 +239,7 @@ export function createThemePanel(header: HeaderOptions) {
             field("animationIntervalMs", {
                 label: "UI · Activity refresh",
                 description:
-                    "Tool activity interval, with a 300ms minimum. Thinking time has an independent 10fps clock; idle views run no timer.",
+                    "Tool activity interval, with a 300ms minimum. Thinking shimmer runs on an independent 30fps clock; idle views run no timer.",
             }),
             field("fullscreenMouse", {
                 label: "UI · Mouse interactions",

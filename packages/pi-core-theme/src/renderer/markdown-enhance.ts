@@ -14,11 +14,11 @@ const dialects: Record<string, string> = {
     sequencediagram: "sequenceDiagram",
 };
 const admonitions: Record<string, string> = {
-    NOTE: "◆",
-    TIP: "✦",
-    IMPORTANT: "!",
-    WARNING: "!",
-    CAUTION: "!",
+    NOTE: "[i]",
+    TIP: "[+]",
+    IMPORTANT: "[!]",
+    WARNING: "[!]",
+    CAUTION: "[X]",
 };
 const protectedInline = /(`+).*?\1|!?\[[^\]]*\]\([^\n]*?\)|<https?:\/\/[^>]+>/g;
 const linkTarget = (text: string, href: string) => `[${text}](${href})`;

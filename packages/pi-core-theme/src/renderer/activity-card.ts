@@ -266,7 +266,9 @@ export class ActivityCard implements Component {
                 : output.length
             : config.previewLines;
         const visible = output.slice(output.length - Math.min(output.length, cap));
-        rows.push(...visible.map((row) => theme.fg("toolOutput", row)));
+        rows.push(
+            ...visible.map((row) => theme.fg(this.state.expanded ? "text" : "toolOutput", row)),
+        );
         return { rows, hidden: output.length - visible.length, partial: visible.length > 0 };
     }
 }

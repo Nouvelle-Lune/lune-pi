@@ -85,7 +85,7 @@ describe("dock footer", () => {
         const modelBar = barColumns(dockRow!).at(-1)!;
 
         assert.equal(visibleWidth(dockRow!), 80);
-        assert.match(dockRow!, / │ +claude-test • high$/);
+        assert.match(dockRow!, / │ +claude-test · high$/);
         assert.ok(barColumns(infoRow!).includes(modelBar), `no info row bar at column ${modelBar}`);
     });
 
@@ -94,7 +94,7 @@ describe("dock footer", () => {
             tokenSpeed: { tokensPerSecond: 55.8, generating: false },
             usage: { input: 1500, output: 20, cost: 0.12 },
         });
-        const suffix = "claude-test • high • 55.8 tok/s";
+        const suffix = "claude-test · high · 55.8 tok/s";
 
         const [, ruledRow, , infoRow] = render(120, { status });
         const [, boxedRow] = render(120, {
@@ -144,7 +144,7 @@ describe("dock footer", () => {
         // At 80 columns the widest bar within half the row spans 27 columns: the bare model fits, the named one does not.
         const [, dockRow] = render(80, { status: createStatus({ showProvider: true }) });
 
-        assert.match(dockRow!, / │ +claude-test • high$/);
+        assert.match(dockRow!, / │ +claude-test · high$/);
         assert.doesNotMatch(dockRow!, /anthropic/);
     });
 
@@ -152,7 +152,7 @@ describe("dock footer", () => {
         const withProvider = render(120, { status: createStatus({ showProvider: true }) })[1]!;
         const without = render(120, { status: createStatus({ showProvider: false }) })[1]!;
 
-        assert.match(withProvider, /\(anthropic\) claude-test • high$/);
+        assert.match(withProvider, /\(anthropic\) claude-test · high$/);
         assert.doesNotMatch(without, /anthropic/);
     });
 
@@ -161,7 +161,7 @@ describe("dock footer", () => {
 
         const [, dockRow] = render(80, { status: createStatus({ showProvider: true, model }) });
 
-        assert.match(dockRow!, new RegExp(` │ ${model.id} • high$`));
+        assert.match(dockRow!, new RegExp(` │ ${model.id} · high$`));
         assert.doesNotMatch(dockRow!, /anthropic/);
     });
 
@@ -188,7 +188,7 @@ describe("dock footer", () => {
 
         assert.equal(lines.length, 5);
         assert.equal(visibleWidth(lines[1]!), 60);
-        assert.match(lines[1]!, /^ +claude-test • high$/);
+        assert.match(lines[1]!, /^ +claude-test · high$/);
         assert.doesNotMatch(lines[1]!, /│/);
         assert.equal(lines[2], rule(60));
     });
@@ -496,7 +496,7 @@ describe("dock footer styles", () => {
 
             assert.equal(lines.length, 6);
             assert.match(lines[0]!, /^╭─+╮$/);
-            assert.match(lines[1]!, /^│ shells │ questions .* │ +claude-test • high │$/);
+            assert.match(lines[1]!, /^│ shells │ questions .* │ +claude-test · high │$/);
             assert.ok(
                 barColumns(lines[3]!).includes(barColumns(lines[1]!).at(-2)!),
                 "the model bar continues an info row bar",
@@ -588,7 +588,7 @@ describe("dock footer styles", () => {
             const lines = renderStyle("compact", 120);
 
             assert.equal(lines.length, 2);
-            assert.match(lines[0]!, /^ shells │ questions .* │ +\(anthropic\) claude-test • high$/);
+            assert.match(lines[0]!, /^ shells │ questions .* │ +\(anthropic\) claude-test · high$/);
             assert.match(lines[1]!, /\/work\/project/);
             assert.doesNotMatch(lines.join("\n"), /[─╭╰├]/);
         });
@@ -659,7 +659,7 @@ describe("dock footer styles", () => {
             assert.equal(lines.length, 1);
             assert.match(
                 lines[0]!,
-                /^ shells │ questions .* │ claude-test • high │ {2}25k\/200k · 12\.3%$/,
+                /^ shells │ questions .* │ claude-test · high │ {2}25k\/200k · 12\.3%$/,
             );
             assert.doesNotMatch(lines[0]!, /project/);
         });
@@ -676,13 +676,13 @@ describe("dock footer styles", () => {
         it("names the provider when there is room", () => {
             const [row] = renderStyle("minimal", 120);
 
-            assert.match(row!, / │ \(anthropic\) claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ \(anthropic\) claude-test · high │ {2}25k\/200k · 12\.3%$/);
         });
 
         it("drops the provider before the context use", () => {
             const [row] = renderStyle("minimal", 70);
 
-            assert.match(row!, / │ claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ claude-test · high │ {2}25k\/200k · 12\.3%$/);
             assert.doesNotMatch(row!, /anthropic/);
         });
 
@@ -694,14 +694,14 @@ describe("dock footer styles", () => {
                 }),
             });
 
-            assert.match(row!, / │ claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ claude-test · high │ {2}25k\/200k · 12\.3%$/);
             assert.doesNotMatch(row!, /tok\/s/);
         });
 
         it("shows only the model when usage is hidden", () => {
             const [row] = renderStyle("minimal", 100, {}, { showUsage: false });
 
-            assert.match(row!, /\(anthropic\) claude-test • high$/);
+            assert.match(row!, /\(anthropic\) claude-test · high$/);
             assert.doesNotMatch(row!, /12\.3%/);
         });
 
@@ -766,10 +766,10 @@ describe("dock footer styles", () => {
             const minimalRow = renderStyle("minimal", 40, { status })[0]!;
             const compactRow = renderStyle("compact", 40, { status })[0]!;
 
-            assert.match(minimalRow, / │ claude-test • high$/);
+            assert.match(minimalRow, / │ claude-test · high$/);
             assert.doesNotMatch(
                 compactRow,
-                / │ claude-test • high$/,
+                / │ claude-test · high$/,
                 "half the row cannot hold the whole model",
             );
             assert.match(compactRow, /claude-test/);
@@ -950,5 +950,33 @@ describe("dock key hint caps", () => {
         )[0]!;
 
         assert.ok(!row.includes("enter"));
+    });
+
+    it("draws cell separators and ruled borders in borderMuted", () => {
+        const fgRequests: { color: string; text: string }[] = [];
+        const recordingTheme = {
+            fg: (color: string, text: string) => {
+                fgRequests.push({ color, text });
+                return text;
+            },
+            bg: (_color: string, text: string) => text,
+            bold: (text: string) => text,
+            style: (text: string) => text,
+        } as unknown as typeof identityTheme;
+
+        new DockFooter().render(
+            100,
+            recordingTheme,
+            input({
+                entries: shortLabels(2),
+                status: createStatus(),
+                layout: createLayout({ style: "ruled" }),
+            }),
+        );
+
+        const bars = fgRequests.filter((r) => r.text === " │ ").map((r) => r.color);
+        const rules = fgRequests.filter((r) => /^─+$/.test(r.text)).map((r) => r.color);
+        assert.ok(bars.length > 0 && bars.every((c) => c === "borderMuted"), String(bars));
+        assert.ok(rules.length > 0 && rules.every((c) => c === "borderMuted"), String(rules));
     });
 });

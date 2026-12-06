@@ -193,6 +193,12 @@ export interface ThemeFgCall {
     text: string;
 }
 
+/** One captured `theme.bg` request, in call order. */
+export interface ThemeBgCall {
+    color: string;
+    text: string;
+}
+
 /**
  * Extension UI fake with pi's widget semantics.
  *
@@ -209,7 +215,12 @@ export interface FakeExtensionUi {
     readonly widgetCalls: readonly WidgetCall[];
     readonly customCalls: readonly CustomCall[];
     readonly fgCalls: readonly ThemeFgCall[];
-    readonly theme: { fg(color: string, text: string): string; bold(text: string): string };
+    readonly bgCalls: readonly ThemeBgCall[];
+    readonly theme: {
+        fg(color: string, text: string): string;
+        bg(color: string, text: string): string;
+        bold(text: string): string;
+    };
     notify(message: string, type?: string): void;
     /** Open a custom overlay; the fake records the factory instead of running pi's overlay. */
     custom(factory: (...args: unknown[]) => unknown, options?: unknown): Promise<unknown>;
@@ -243,16 +254,22 @@ export function createFakeUi(): FakeExtensionUi {
     const widgetCalls: WidgetCall[] = [];
     const customCalls: CustomCall[] = [];
     const fgCalls: ThemeFgCall[] = [];
+    const bgCalls: ThemeBgCall[] = [];
 
     return {
         notifyCalls,
         widgetCalls,
         customCalls,
         fgCalls,
+        bgCalls,
 
         theme: {
             fg(color, text) {
                 fgCalls.push({ color, text });
+                return text;
+            },
+            bg(color, text) {
+                bgCalls.push({ color, text });
                 return text;
             },
             bold(text) {

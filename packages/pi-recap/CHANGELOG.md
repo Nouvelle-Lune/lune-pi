@@ -4,6 +4,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **Readable `RECAP` widget styling.** The above-editor reminder now renders its moon marker and
+  separator in `dim` with an uppercase `RECAP` label and summary body in `muted`, improving
+  readability without competing with active transcript content.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

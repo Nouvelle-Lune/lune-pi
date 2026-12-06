@@ -17,7 +17,7 @@ export function formatMetaEntryRows(
         : [truncateToWidth(normalized, width)];
     const mapColor = (line: string): string => {
         if (entry.kind === "hunk") {
-            return stabilizeBackgroundResets(theme.fg("accent", line));
+            return stabilizeBackgroundResets(theme.fg("muted", line));
         }
         if (entry.kind === "file") {
             return stabilizeBackgroundResets(theme.fg("muted", line));

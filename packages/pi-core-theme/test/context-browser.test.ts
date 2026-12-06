@@ -6,7 +6,7 @@ import { backgroundAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { createPalette } from "../src/palette.ts";
 import { palettes, type PaletteName } from "../src/palettes/index.ts";
-import { surface } from "../src/ui/style.ts";
+import { indexLabel, inkColor, inkText, stageColor, surface, type Stage } from "../src/ui/style.ts";
 import { createContextPanel } from "../src/ui/context-browser.ts";
 
 const categories = [
@@ -73,7 +73,7 @@ test("the compact overview keeps Pi usage and raw categories without adjustment 
     assert.doesNotMatch(text, /\| ---|##|Tab|←|→/);
 });
 
-test("every Lune palette and a live palette change repaint the header, selection and document with active semantic tokens", () => {
+test("every Lune palette and a live palette change repaint the header, selection, categories and document with active semantic tokens", () => {
     // Keep the same open panel so stale row caches cannot hide a palette-change regression.
     const runtime = fixture();
     runtime.render();
@@ -81,13 +81,25 @@ test("every Lune palette and a live palette change repaint the header, selection
     runtime.panel.handleInput("\x1b[B");
     let previousPlain: string[] | undefined;
     const coloredFrames = new Set<string>();
+    const categoryStages: readonly Stage[] = ["read", "edit", "search", "run", "agent", "thinking"];
     for (const name of Object.keys(palettes) as PaletteName[]) {
         runtime.palette(name);
         const theme = runtime.theme();
         const frame = runtime.panel.render(112);
         const colored = frame.join("\n");
         assert.ok(colored.includes(theme.fg("accent", "◐ ")));
-        assert.ok(colored.includes(theme.bold(theme.fg("mdHeading", "/project/AGENTS.md"))));
+        assert.ok(colored.includes(theme.bold(inkText(theme, "/project/AGENTS.md"))));
+        assert.ok(colored.includes(theme.bold(inkText(theme, "Memory"))));
+        const borderPrefix = theme.fg("border", "╭").split("╭")[0]!;
+        assert.ok(frame[0]!.startsWith(`${borderPrefix}╭`));
+        assert.ok(frame.at(-1)!.startsWith(`${borderPrefix}╰`));
+        assert.ok(colored.includes(theme.fg("borderMuted", "│ ")));
+        for (const stage of categoryStages) {
+            assert.ok(
+                colored.includes(theme.style("● ", { fg: stageColor(theme, stage) })),
+                `${name} category stage ${stage}`,
+            );
+        }
         // The selected row rises to the palette's active surface.
         const active = surface(theme, "surfaceActive");
         const selectionPrefix =
@@ -266,19 +278,41 @@ test("copying the overview retains exact Pi totals and raw categories without re
     assert.doesNotMatch(runtime.copied[0]!, /adjustment|Category estimate:|billing|estimator/i);
 });
 
-test("the context title is the crescent followed by the LUNE / CONTEXT index label", () => {
+test("the context title is the crescent followed by the LUNE / CONTEXT index label in heading ink", () => {
     const runtime = fixture();
     const colored = runtime.panel.render(112).join("\n");
     const theme = runtime.theme();
-    const expected = theme.fg("accent", "◐ ") + theme.bold(theme.fg("text", "LUNE / CONTEXT"));
-    assert.ok(colored.includes(expected), "crescent in accent, label in bold body text");
+    const expected =
+        theme.fg("accent", "◐ ") +
+        theme.bold(indexLabel(theme, ["Lune", "Context"], inkColor(theme)));
+    assert.ok(colored.includes(expected), "crescent in accent, label in bold heading ink");
     assert.match(runtime.render().join("\n"), /◐ LUNE \/ CONTEXT/);
     assert.doesNotMatch(runtime.render().join("\n"), /LUNE · Context/);
 });
 
-test("the navigation pane is titled CATEGORIES / EST. TOKENS in dim uppercase", () => {
+test("the navigation pane is titled CATEGORIES / EST. TOKENS in muted uppercase", () => {
     const runtime = fixture();
+    const theme = runtime.theme();
     const colored = runtime.panel.render(112).join("\n");
-    assert.ok(colored.includes(runtime.theme().fg("dim", "CATEGORIES / EST. TOKENS")));
+    assert.ok(colored.includes(indexLabel(theme, ["Categories / est. tokens"], "muted")));
     assert.doesNotMatch(runtime.render().join("\n"), /Categories · est\. tokens/i);
+});
+
+test("usage meter colors reflect muted, warning (>70%) and error (>90%) thresholds", () => {
+    for (const [percent, expectedColor] of [
+        [70, "muted"],
+        [71, "warning"],
+        [90, "warning"],
+        [91, "error"],
+    ] as const) {
+        const runtime = fixture({
+            tokens: Math.round((percent / 100) * 128000),
+            contextWindow: 128000,
+            percent,
+        });
+        const theme = runtime.theme();
+        const meterRow = runtime.panel.render(112)[2]!;
+        const meterPrefix = theme.fg(expectedColor, "━").split("━")[0]!;
+        assert.ok(meterRow.includes(`${meterPrefix}━`), `percent=${percent} uses ${expectedColor}`);
+    }
 });

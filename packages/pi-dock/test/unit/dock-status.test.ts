@@ -323,7 +323,7 @@ describe("dock status source", () => {
 describe("dock model segment", () => {
     // Wide enough for the provider, model, thinking level and speed segment together.
     const budget = 60;
-    const bare = "claude-test • high";
+    const bare = "claude-test · high";
 
     it("shows the provider, the model and the thinking level when they fit", () => {
         const status = createStatus({ showProvider: true });
@@ -385,7 +385,7 @@ describe("dock model segment", () => {
 });
 
 describe("dock model speed segment", () => {
-    const bare = "claude-test • high";
+    const bare = "claude-test · high";
     const budget = 60;
 
     function segment(tokenSpeed: DockStatus["tokenSpeed"]) {
@@ -395,9 +395,9 @@ describe("dock model speed segment", () => {
 
     it("appends the latest measured rate with one decimal", () => {
         const cases: [number, string][] = [
-            [55.84, " • 55.8 tok/s"],
-            [12.34, " • 12.3 tok/s"],
-            [999.9, " • 999.9 tok/s"],
+            [55.84, " · 55.8 tok/s"],
+            [12.34, " · 12.3 tok/s"],
+            [999.9, " · 999.9 tok/s"],
         ];
 
         for (const [tokensPerSecond, expected] of cases) {
@@ -431,13 +431,13 @@ describe("dock model speed segment", () => {
     it("reports a positive rate below a tenth as <0.1", () => {
         const actual = segment({ tokensPerSecond: 0.06, generating: false });
 
-        assert.equal(actual, bare + " • <0.1 tok/s");
+        assert.equal(actual, bare + " · <0.1 tok/s");
     });
 
     it("bounds only a large rate to six numeric columns", () => {
         for (const tokensPerSecond of [12_345.6, 999_999_999, 1_500_000_000]) {
             const actual = segment({ tokensPerSecond, generating: false });
-            const match = actual.match(/^claude-test • high • (\S+) tok\/s$/);
+            const match = actual.match(/^claude-test · high · (\S+) tok\/s$/);
 
             assert.ok(match, `${tokensPerSecond} tokens per second: ${JSON.stringify(actual)}`);
             assert.ok(
@@ -448,7 +448,7 @@ describe("dock model speed segment", () => {
     });
 
     it("hides the whole speed segment before shortening the model and thinking", () => {
-        const withSpeed = bare + " • 55.8 tok/s";
+        const withSpeed = bare + " · 55.8 tok/s";
         const cases: [number, string][] = [
             [visibleWidth(withSpeed), withSpeed],
             [visibleWidth(withSpeed) - 1, bare],
@@ -472,7 +472,7 @@ describe("dock model speed segment", () => {
             tokenSpeed: { tokensPerSecond: 55.8, generating: false },
         });
         const named = `(anthropic) ${bare}`;
-        const speed = " • 55.8 tok/s";
+        const speed = " · 55.8 tok/s";
         const cases: [number, string][] = [
             [visibleWidth(named + speed), named + speed],
             [visibleWidth(bare + speed), bare + speed],
@@ -597,7 +597,7 @@ describe("dock info row", () => {
 
         const row = stripTerminalSequences(renderInfoRow(status, 160, identityTheme));
 
-        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) • my-session +│ /);
+        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) · my-session +│ /);
         const expected =
             " │ W400  │ R3.0k │ CH 50.0% │ ↑1.5k ↓20   │ $0.123  │  25k/200k · 12.3% │ (auto)";
         assert.equal(row.slice(-expected.length), expected);
@@ -1241,13 +1241,13 @@ describe("dock info row", () => {
                 autoCompact: true,
             });
             // The project folder with its branch and the session name, beside every slot.
-            const withSession = DEFAULT_RESERVE + visibleWidth(" • my-session");
+            const withSession = DEFAULT_RESERVE + visibleWidth(" · my-session");
             const needed = (reserve: number) => reserve + blockWidth(...ALL_SLOTS);
 
             const kept = plainRow(status, needed(withSession));
             const dropped = plainRow(status, needed(withSession) - 1);
 
-            assert.match(kept, /^ \S {2}…\/project {2}\S \(main\) • my-session +│ /);
+            assert.match(kept, /^ \S {2}…\/project {2}\S \(main\) · my-session +│ /);
             // Losing the session name hands its columns back to the path, so the full path returns.
             assert.match(dropped, /^ \S {2}\/work\/project {2}\S \(main\) +│ /);
             assert.doesNotMatch(dropped, /my-session/);
@@ -1470,7 +1470,7 @@ describe("dock info row parts", () => {
             renderInfoRow(status, 60, identityTheme, { workspace: true, usage: false }),
         );
 
-        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) • my-session *$/);
+        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) · my-session *$/);
         assert.doesNotMatch(row, /│|12\.3%/);
     });
 
@@ -1660,5 +1660,15 @@ describe("dock info colors", () => {
         renderInfoRow(createStatus(), 160, theme);
 
         assert.deepEqual(colorOf("(main)"), ["text"]);
+    });
+
+    it("draws info-row column bars in borderMuted and session name in dim", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus({ sessionName: "my-session" }), 160, theme);
+
+        const bars = colorOf(" │ ");
+        assert.ok(bars.length > 0 && bars.every((color) => color === "borderMuted"), String(bars));
+        assert.deepEqual(colorOf(" · my-session"), ["dim"]);
     });
 });

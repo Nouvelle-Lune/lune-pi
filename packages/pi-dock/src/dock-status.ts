@@ -309,14 +309,14 @@ function formatTokenSpeed(rate: number | undefined): string | undefined {
 export function modelSegmentVariants(status: DockStatus, theme: Theme): string[] {
     const model = status.model;
     const name = model?.id ?? "no-model";
-    const thinking = model?.thinking ? theme.fg("dim", ` • ${model.thinking}`) : "";
+    const thinking = model?.thinking ? theme.fg("dim", ` · ${model.thinking}`) : "";
     const bare = name + thinking;
     const withProvider =
         status.showProvider && model ? theme.fg("dim", `(${model.provider}) `) + bare : bare;
     if (!model) return [bare];
     const value = formatTokenSpeed(status.tokenSpeed.tokensPerSecond);
     if (value === undefined) return [...new Set([withProvider, bare])];
-    const speed = theme.fg(status.tokenSpeed.generating ? "accent" : "dim", ` • ${value} tok/s`);
+    const speed = theme.fg(status.tokenSpeed.generating ? "accent" : "dim", ` · ${value} tok/s`);
     return [...new Set([withProvider + speed, bare + speed, withProvider, bare])];
 }
 
@@ -496,7 +496,7 @@ function branchOnly(status: DockStatus): WorkspaceText | undefined {
  */
 function workspaceVariants(status: DockStatus): WorkspaceText[] {
     const branch = status.branch ? `  ${BRANCH_ICON} (${status.branch})` : "";
-    const session = status.sessionName ? ` • ${status.sessionName}` : "";
+    const session = status.sessionName ? ` · ${status.sessionName}` : "";
     const folders = pathVariants(status.cwd).map((path) => ` ${FOLDER_ICON}  ${path}`);
     const variants = folders.map((folder) => ({ folder, branch, session: "" }));
     if (session) variants.unshift(...folders.map((folder) => ({ folder, branch, session })));
@@ -570,7 +570,7 @@ export function renderInfoRow(
             const bar =
                 index === firstDrawn && !parts.workspace
                     ? " ".repeat(SEPARATOR_WIDTH)
-                    : theme.fg("dim", CELL_SEPARATOR);
+                    : theme.fg("borderMuted", CELL_SEPARATOR);
             return bar + padEnd(slot.render(status, theme), slot.width);
         })
         .join("");

@@ -133,8 +133,18 @@ test("the details view shows start values, workspace, usage and the task", (t) =
     assert.doesNotMatch(text, /unreported/i);
     assert.match(text, /Stopped by: user/);
     assert.match(text, /Error: boom/);
-    assert.match(text, /Definition body\nBe strict\./);
-    assert.match(text, /Task\nReview it\./);
+    assert.match(text, /DEFINITION BODY ─+\nBe strict\./);
+    assert.match(text, /TASK ─+\nReview it\./);
+});
+
+test("details section headers use uppercase muted label followed by a borderMuted hairline filling width", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", {
+        snapshot: { task: "Review it." },
+        turns: [turn()],
+    });
+
+    const rows = detailRows(run, fakeTheme({ tag: true }), 40);
+    assert.equal(rows[0], `<muted:RUN> <borderMuted:${"─".repeat(36)}>`);
 });
 
 test("the details view shows done for an idle turn without a report and only the state when stopped or cut short", (t) => {
@@ -171,5 +181,5 @@ test("the details view of an unreadable run stops after the load error", (t) => 
 
     assert.match(text, /Inherited from session p through \/fork or \/clone\./);
     assert.match(text, /The run file could not be read: The run file is missing/);
-    assert.doesNotMatch(text, /Usage/);
+    assert.doesNotMatch(text, /Usage/i);
 });

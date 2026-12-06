@@ -150,7 +150,7 @@ class RunNotificationBox implements Component {
             }
 
             if (run.question) {
-                rows.push(...this.bodyRows(`Question: ${run.question}`, bodyWidth, "accent"));
+                rows.push(...this.bodyRows(`Question: ${run.question}`, bodyWidth, "warning"));
             }
 
             rows.push(...this.reportRows(run, bodyWidth));
@@ -172,7 +172,7 @@ class RunNotificationBox implements Component {
             entries: this.runs.map((run) => ({
                 name: run.name,
                 summary: run.question ?? run.reason ?? firstLine(this.body(run)),
-                status: activityStatus(run.state),
+                status: activityStatus(run.state, run.reportStatus),
                 detail:
                     [
                         activityDetailStatus(run),
@@ -274,7 +274,7 @@ class RunNotificationBox implements Component {
         }
 
         if (earlier.question) {
-            rows.push(...this.bodyRows(`Question: ${earlier.question}`, width, "accent"));
+            rows.push(...this.bodyRows(`Question: ${earlier.question}`, width, "warning"));
         }
 
         rows.push(...this.bodyRows(this.slice(earlier.summary), width, "toolOutput"));
@@ -370,7 +370,7 @@ function firstLine(text: string): string | undefined {
 export function stateColor(state: string): ThemeColor {
     switch (state) {
         case "running":
-            return "warning";
+            return "muted";
         case "idle":
             return "success";
         case "failed":
@@ -401,7 +401,7 @@ export function reportColor(status: string | undefined): ThemeColor {
         case "blocked":
             return "error";
         case "needs_input":
-            return "accent";
+            return "warning";
         default:
             return "warning";
     }

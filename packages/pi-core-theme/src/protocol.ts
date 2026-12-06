@@ -10,7 +10,7 @@ import type { Component } from "@earendil-works/pi-tui";
  */
 export const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
-export type LuneActivityStatus = "running" | "done" | "failed" | "cancelled";
+export type LuneActivityStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
 
 export interface LuneActivityEntry {
     /** Rendered like a tool name in a call tree. */

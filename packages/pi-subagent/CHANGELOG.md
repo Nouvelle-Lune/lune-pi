@@ -9,6 +9,14 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 - **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions, reports and worktrees stay, and a message to an archived run restores it. The archive follows the session branch.
 - **Custom agent shown in /agents.** A custom agent's run has an Agent row below its heading, with the agent's name and `project` for a project agent, for example `Agent test-writer · project`. The run list keeps the same marks for every run. Runs that earlier versions wrote show the row too.
 
+### Changed
+
+- **Aligned `/agents` inspector, Dock and notice styling.** The inspector frame uses rounded
+  `╭─╮` / `╰─╯` corners with `borderMuted` inner rules, neutral `userMessageBg` selection rows
+  with ANSI-safe scrollbars, uppercase detail section rules and body-text/muted footer key hints.
+  Running states render in neutral `muted`, cancelled tool calls in `dim`, and waiting /
+  `needs_input` prompts in `warning` (mapping to the theme's `waiting` activity status).
+
 ## [0.2.0] - 2026-11-28
 
 > **⚠️ Breaking: `subagent_start` now requires `task` and starts one run per call.**

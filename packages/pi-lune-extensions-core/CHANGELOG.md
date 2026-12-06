@@ -14,6 +14,13 @@ All notable changes are documented here using
   `~/.gemini/antigravity-cli` and `~/.gemini/antigravity`; subagent conversations and steps
   replaced by a rewind are left out.
 
+### Changed
+
+- **Neutral styling in `/lune-core-settings`.** Panel rules and split dividers use `borderMuted`,
+  titles, active tabs and selected labels use bold body text while keeping `accent` on the focus
+  prefix, and preview headers use uppercase muted labels (`PREVIEW` / `PREVIEW · UNSAVED`). Footer
+  key hints pair body-text keys with muted actions and drop to shorter tiers on narrow terminals.
+
 ## [0.2.1] - 2026-11-28
 
 ### Changed

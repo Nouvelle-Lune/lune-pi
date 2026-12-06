@@ -27,9 +27,9 @@ export interface DiffPalette {
     addEmphasisBgAnsi: string;
     removeEmphasisBgAnsi: string;
 }
-// Row tints come only from the active palette's diff colors, so diffs follow the theme's hues.
+// Row tints prefer the active palette's diff/status surfaces; inline highlights mix toward the foreground.
 const ROW_BACKGROUND_MIX_RATIO = 0.14;
-const INLINE_EMPHASIS_MIX_RATIO = 0.3;
+const INLINE_EMPHASIS_MIX_RATIO = 0.24;
 export const ANSI_BG_RESET = "\x1b[49m";
 function sequenceResetsBackground(params: number[]): boolean {
     let index = 0;
@@ -84,7 +84,7 @@ export function keepBackgroundAcrossResets(text: string, rowBg: string): string 
 }
 export function colorizeSegment(
     theme: DiffTheme,
-    color: "dim" | "toolDiffAdded" | "toolDiffRemoved",
+    color: "dim" | "borderMuted" | "toolDiffAdded" | "toolDiffRemoved",
     text: string,
     rowBg: string | undefined,
 ): string {
@@ -218,6 +218,9 @@ export function readThemeAnsi(
     }
     return undefined;
 }
+function sameRgb(left: RgbColor, right: RgbColor): boolean {
+    return left.r === right.r && left.g === right.g && left.b === right.b;
+}
 export function resolveDiffPalette(theme: DiffTheme): DiffPalette {
     // The neutral tool surface is closest to the terminal background diffs usually sit on.
     const baseBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
@@ -233,10 +236,18 @@ export function resolveDiffPalette(theme: DiffTheme): DiffPalette {
         g: 98,
         b: 98,
     };
-    const addRowBg = mixRgb(baseBg, addFg, ROW_BACKGROUND_MIX_RATIO);
-    const removeRowBg = mixRgb(baseBg, removeFg, ROW_BACKGROUND_MIX_RATIO);
-    const addEmphasisBg = mixRgb(baseBg, addFg, INLINE_EMPHASIS_MIX_RATIO);
-    const removeEmphasisBg = mixRgb(baseBg, removeFg, INLINE_EMPHASIS_MIX_RATIO);
+    const successBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolSuccessBg"));
+    const errorBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolErrorBg"));
+    const addRowBg =
+        successBg && !sameRgb(successBg, baseBg)
+            ? successBg
+            : mixRgb(baseBg, addFg, ROW_BACKGROUND_MIX_RATIO);
+    const removeRowBg =
+        errorBg && !sameRgb(errorBg, baseBg)
+            ? errorBg
+            : mixRgb(baseBg, removeFg, ROW_BACKGROUND_MIX_RATIO);
+    const addEmphasisBg = mixRgb(addRowBg, addFg, INLINE_EMPHASIS_MIX_RATIO);
+    const removeEmphasisBg = mixRgb(removeRowBg, removeFg, INLINE_EMPHASIS_MIX_RATIO);
     return {
         addRowBgAnsi: rgbToBgAnsi(addRowBg),
         removeRowBgAnsi: rgbToBgAnsi(removeRowBg),

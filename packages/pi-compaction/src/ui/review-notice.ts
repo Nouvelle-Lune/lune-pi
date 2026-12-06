@@ -224,8 +224,9 @@ function count(value: number, singular: string, plural = `${singular}s`): string
 }
 
 function leads(glyph: string, theme: Theme): readonly string[] {
-    const marker = theme.fg("accent", glyph);
-    return [`${marker} ${TITLE}`, marker];
+    // The glyph marks state without claiming the accent reserved for focus.
+    const marker = theme.fg("muted", glyph);
+    return [`${marker} ${theme.fg("text", TITLE)}`, marker];
 }
 
 /** `−3 calls · −13 fragments · 989k → 515k`, with the edits outranking the size. */

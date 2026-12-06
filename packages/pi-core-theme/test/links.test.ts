@@ -455,3 +455,23 @@ test("outputPreview keeps the same href on every row of a wrapped URL", (t) => {
     assert.ok(preview.lines.length > 1);
     for (const row of preview.lines) assert.ok(row.includes(`\x1b]8;;${href}\x1b\\`), row);
 });
+
+test("transformMarkdown formats admonitions with bracketed ASCII markers", (t) => {
+    hyperlinks(t, false);
+    const input = [
+        "> [!NOTE] Read carefully",
+        "> [!TIP] Try this",
+        "> [!IMPORTANT] Required step",
+        "> [!WARNING] Watch out",
+        "> [!CAUTION]",
+    ].join("\n");
+    const actual = markdown(input);
+    const expected = [
+        "> **[i] NOTE** Read carefully",
+        "> **[+] TIP** Try this",
+        "> **[!] IMPORTANT** Required step",
+        "> **[!] WARNING** Watch out",
+        "> **[X] CAUTION**",
+    ].join("\n");
+    assert.equal(actual, expected);
+});

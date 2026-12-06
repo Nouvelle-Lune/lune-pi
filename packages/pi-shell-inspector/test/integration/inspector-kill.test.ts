@@ -42,6 +42,7 @@ const TERMINAL_ROWS = 40;
 /** Theme stub: colours become plain text, so a test failure prints the pane as it reads on screen. */
 const stubTheme = {
     fg: (_color: string, text: string) => text,
+    bg: (_color: string, text: string) => text,
     bold: (text: string) => text,
 } as unknown as Theme;
 

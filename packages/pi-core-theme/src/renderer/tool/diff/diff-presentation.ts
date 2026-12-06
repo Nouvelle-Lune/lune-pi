@@ -1,4 +1,6 @@
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { hoverText } from "../../../ui/style.ts";
 import { pluralize } from "./diff-text.ts";
 import type { DiffTheme } from "./diff-palette.ts";
 import type { ToolDisplayConfig } from "../../../config/config.ts";
@@ -89,7 +91,13 @@ export function styleDiffSummaryLine(
     }
     if (hintIndex >= cursor) {
         pushMuted(hintIndex);
-        pieces.push(theme.fg(hovered ? "text" : "muted", hint));
+        pieces.push(
+            hovered
+                ? "style" in theme && typeof (theme as Partial<Theme>).style === "function"
+                    ? hoverText(theme as Theme, hint)
+                    : theme.fg("text", hint)
+                : theme.fg("muted", hint),
+        );
         cursor = hintIndex + hint.length;
     }
     pushMuted(text.length);

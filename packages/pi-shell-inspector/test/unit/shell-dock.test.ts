@@ -336,9 +336,9 @@ describe("shell dock", () => {
             );
         });
 
-        it("uses the count list for a single killed shell and marks it as an error", () => {
-            // Contract: a killed shell has no dedicated single-job format, and its count is drawn in
-            // the error colour like a failure - a killed background shell is worth noticing.
+        it("uses the count list for a single killed shell and marks it as dim", () => {
+            // Contract: a killed shell has no dedicated single-job format, and its count is drawn
+            // dim so a settled manual or timeout kill stays quiet beside active failures.
             addJob("job-1", "sleep 60", "killed");
 
             render();
@@ -349,14 +349,14 @@ describe("shell dock", () => {
                 "a single killed shell must use the count list",
             );
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "error" && call.text === "1 killed"),
-                `the killed segment must be drawn in the error colour, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "dim" && call.text === "1 killed"),
+                `the killed segment must be drawn dim, got ${JSON.stringify(ui.fgCalls)}`,
             );
         });
 
         it("draws the count list in the status colours of its segments", () => {
             // Contract: the count list keeps the status colours of the mixed single-format cases and
-            // joins them with a dim separator; only the hint is dim as a whole.
+            // joins them with a dim separator; only the hint and killed count are dim as a whole.
             addJob("running", "sleep 30");
             addJob("completed", "echo done", "completed");
             addJob("failed", "exit 1", "failed");
@@ -365,8 +365,8 @@ describe("shell dock", () => {
             render();
 
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "accent" && call.text === "1 running"),
-                `the running segment must be accented, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "muted" && call.text === "1 running"),
+                `the running segment must be muted, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
                 ui.fgCalls.some((call) => call.color === "success" && call.text === "1 completed"),
@@ -377,8 +377,8 @@ describe("shell dock", () => {
                 `the failed segment must be red, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "error" && call.text === "1 killed"),
-                `the killed segment must be red, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "dim" && call.text === "1 killed"),
+                `the killed segment must be dim, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
                 ui.fgCalls.some((call) => call.color === "dim" && call.text === " · "),
@@ -422,7 +422,7 @@ describe("shell dock", () => {
         });
 
         it("keeps the command and elapsed seconds of the single running shell uncoloured", () => {
-            // Contract: only the running count is accented; the command and elapsed seconds are plain
+            // Contract: only the running count is muted; the command and elapsed seconds are plain
             // and the separators dim, so the summary is not one uniformly coloured block.
             addJob("job-1", "sleep 30");
             setJobTimes("job-1", 100);
@@ -431,8 +431,8 @@ describe("shell dock", () => {
 
             assert.deepEqual(
                 ui.fgCalls.filter((call) => call.color !== "dim"),
-                [{ color: "accent", text: "1 running shell" }],
-                "only the running count may be accented; command and elapsed time stay plain",
+                [{ color: "muted", text: "1 running shell" }],
+                "only the running count may be muted; command and elapsed time stay plain",
             );
             assert.deepEqual(
                 [

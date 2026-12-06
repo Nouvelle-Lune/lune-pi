@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Neutral `Tool review` notice lead.** The review progress and transcript rows now style their
+  leading glyph in `muted` and the `Tool review` title in `text`, reserving `accent` for focus
+  indicators.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
