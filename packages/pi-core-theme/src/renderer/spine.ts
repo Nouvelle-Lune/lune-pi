@@ -21,15 +21,15 @@ export function spineMoon(theme: Theme): string {
 }
 
 export function spineRail(theme: Theme): string {
-    return ` ${theme.fg("borderMuted", "│")} `;
+    return ` ${theme.fg("border", "│")} `;
 }
 
 export function spineStart(theme: Theme): string {
-    return ` ${theme.fg("borderMuted", "╭")} `;
+    return ` ${theme.fg("border", "╭")} `;
 }
 
 export function spineEnd(theme: Theme): string {
-    return ` ${theme.fg("borderMuted", "╰─")}`;
+    return ` ${theme.fg("border", "╰─")}`;
 }
 
 export type SpineConnectorKind = "blank" | "rail" | "end";
@@ -104,13 +104,13 @@ export class SpineProse implements Component {
                     : spineMoon(theme)
                 : currentMode === "rail"
                   ? this.innerPad
-                      ? ` ${theme.fg("borderMuted", "│")}`
+                      ? ` ${theme.fg("border", "│")}`
                       : spineRail(theme)
                   : " ".repeat(gutter);
         const rest =
             currentMode === "rail"
                 ? this.innerPad
-                    ? ` ${theme.fg("borderMuted", "│")}`
+                    ? ` ${theme.fg("border", "│")}`
                     : spineRail(theme)
                 : " ".repeat(gutter);
         return lines.map((line, index) =>

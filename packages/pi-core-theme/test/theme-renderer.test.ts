@@ -51,6 +51,7 @@ import { hoverText, inkText, stageText, surface } from "../src/ui/style.ts";
 import { framedRow } from "../src/renderer/cards.ts";
 import {
     SPINE_GUTTER,
+    SpineProse,
     SpineTracker,
     spineEnd,
     spineMoon,
@@ -3640,4 +3641,26 @@ test("SpineTracker updates revision only when turn roles change", () => {
         false,
     );
     assert.equal(tracker.revision, rev1);
+});
+
+test("Lunar Spine rails, connectors, and non-hovered framedRow left bar use border color instead of borderMuted", () => {
+    initTheme("dark");
+    const theme = getThemeByName("dark")!;
+    assert.equal(spineRail(theme), ` ${theme.fg("border", "│")} `);
+    assert.equal(spineStart(theme), ` ${theme.fg("border", "╭")} `);
+    assert.equal(spineEnd(theme), ` ${theme.fg("border", "╰─")}`);
+
+    const prose = new SpineProse(
+        new Text("rail line", 1, 0),
+        () => theme,
+        () => "rail",
+        1,
+    );
+    assert.ok(prose.render(40)[0]!.startsWith(` ${theme.fg("border", "│")}`));
+
+    const resting = framedRow(theme, "body", 20, false);
+    const hovered = framedRow(theme, "body", 20, true);
+    assert.ok(resting.includes(theme.fg("border", "│")));
+    assert.ok(!resting.includes(theme.fg("borderMuted", "│")));
+    assert.ok(hovered.includes(theme.fg("text", "│")));
 });

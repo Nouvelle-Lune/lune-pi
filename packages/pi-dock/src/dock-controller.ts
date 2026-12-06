@@ -33,7 +33,11 @@ const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 interface ComposerDockHost {
     readonly version: 1;
     attachesToComposer(): boolean;
-    renderFocusRule(innerWidth: number, theme: Theme): string | undefined;
+    renderFocusRule(
+        innerWidth: number,
+        theme: Theme,
+        ruleColor?: (text: string) => string,
+    ): string | undefined;
 }
 
 export class DockComponent implements Component {
@@ -85,7 +89,7 @@ export class DockController {
     selectedId: string | undefined;
     displayMode: LuneDockDisplayMode = "detail";
     private layout: DockLayout = {
-        style: "ruled",
+        style: "boxed",
         showModel: true,
         showWorkspace: true,
         showUsage: true,
@@ -282,10 +286,10 @@ export class DockController {
             attachesToComposer: () =>
                 this.ctx !== undefined &&
                 this.footerData !== undefined &&
-                (this.layout.style === "ruled" || this.layout.style === "boxed"),
-            renderFocusRule: (innerWidth, theme) =>
+                this.layout.style === "boxed",
+            renderFocusRule: (innerWidth, theme, ruleColor) =>
                 this.component?.focused && this.selectedId !== undefined
-                    ? this.view.renderHintRule(innerWidth, theme)
+                    ? this.view.renderHintRule(innerWidth, theme, ruleColor)
                     : undefined,
         };
         this.deck = deck;

@@ -213,8 +213,12 @@ describe("dock renderer", () => {
         assert.deepEqual(recording.accents, ["❯"], "only the pointer takes the accent color");
         assert.ok(
             recording.bgColors.length > 0 &&
-                recording.bgColors.every((color) => color === "userMessageBg"),
-            "selection highlight must use userMessageBg",
+                recording.bgColors.every((color) => color === "selectedBg"),
+            "selection highlight must use selectedBg",
+        );
+        assert.ok(
+            recording.backgrounds.every((part) => part.length > 0),
+            "selection highlight skips empty ANSI split segments",
         );
         assert.deepEqual(recording.separators, [
             { color: "borderMuted", text: " │ " },

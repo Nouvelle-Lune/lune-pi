@@ -670,7 +670,7 @@ function borderWorkspace(status: DockStatus, theme: Theme, budget: number): stri
     const folder = text.folder.trimStart();
     const branch = folder ? text.branch : text.branch.trimStart();
     const styled =
-        (folder && theme.fg("dim", folder)) +
+        (folder && theme.fg("muted", folder)) +
         (branch && theme.fg("text", branch)) +
         (text.session && theme.fg("dim", text.session));
     return ` ${styled} `;

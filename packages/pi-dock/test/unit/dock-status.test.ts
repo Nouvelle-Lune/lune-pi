@@ -1731,7 +1731,7 @@ describe("renderBorderInfoParts", () => {
             " W400 · R3.0k · CH 50.0% · ↑1.5k ↓20 · $0.123 · 25k/200k · 12.3% · (auto) ",
         );
 
-        assert.ok(parts.left.includes(`${FG.dim}  /work/project\x1b[39m`));
+        assert.ok(parts.left.includes(`${FG.muted}  /work/project\x1b[39m`));
         assert.ok(parts.left.includes(`${FG.text}   (main)\x1b[39m`));
         assert.ok(parts.left.includes(`${FG.dim} · my-session\x1b[39m`));
         assert.ok(parts.right.includes(`${FG.dim} · \x1b[39m`));

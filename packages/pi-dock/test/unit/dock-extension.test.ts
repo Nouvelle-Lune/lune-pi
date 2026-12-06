@@ -266,10 +266,10 @@ describe("dock extension live settings", () => {
         registerContribution(t, f.ui, "questions");
         await f.start();
         await settle();
-        assert.match(f.render()[1]!, /^ shells │ questions/);
+        assert.match(f.render()[1]!, /^│ shells │ questions/);
 
         await f.field("order").set({ questions: -1 }, "global");
-        assert.match(f.render()[1]!, /^ questions │ shells/);
+        assert.match(f.render()[1]!, /^│ questions │ shells/);
 
         await f.field("hidden").set(["shells"], "global");
         assert.match(f.render()[1]!, /questions/);
@@ -375,10 +375,10 @@ describe("dock extension session events", () => {
         });
         const ended = f.render(120)[1]!;
 
-        assert.match(generating, /claude-test · medium$/);
+        assert.match(generating, /claude-test · medium │$/);
         assert.doesNotMatch(generating, /tok\/s|—/);
         assert.equal(streaming, generating, "partial usage stays unknown while streaming");
-        assert.match(ended, /claude-test · medium · 250\.0 tok\/s$/);
+        assert.match(ended, /claude-test · medium · 250\.0 tok\/s │$/);
         assert.doesNotMatch(ended, /—/);
     });
 

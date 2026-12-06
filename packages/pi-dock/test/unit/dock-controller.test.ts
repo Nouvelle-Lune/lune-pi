@@ -83,10 +83,10 @@ describe("dock controller", () => {
 
         const lines = componentOf(ui).render(100);
 
-        assert.equal(lines.length, 5, "rule, dock row, rule, info row, rule");
+        assert.equal(lines.length, 5, "top border, dock row, divider, info row, bottom border");
         assert.match(
             dockRowOf(componentOf(ui)),
-            /^ 2 shells │ 1 question +│ +claude-test · medium$/,
+            /^│ 2 shells │ 1 question +│ +claude-test · medium │$/,
         );
         assert.deepEqual(
             ui.widgetCalls
@@ -113,7 +113,7 @@ describe("dock controller", () => {
             assert.ok(visibleWidth(line) <= 14, `row exceeds terminal width: ${line}`);
         }
         assert.match(
-            dockRowOf(component, 14),
+            stripTerminalSequences(lines[0]!),
             /^‹2 ❯modu/,
             "the dock row must keep the focus mark beside the scrolled-in cell",
         );
@@ -381,7 +381,7 @@ describe("dock controller", () => {
         release();
         await settle();
 
-        assert.equal(dockRowOf(component).trim(), "claude-test · medium", "no cell may remain");
+        assert.match(dockRowOf(component), /^│ +claude-test · medium │$/, "no cell may remain");
         assert.equal(component.focused, false, "an empty dock must release keyboard focus");
         assert.equal(ui.tui.focusedComponent, editor);
     });
@@ -403,7 +403,7 @@ describe("dock controller", () => {
         await settle();
 
         assert.equal(ui.tui.getFocusedComponent(), overlay);
-        assert.equal(dockRowOf(component).trim(), "claude-test · medium", "no cell may remain");
+        assert.match(dockRowOf(component), /^│ +claude-test · medium │$/, "no cell may remain");
 
         ui.tui.overlay = false;
         ui.tui.setFocus(component);
@@ -652,13 +652,13 @@ describe("dock controller footer", () => {
 
         const first = component.render(120).map(stripTerminalSequences);
 
-        assert.match(first[1]!, /\(openai\) gpt-test$/);
+        assert.match(first[1]!, /\(openai\) gpt-test │$/);
         assert.match(first[3]!, /\/work\/project .*\(feature\)/);
         assert.match(
             first[3]!,
-            / │ ↑1\.5k ↓20 {3}│ \$0\.500 {2}│ {2}80k\/200k · 40\.0% │ \(auto\)$/,
+            / │ ↑1\.5k ↓20 {3}│ \$0\.500 {2}│ {2}80k\/200k · 40\.0% │ \(auto\) │$/,
         );
-        assert.equal(first[4], " 3 warnings");
+        assert.match(first[4]!, /^│ 3 warnings +│$/);
 
         session.sessionManager.appendMessage(
             assistantMessage(createUsage({ input: 500, cost: 0.25 })),
@@ -794,7 +794,7 @@ describe("dock controller settings", () => {
         const { ui, ctx, registry, controller } = createTestContext();
         for (const id of ["first", "second"]) registerContribution(registry, ctx.ui, id);
         await settle();
-        assert.match(dockRowOf(componentOf(ui)), /^ first │ second/);
+        assert.match(dockRowOf(componentOf(ui)), /^│ first │ second/);
 
         controller.configure(createControllerSettings({ order: { first: 1 } }));
         assert.match(dockRowOf(componentOf(ui)), /^ second │ first/);
@@ -1001,7 +1001,11 @@ describe("composer deck protocol", () => {
     interface PublishedDeck {
         version: number;
         attachesToComposer(): boolean;
-        renderFocusRule(innerWidth: number, theme: typeof identityTheme): string | undefined;
+        renderFocusRule(
+            innerWidth: number,
+            theme: typeof identityTheme,
+            ruleColor?: (text: string) => string,
+        ): string | undefined;
     }
 
     function withDeckSymbolCleanup(run: () => void): void {
@@ -1041,13 +1045,12 @@ describe("composer deck protocol", () => {
             assert.equal(deck?.attachesToComposer(), true);
 
             for (const [style, expected] of [
-                ["ruled", true],
                 ["boxed", true],
+                ["ruled", false],
                 ["compact", false],
                 ["minimal", false],
                 ["classic", false],
                 ["boxed", true],
-                ["ruled", true],
             ] as const) {
                 controller.configure(createControllerSettings({ style }));
                 assert.equal(deck?.attachesToComposer(), expected, `style=${style}`);
@@ -1111,6 +1114,14 @@ describe("composer deck protocol", () => {
             const narrow = stripTerminalSequences(deck.renderFocusRule(20, identityTheme)!);
             assert.match(narrow, /^─+ enter open ─$/);
             assert.equal(visibleWidth(narrow), 20);
+
+            const customRule = deck.renderFocusRule(
+                30,
+                identityTheme,
+                (text) => `<rule>${text}</rule>`,
+            )!;
+            assert.ok(customRule.startsWith("<rule>─"));
+            assert.ok(customRule.endsWith("<rule>─</rule>"));
 
             component.handleInput(keys.escape);
             assert.equal(deck.renderFocusRule(76, identityTheme), undefined);

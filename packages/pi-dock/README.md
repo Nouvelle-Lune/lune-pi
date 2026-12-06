@@ -22,7 +22,7 @@ Then start Pi normally:
 pi
 ```
 
-Dock starts enabled with the `ruled` style. Lune Shell Inspector and Lune Ask Question add their modules when installed.
+Dock starts enabled with the `boxed` style (unifying seamlessly with Lune Core Theme's rounded composer frame). Lune Shell Inspector and Lune Ask Question add their modules when installed.
 
 ## What it does
 
@@ -37,13 +37,13 @@ Dock starts enabled with the `ruled` style. Lune Shell Inspector and Lune Ask Qu
 
 ![Lune Dock styles](docs/dock-styles.png)
 
-| Style             |                                                           |
-| ----------------- | --------------------------------------------------------- |
-| `ruled` · default | Rules around the module/model row and directory/usage row |
-| `boxed`           | The same information in a rounded frame                   |
-| `compact`         | Two rows with no frame                                    |
-| `minimal`         | One row with modules, model and context use               |
-| `classic`         | Modules only, with Pi's existing footer                   |
+| Style             |                                                                     |
+| ----------------- | ------------------------------------------------------------------- |
+| `boxed` · default | Rounded frame (unifies with Lune Core Theme's composer when active) |
+| `ruled`           | Open rows separated by horizontal rules                             |
+| `compact`         | Two rows with no frame                                              |
+| `minimal`         | One row with modules, model and context use                         |
+| `classic`         | Modules only, with Pi's existing footer                             |
 
 Run `/dock` to preview and choose a style. Every style except `classic` replaces Pi's built-in footer; choose `classic` when another extension uses that footer. Folder and branch icons use Nerd Font glyphs.
 

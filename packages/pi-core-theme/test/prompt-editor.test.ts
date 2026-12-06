@@ -58,7 +58,11 @@ const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 function dockFixture(
     t: TestContext,
     attaches: () => boolean,
-    renderFocusRule?: (width: number, theme: unknown) => string | undefined,
+    renderFocusRule?: (
+        width: number,
+        theme: unknown,
+        ruleColor?: (text: string) => string,
+    ) => string | undefined,
 ) {
     const globals = globalThis as Record<symbol, unknown>;
     const previous = Object.getOwnPropertyDescriptor(globals, DOCK_DECK_SYMBOL);
@@ -95,11 +99,20 @@ test("widths >= 24 render the rounded composer frame with accent arrow and top w
     const plainLines = lines.map(stripTerminalSequences);
     assert.equal(lines.length, 4);
     for (const line of lines) assert.equal(visibleWidth(line), 40);
-    assert.equal(plainLines[0], ` ╭${"─".repeat(36)}╮ `);
+    assert.equal(
+        plainLines[0],
+        ` ╭${"─".repeat(13)} Shift+Enter newline ──╮ `,
+        "top border embeds quiet Shift+Enter newline hint when room permits",
+    );
+    assert.ok(lines[0]!.includes(piTheme.fg("dim", "Shift+Enter newline")));
     assert.equal(plainLines[3], ` ╰${"─".repeat(36)}╯ `);
     assert.ok(lines[1]!.includes(piTheme.fg("accent", "❯")), "prompt arrow uses accent");
     assert.match(plainLines[1]!, /^ │ ❯ hello +│ $/);
     assert.match(plainLines[2]!, /^ │ {3}world +│ $/);
+
+    // Narrow framed widths without 24 trailing dashes omit the Shift+Enter newline hint.
+    const compact = editor.render(28).map(stripTerminalSequences);
+    assert.equal(compact[0], ` ╭${"─".repeat(24)}╮ `);
 
     // Bash commands keep the plain borderColor arrow instead of accent.
     editor.setText("!ls");
@@ -109,24 +122,42 @@ test("widths >= 24 render the rounded composer frame with accent arrow and top w
 });
 
 test("top border preserves Pi working spinner and hidden-line scroll indicator inside rounded corners", () => {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
+    const ansiTheme = {
+        borderColor: (text: string) => piTheme.fg("border", text),
+        selectList: theme.selectList,
+    };
     class TopProbeEditor extends PromptEditor {
         probeTop(width: number, hidden: number) {
             return this.renderTopBorder(width, hidden);
         }
     }
-    const editor = new TopProbeEditor(() => true, tui as never, theme as never, keybindings, {
+    const editor = new TopProbeEditor(() => true, tui as never, ansiTheme as never, keybindings, {
         embedWorkingStatus: true,
+        getTheme: () => piTheme,
     });
     editor.setWorkingStatusIndicator({
         renderInBorder: () => "⠋ Working",
         renderSpinnerInBorder: () => "⠋",
     } as never);
-    const working = editor.probeTop(40, 0);
-    assert.match(working, /^ <╭><── >⠋ Working< ─+><╮> $/);
+    // At width 40 only 22 dashes trail "⠋ Working ", below the 24-dash tail required for the hint.
+    const tightWorking = stripTerminalSequences(editor.probeTop(40, 0));
+    assert.match(tightWorking, /^ ╭── ⠋ Working ─+╮ $/);
+    assert.doesNotMatch(tightWorking, /Shift\+Enter newline/);
+
+    // Wider editors keep >=24 trailing dashes and show both spinner and Shift+Enter newline hint.
+    const wideWorking = editor.probeTop(60, 0);
+    assert.match(
+        stripTerminalSequences(wideWorking),
+        /^ ╭── ⠋ Working ─+ Shift\+Enter newline ──╮ $/,
+    );
+    assert.ok(wideWorking.includes(piTheme.fg("dim", "Shift+Enter newline")));
 
     editor.setWorkingStatusIndicator(undefined);
-    const scrolled = editor.probeTop(40, 3);
-    assert.match(scrolled, /^ <╭><─+ ↑ 3 more ─+><╮> $/);
+    const scrolled = stripTerminalSequences(editor.probeTop(40, 3));
+    assert.match(scrolled, /^ ╭─+ ↑ 3 more ─+╮ $/);
+    assert.doesNotMatch(scrolled, /Shift\+Enter newline/);
 });
 
 for (const paddingX of [undefined, 0, 1, 2, 4]) {
@@ -169,10 +200,11 @@ test("createPromptEditor builds a PromptEditor with PROMPT_GUTTER padding", () =
     assert.equal(editor.getPaddingX(), PROMPT_GUTTER);
 });
 
-function fakeUi(initial?: unknown) {
+function fakeUi(initial?: unknown, uiTheme?: unknown) {
     let current = initial;
     const sets: unknown[] = [];
     const ui = {
+        theme: uiTheme,
         getEditorComponent: () => current,
         setEditorComponent(factory: unknown) {
             sets.push(factory);
@@ -182,7 +214,9 @@ function fakeUi(initial?: unknown) {
     return { ui: ui as unknown as ExtensionContext["ui"], sets, current: () => current };
 }
 
-test("installPromptEditor installs a factory, publishes composer-frame/v1, and release cleans up both", (t) => {
+test("installPromptEditor installs a factory, publishes composer-frame/v1 with live borderColor, and release cleans up both", (t) => {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
     const globals = globalThis as Record<symbol, unknown>;
     const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_FRAME_SYMBOL);
     delete globals[COMPOSER_FRAME_SYMBOL];
@@ -190,13 +224,35 @@ test("installPromptEditor installs a factory, publishes composer-frame/v1, and r
         delete globals[COMPOSER_FRAME_SYMBOL];
         if (previous) Object.defineProperty(globals, COMPOSER_FRAME_SYMBOL, previous);
     });
-    const fake = fakeUi();
+    const fake = fakeUi(undefined, piTheme);
     const release = installPromptEditor(fake.ui, () => true)!;
     const installed = fake.current() as ReturnType<typeof createPromptEditor>;
     assert.equal(typeof installed, "function");
     assert.deepEqual(fake.sets, [installed]);
-    assert.deepEqual(globals[COMPOSER_FRAME_SYMBOL], { version: 1, active: true });
-    assert.ok(installed(tui as never, theme as never, keybindings) instanceof PromptEditor);
+
+    const frame = globals[COMPOSER_FRAME_SYMBOL] as {
+        version: number;
+        active: boolean;
+        borderColor: (text: string) => string;
+    };
+    assert.equal(frame.version, 1);
+    assert.equal(frame.active, true);
+    assert.equal(
+        frame.borderColor("│"),
+        piTheme.fg("border", "│"),
+        "before editor construction, borderColor falls back to ui.theme border",
+    );
+
+    const editor = installed(tui as never, theme as never, keybindings);
+    assert.ok(editor instanceof PromptEditor);
+    assert.equal(
+        frame.borderColor("│"),
+        "<│>",
+        "once constructed, borderColor delegates live to the mounted PromptEditor",
+    );
+    editor.borderColor = (text: string) => `[bash:${text}]`;
+    assert.equal(frame.borderColor("│"), "[bash:│]");
+
     release();
     assert.deepEqual(fake.sets, [installed, undefined]);
     assert.equal(fake.current(), undefined);
@@ -501,15 +557,7 @@ test("no row carries a background escape across standalone, docked, and autocomp
     // Docked keeps all rows (satisfying Pi's VStack minSize 3) with a ` ├...┤ ` connector seam.
     let attaches = true;
     let focusRule: string | undefined;
-    dockFixture(
-        t,
-        () => attaches,
-        (innerWidth, activeTheme) => {
-            assert.equal(innerWidth, 36);
-            assert.equal(activeTheme, piTheme);
-            return focusRule;
-        },
-    );
+    let receivedRuleColor: ((text: string) => string) | undefined;
     const singleLineThemed = new PromptEditor(
         () => true,
         tui as never,
@@ -520,13 +568,28 @@ test("no row carries a background escape across standalone, docked, and autocomp
         },
     );
     singleLineThemed.setText("hello");
+    dockFixture(
+        t,
+        () => attaches,
+        (innerWidth, activeTheme, ruleColor) => {
+            assert.equal(innerWidth, 36);
+            assert.equal(activeTheme, piTheme);
+            receivedRuleColor = ruleColor;
+            return focusRule;
+        },
+    );
     const dockedDefault = singleLineThemed.render(40);
     assert.equal(dockedDefault.length, 3);
     assert.ok(dockedDefault[0]!.startsWith(" <╭>"));
     assert.equal(
+        receivedRuleColor,
+        singleLineThemed.borderColor,
+        "renderFocusRule receives the editor's active borderColor",
+    );
+    assert.equal(
         dockedDefault[2],
-        ` <├>${piTheme.fg("borderMuted", "─".repeat(36))}<┤> `,
-        "default docked seam uses borderMuted hairline",
+        ` <├><${"─".repeat(36)}><┤> `,
+        "default docked seam colors both joints and fill with editor borderColor",
     );
 
     // When the dock provides a focus rule, the connector seam embeds it between `├` and `┤`.
@@ -589,7 +652,7 @@ test("no row carries a background escape across standalone, docked, and autocomp
     assert.ok(stripTerminalSequences(openDocked.at(-2)!).includes("clear"));
     assert.equal(
         openDocked.at(-1),
-        ` <├>${piTheme.fg("borderMuted", "─".repeat(36))}<┤> `,
-        "docked autocomplete closes with ` ├...┤ ` connector",
+        ` <├><${"─".repeat(36)}><┤> `,
+        "docked autocomplete closes with ` ├...┤ ` connector using editor borderColor",
     );
 });

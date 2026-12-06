@@ -89,7 +89,7 @@ export function framedRow(theme: Theme, content: string, width: number, hovered 
     if (width < 4) return truncateToWidth(content, width, "");
     const inner = width - 3;
     const body = truncateToWidth(content, inner, "…");
-    const line = `${theme.fg(hovered ? "text" : "borderMuted", "│")} ${body}${" ".repeat(Math.max(0, inner - visibleWidth(body)))} `;
+    const line = `${theme.fg(hovered ? "text" : "border", "│")} ${body}${" ".repeat(Math.max(0, inner - visibleWidth(body)))} `;
     // Hover lifts the row one elevation step, to the active surface, instead of a blue wash.
     const background = hovered ? surface(theme, "surfaceActive") : config.expandedCardBackground;
     return paintRow(theme, line, background);

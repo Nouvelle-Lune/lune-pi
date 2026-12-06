@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { ImagePlaceholders } from "./image-placeholders.ts";
 
@@ -11,13 +12,19 @@ const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 interface ComposerFrameHost {
     readonly version: 1;
     readonly active: boolean;
+    /** Colors outer frame glyphs with the editor's active border (thinking level or bash mode). */
+    borderColor?(text: string): string;
 }
 
 interface ComposerDockHost {
     readonly version: 1;
     attachesToComposer(): boolean;
     /** Optional focus key-hint rule embedded into the `├...┤` seam while the dock has focus. */
-    renderFocusRule?(innerWidth: number, theme: Theme): string | undefined;
+    renderFocusRule?(
+        innerWidth: number,
+        theme: Theme,
+        ruleColor?: (text: string) => string,
+    ): string | undefined;
 }
 
 /**
@@ -33,6 +40,9 @@ const ARROW_GUTTER = 2;
 const MIN_FRAME_WIDTH = 24;
 
 const ARROW = "❯";
+/** Quiet multiline hint embedded on the right of the top rule when Pi's status leaves room. */
+const TOP_HINT = "Shift+Enter newline";
+const TOP_HINT_WIDTH = TOP_HINT.length + 4;
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
@@ -148,11 +158,24 @@ export class PromptEditor extends CustomEditor {
     }
 
     // Pi's own rule already carries the working spinner and the `↑ N more` indicator, so the
-    // frame only rounds its ends instead of reimplementing them.
+    // frame only rounds its ends and places a quiet newline hint when room permits.
     protected override renderTopBorder(width: number, hiddenLineCount: number): string {
         if (width < MIN_FRAME_WIDTH) return super.renderTopBorder(width, hiddenLineCount);
-        const inner = super.renderTopBorder(width - 4, hiddenLineCount);
+        const innerWidth = width - 4;
+        const base = super.renderTopBorder(innerWidth, hiddenLineCount);
+        const inner = this.embedTopHint(base, innerWidth, hiddenLineCount);
         return " " + this.borderColor("╭") + inner + this.borderColor("╮") + " ";
+    }
+
+    /** Places a quiet newline key hint on the top rule when Pi's own status leaves room for it. */
+    private embedTopHint(base: string, innerWidth: number, hiddenLineCount: number): string {
+        if (hiddenLineCount > 0 || innerWidth < TOP_HINT_WIDTH + 2) return base;
+        const theme = this.getTheme?.();
+        if (!theme) return base;
+        // Require an unbroken dash tail so the hint never crowds Pi's working spinner.
+        if (!stripVTControlCharacters(base).endsWith("─".repeat(TOP_HINT_WIDTH + 1))) return base;
+        const prefix = super.renderTopBorder(innerWidth - TOP_HINT_WIDTH, 0);
+        return prefix + " " + theme.fg("dim", TOP_HINT) + " " + this.borderColor("──");
     }
 
     protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
@@ -212,15 +235,13 @@ export class PromptEditor extends CustomEditor {
         return lines;
     }
 
-    /** Inner hairline separating the editor from the attached dock, carrying dock hints while focused. */
+    /** Inner rule separating the editor from the attached dock, carrying dock hints while focused. */
     private renderConnector(innerWidth: number, dock: ComposerDockHost): string {
         const theme = this.getTheme?.();
-        const focused = theme ? dock.renderFocusRule?.(innerWidth, theme) : undefined;
-        const fill =
-            focused ??
-            (theme
-                ? theme.fg("borderMuted", "─".repeat(innerWidth))
-                : this.borderColor("─".repeat(innerWidth)));
+        const focused = theme
+            ? dock.renderFocusRule?.(innerWidth, theme, this.borderColor)
+            : undefined;
+        const fill = focused ?? this.borderColor("─".repeat(innerWidth));
         return " " + this.borderColor("├") + fill + this.borderColor("┤") + " ";
     }
 
@@ -270,12 +291,25 @@ export function installPromptEditor(
     if (typeof ui.setEditorComponent !== "function" || typeof ui.getEditorComponent !== "function")
         return undefined;
     if (ui.getEditorComponent()) return undefined;
-    const factory = createPromptEditor(collapseImages, () => ui.theme);
-    const frame: ComposerFrameHost = { version: 1, active: true };
+    let activeEditor: PromptEditor | undefined;
+    const factory: EditorFactory = (tui, theme, keybindings) => {
+        activeEditor = new PromptEditor(collapseImages, tui, theme, keybindings, {
+            embedWorkingStatus: true,
+            getTheme: () => ui.theme,
+        });
+        return activeEditor;
+    };
+    const frame: ComposerFrameHost = {
+        version: 1,
+        active: true,
+        borderColor: (text: string) =>
+            activeEditor ? activeEditor.borderColor(text) : ui.theme.fg("border", text),
+    };
     const hosts = globalThis as Record<symbol, unknown>;
     ui.setEditorComponent(factory);
     hosts[COMPOSER_FRAME_SYMBOL] = frame;
     return () => {
+        activeEditor = undefined;
         if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);
         // Another owner may have replaced the frame while this release was pending.
         if (hosts[COMPOSER_FRAME_SYMBOL] === frame) delete hosts[COMPOSER_FRAME_SYMBOL];

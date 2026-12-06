@@ -70,6 +70,7 @@ function dockPreview({ values, theme }: { values: DockSettings; theme: Theme }):
                 selectedId: "shell",
                 mode: values.displayMode,
                 layout,
+                attached: false,
             }),
         invalidate() {},
     };
@@ -90,8 +91,16 @@ export const dockPanel = defineSettingsPanel(dockSettings, {
             description:
                 "How the dock is framed. Every style except classic replaces Pi's footer with the model, directory and usage rows.",
             choices: [
-                { value: "ruled", label: "ruled", description: "Rules between the rows" },
-                { value: "boxed", label: "boxed", description: "A rounded box around all rows" },
+                {
+                    value: "ruled",
+                    label: "ruled",
+                    description: "Open rows separated by horizontal rules",
+                },
+                {
+                    value: "boxed",
+                    label: "boxed",
+                    description: "Rounded frame (unifies with Lune Core Theme composer)",
+                },
                 { value: "compact", label: "compact", description: "Two rows, no frame" },
                 {
                     value: "minimal",
