@@ -181,6 +181,13 @@ test("Lune palette themes tint the crescent with their moon colors, other themes
     assert.ok(light.includes("157;204;255"), "light default moon1 #9dccff");
 });
 
+test("header keys read as body text and the tagline as muted text, leaving blue to the crescent", () => {
+    const palette = createPalette("pi-core-dark", theme());
+    const lines = createLuneHeader(palette, headerOptions).render(120).join("\n");
+    assert.ok(lines.includes(palette.fg("muted", "Light tools. Deeper work.")), "tagline");
+    assert.ok(lines.includes(`${palette.fg("text", "!")} ${palette.fg("muted", "shell")}`), "key");
+});
+
 test("the second hint row offers @ for files and sessions, and the model picker moves to the shortcut list", (t) => {
     const previous = getKeybindings();
     t.after(() => setKeybindings(previous));

@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../../config/config.ts";
-import { meta, SEPARATOR, statusLabel, statusMark } from "../../ui/style.ts";
+import { meta, SEPARATOR, stageText, statusLabel, statusMark, toolStage } from "../../ui/style.ts";
 import type { CallStatus } from "./activity.ts";
 import { fitSummary } from "./summary.ts";
 
@@ -30,7 +30,9 @@ export function renderToolLine(
     },
     prefix = "",
 ): string {
-    const title = `${prefix}${statusMark(call.status, theme)} ${theme.fg("toolTitle", call.name)}`;
+    const stage = toolStage(call.name);
+    const name = stage ? stageText(theme, stage, call.name) : theme.fg("toolTitle", call.name);
+    const title = `${prefix}${statusMark(call.status, theme)} ${name}`;
     const tail = meta(theme, [
         statusLabel(call.status, theme),
         call.detail,
@@ -51,7 +53,7 @@ export function attentionCounts(theme: Theme, statuses: readonly CallStatus[]): 
     const failed = count("failed");
     const cancelled = count("cancelled");
     return [
-        running ? theme.fg("accent", `${running} running`) : "",
+        running ? theme.fg("muted", `${running} running`) : "",
         failed ? theme.fg("error", `${failed} failed`) : "",
         cancelled ? `${cancelled} cancelled` : "",
     ];

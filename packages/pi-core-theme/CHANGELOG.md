@@ -18,6 +18,18 @@ All notable changes are documented here using
   **UI · Image placeholders** (`imagePlaceholders`) off to see the paths in the input box;
   placeholders already in the input box still send their paths.
 
+### Changed
+
+- **Lune Core Night and Day.** Lune Core Dark and Light are now Lune Core Night and Lune Core
+  Day: a black or cool moon-white canvas, neutral surfaces and a neutral prompt border, with
+  blue kept for the crescent, focus and links. Header keys and the tagline are neutral too.
+  The theme names `pi-core-dark` and `pi-core-light` stay the same, so saved settings keep
+  working.
+- **Stage colors in tool rows.** Tool names show the kind of action: `read` in ice blue,
+  `grep`, `find` and `ls` in mint, and `edit` and `write` in lavender; other tools stay
+  neutral. Running marks and the running count are neutral instead of blue, and the
+  `Thinking` label is gold. Palettes without stage colors use their syntax colors.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

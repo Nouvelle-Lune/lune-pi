@@ -151,18 +151,14 @@ export function createLuneHeader(
         render(width) {
             const inner = width - indent;
             if (inner < 1) return [];
-            // Read per render: Pi may hand over a live theme that a palette switch changes.
-            const moon = moonPalette(theme);
-            const light = theme.appearance === "light";
-            const keyColor = light ? moon.b : moon.p;
-            const taglineColor = light ? moon.d : moon.i;
+            // Blue belongs to the crescent: keys read as body text and the tagline stays quiet.
             const hint = (key: string, action: string) =>
-                key ? `${theme.style(key, { fg: keyColor })} ${theme.fg("muted", action)}` : "";
+                key ? `${theme.fg("text", key)} ${theme.fg("muted", action)}` : "";
 
             // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
             const identity = [
                 `${theme.bold(theme.fg("text", "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
-                theme.style("Light tools. Deeper work.", { fg: taglineColor }),
+                theme.fg("muted", "Light tools. Deeper work."),
             ];
             const hintGroups = [
                 [

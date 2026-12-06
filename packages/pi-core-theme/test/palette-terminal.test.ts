@@ -11,12 +11,14 @@ import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel
 import { createThemeExtension } from "../src/extension.ts";
 import { setTerminalColors } from "../src/terminal-background.ts";
 import { installSessionHandoff } from "../src/session-handoff.ts";
+import { palettes } from "../src/palettes/index.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
 const RESET = "\x1b]111\x07\x1b]110\x07";
-const LIGHT_PAINT = "\x1b]11;#f5f8fd\x07\x1b]10;#1a2332\x07";
+const LIGHT = palettes["pi-core-light"].definition.vars;
+const LIGHT_PAINT = `\x1b]11;${LIGHT.bg}\x07\x1b]10;${LIGHT.text}\x07`;
 type Handler = (event: unknown, context: ExtensionContext) => unknown;
 type WidgetFactory = (tui: { terminal: { write(data: string): void } }, theme: Theme) => unknown;
 
@@ -188,7 +190,7 @@ test("a replacement that no successor claims restores the native theme and termi
     const writes: string[] = [];
     setTerminalColors(
         { write: (data) => void writes.push(data) },
-        { background: "#f5f8fd", foreground: "#1a2332" },
+        { background: LIGHT.bg!, foreground: LIGHT.text! },
     );
     const native = getThemeByName("dark")!;
     handoff.track({ palette: { name: "pi-core-light", applied: native, native } });

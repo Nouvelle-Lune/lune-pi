@@ -10,6 +10,8 @@ import {
     paletteNames,
     palettes,
 } from "../src/palettes/index.ts";
+import { stageColor, stageText, toolStage, type Stage } from "../src/ui/style.ts";
+import { colorToHex } from "@earendil-works/pi-tui";
 import { themeSchema } from "../src/settings.ts";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
@@ -86,4 +88,53 @@ test("palette defaults to inherit and paletteBackground defaults to off", () => 
     };
     assert.equal(defaults.palette, "inherit");
     assert.equal(defaults.paletteBackground, false);
+});
+
+const STAGE_FALLBACKS = {
+    thinking: "warning",
+    search: "syntaxString",
+    read: "syntaxFunction",
+    edit: "syntaxKeyword",
+} as const;
+
+test("toolStage maps built-in tools by base name and leaves every other name unstaged", () => {
+    const actual = ["read", "grep", "find", "ls", "edit", "write", "fs.read", "a.b.grep"].map(
+        toolStage,
+    );
+    assert.deepEqual(actual, [
+        "read",
+        "search",
+        "search",
+        "search",
+        "edit",
+        "edit",
+        "read",
+        "search",
+    ]);
+    for (const name of ["bash", "codemode", "constructor", "toString", "__proto__", "", "read."])
+        assert.equal(toolStage(name), undefined, name);
+});
+
+for (const name of ["pi-core-dark", "pi-core-light"] as const) {
+    test(`stageColor uses the stage colors defined by ${name}`, () => {
+        const theme = createPalette(name, getThemeByName("dark")!);
+        const { vars } = palettes[name].definition;
+        for (const stage of ["thinking", "search", "read", "edit"] as Stage[]) {
+            const expected = vars[stage]!.toLowerCase();
+            const actual = colorToHex(stageColor(theme, stage)).toLowerCase();
+            assert.equal(actual, expected, stage);
+            assert.ok(stageText(theme, stage, "x").includes("x"));
+        }
+    });
+}
+
+test("stageColor falls back to syntax and warning tokens without palette stage colors", () => {
+    const builtin = getThemeByName("dark")!;
+    for (const theme of [builtin, createPalette("pi-core-aurora", builtin)]) {
+        for (const stage of Object.keys(STAGE_FALLBACKS) as Stage[]) {
+            const expected = colorToHex(theme.colors[STAGE_FALLBACKS[stage]]);
+            const actual = colorToHex(stageColor(theme, stage));
+            assert.equal(actual, expected, `${theme.name} ${stage}`);
+        }
+    }
 });

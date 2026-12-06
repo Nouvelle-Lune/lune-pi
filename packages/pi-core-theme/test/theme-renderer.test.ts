@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import {
     AssistantMessageComponent,
     getMarkdownTheme,
+    type Theme,
     initTheme,
     ToolExecutionComponent,
     createReadToolDefinition,
@@ -37,6 +38,11 @@ import {
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { ThinkingAnimation, THINKING_FRAME_MS } from "../src/renderer/thinking-animation.ts";
 import { commandSummary, fitSummary } from "../src/renderer/tool/summary.ts";
+import { createPalette } from "../src/palette.ts";
+import { palettes } from "../src/palettes/index.ts";
+import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
+import { parseColor } from "@earendil-works/pi-tui";
+import { stageText } from "../src/ui/style.ts";
 import { framedRow } from "../src/renderer/cards.ts";
 import { richDiffSummary } from "../src/renderer/tool/diff/index.ts";
 import {
@@ -469,7 +475,7 @@ test("tool and composite headers use phase-specific status marks before and afte
     const result: Result = { content: [{ type: "text", text: "finished" }], details: undefined };
     type Phase = "running" | "done" | "failed" | "cancelled";
     const colors = {
-        running: "accent",
+        running: "muted",
         done: "success",
         failed: "error",
         cancelled: "dim",
@@ -1118,6 +1124,13 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     const stateBefore = structuredClone(message);
     runtime.emit("message_end", { message });
     assert.match(output(assistant), /^ ✻ Thinking/m, "Completed thinking keeps a plain ✻ mark");
+    assert.ok(
+        assistant
+            .render(120)
+            .join("\n")
+            .includes(stageText(runtime.theme, "thinking", "Thinking")),
+        "The settled heading label uses the thinking stage color",
+    );
     assert.doesNotMatch(output(assistant), /✓/);
     assert.deepEqual(message, stateBefore, "Rendering never changes the model's thinking content");
 });
@@ -3022,4 +3035,40 @@ test("write diff stats in a group row follow in-place changes to the reused deta
     const rows = output(group);
 
     assert.match(rows, /\+0 -1/);
+});
+
+test("tool rows color staged tool names with the palette stage color and other tools with toolTitle", () => {
+    const row = (theme: Theme, name: string) =>
+        renderToolLine(theme, 120, { name, summary: "", status: "done" });
+    const builtin = getThemeByName("dark")!;
+    for (const palette of ["pi-core-dark", "pi-core-light"] as const) {
+        const theme = createPalette(palette, builtin);
+        const { vars } = palettes[palette].definition;
+        const stages = { read: vars.read, grep: vars.search, edit: vars.edit } as const;
+        for (const [name, hex] of Object.entries(stages)) {
+            const expected = theme.style(name, { fg: parseColor(hex!) });
+            assert.ok(row(theme, name).includes(expected), `${palette} ${name}`);
+        }
+        assert.ok(row(theme, "bash").includes(theme.fg("toolTitle", "bash")), `${palette} bash`);
+    }
+    // Without stage vars the syntax tokens apply, in Lune palettes and Pi's own themes alike.
+    for (const theme of [builtin, createPalette("pi-core-aurora", builtin)]) {
+        const read = theme.style("read", { fg: theme.colors.syntaxFunction });
+        const grep = theme.style("grep", { fg: theme.colors.syntaxString });
+        const edit = theme.style("fs.edit", { fg: theme.colors.syntaxKeyword });
+        assert.ok(row(theme, "read").includes(read), `${theme.name} read`);
+        assert.ok(row(theme, "grep").includes(grep), `${theme.name} grep`);
+        assert.ok(row(theme, "fs.edit").includes(edit), `${theme.name} fs.edit`);
+        assert.ok(row(theme, "bash").includes(theme.fg("toolTitle", "bash")));
+    }
+});
+
+test("the running status mark and the running count use the muted color", () => {
+    const theme = getThemeByName("dark")!;
+    const line = renderToolLine(theme, 120, { name: "bash", summary: "", status: "running" });
+    assert.ok(new RegExp(`${RUNNING_MARK}`).test(stripVTControlCharacters(line)));
+    const mark = [...stripVTControlCharacters(line)][0]!;
+    assert.ok(line.includes(theme.fg("muted", mark)), "running mark is muted");
+    const counts = attentionCounts(theme, ["running", "running", "done"]);
+    assert.ok(counts.includes(theme.fg("muted", "2 running")));
 });
