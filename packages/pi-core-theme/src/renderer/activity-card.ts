@@ -159,6 +159,7 @@ export class ActivityCard implements Component {
     private lines(width: number): string[] {
         const theme = this.theme;
         const expanded = this.state.expanded;
+        const safeWidth = Math.max(1, width - 1);
         const inner = Math.max(1, width - 3);
         const { entries } = this.activity;
         const statuses = entries.map((entry) => entry.status);
@@ -182,8 +183,16 @@ export class ActivityCard implements Component {
                       width,
                   )
                 : this.interaction
-                  ? this.header.render(theme, width, 0, this.hovered, heading, undefined, "right")
-                  : truncateToWidth(heading, width, "…"),
+                  ? this.header.render(
+                        theme,
+                        safeWidth,
+                        0,
+                        this.hovered,
+                        heading,
+                        undefined,
+                        "right",
+                    )
+                  : truncateToWidth(heading, safeWidth, "…"),
         ];
         for (const [index, entry] of entries.entries()) {
             lines.push(

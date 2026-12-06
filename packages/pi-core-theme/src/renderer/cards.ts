@@ -471,11 +471,13 @@ class ToolCard implements Component {
     ): string[] {
         const theme = this.theme;
         const context = this.context;
+        // Reserve column `width - 1` on collapsed rows so Pi's fullscreen scrollbar never clips text.
+        const safeWidth = Math.max(1, width - 1);
         const inner = grouped
             ? Math.max(1, width)
             : open
               ? Math.max(1, width - SPINE_GUTTER - 3)
-              : Math.max(1, width - SPINE_GUTTER - 2);
+              : Math.max(1, safeWidth - SPINE_GUTTER - 2);
         const rail = spineRail(theme);
         if (this.slot === "call") {
             const status = callStatus(context.isPartial, context.isError);
@@ -490,10 +492,10 @@ class ToolCard implements Component {
                             ? grouped
                                 ? truncateToWidth(row, inner, "…")
                                 : spineFramedRow(theme, row, width)
-                            : truncateToWidth(`${rail}  ${row}`, width, ""),
+                            : truncateToWidth(`${rail}  ${row}`, safeWidth, ""),
                     ),
                 );
-                if (!grouped) this.addControls(lines, width, open);
+                if (!grouped) this.addControls(lines, safeWidth, open);
             }
             return lines;
         }
@@ -526,16 +528,16 @@ class ToolCard implements Component {
         const current = state(context);
         const output = current.output ?? "";
         if (!open) {
-            const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, width, ""));
+            const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, safeWidth, ""));
             // Live output stays in expanded cards: collapsed rows that grow while a tool runs and
             // go when it settles move the bottom-pinned transcript twice.
             if (rich)
                 rows.push(
                     ...rich
-                        .render(Math.max(1, width - SPINE_GUTTER))
-                        .map((row) => truncateToWidth(`${rail}${row}`, width, "")),
+                        .render(Math.max(1, safeWidth - SPINE_GUTTER))
+                        .map((row) => truncateToWidth(`${rail}${row}`, safeWidth, "")),
                 );
-            if (!grouped) this.addControls(rows, width, false);
+            if (!grouped) this.addControls(rows, safeWidth, false);
             return rows;
         }
         const lines = [...calls];
@@ -626,6 +628,7 @@ class ToolCard implements Component {
         const theme = this.theme;
         const context = this.context;
         const lead = turnStart ? spineStart(theme) : spineRail(theme);
+        const safeWidth = Math.max(1, width - 1);
         const inner = Math.max(1, width - SPINE_GUTTER - 3);
         if (this.composite) {
             // Only nested calls count; the parent's own status still sets the heading mark.
@@ -649,7 +652,7 @@ class ToolCard implements Component {
                   )
                 : this.callList.renderHeader(
                       theme,
-                      width,
+                      safeWidth,
                       this.name,
                       statuses,
                       false,
@@ -661,7 +664,7 @@ class ToolCard implements Component {
         }
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? 2 + visibleWidth(hint) : 0;
-        const contentWidth = grouped ? Math.max(1, width) : open ? inner : width;
+        const contentWidth = grouped ? Math.max(1, width) : open ? inner : safeWidth;
         const line = renderToolLine(
             theme,
             Math.max(1, contentWidth - reserve),
@@ -685,8 +688,8 @@ class ToolCard implements Component {
                       width,
                       lead,
                   );
-        if (!hint) return truncateToWidth(line, width, "");
-        return this.disclosure.render(theme, width, 0, this.hovered, line, SHOW_MORE, "right");
+        if (!hint) return truncateToWidth(line, safeWidth, "");
+        return this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
     }
     private callDetail(call: NestedCall, open: boolean): string | undefined {
         if (open && call.error) return singleLine(call.error);

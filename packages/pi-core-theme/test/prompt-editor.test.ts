@@ -55,10 +55,14 @@ const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
 const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 
-function dockFixture(t: TestContext, attaches: () => boolean) {
+function dockFixture(
+    t: TestContext,
+    attaches: () => boolean,
+    renderFocusRule?: (width: number, theme: unknown) => string | undefined,
+) {
     const globals = globalThis as Record<symbol, unknown>;
     const previous = Object.getOwnPropertyDescriptor(globals, DOCK_DECK_SYMBOL);
-    globals[DOCK_DECK_SYMBOL] = { version: 1, attachesToComposer: attaches };
+    globals[DOCK_DECK_SYMBOL] = { version: 1, attachesToComposer: attaches, renderFocusRule };
     t.after(() => {
         delete globals[DOCK_DECK_SYMBOL];
         if (previous) Object.defineProperty(globals, DOCK_DECK_SYMBOL, previous);
@@ -482,31 +486,62 @@ test("the same editor follows the switch live without being rebuilt", () => {
 });
 
 test("no row carries a background escape across standalone, docked, and autocomplete composer frames", async (t) => {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
     const background = /\x1b\[(?:[0-9;]*;)?(?:4[0-7]|10[0-7]|48)(?:;[0-9;]*)?m/;
     const editor = build(CollapsingEditor, 5, TEXT);
     const standalone = editor.render(40);
-    assert.ok(standalone.length === 4);
+    assert.equal(standalone.length, 4);
     assert.deepEqual(
         standalone.filter((line) => background.test(line)),
         [],
     );
     assert.ok(standalone.at(-1)!.startsWith(" <╰>"));
 
-    // Docked without autocomplete or linesBelow omits the closing bottom border.
+    // Docked keeps all rows (satisfying Pi's VStack minSize 3) with a ` ├...┤ ` connector seam.
     let attaches = true;
-    dockFixture(t, () => attaches);
-    const docked = editor.render(40);
-    assert.equal(docked.length, 3);
-    assert.ok(docked[0]!.startsWith(" <╭>"));
-    assert.match(plain(docked.at(-1)!), /^ <│> {3}world/);
+    let focusRule: string | undefined;
+    dockFixture(
+        t,
+        () => attaches,
+        (innerWidth, activeTheme) => {
+            assert.equal(innerWidth, 36);
+            assert.equal(activeTheme, piTheme);
+            return focusRule;
+        },
+    );
+    const singleLineThemed = new PromptEditor(
+        () => true,
+        tui as never,
+        theme as never,
+        keybindings,
+        {
+            getTheme: () => piTheme,
+        },
+    );
+    singleLineThemed.setText("hello");
+    const dockedDefault = singleLineThemed.render(40);
+    assert.equal(dockedDefault.length, 3);
+    assert.ok(dockedDefault[0]!.startsWith(" <╭>"));
+    assert.equal(
+        dockedDefault[2],
+        ` <├>${piTheme.fg("borderMuted", "─".repeat(36))}<┤> `,
+        "default docked seam uses borderMuted hairline",
+    );
 
-    // When the dock detaches dynamically, the closing border reappears on the next render.
+    // When the dock provides a focus rule, the connector seam embeds it between `├` and `┤`.
+    focusRule = `${"─".repeat(12)} DOCK FOCUS ${"─".repeat(12)}`;
+    const dockedFocused = singleLineThemed.render(40);
+    assert.equal(dockedFocused[2], ` <├>${focusRule}<┤> `);
+    focusRule = undefined;
+
+    // When the dock detaches dynamically, the closing ` ╰───╯ ` border reappears on the next render.
     attaches = false;
     const detached = editor.render(40);
     assert.equal(detached.length, 4);
     assert.ok(detached.at(-1)!.startsWith(" <╰>"));
 
-    // Docked with hidden lines below the viewport renders a tee divider instead of omitting the border.
+    // Docked with hidden lines below the viewport renders the scroll tee divider.
     attaches = true;
     const tallTui = { terminal: { rows: 9 }, requestRender() {} };
     const scrolled = new CollapsingEditor(tallTui as never, theme as never, keybindings, {});
@@ -515,8 +550,10 @@ test("no row carries a background escape across standalone, docked, and autocomp
     const scrolledLines = scrolled.render(40);
     assert.match(scrolledLines.at(-1)!, /^ <├><─+ ↓ \d+ more ─+><┤> $/);
 
-    // Autocomplete open frames rows with ├───┤ divider (and ╰───╯ only when undocked).
-    const complete = build(CollapsingEditor, 5, "");
+    // Autocomplete open frames rows with ├───┤ divider and closes with ` ╰───╯ ` standalone or ` ├...┤ ` docked.
+    const complete = new PromptEditor(() => true, tui as never, theme as never, keybindings, {
+        getTheme: () => piTheme,
+    });
     complete.setAutocompleteProvider({
         triggerCharacters: ["/"],
         getSuggestions: () => ({
@@ -549,6 +586,10 @@ test("no row carries a background escape across standalone, docked, and autocomp
     attaches = true;
     const openDocked = complete.render(40);
     assert.equal(openDocked[2], ` <├><${"─".repeat(36)}><┤> `);
-    assert.ok(stripTerminalSequences(openDocked.at(-1)!).includes("clear"));
-    assert.ok(!openDocked.at(-1)!.includes("╰"));
+    assert.ok(stripTerminalSequences(openDocked.at(-2)!).includes("clear"));
+    assert.equal(
+        openDocked.at(-1),
+        ` <├>${piTheme.fg("borderMuted", "─".repeat(36))}<┤> `,
+        "docked autocomplete closes with ` ├...┤ ` connector",
+    );
 });

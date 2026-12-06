@@ -718,8 +718,10 @@ test("reused streaming result and diff objects refresh rather than retaining cac
     };
     const edit = runtime.add("edit", { path: "file.ts" }, edited);
     assert.match(output(edit), /● edit {2}file\.ts +\+1 -1 · .*\[\+\] more/);
+    assert.equal(lines(edit).length, 2, "Continuing edit card renders rail spacer + heading");
+    assert.equal(lines(edit)[0], " │ ");
     assert.equal(
-        lines(edit).filter((row) => row.trim()).length,
+        lines(edit).filter((row) => row.trim() && row !== " │ ").length,
         1,
         "A collapsed edit card has no diff body row when no collapsed lines are configured",
     );
@@ -3474,7 +3476,8 @@ test("Lunar Spine connects thinking, tools, and prose across turns and resets on
 
     const toolOut = toolCard.render(80);
     const toolPlain = toolOut.map(stripVTControlCharacters);
-    assert.equal(toolPlain[0], "");
+    assert.equal(toolPlain[0], " │ ");
+    assert.ok(toolOut[0]!.includes(spineRail(runtime.theme)));
     assert.match(toolPlain[1]!, /^ │ ● read {2}a\.ts/);
     assert.ok(toolOut[1]!.includes(spineRail(runtime.theme).trim()));
 
@@ -3484,7 +3487,7 @@ test("Lunar Spine connects thinking, tools, and prose across turns and resets on
     assert.ok(finalOut[0]!.includes(spineEnd(runtime.theme)));
     assert.match(finalPlain[1]!, /^ {3}final answer/);
 
-    // 3. A Summary boundary resets the turn so the following tool opens with ` ╭ `.
+    // 3. A Summary boundary resets the turn so the following tool opens with ` ╭ ` and `""` spacer.
     class BranchSummaryComponent implements Component {
         invalidate() {}
         render() {
@@ -3499,11 +3502,74 @@ test("Lunar Spine connects thinking, tools, and prose across turns and resets on
     assert.match(freshPlain[1]!, /^ ╭ ● bash {2}echo fresh/);
     assert.ok(freshOut[1]!.includes(spineStart(runtime.theme)));
 
-    // 4. Disposing restores ToolExecutionComponent's native Spacer(1) without spine prefixes.
+    // 4. Disposing restores ToolExecutionComponent's native render and Spacer(1) without spine prefixes.
     runtime.mounted.dispose();
-    const afterDispose = freshTool.render(80).map(stripVTControlCharacters);
-    assert.equal(afterDispose[0], "");
-    assert.doesNotMatch(afterDispose.join("\n"), /[╭│╰◐]/);
+    const afterDisposeFresh = freshTool.render(80).map(stripVTControlCharacters);
+    const afterDisposeContinued = toolCard.render(80).map(stripVTControlCharacters);
+    assert.equal(afterDisposeFresh[0], "");
+    assert.equal(afterDisposeContinued[0], "");
+    assert.doesNotMatch(afterDisposeFresh.join("\n"), /[╭│╰◐]/);
+    assert.doesNotMatch(afterDisposeContinued.join("\n"), /[╭│╰◐]/);
+});
+
+test("collapsed cards, groups, thinking, and activities leave 1 column on the right for Pi's scrollbar", (t) => {
+    const runtime = fixture(t, "on");
+    const width = 80;
+    const standalone = runtime.add("read", { path: "margin.ts" });
+    const groupA = runtime.add("bash", { command: "echo one" });
+    runtime.add("bash", { command: "echo two" }, undefined, false);
+    const group = runtime.target(groupA);
+    const assistant = new AssistantMessageComponent(
+        {
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "pondering margin" }],
+            timestamp: 7777,
+        } as AssistantMessage,
+        false,
+        getMarkdownTheme(),
+    );
+    runtime.chat.addChild(assistant);
+    const published = (globalThis as Record<symbol, unknown>)[
+        LUNE_THEME_RENDERER
+    ] as LuneThemeRenderer;
+    const activityCard = published.renderActivity(
+        {
+            title: "Agents",
+            entries: [{ name: "run", status: "done", output: "out 1\nout 2\nout 3\nout 4" }],
+        },
+        { expanded: false, key: {} },
+        runtime.theme,
+    );
+
+    for (const [label, component] of [
+        ["standalone tool", standalone],
+        ["tool group", group],
+        ["thinking card", assistant],
+        ["activity card", activityCard],
+    ] as const) {
+        const collapsed = component.render(width);
+        for (const row of collapsed) {
+            assert.ok(
+                visibleWidth(row) <= width - 1,
+                `${label} leaves column ${width - 1} free for scrollbar (got ${visibleWidth(row)})`,
+            );
+        }
+        const hintRow = collapsed.find((row) =>
+            stripVTControlCharacters(row).includes("[+] more"),
+        )!;
+        assert.equal(
+            visibleWidth(hintRow),
+            width - 1,
+            `${label} [+] more ends at column ${width - 2}, aligned with expanded [-] less`,
+        );
+    }
+
+    // Expanded standalone card puts [-] less at column width - 2 inside the trailing space of framedRow.
+    clickDisclosure(standalone);
+    const expandedHeader = stripVTControlCharacters(
+        standalone.render(width).find((row) => stripVTControlCharacters(row).includes("[-] less"))!,
+    );
+    assert.equal(expandedHeader.indexOf("[-] less") + "[-] less".length, width - 1);
 });
 
 test("renderToolLine right-aligns metadata when room permits and collapsed cards ignore clicks in the whitespace gap", (t) => {

@@ -6,7 +6,6 @@ import {
 import {
     Container,
     ScrollView,
-    Spacer,
     truncateToWidth,
     type Component,
     type TUI,
@@ -23,7 +22,7 @@ import { toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
 import { branch } from "../ui/style.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
-import { SPINE_GUTTER, SpineConnector, SpineTracker, spineRail, spineStart } from "./spine.ts";
+import { SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -325,6 +324,7 @@ export function installTranscriptGroups(
             this.childRows.length = 0;
             const lead = continued ? spineRail(palette) : spineStart(palette);
             const rail = spineRail(palette);
+            const safeWidth = Math.max(1, width - 1);
             const boxWidth = Math.max(1, width - SPINE_GUTTER);
             const inner = Math.max(1, boxWidth - 3);
             const lines = [
@@ -350,7 +350,7 @@ export function installTranscriptGroups(
                       )
                     : this.callList.renderHeader(
                           palette,
-                          width,
+                          safeWidth,
                           label,
                           statuses,
                           false,
@@ -413,7 +413,7 @@ export function installTranscriptGroups(
                     truncateToWidth(
                         renderToolLine(
                             palette,
-                            width,
+                            safeWidth,
                             {
                                 name: item.toolName,
                                 summary: toolSummary(item.toolName, item.args, context.cwd),
@@ -424,7 +424,7 @@ export function installTranscriptGroups(
                             },
                             `${rail}  ${fork} `,
                         ),
-                        width,
+                        safeWidth,
                         "…",
                     ),
                 );
@@ -432,7 +432,7 @@ export function installTranscriptGroups(
             lines.push(
                 ...this.callList.renderOverflow(
                     palette,
-                    width,
+                    safeWidth,
                     lines.length,
                     tools.length,
                     this.expanded,
@@ -463,26 +463,30 @@ export function installTranscriptGroups(
         }
     }
     const isToolGroup = (component: Component) => component instanceof ToolGroup;
-    const attachToolSpacer = (component: Component) => {
-        if (!owned(component)) return;
-        const item = tool(component);
-        if (item.children[0] instanceof Spacer) {
-            item.children[0] = new SpineConnector(
-                () => context.ui.theme,
-                () =>
-                    membership.has(component) || !spine.role(component).continued
-                        ? "blank"
-                        : "rail",
-            );
+    // Pi's self-rendered ToolExecutionComponent hardcodes a leading `""` spacer row instead of
+    // rendering `children[0]`; bridge that blank line with the vertical rail inside a continuing turn.
+    const toolPrototype = ToolExecutionComponent.prototype;
+    const originalToolRender = toolPrototype.render;
+    const bridgedToolRender = function (
+        this: ToolExecutionComponent,
+        width: number,
+    ): readonly string[] {
+        const lines = originalToolRender.call(this, width);
+        if (
+            active &&
+            owned(this) &&
+            !membership.has(this) &&
+            spine.role(this).continued &&
+            lines.length > 1 &&
+            lines[0] === ""
+        ) {
+            const bridged = [...lines];
+            bridged[0] = truncateToWidth(spineRail(context.ui.theme), width, "");
+            return bridged;
         }
+        return lines;
     };
-    const restoreToolSpacers = () => {
-        walkTranscript(getTui(), (component) => {
-            if (!isTool(component)) return;
-            const item = tool(component);
-            if (item.children[0] instanceof SpineConnector) item.children[0] = new Spacer(1);
-        });
-    };
+    toolPrototype.render = bridgedToolRender;
     const syncSpine = (parent: Container) => {
         if (
             parent instanceof ToolGroup ||
@@ -517,10 +521,8 @@ export function installTranscriptGroups(
         for (const child of parent.children) {
             if (groupable(child)) {
                 indexed.set(tool(child).toolCallId, tool(child));
-                attachToolSpacer(child);
                 run.push(child);
             } else {
-                if (owned(child)) attachToolSpacer(child);
                 flush();
                 children.push(child);
             }
@@ -579,7 +581,6 @@ export function installTranscriptGroups(
                 return;
             }
             indexed.set(tool(component).toolCallId, tool(component));
-            attachToolSpacer(component);
             if (groupable(component)) {
                 const previous = this.children.at(-2);
                 if (previous instanceof ToolGroup) {
@@ -642,10 +643,7 @@ export function installTranscriptGroups(
             try {
                 ungroup();
                 walkTranscript(getTui(), (component) => {
-                    if (owned(component)) {
-                        indexed.set(tool(component).toolCallId, tool(component));
-                        attachToolSpacer(component);
-                    }
+                    if (owned(component)) indexed.set(tool(component).toolCallId, tool(component));
                     if (component instanceof Container) groupChildren(component);
                 });
             } finally {
@@ -655,7 +653,8 @@ export function installTranscriptGroups(
         dispose() {
             active = false;
             ungroup();
-            restoreToolSpacers();
+            if (toolPrototype.render === bridgedToolRender)
+                toolPrototype.render = originalToolRender;
             if (prototype.addChild === installed.addChild) prototype.addChild = original.addChild;
             if (prototype.removeChild === installed.removeChild)
                 prototype.removeChild = original.removeChild;

@@ -134,14 +134,13 @@ export class DockFooter {
     }
 
     /**
-     * Lower half of the composer frame: its bottom edge becomes this deck's top connector, so the
-     * cells, statistics and closing border read as one surface below the input. The one-column
-     * margin and side walls match the editor's own frame exactly.
+     * Lower half of the composer frame: the editor owns the `├...┤` seam directly above (needed
+     * for Pi's fullscreen `minSize: 3` editor slot), so this deck draws the cell row, optional
+     * statuses and the closing rounded border with embedded workspace/usage telemetry.
      */
     private renderAttached(width: number, theme: Theme, input: DockFooterInput): string[] {
         const inner = width - 4;
         const edge = (text: string) => theme.fg("border", text);
-        const hairline = (text: string) => theme.fg("borderMuted", text);
         const cell = (content: string) =>
             " " +
             edge("│") +
@@ -150,16 +149,7 @@ export class DockFooter {
             edge("│") +
             " ";
 
-        // The connector takes the key hints while the dock is focused, exactly as the rule does.
-        const lines = [
-            " " +
-                edge("├") +
-                (input.selectedId === undefined
-                    ? hairline("─".repeat(inner))
-                    : this.renderHintRule(inner, theme)) +
-                edge("┤") +
-                " ",
-        ];
+        const lines: string[] = [];
         // The cells use the row's own gutter instead of the wall cell's leading space, and the
         // model stays flush against the right wall rather than drifting with the padding.
         const row = this.renderDockRow(inner - 1, theme, input, false);
@@ -377,7 +367,7 @@ export class DockFooter {
     }
 
     /** The hint rides the rule under the cells, so it never takes width from a cell or the model. */
-    private renderHintRule(width: number, theme: Theme): string {
+    renderHintRule(width: number, theme: Theme): string {
         for (const hint of keyHints(theme)) {
             const fill = width - visibleWidth(hint) - 3;
             if (fill < 3) continue;

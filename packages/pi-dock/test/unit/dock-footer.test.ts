@@ -1011,23 +1011,22 @@ describe("attached composer deck", () => {
                         }),
                     );
 
-                    assert.equal(lines.length, 3, `${style} at width ${width}`);
+                    assert.equal(lines.length, 2, `${style} at width ${width}`);
                     for (const line of lines) {
                         assert.equal(visibleWidth(line), width, `${style} ${width}: "${line}"`);
                     }
-                    assert.equal(lines[0], ` ├${"─".repeat(width - 4)}┤ `);
-                    assert.match(lines[1]!, /^ │ .* │ $/);
-                    if (width >= 80) assert.ok(lines[1]!.includes("shells │ questions"));
-                    else assert.ok(lines[1]!.includes("shells"));
-                    if (width >= 48) assert.ok(lines[1]!.includes("claude-test · high"));
-                    assert.match(lines[2]!, /^ ╰.*─.*╯ $/);
-                    assert.ok(lines[2]!.includes("25k/200k · 12.3%"));
+                    assert.match(lines[0]!, /^ │ .* │ $/);
+                    if (width >= 80) assert.ok(lines[0]!.includes("shells │ questions"));
+                    else assert.ok(lines[0]!.includes("shells"));
+                    if (width >= 48) assert.ok(lines[0]!.includes("claude-test · high"));
+                    assert.match(lines[1]!, /^ ╰.*─.*╯ $/);
+                    assert.ok(lines[1]!.includes("25k/200k · 12.3%"));
                 }
             }
         });
     });
 
-    it("colors outer frame in border, top connector dashes in borderMuted, and embeds focus hints in ├...┤", () => {
+    it("colors outer frame in border, omits the editor seam row, and exposes renderHintRule", () => {
         const FG: Record<string, string> = {
             border: "\x1b[38;5;1m",
             borderMuted: "\x1b[38;5;2m",
@@ -1041,43 +1040,26 @@ describe("attached composer deck", () => {
         } as unknown as typeof identityTheme;
 
         withComposerFrame({ version: 1, active: true }, () => {
-            const unfocused = new DockFooter().render(
+            const footer = new DockFooter();
+            const deck = footer.render(
                 80,
                 tagTheme,
                 input({ layout: createLayout({ style: "ruled" }) }),
             );
-            assert.equal(
-                unfocused[0],
-                ` ${FG.border}├\x1b[39m${FG.borderMuted}${"─".repeat(76)}\x1b[39m${FG.border}┤\x1b[39m `,
-            );
-            assert.ok(unfocused[2]!.startsWith(` ${FG.border}╰\x1b[39m`));
-            assert.ok(unfocused[2]!.endsWith(`${FG.border}╯\x1b[39m `));
+            assert.equal(deck.length, 2);
+            assert.doesNotMatch(stripTerminalSequences(deck.join("\n")), /[├┤]/);
+            assert.ok(deck[0]!.startsWith(` ${FG.border}│\x1b[39m`));
+            assert.ok(deck[0]!.endsWith(`${FG.border}│\x1b[39m `));
+            assert.ok(deck[1]!.startsWith(` ${FG.border}╰\x1b[39m`));
+            assert.ok(deck[1]!.endsWith(`${FG.border}╯\x1b[39m `));
 
-            const focusedWide = new DockFooter()
-                .render(
-                    80,
-                    tagTheme,
-                    input({
-                        selectedId: "shells",
-                        layout: createLayout({ style: "boxed" }),
-                    }),
-                )
-                .map(stripTerminalSequences);
-            assert.match(focusedWide[0]!, /^ ├─+ ←→ select {2}enter open {2}esc back ─┤ $/);
-            assert.equal(visibleWidth(focusedWide[0]!), 80);
+            const wideHint = stripTerminalSequences(footer.renderHintRule(76, tagTheme));
+            assert.match(wideHint, /^─+ ←→ select {2}enter open {2}esc back ─$/);
+            assert.equal(visibleWidth(wideHint), 76);
 
-            const focusedNarrow = new DockFooter()
-                .render(
-                    24,
-                    tagTheme,
-                    input({
-                        selectedId: "shells",
-                        layout: createLayout({ style: "ruled" }),
-                    }),
-                )
-                .map(stripTerminalSequences);
-            assert.match(focusedNarrow[0]!, /^ ├─+ enter open ─┤ $/);
-            assert.equal(visibleWidth(focusedNarrow[0]!), 24);
+            const narrowHint = stripTerminalSequences(footer.renderHintRule(20, tagTheme));
+            assert.match(narrowHint, /^─+ enter open ─$/);
+            assert.equal(visibleWidth(narrowHint), 20);
         });
     });
 
@@ -1098,10 +1080,9 @@ describe("attached composer deck", () => {
                 }),
             );
 
-            assert.equal(withStatuses.length, 3);
-            assert.equal(withStatuses[0], ` ├${"─".repeat(76)}┤ `);
-            assert.match(withStatuses[1]!, /^ │ lint ok mcp ready +│ $/);
-            assert.equal(withStatuses[2], ` ╰${"─".repeat(76)}╯ `);
+            assert.equal(withStatuses.length, 2);
+            assert.match(withStatuses[0]!, /^ │ lint ok mcp ready +│ $/);
+            assert.equal(withStatuses[1], ` ╰${"─".repeat(76)}╯ `);
             for (const line of withStatuses) assert.equal(visibleWidth(line), 80);
         });
     });

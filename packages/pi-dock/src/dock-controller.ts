@@ -33,6 +33,7 @@ const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 interface ComposerDockHost {
     readonly version: 1;
     attachesToComposer(): boolean;
+    renderFocusRule(innerWidth: number, theme: Theme): string | undefined;
 }
 
 export class DockComponent implements Component {
@@ -282,6 +283,10 @@ export class DockController {
                 this.ctx !== undefined &&
                 this.footerData !== undefined &&
                 (this.layout.style === "ruled" || this.layout.style === "boxed"),
+            renderFocusRule: (innerWidth, theme) =>
+                this.component?.focused && this.selectedId !== undefined
+                    ? this.view.renderHintRule(innerWidth, theme)
+                    : undefined,
         };
         this.deck = deck;
         (globalThis as Record<symbol, unknown>)[DOCK_DECK_SYMBOL] = deck;

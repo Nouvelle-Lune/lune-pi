@@ -16,6 +16,8 @@ interface ComposerFrameHost {
 interface ComposerDockHost {
     readonly version: 1;
     attachesToComposer(): boolean;
+    /** Optional focus key-hint rule embedded into the `├...┤` seam while the dock has focus. */
+    renderFocusRule?(innerWidth: number, theme: Theme): string | undefined;
 }
 
 /**
@@ -66,8 +68,6 @@ export class PromptEditor extends CustomEditor {
     private readonly images = new ImagePlaceholders();
     private readonly collapseImages: CollapseImages;
     private readonly getTheme: (() => Theme) | undefined;
-    // The dock deck draws the closing edge, but only when nothing below this frame needs one.
-    private lastLinesBelow = 0;
 
     constructor(
         collapseImages: CollapseImages,
@@ -156,18 +156,25 @@ export class PromptEditor extends CustomEditor {
     }
 
     protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
-        this.lastLinesBelow = hiddenLineCount;
         if (width < MIN_FRAME_WIDTH) return super.renderBottomBorder(width, hiddenLineCount);
-        const inner = super.renderBottomBorder(width - 4, hiddenLineCount);
-        // An open menu or a dock deck continues the frame below, so the closed corner waits.
-        const open = this.isShowingAutocomplete() || (this.isDocked(width) && hiddenLineCount > 0);
-        return open
+        const innerWidth = width - 4;
+        const dock = this.dockHost(width);
+        // Pi's fullscreen VStack gives the editor minSize 3, so the editor owns the `├...┤` seam
+        // directly above the attached dock deck instead of dropping its third row.
+        if (dock) {
+            if (!this.isShowingAutocomplete() && hiddenLineCount === 0) {
+                return this.renderConnector(innerWidth, dock);
+            }
+            const inner = super.renderBottomBorder(innerWidth, hiddenLineCount);
+            return " " + this.borderColor("├") + inner + this.borderColor("┤") + " ";
+        }
+        const inner = super.renderBottomBorder(innerWidth, hiddenLineCount);
+        return this.isShowingAutocomplete()
             ? " " + this.borderColor("├") + inner + this.borderColor("┤") + " "
             : " " + this.borderColor("╰") + inner + this.borderColor("╯") + " ";
     }
 
     override render(width: number): string[] {
-        this.lastLinesBelow = 0;
         const lines = super.render(width);
         const arrow = this.promptArrow();
         // Narrow widths clamp the padding below the frame; the text then keeps its column.
@@ -190,19 +197,31 @@ export class PromptEditor extends CustomEditor {
                     : ` ${this.borderColor("│")}   `;
             lines[index] = gutter + line.slice(FRAME_PADDING, -2) + this.borderColor("│") + " ";
         }
-        const docked = this.isDocked(width);
-        // The deck draws the frame's closing edge, so a docked editor leaves it out unless an
-        // open menu or hidden lines above still need a border of their own.
-        if (!autocomplete && this.lastLinesBelow === 0 && docked) lines.pop();
-        else if (autocomplete && !docked)
+        if (autocomplete) {
+            const dock = this.dockHost(width);
             lines.push(
-                " " +
-                    this.borderColor("╰") +
-                    this.borderColor("─".repeat(width - 4)) +
-                    this.borderColor("╯") +
-                    " ",
+                dock
+                    ? this.renderConnector(width - 4, dock)
+                    : " " +
+                          this.borderColor("╰") +
+                          this.borderColor("─".repeat(width - 4)) +
+                          this.borderColor("╯") +
+                          " ",
             );
+        }
         return lines;
+    }
+
+    /** Inner hairline separating the editor from the attached dock, carrying dock hints while focused. */
+    private renderConnector(innerWidth: number, dock: ComposerDockHost): string {
+        const theme = this.getTheme?.();
+        const focused = theme ? dock.renderFocusRule?.(innerWidth, theme) : undefined;
+        const fill =
+            focused ??
+            (theme
+                ? theme.fg("borderMuted", "─".repeat(innerWidth))
+                : this.borderColor("─".repeat(innerWidth)));
+        return " " + this.borderColor("├") + fill + this.borderColor("┤") + " ";
     }
 
     /** Bash commands keep the plain border colour; the prompt pointer takes the accent. */
@@ -219,12 +238,12 @@ export class PromptEditor extends CustomEditor {
     }
 
     /** Read on every frame: the dock publishes and withdraws its deck without notifying the editor. */
-    private isDocked(width: number): boolean {
-        if (width < MIN_FRAME_WIDTH) return false;
+    private dockHost(width: number): ComposerDockHost | undefined {
+        if (width < MIN_FRAME_WIDTH) return undefined;
         const dock = (globalThis as Record<symbol, unknown>)[DOCK_DECK_SYMBOL] as
             | ComposerDockHost
             | undefined;
-        return dock?.version === 1 && dock.attachesToComposer();
+        return dock?.version === 1 && dock.attachesToComposer() ? dock : undefined;
     }
 }
 

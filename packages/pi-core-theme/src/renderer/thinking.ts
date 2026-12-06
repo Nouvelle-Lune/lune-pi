@@ -139,8 +139,10 @@ export function installThinking(
             const open = this.state.expanded;
             const hovered = hover.has(this.state);
             const opening = this.isFirstRun && !spine.role(this.assistant).continued;
+            // Reserve column `width - 1` on collapsed rows so Pi's fullscreen scrollbar never clips text.
+            const safeWidth = Math.max(1, width - 1);
             const boxWidth = Math.max(1, width - SPINE_GUTTER);
-            const inner = open ? Math.max(1, boxWidth - 3) : Math.max(1, width - SPINE_GUTTER);
+            const inner = open ? Math.max(1, boxWidth - 3) : Math.max(1, safeWidth - SPINE_GUTTER);
             const running = this.running;
             const elapsedDone = durations.get(key(this.timestamp, this.start));
             const layoutKey = [
@@ -185,7 +187,7 @@ export function installThinking(
                     const text = theme.italic(theme.fg("thinkingText", line));
                     return open
                         ? truncateToWidth(`${rail}${framedRow(theme, text, boxWidth)}`, width, "")
-                        : truncateToWidth(`${rail}${text}`, width, "");
+                        : truncateToWidth(`${rail}${text}`, safeWidth, "");
                 });
                 this.layout = { key: layoutKey, lines: rows };
             }
@@ -216,14 +218,14 @@ export function installThinking(
                 : this.text.trim()
                   ? this.disclosure.render(
                         theme,
-                        width,
+                        safeWidth,
                         0,
                         hovered,
                         `${lead}${row}`,
                         SHOW_MORE,
                         "right",
                     )
-                  : truncateToWidth(`${lead}${row}`, width, "");
+                  : truncateToWidth(`${lead}${row}`, safeWidth, "");
             const lines = [top, ...this.layout!.lines];
             this.rendered = { key: cacheKey, lines };
             return lines;

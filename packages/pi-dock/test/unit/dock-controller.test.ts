@@ -20,6 +20,7 @@ import {
     createSessionContext,
     createTestContext,
     createUsage,
+    identityTheme,
     keys,
     settle,
     textComponent,
@@ -1000,6 +1001,7 @@ describe("composer deck protocol", () => {
     interface PublishedDeck {
         version: number;
         attachesToComposer(): boolean;
+        renderFocusRule(innerWidth: number, theme: typeof identityTheme): string | undefined;
     }
 
     function withDeckSymbolCleanup(run: () => void): void {
@@ -1069,10 +1071,53 @@ describe("composer deck protocol", () => {
             controller.attach(ctx);
             assert.ok(globals[DOCK_DECK_SYMBOL]);
 
-            const foreign = { version: 1, attachesToComposer: () => false };
+            const foreign = {
+                version: 1,
+                attachesToComposer: () => false,
+                renderFocusRule: () => undefined,
+            };
             globals[DOCK_DECK_SYMBOL] = foreign;
             controller.detach();
             assert.equal(globals[DOCK_DECK_SYMBOL], foreign);
+        });
+    });
+
+    it("exposes renderFocusRule only while focused with a selected contribution", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ui, ctx, registry, controller } = createTestContext();
+            const deck = globals[DOCK_DECK_SYMBOL] as PublishedDeck | undefined;
+            assert.ok(deck);
+
+            // Focused with no contributions -> selectedId is undefined, so no focus rule.
+            const emptyComponent = componentOf(ui);
+            emptyComponent.focused = true;
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
+            emptyComponent.focused = false;
+
+            registerContribution(registry, ctx.ui, "shells");
+            assert.equal(
+                deck.renderFocusRule(76, identityTheme),
+                undefined,
+                "unfocused dock returns undefined",
+            );
+
+            const component = focusDock(ui);
+            assert.equal(controller.selectedId, "shells");
+            const wide = stripTerminalSequences(deck.renderFocusRule(76, identityTheme)!);
+            assert.match(wide, /^─+ ←→ select {2}enter open {2}esc back ─$/);
+            assert.equal(visibleWidth(wide), 76);
+
+            const narrow = stripTerminalSequences(deck.renderFocusRule(20, identityTheme)!);
+            assert.match(narrow, /^─+ enter open ─$/);
+            assert.equal(visibleWidth(narrow), 20);
+
+            component.handleInput(keys.escape);
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
+
+            focusDock(ui);
+            controller.detach();
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
         });
     });
 });
