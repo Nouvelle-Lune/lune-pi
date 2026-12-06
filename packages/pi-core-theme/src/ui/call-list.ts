@@ -1,9 +1,9 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
 import { callCounts } from "../renderer/tool/presentation.ts";
 import { overallStatus, type CallStatus } from "../renderer/tool/activity.ts";
-import { Disclosure } from "./disclosure.ts";
+import { Disclosure, openHint } from "./disclosure.ts";
 import { statusMark } from "./style.ts";
 
 const PREVIEW_LIMIT = 5;
@@ -43,7 +43,7 @@ export class CallList {
     ): string {
         const status = overallStatus(parentStatus ? [...statuses, parentStatus] : statuses);
         const title = `${indent}${statusMark(status, theme)} ${theme.bold(theme.fg("toolTitle", label))}  ${callCounts(theme, statuses)}`;
-        if (expanded) return truncateToWidth(title, width, "…");
+        if (expanded) return openHint(theme, width, title);
         return this.header.render(theme, width, 0, hovered, title);
     }
     renderOverflow(
@@ -57,7 +57,7 @@ export class CallList {
     ): string[] {
         const hidden = total - this.previewCount(total, expanded);
         if (expanded || hidden <= 0) return [];
-        const text = `… ${hidden} more ${hidden === 1 ? "call" : "calls"}`;
+        const text = `[+] ${hidden} more ${hidden === 1 ? "call" : "calls"}`;
         return [this.overflow.render(theme, width, row, hovered, indent, text)];
     }
     contains(event: TuiMouseEvent): boolean {

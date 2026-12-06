@@ -255,3 +255,53 @@ test("copy failures are reported without closing the selected category or claimi
     assert.equal(runtime.closed(), false);
     assert.match(runtime.render().join("\n"), /content/);
 });
+
+const footer = (lines: string[]) => lines.at(-2)!;
+
+test("a single output footer shows key caps with dim actions", () => {
+    const runtime = fixture([{ label: "Output", content: numbered(5) }]);
+    const raw = runtime.panel.render(120);
+    const text = stripVTControlCharacters(footer(raw));
+    assert.match(text, / ↑↓ {2}scroll/);
+    assert.match(text, / c {2}copy/);
+    assert.match(text, / Esc {2}close/);
+    // Caps are padded by one space, so adjacent hints are never fused.
+    assert.doesNotMatch(text, /Esc close/);
+});
+
+test("the category footer lists category navigation and closes with Esc", () => {
+    const runtime = fixture([
+        { label: "Overview", content: "a" },
+        { label: "Memory", content: "b" },
+    ]);
+    const text = footer(runtime.render(120));
+    assert.match(text, / ↑↓ {2}categories/);
+    assert.match(text, / Esc {2}close/);
+});
+
+test("the footer picks the richest hint set that fits and never cuts a hint", () => {
+    const runtime = fixture([{ label: "Output", content: numbered(5) }]);
+    const widths = [120, 70, 50, 36, 24];
+    const shown = widths.map((width) => {
+        const lines = runtime.render(width);
+        for (const line of lines) assert.ok(visibleWidth(line) <= width, `fits ${width}`);
+        return footer(lines);
+    });
+    assert.match(shown[0]!, /Home\/End/);
+    assert.doesNotMatch(shown[2]!, /Home\/End|PgUp/);
+    for (const text of shown) {
+        assert.doesNotMatch(text, /…/, "A hint is dropped whole, never truncated");
+        assert.match(text, /Esc/);
+        assert.match(text, / c /);
+    }
+    // Narrower frames carry strictly fewer words.
+    const words = shown.map(
+        (text) =>
+            text
+                .replace(/[│\s]+/g, " ")
+                .trim()
+                .split(" ").length,
+    );
+    for (let i = 1; i < words.length; i++) assert.ok(words[i]! <= words[i - 1]!);
+    assert.doesNotMatch(shown.at(-1)!, /close|copy|scroll/);
+});

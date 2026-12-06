@@ -186,7 +186,7 @@ export function createThemePanel(header: HeaderOptions) {
             field("animationIntervalMs", {
                 label: "UI · Activity refresh",
                 description:
-                    "Tool activity interval, with a 300ms minimum. Thinking has an independent 30fps clock; idle views run no timer.",
+                    "Tool activity interval, with a 300ms minimum. Thinking time has an independent 10fps clock; idle views run no timer.",
             }),
             field("fullscreenMouse", {
                 label: "UI · Mouse interactions",

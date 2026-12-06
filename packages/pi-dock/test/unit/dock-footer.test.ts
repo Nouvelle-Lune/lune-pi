@@ -18,9 +18,9 @@ import {
     textSnapshot,
 } from "../harness.ts";
 
-const HINT_FULL = "←→ select · enter open · esc back";
-const HINT_SHORT = "enter open · esc back";
-const HINT_MINIMAL = "enter open";
+const HINT_FULL = " ←→  select   enter  open   esc  back";
+const HINT_SHORT = " enter  open   esc  back";
+const HINT_MINIMAL = " enter  open";
 
 function cells(...ids: string[]): DockFooterInput["entries"] {
     return ids.map((id) => ({ id, snapshot: textSnapshot(id) }));
@@ -235,7 +235,7 @@ describe("dock footer", () => {
             assert.equal(lines[0], rule(120), "the rule above the cells stays plain");
             assert.match(lines[2]!, new RegExp(`^─+ ${HINT_FULL} ─$`));
             assert.equal(visibleWidth(lines[2]!), 120);
-            assert.equal(lines.filter((line) => line.includes("enter open")).length, 1);
+            assert.equal(lines.filter((line) => line.includes("enter  open")).length, 1);
         });
 
         it("never take width from the cells or the model", () => {
@@ -263,14 +263,14 @@ describe("dock footer", () => {
         it("are never drawn for an unfocused dock", () => {
             for (const width of [10, 20, 30, 80, 120]) {
                 const text = render(width).join("\n");
-                assert.doesNotMatch(text, /enter open/, `width ${width}`);
+                assert.doesNotMatch(text, /enter {2}open/, `width ${width}`);
             }
         });
 
         it("are not drawn when the dock row is absent", () => {
             const lines = render(39, { entries: [], selectedId: "shells" });
 
-            assert.doesNotMatch(lines.join("\n"), /enter open/);
+            assert.doesNotMatch(lines.join("\n"), /enter {2}open/);
         });
     });
 
@@ -290,13 +290,14 @@ describe("dock footer", () => {
             assert.equal(render(80).length, 5);
         });
 
-        it("are truncated to the width", () => {
+        it("are dropped whole to fit the width and replaced by a count", () => {
             const status = createStatus({ extensionStatuses: ["a-status-that-is-far-too-long"] });
 
             const lines = render(20, { status });
 
             assert.ok(lines.every((line) => visibleWidth(line) <= 20));
-            assert.match(lines.join("\n"), /…/);
+            assert.match(lines.join("\n"), /\+1/);
+            assert.doesNotMatch(lines.join("\n"), /…|a-status/);
         });
     });
 
@@ -381,7 +382,7 @@ function assertClassicShortLabels(width: number, labels: number, hint: string): 
     );
     assert.equal(focused.indexOf("❯"), focused.indexOf("x") - 1, "the pointer abuts the label");
     assert.equal(visibleWidth(focused), width);
-    assert.doesNotMatch(blurred, /❯|enter open/, "a blurred dock draws no pointer or hint");
+    assert.doesNotMatch(blurred, /❯|enter {2}open/, "a blurred dock draws no pointer or hint");
 }
 
 describe("dock footer styles", () => {
@@ -538,8 +539,12 @@ describe("dock footer styles", () => {
                 new RegExp(`^├─+ ${HINT_SHORT} ─┤$`),
             );
             assert.match(
-                renderStyle("boxed", 30, { selectedId: "shells" })[2]!,
+                renderStyle("boxed", 32, { selectedId: "shells" })[2]!,
                 new RegExp(`^├─+ ${HINT_SHORT} ─┤$`),
+            );
+            assert.match(
+                renderStyle("boxed", 30, { selectedId: "shells" })[2]!,
+                new RegExp(`^├─+ ${HINT_MINIMAL} ─┤$`),
             );
             assert.match(
                 renderStyle("boxed", 26, { selectedId: "shells" })[2]!,
@@ -604,12 +609,12 @@ describe("dock footer styles", () => {
             assert.match(focused[0]!, new RegExp(`^❯shells.* │ ${HINT_FULL}$`));
             assert.doesNotMatch(focused[0]!, /claude-test/);
             assert.match(unfocused[0]!, /claude-test/);
-            assert.doesNotMatch(unfocused[0]!, /enter open/);
+            assert.doesNotMatch(unfocused[0]!, /enter {2}open/);
         });
 
         it("degrades the hint to fit half the row", () => {
             assert.match(
-                renderStyle("compact", 50, { selectedId: "shells" })[0]!,
+                renderStyle("compact", 60, { selectedId: "shells" })[0]!,
                 new RegExp(`${HINT_SHORT}$`),
             );
             assert.match(
@@ -618,7 +623,7 @@ describe("dock footer styles", () => {
             );
             assert.doesNotMatch(
                 renderStyle("compact", 22, { selectedId: "shells" })[0]!,
-                /enter open/,
+                /enter {2}open/,
             );
         });
 
@@ -817,12 +822,12 @@ describe("dock footer styles", () => {
             );
             assert.doesNotMatch(
                 renderStyle("classic", 30, { selectedId: "shells" })[0]!,
-                /enter open/,
+                /enter {2}open/,
             );
         });
 
-        it("adds the short hint to two short labels at 30 columns", () => {
-            assertClassicShortLabels(30, 2, HINT_SHORT);
+        it("adds the short hint to two short labels at 34 columns", () => {
+            assertClassicShortLabels(34, 2, HINT_SHORT);
         });
 
         it("adds the short hint to three short labels at 40 columns", () => {
@@ -834,7 +839,7 @@ describe("dock footer styles", () => {
         });
 
         it("never draws a hint for an unfocused dock", () => {
-            assert.doesNotMatch(renderStyle("classic", 100)[0]!, /enter open/);
+            assert.doesNotMatch(renderStyle("classic", 100)[0]!, /enter {2}open/);
         });
 
         it("ignores the model, directory and usage switches", () => {
@@ -889,5 +894,58 @@ describe("dock footer styles", () => {
             assert.equal(lines.length, 3);
             assert.doesNotMatch(lines.join("\n"), /project|12\.3%/);
         });
+    });
+});
+
+describe("dock key hint caps", () => {
+    // Zero-width escapes: each color name gets its own code, so roles read back from the raw row.
+    const FG: Record<string, string> = { text: "\x1b[31m", muted: "\x1b[32m" };
+    const BG: Record<string, string> = { userMessageBg: "\x1b[41m" };
+    const markedTheme = {
+        fg: (color: string, text: string) => `${FG[color] ?? "\x1b[37m"}${text}\x1b[39m`,
+        bg: (color: string, text: string) => `${BG[color] ?? "\x1b[47m"}${text}\x1b[49m`,
+        bold: (text: string) => text,
+        style: (text: string) => text,
+    } as unknown as typeof identityTheme;
+    const cap = (key: string, action: string) =>
+        `${BG.userMessageBg}${FG.text} ${key} \x1b[39m\x1b[49m ${FG.muted}${action}\x1b[39m`;
+
+    const classicRow = (width: number) =>
+        new DockFooter().render(
+            width,
+            markedTheme,
+            input({
+                entries: shortLabels(2),
+                selectedId: "label-0",
+                layout: createLayout({ style: "classic" }),
+            }),
+        )[0]!;
+
+    it("draws each key as body text on the raised surface and its action in muted", () => {
+        const row = classicRow(100);
+
+        assert.ok(row.includes(cap("←→", "select")), JSON.stringify(row));
+        assert.ok(row.includes(cap("enter", "open")), JSON.stringify(row));
+        assert.ok(row.includes(cap("esc", "back")), JSON.stringify(row));
+    });
+
+    it("chooses the richest hint that fits and drops whole hints as the rule narrows", () => {
+        const plainRow = (width: number) => stripTerminalSequences(classicRow(width));
+
+        assert.ok(plainRow(100).endsWith(HINT_FULL));
+        assert.ok(plainRow(34).endsWith(HINT_SHORT));
+        const narrowest = plainRow(30);
+        assert.ok(narrowest.endsWith(HINT_MINIMAL), narrowest);
+        assert.ok(!narrowest.includes("back"));
+    });
+
+    it("does not draw the hint at all when the dock has no focus", () => {
+        const row = new DockFooter().render(
+            100,
+            markedTheme,
+            input({ layout: createLayout({ style: "classic" }) }),
+        )[0]!;
+
+        assert.ok(!row.includes("enter"));
     });
 });

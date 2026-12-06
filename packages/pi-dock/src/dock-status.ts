@@ -312,7 +312,7 @@ export function modelSegmentVariants(status: DockStatus, theme: Theme): string[]
     const thinking = model?.thinking ? theme.fg("dim", ` • ${model.thinking}`) : "";
     const bare = name + thinking;
     const withProvider =
-        status.showProvider && model ? theme.fg("accent", `(${model.provider}) `) + bare : bare;
+        status.showProvider && model ? theme.fg("dim", `(${model.provider}) `) + bare : bare;
     if (!model) return [bare];
     const value = formatTokenSpeed(status.tokenSpeed.tokensPerSecond);
     if (value === undefined) return [...new Set([withProvider, bare])];
@@ -443,7 +443,7 @@ function statSlots(status: DockStatus): StatSlot[] {
             keep: 6,
             width: 6,
             hasData: () => true,
-            render: (_current, theme) => theme.fg("accent", "(auto)"),
+            render: (_current, theme) => theme.fg("dim", "(auto)"),
         });
     }
     return slots;
@@ -590,19 +590,29 @@ export function renderInfoRow(
         if (text) {
             left =
                 (text.folder && theme.fg("muted", text.folder)) +
-                (text.branch && theme.fg("accent", text.branch)) +
+                (text.branch && theme.fg("text", text.branch)) +
                 (text.session && theme.fg("dim", text.session));
         }
     }
     return left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 }
 
-/** Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them. */
+/**
+ * Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them.
+ * A status that does not fit is dropped whole, last first, and a `+N` count stands in for it.
+ */
 export function renderStatusRow(
     statuses: readonly string[],
     width: number,
     theme: Theme,
 ): string | undefined {
     if (statuses.length === 0) return undefined;
-    return truncateToWidth(` ${statuses.join(" ")}`, width, theme.fg("dim", "…"));
+    for (let shown = statuses.length; shown >= 0; shown--) {
+        const hidden = statuses.length - shown;
+        const parts = statuses.slice(0, shown);
+        if (hidden > 0) parts.push(theme.fg("dim", `+${hidden}`));
+        const row = ` ${parts.join(" ")}`;
+        if (visibleWidth(row) <= width) return row;
+    }
+    return "";
 }

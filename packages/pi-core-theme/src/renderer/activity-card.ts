@@ -8,11 +8,11 @@ import {
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
 import type { LuneActivity, LuneActivityEntry } from "../protocol.ts";
-import { Disclosure } from "../ui/disclosure.ts";
+import { Disclosure, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
-import { branch, meta, statusMark } from "../ui/style.ts";
+import { branch, hoverText, meta, statusMark } from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
@@ -174,7 +174,11 @@ export class ActivityCard implements Component {
         this.outputRows.clear();
         const lines = [
             expanded
-                ? framedRow(theme, heading, width)
+                ? framedRow(
+                      theme,
+                      this.interaction ? openHint(theme, inner, heading) : heading,
+                      width,
+                  )
                 : this.interaction
                   ? this.header.render(theme, width, 0, this.hovered, heading)
                   : truncateToWidth(heading, width, "…"),
@@ -208,20 +212,19 @@ export class ActivityCard implements Component {
                             ? readFile(entry.fullOutputPath, "utf8")
                             : (entry.output ?? ""),
                 });
-                const hovered = this.interaction?.hover.has(target);
+                const text = truncateToWidth(HIDDEN_OUTPUT, bodyWidth, "");
                 lines.push(
                     frame(
                         BODY_INDENT +
-                            theme.fg(
-                                hovered ? "accent" : "dim",
-                                truncateToWidth(HIDDEN_OUTPUT, bodyWidth, ""),
-                            ),
+                            (this.interaction?.hover.has(target)
+                                ? hoverText(theme, text)
+                                : theme.fg("dim", text)),
                     ),
                 );
                 continue;
             }
             if (!body.hidden) continue;
-            const label = `… ${body.hidden} ${body.partial ? "earlier " : ""}${body.hidden === 1 ? "line" : "lines"}`;
+            const label = `[+] ${body.hidden} ${body.partial ? "earlier " : ""}${body.hidden === 1 ? "line" : "lines"}`;
             if (!this.interaction) {
                 const hint = `${label} · ${this.expandKey()} to expand`;
                 lines.push(

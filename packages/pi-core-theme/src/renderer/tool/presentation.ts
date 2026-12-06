@@ -1,7 +1,15 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../../config/config.ts";
-import { meta, SEPARATOR, stageText, statusLabel, statusMark, toolStage } from "../../ui/style.ts";
+import {
+    meta,
+    OUTCOME_FAILED,
+    SEPARATOR,
+    stageText,
+    statusLabel,
+    statusMark,
+    toolStage,
+} from "../../ui/style.ts";
 import type { CallStatus } from "./activity.ts";
 import { fitSummary } from "./summary.ts";
 
@@ -54,7 +62,7 @@ export function attentionCounts(theme: Theme, statuses: readonly CallStatus[]): 
     const cancelled = count("cancelled");
     return [
         running ? theme.fg("muted", `${running} running`) : "",
-        failed ? theme.fg("error", `${failed} failed`) : "",
+        failed ? theme.fg("error", `${OUTCOME_FAILED} ${failed} failed`) : "",
         cancelled ? `${cancelled} cancelled` : "",
     ];
 }

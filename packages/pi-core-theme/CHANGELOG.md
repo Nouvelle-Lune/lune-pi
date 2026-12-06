@@ -29,6 +29,14 @@ All notable changes are documented here using
   `grep`, `find` and `ls` in mint, and `edit` and `write` in lavender; other tools stay
   neutral. Running marks and the running count are neutral instead of blue, and the
   `Thinking` label is gold. Palettes without stage colors use their syntax colors.
+- **Lune design language across the interface.** The prompt and open cards sit on the raised
+  surface; a hovered row or hint shows body text on the active surface instead of blue. Cards
+  open with `[+] more` and show `[-] less` while open, and a long call list opens with
+  `[+] N more calls`. Thinking is a `THINK` chip in the thinking stage color, with no shimmer;
+  its elapsed time runs on a 10fps clock. A failed count reads `[X] N failed`. Input and output
+  sections are uppercase labels with a hairline rule, header shortcuts show their keys as key
+  caps, and the `/context` browser uses uppercase index labels and the active surface for the
+  selected category.
 
 ## [0.2.0] - 2026-11-28
 

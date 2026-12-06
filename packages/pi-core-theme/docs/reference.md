@@ -39,11 +39,12 @@ The same **Theme** tab configures:
   indicators, wrapping and collapsed edit/write preview limits.
 - **UI:** bounded input/output previews, compact call trees and fullscreen mouse
   interactions. Every collapsed card, group and thinking block is one heading row
-  ending in a dim `click to show more` hint; results summarize there (`40 lines`,
+  ending in a dim `[+] more` hint, and an open one shows `[-] less`; a hovered hint turns
+  to body text on the active surface. Results summarize on the heading (`40 lines`,
   `+2 -1`). Groups and codemode show the call total with any running, failed or
   cancelled counts, with up to five call summaries underneath. While tools are
   running, this window follows the latest calls so each new invocation becomes
-  visible. A clickable `… N more calls` row opens the complete list. Clicking the content of any expanded tool, group or thinking panel
+  visible. A clickable `[+] N more calls` row opens the complete list. Clicking the content of any expanded tool, group or thinking panel
   closes it. A hidden-output tail row opens a separate full-output browser with wheel,
   page scrolling and text wrapped to the pane width; Escape closes the browser. Scrolling, copy and close
   shortcuts share a plain bottom footer, separated from output as in Shell inspector.
@@ -67,8 +68,9 @@ The same **Theme** tab configures:
   signatures select the final compact summary. Collapsed thinking follows the latest
   text, and expanded thinking retains every stage and updates live. Empty thinking
   has no expansion hint and reserves its row before the first token arrives. The
-  `Thinking` label uses the thinking stage color (gold in Night and Day). Its star
-  and color animation runs on a separate 30fps clock; tool activity retains a 300ms minimum.
+  `THINK` chip uses the thinking stage color (gold in Night and Day) on the raised
+  surface, and has no shimmer. Its elapsed time runs on a separate 10fps clock; tool
+  activity retains a 300ms minimum.
   A mouse-expanded card stays open while the agent keeps working and when Pi rebuilds the
   transcript; it closes when clicked or when another card is opened, and panels opened with
   Pi's expand toggle stay open. Dragging and jump-to-latest navigation remain native Pi behavior.
@@ -175,7 +177,7 @@ theme turns off or the session ends. `renderActivity` draws a Lune call tree: a 
 with attention counts, one tool-style row per entry, and each entry's error and output
 underneath, keeping the last lines until Pi's expand toggle opens it. Passing a stable
 `key` in the options (for example the message's own data) makes the card clickable like a
-tool card: the heading's `click to show more` and any hidden-output row open it, a click on
+tool card: the heading's `[+] more` and any hidden-output row open it, a click on
 an open card closes it (its output is capped like a tool card's, with a row that opens the
 full-output browser), and Pi rebuilding the component keeps the state. When an entry's
 `output` is only a retained tail, `fullOutputPath` names the complete log for that browser.

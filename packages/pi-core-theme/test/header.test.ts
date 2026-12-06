@@ -13,6 +13,7 @@ import {
 import { createLuneHeader } from "../src/header.ts";
 import { createPalette } from "../src/palette.ts";
 import { createThemePanel } from "../src/panel.ts";
+import { keyCap, surface } from "../src/ui/style.ts";
 import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { themeSettings } from "../src/settings.ts";
@@ -52,9 +53,9 @@ test("the Lune header keeps its mark, version and shortcuts within every termina
     assert.match(wide[1]!, /L U N E/);
     assert.match(wide[1]!, new RegExp(`theme v0\\.1\\.0 · pi v${VERSION.replaceAll(".", "\\.")}`));
     assert.match(wide.join("\n"), /[▀▄]/);
-    assert.match(wide.join("\n"), /\/ commands/);
-    assert.match(wide.join("\n"), /! shell/);
-    assert.match(wide.join("\n"), /\/lune-core-settings settings/);
+    assert.match(wide.join("\n"), /\/ {2}commands/);
+    assert.match(wide.join("\n"), /! {2}shell/);
+    assert.match(wide.join("\n"), /\/lune-core-settings {2}settings/);
     const narrow = header.render(30).map(stripTerminalSequences);
     assert.ok(narrow.length > wide.length);
     assert.match(narrow.join("\n"), /L U N E/);
@@ -75,20 +76,22 @@ test("header expansion and invalidation read current configured shortcuts", (t) 
     setKeybindings(keys);
     const header = createLuneHeader(theme(), headerOptions);
     const compact = header.render(120).map(stripTerminalSequences).join("\n");
-    assert.match(compact, /escape interrupt/);
-    assert.match(compact, /ctrl\+o more/);
+    assert.match(compact, /escape {2}interrupt/);
+    assert.match(compact, /ctrl\+o {2}more/);
     assert.doesNotMatch(compact, /external editor/);
     header.setExpanded(true);
     const expanded = header.render(120).map(stripTerminalSequences).join("\n");
-    assert.match(expanded, /ctrl\+g external editor/);
-    assert.match(expanded, /ctrl\+o less/);
+    assert.match(expanded, /ctrl\+g {2}external editor/);
+    assert.match(expanded, /ctrl\+o {2}less/);
     keys.setUserBindings({ "app.interrupt": "ctrl+j", "app.editor.external": [] });
     header.invalidate();
     const remapped = header.render(120).map(stripTerminalSequences).join("\n");
-    assert.match(remapped, /ctrl\+j interrupt/);
-    assert.doesNotMatch(remapped, /escape interrupt|external editor/);
+    assert.match(remapped, /ctrl\+j {2}interrupt/);
+    assert.doesNotMatch(remapped, /escape {2}interrupt|external editor/);
+    assert.match(remapped, /SHORTCUTS/, "the expanded list opens with an uppercase index label");
+    assert.doesNotMatch(remapped, /Shortcuts/);
     header.setExpanded(false);
-    assert.doesNotMatch(header.render(120).map(stripTerminalSequences).join("\n"), /Shortcuts/);
+    assert.doesNotMatch(header.render(120).map(stripTerminalSequences).join("\n"), /SHORTCUTS/);
 });
 
 test("brand pixels use Pi Theme styling in truecolor and 256-color modes", () => {
@@ -143,8 +146,8 @@ test("the header renders host versions and key helpers instead of dependency-cop
     });
     const output = header.render(120).map(stripTerminalSequences).join("\n");
     assert.match(output, /theme v2\.3\.4 · pi v9\.8\.7/);
-    assert.match(output, /ctrl\+j interrupt/);
-    assert.doesNotMatch(output, /escape interrupt/);
+    assert.match(output, /ctrl\+j {2}interrupt/);
+    assert.doesNotMatch(output, /escape {2}interrupt/);
     // Unconfigured helpers render nothing instead of a hard-coded fallback key.
     assert.doesNotMatch(output, /ctrl\+o/);
 });
@@ -181,11 +184,11 @@ test("Lune palette themes tint the crescent with their moon colors, other themes
     assert.ok(light.includes("157;204;255"), "light default moon1 #9dccff");
 });
 
-test("header keys read as body text and the tagline as muted text, leaving blue to the crescent", () => {
+test("header keys are caps of body text on the raised surface and the tagline as muted text, leaving blue to the crescent", () => {
     const palette = createPalette("pi-core-dark", theme());
     const lines = createLuneHeader(palette, headerOptions).render(120).join("\n");
     assert.ok(lines.includes(palette.fg("muted", "Light tools. Deeper work.")), "tagline");
-    assert.ok(lines.includes(`${palette.fg("text", "!")} ${palette.fg("muted", "shell")}`), "key");
+    assert.ok(lines.includes(`${keyCap(palette, "!")} ${palette.fg("muted", "shell")}`), "key");
 });
 
 test("the second hint row offers @ for files and sessions, and the model picker moves to the shortcut list", (t) => {
@@ -204,9 +207,16 @@ test("the second hint row offers @ for files and sessions, and the model picker 
     header.setExpanded(true);
     const expanded = header.render(120).map(stripTerminalSequences).join("\n");
 
-    assert.match(compact, /@ files and sessions/);
+    assert.match(compact, /@ {2}files and sessions/);
     assert.doesNotMatch(compact, /ctrl\+l/);
     assert.doesNotMatch(compact, /select model/);
-    assert.match(expanded, /@ files and sessions/);
-    assert.match(expanded, /ctrl\+l select model/);
+    assert.match(expanded, /@ {2}files and sessions/);
+    assert.match(expanded, /ctrl\+l {2}select model/);
+});
+
+test("a header key cap is body text on the raised surface and the action stays muted", () => {
+    const palette = createPalette("pi-core-dark", theme());
+    const output = createLuneHeader(palette, headerOptions).render(120).join("\n");
+    const expected = palette.style(" ! ", { fg: "text", bg: surface(palette, "surfaceRaised") });
+    assert.ok(output.includes(expected), "the key is padded and painted on the raised surface");
 });

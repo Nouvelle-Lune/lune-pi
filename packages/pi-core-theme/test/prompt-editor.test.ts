@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, describe, test } from "node:test";
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager } from "@earendil-works/pi-tui";
 import { createPromptEditor, installPromptEditor, PromptEditor } from "../src/ui/prompt-editor.ts";
@@ -415,4 +415,57 @@ test("the same editor follows the switch live without being rebuilt", () => {
     flag.on = true;
     editor.handleInput(paste(imageB));
     assert.equal(editor.getText(), `[Image #1]${imageB} [Image #2]`);
+});
+
+describe("raised input surface", () => {
+    const surfaceTheme = {
+        name: "dark",
+        getColorMode: () => "truecolor",
+        getBgAnsi: () => "<bg>",
+        colors: {},
+    };
+    const SURFACE = "\x1b[";
+    const paintedRows = (lines: string[]) =>
+        lines.map((line) => line.includes("<bg>") || /\x1b\[48;/.test(line));
+
+    test("input rows are painted between the two borders when a theme is set", () => {
+        const editor = build(CollapsingEditor, 2, TEXT);
+        editor.surfaceTheme = () => surfaceTheme as never;
+        const lines = editor.render(20);
+        const painted = paintedRows(lines);
+        assert.equal(painted[0], false, "The top border keeps the terminal background");
+        assert.equal(painted[1], true);
+        assert.equal(painted[2], true);
+        assert.equal(painted.at(-1), false, "The bottom border keeps the terminal background");
+        assert.ok(lines[1]!.endsWith("\x1b[49m"), SURFACE);
+    });
+
+    test("without a theme, or when the theme is unavailable, nothing is painted", () => {
+        const base = build(CustomEditor, 2, TEXT).render(20);
+        const none = build(CollapsingEditor, 2, TEXT);
+        assert.deepEqual(none.render(20), build(CollapsingEditor, 2, TEXT).render(20));
+        assert.deepEqual(
+            paintedRows(none.render(20)),
+            base.map(() => false),
+        );
+        const lazy = build(CollapsingEditor, 2, TEXT);
+        lazy.surfaceTheme = () => undefined;
+        assert.deepEqual(lazy.render(20), none.render(20));
+    });
+
+    test("createPromptEditor passes its second argument to the editor's surfaceTheme", () => {
+        const read = () => surfaceTheme as never;
+        const editor = createPromptEditor(() => true, read)(
+            tui as never,
+            theme as never,
+            keybindings,
+        ) as PromptEditor;
+        assert.equal(editor.surfaceTheme, read);
+        const plainEditor = createPromptEditor(() => true)(
+            tui as never,
+            theme as never,
+            keybindings,
+        ) as PromptEditor;
+        assert.equal(plainEditor.surfaceTheme, undefined);
+    });
 });

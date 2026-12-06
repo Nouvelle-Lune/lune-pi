@@ -21,7 +21,8 @@ The dock **replaces Pi's built-in footer**, so every statistic it showed stays v
 | Dock | Module cells, one per contributing extension | `(provider) model • thinking level • 48.2 tok/s`                                                                    |
 | Info | Working directory, git branch, session name  | Cache `W`rite, cache `R`ead, `CH` cache hit, tokens `↑in ↓out`, cost, context use (`used/window · share`), `(auto)` |
 
-Statuses set by other extensions through `ctx.ui.setStatus()` follow on a row of their own.
+Statuses set by other extensions through `ctx.ui.setStatus()` follow on a row of their own. A
+status that does not fit is dropped whole, last first, and a dim `+N` counts the hidden ones.
 The statistics sit on a fixed grid against the right edge. Every statistic owns a slot of fixed
 width and keeps it whether or not it has data, so no bar or label ever moves while a session runs.
 Text starts one column after its bar, with the label attached to its number; a growing number uses
@@ -60,13 +61,15 @@ directory is fitted against the full reservation, so it does not move as numbers
 session name goes before the project folder, and the branch goes last. Below 40 columns the model
 is hidden so the cells keep the whole row.
 Provider shows only when more than one is available, and `(auto)` reflects the compaction setting
-read when the session starts.
+read when the session starts. Both are dim; blue is kept for the focus pointer and the speed while
+a response generates. The branch is body text beside the muted directory.
 
 Every cell composes exactly one physical row. Plugins own their complete text, markers and theme
 styling. Dock selects a level, allocates horizontal width, separates cells with a dim bar and
 highlights the selected contribution. Focus places `❯` directly beside the selected module using
 existing space, so module spacing and content widths stay the same. The highlight preserves plugin
-status colors. In `ruled` and `boxed`, key hints ride the rule under the cells. With no contributions
+status colors. In `ruled` and `boxed`, key hints ride the rule under the cells. Each key is a key cap
+on the raised surface, with its action in muted text beside it. With no contributions
 the model and info rows still render.
 
 Pi allows one custom footer: if another extension installs its own after the dock, that footer
