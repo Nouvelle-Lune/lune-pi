@@ -9,7 +9,7 @@ import {
     badge,
     hoverText,
     indexLabel,
-    keyCap,
+    keyLabel,
     paintRow,
     sectionLabel,
     stageBadge,
@@ -22,37 +22,33 @@ function themeFixture() {
     return getThemeByName("dark")!;
 }
 const plain = stripVTControlCharacters;
+// SGR background codes: 40-47, 48;..., 100-107.
+const ANY_BG = /\x1b\[(?:4[0-8]|10[0-7])[;m]/;
 
-test("badge is an uppercase label padded by one space on the raised surface", () => {
+test("badge is an uppercase label without padding or background", () => {
     const theme = themeFixture();
     const actual = badge(theme, "think");
-    assert.equal(plain(actual), " THINK ");
-    assert.equal(
-        actual,
-        theme.style(" THINK ", { fg: "text", bg: surface(theme, "surfaceRaised") }),
-    );
+    assert.equal(plain(actual), "THINK");
+    assert.equal(actual, theme.style("THINK", { fg: "text" }));
+    assert.doesNotMatch(actual, ANY_BG);
 });
 
-test("stageBadge names the stage and badge layers choose the surface", () => {
+test("stageBadge names the stage in its stage color without padding or background", () => {
     const theme = themeFixture();
-    assert.equal(plain(stageBadge(theme, "edit")), " EDIT ");
-    assert.equal(plain(stageBadge(theme, "search")), " SEARCH ");
-    const color = stageColor(theme, "read");
-    assert.equal(
-        stageBadge(theme, "read", "surfaceActive"),
-        theme.style(" READ ", { fg: color, bg: surface(theme, "surfaceActive") }),
-    );
-    assert.equal(
-        stageBadge(theme, "read"),
-        theme.style(" READ ", { fg: color, bg: surface(theme, "surfaceRaised") }),
-    );
+    assert.equal(plain(stageBadge(theme, "edit")), "EDIT");
+    assert.equal(plain(stageBadge(theme, "search")), "SEARCH");
+    const actual = stageBadge(theme, "read");
+    const expected = theme.style("READ", { fg: stageColor(theme, "read") });
+    assert.equal(actual, expected);
+    assert.doesNotMatch(actual, ANY_BG);
 });
 
-test("keyCap shows the key padded on the raised surface in body text", () => {
+test("keyLabel shows the key as unpadded body text without a background", () => {
     const theme = themeFixture();
-    const actual = keyCap(theme, "esc");
-    assert.equal(plain(actual), " esc ");
-    assert.equal(actual, theme.style(" esc ", { fg: "text", bg: surface(theme, "surfaceRaised") }));
+    const actual = keyLabel(theme, "esc");
+    assert.equal(plain(actual), "esc");
+    assert.equal(actual, theme.fg("text", "esc"));
+    assert.doesNotMatch(actual, ANY_BG);
 });
 
 test("indexLabel uppercases parts and joins them with a slash", () => {

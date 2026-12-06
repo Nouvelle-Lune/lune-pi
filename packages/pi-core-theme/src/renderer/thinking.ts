@@ -174,7 +174,7 @@ export function installThinking(
             const elapsed = running ? Date.now() - active!.since : elapsedDone;
             // The stage chip names the phase; the mark carries its life, like a tool row's moon.
             const mark = running ? statusMark("running", theme) : theme.fg("dim", THINKING_MARK);
-            const chip = stageBadge(theme, "thinking", open ? "surfaceActive" : "surfaceRaised");
+            const chip = stageBadge(theme, "thinking");
             const heading = this.title
                 ? `${mark} ${chip} ${theme.fg("thinkingText", this.title)}`
                 : `${mark} ${chip}`;

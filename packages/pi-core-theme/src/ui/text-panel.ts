@@ -9,7 +9,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { indexLabel, keyCap, paintRow, surface } from "./style.ts";
+import { indexLabel, keyLabel, paintRow, surface } from "./style.ts";
 
 /** A key and its action; an empty action leaves the key cap alone. */
 type KeyHint = readonly [key: string, action: string];
@@ -80,7 +80,7 @@ function keyHints(theme: Theme, sets: readonly (readonly KeyHint[])[], width: nu
         set
             .map(
                 ([key, action]) =>
-                    keyCap(theme, key) + (action ? ` ${theme.fg("dim", action)}` : ""),
+                    keyLabel(theme, key) + (action ? ` ${theme.fg("dim", action)}` : ""),
             )
             .join("  ");
     return sets.map(render).find((text) => visibleWidth(text) <= width) ?? "";

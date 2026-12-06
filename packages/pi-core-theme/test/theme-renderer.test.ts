@@ -119,7 +119,7 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
             outputPanel &&
             outputReady &&
             // The full-output panel is recognized by its Esc key cap in the footer.
-            lines(outputPanel).some((line) => line.includes(" Esc "))
+            lines(outputPanel).some((line) => line.includes("Esc close"))
         ) {
             outputReady(outputPanel);
             outputReady = undefined;
@@ -1101,7 +1101,7 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     const heading = lines(assistant).findIndex((line) => /THINK\b/.test(line));
     assert.match(
         lines(assistant)[heading]!,
-        / THINK {1,2}· ([\d.]+s · )?\[\+\] more$/,
+        / THINK · ([\d.]+s · )?\[\+\] more$/,
         "The hint trails the heading row",
     );
     assert.match(lines(assistant)[heading + 1]!, /^ {3}\S/, "Preview rows are indented 3 columns");
@@ -1125,12 +1125,17 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     runtime.emit("message_end", { message });
     assert.match(
         output(assistant),
-        /^ ✻ {2}THINK/m,
+        /^ ✻ THINK/m,
         "Completed thinking keeps a plain ✻ mark before its chip",
     );
     assert.ok(
         assistant.render(120).join("\n").includes(stageBadge(runtime.theme, "thinking")),
-        "The settled heading chip names THINK in the thinking stage color on the raised surface",
+        "The settled heading chip names THINK in the thinking stage color with no background",
+    );
+    assert.doesNotMatch(
+        assistant.render(120).find((line) => /THINK\b/.test(line))!,
+        /\x1b\[(?:4[0-8]|10[0-7])[;m]/,
+        "The THINK chip paints no background in the settled state",
     );
     assert.doesNotMatch(output(assistant), /✓/);
     assert.deepEqual(message, stateBefore, "Rendering never changes the model's thinking content");
@@ -2077,14 +2082,14 @@ test("expanded tool and group hidden rows open wrapped output and scrolling reac
         );
         const panel = await ready;
         const panelRows = lines(panel);
-        const footerRow = panelRows.findIndex((row) => row.includes(" Esc "));
+        const footerRow = panelRows.findIndex((row) => row.includes("Esc close"));
         assert.equal(
             footerRow,
             panelRows.length - 2,
             "Key hints occupy the bottom footer below output",
         );
         assert.match(panelRows[footerRow - 1]!, /^├─+┤$/);
-        assert.match(panelRows[footerRow]!, / c {2}copy +Esc {2}close/);
+        assert.match(panelRows[footerRow]!, / c copy +Esc close/);
         assert.doesNotMatch(panelRows[footerRow]!, /\[|\]/);
         assert.doesNotMatch(panelRows[1]!, /↑↓|PgUp|copy|Esc/);
         assert.match(
@@ -2245,8 +2250,8 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
     const panel = await ready;
     native.renderNow();
     const screen = native.getScreenLines().map(stripVTControlCharacters);
-    const hintRow = screen.findIndex((line) => line.includes("Esc  close"));
-    const column = screen[hintRow]!.indexOf("Esc  close");
+    const hintRow = screen.findIndex((line) => line.includes("Esc close"));
+    const column = screen[hintRow]!.indexOf("Esc close");
     const panelWidth = visibleWidth(screen[hintRow - 1]!.trim());
     const baseline = panel.render(panelWidth).join("\n");
     runtime.terminalInput(`\x1b[<35;${column + 2};${hintRow + 1}M`);
@@ -2265,7 +2270,7 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
     runtime.terminalInput("\x1b[F");
     native.renderNow();
     assert.match(native.getScreenLines().map(stripVTControlCharacters).join("\n"), /native-row-99/);
-    sendClick("Esc  close");
+    sendClick("Esc close");
     assert.equal(runtime.outputPanel(), panel, "Clicking a keyboard hint has no action");
     runtime.terminalInput("\x1b");
     assert.equal(runtime.outputPanel(), undefined);

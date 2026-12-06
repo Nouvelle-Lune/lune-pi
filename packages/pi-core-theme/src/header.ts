@@ -8,7 +8,7 @@ import {
     type Component,
 } from "@earendil-works/pi-tui";
 import { palettes, type PaletteDefinition } from "./palettes/index.ts";
-import { indexLabel, keyCap } from "./ui/style.ts";
+import { indexLabel, keyLabel } from "./ui/style.ts";
 
 type MoonKey = "w" | "i" | "p" | "b" | "d";
 type MoonColors = Readonly<Record<MoonKey, Color>>;
@@ -152,9 +152,10 @@ export function createLuneHeader(
         render(width) {
             const inner = width - indent;
             if (inner < 1) return [];
-            // Blue belongs to the crescent: keys are neutral caps and the tagline stays quiet.
+            // Blue belongs to the crescent: keys are plain body text, without a background,
+            // and the tagline stays quiet.
             const hint = (key: string, action: string) =>
-                key ? `${keyCap(theme, key)} ${theme.fg("muted", action)}` : "";
+                key ? `${keyLabel(theme, key)} ${theme.fg("muted", action)}` : "";
 
             // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
             const identity = [

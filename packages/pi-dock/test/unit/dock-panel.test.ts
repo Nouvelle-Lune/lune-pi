@@ -241,7 +241,7 @@ describe("dock settings panel previews", () => {
         const text = previewLines(field("style"), "ruled", 100).join("\n");
 
         assert.match(text, /❯○ Shell/);
-        assert.match(text, /enter {2}open/);
+        assert.match(text, /enter open/);
     });
 
     it("shows the candidate presentation level", async (t) => {

@@ -46,7 +46,7 @@ const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
     read: "syntaxFunction",
     edit: "syntaxKeyword",
 };
-/** Raised layers by elevation: badges and keys sit on `raised`, hover and tooltips on `active`. */
+/** Raised layers by elevation: the prompt and open cards sit on `raised`, hover on `active`. */
 export type Surface = "surfaceRaised" | "surfaceActive";
 const SURFACES: readonly Surface[] = ["surfaceRaised", "surfaceActive"];
 // Palettes without elevation vars use Pi's nearest backgrounds, which they already tune.
@@ -109,26 +109,21 @@ const STAGE_LABELS: Readonly<Record<Stage, string>> = {
 };
 
 /**
- * A badge is a neutral index tag or an explicit status label. It sits one step above its row:
- * raised on the canvas, active inside a raised card.
+ * A badge is a neutral index tag or an explicit status label: uppercase colored text, never a
+ * filled chip, so it reads the same on any terminal background.
  */
-export function badge(
-    theme: Theme,
-    text: string,
-    fg: ThemeColor | Color = "text",
-    layer: Surface = "surfaceRaised",
-): string {
-    return theme.style(` ${text.toUpperCase()} `, { fg, bg: surface(theme, layer) });
+export function badge(theme: Theme, text: string, fg: ThemeColor | Color = "text"): string {
+    return theme.style(text.toUpperCase(), { fg });
 }
 
 /** The stage marker names the action, such as THINK in gold, never its outcome. */
-export function stageBadge(theme: Theme, stage: Stage, layer: Surface = "surfaceRaised"): string {
-    return badge(theme, STAGE_LABELS[stage], stageColor(theme, stage), layer);
+export function stageBadge(theme: Theme, stage: Stage): string {
+    return badge(theme, STAGE_LABELS[stage], stageColor(theme, stage));
 }
 
-/** A key cap: the key in body text on the raised surface, as in the header and the dock. */
-export function keyCap(theme: Theme, key: string): string {
-    return theme.style(` ${key} `, { fg: "text", bg: surface(theme, "surfaceRaised") });
+/** A key in body text without a background, as in the header and the dock. */
+export function keyLabel(theme: Theme, key: string): string {
+    return theme.fg("text", key);
 }
 
 /** Uppercase parts joined by " / ", such as `OUTPUT` or `LUNE / CONTEXT`. */

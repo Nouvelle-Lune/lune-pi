@@ -182,7 +182,7 @@ describe("dock renderer", () => {
             unfocused.indexOf("item5") - 1,
             "the mark abuts the selected cell",
         );
-        assert.doesNotMatch(focused, /enter {2}open/, "key hints belong to the footer rule");
+        assert.doesNotMatch(focused, /enter open/, "key hints belong to the footer rule");
         assert.equal(
             focused.length,
             focused.trimEnd().length,

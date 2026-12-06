@@ -258,15 +258,15 @@ test("copy failures are reported without closing the selected category or claimi
 
 const footer = (lines: string[]) => lines.at(-2)!;
 
-test("a single output footer shows key caps with dim actions", () => {
+test("a single output footer shows plain keys with dim actions", () => {
     const runtime = fixture([{ label: "Output", content: numbered(5) }]);
     const raw = runtime.panel.render(120);
     const text = stripVTControlCharacters(footer(raw));
-    assert.match(text, / ↑↓ {2}scroll/);
-    assert.match(text, / c {2}copy/);
-    assert.match(text, / Esc {2}close/);
-    // Caps are padded by one space, so adjacent hints are never fused.
-    assert.doesNotMatch(text, /Esc close/);
+    assert.match(text, / ↑↓ scroll/);
+    assert.match(text, / c copy/);
+    assert.match(text, / Esc close/);
+    // Keys are unpadded, so each hint is separated from the next by two spaces.
+    assert.match(text, /copy {2}Esc close/);
 });
 
 test("the category footer lists category navigation and closes with Esc", () => {
@@ -275,13 +275,13 @@ test("the category footer lists category navigation and closes with Esc", () => 
         { label: "Memory", content: "b" },
     ]);
     const text = footer(runtime.render(120));
-    assert.match(text, / ↑↓ {2}categories/);
-    assert.match(text, / Esc {2}close/);
+    assert.match(text, / ↑↓ categories/);
+    assert.match(text, / Esc close/);
 });
 
 test("the footer picks the richest hint set that fits and never cuts a hint", () => {
     const runtime = fixture([{ label: "Output", content: numbered(5) }]);
-    const widths = [120, 70, 50, 36, 24];
+    const widths = [120, 70, 38, 30, 20];
     const shown = widths.map((width) => {
         const lines = runtime.render(width);
         for (const line of lines) assert.ok(visibleWidth(line) <= width, `fits ${width}`);
