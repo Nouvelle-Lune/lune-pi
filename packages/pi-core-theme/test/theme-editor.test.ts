@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
     keyText,
@@ -7,10 +10,18 @@ import {
     type ExtensionAPI,
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager } from "@earendil-works/pi-tui";
 import { createThemeExtension } from "../src/extension.ts";
-import { createPromptEditor } from "../src/ui/prompt-editor.ts";
+import { PromptEditor } from "../src/ui/prompt-editor.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
+
+const buildEditor = (factory: unknown) =>
+    (factory as (...args: unknown[]) => unknown)(
+        { terminal: { rows: 40 }, requestRender() {} },
+        { borderColor: (t: string) => t, selectList: {} },
+        new KeybindingsManager({}),
+    );
 
 type Handler = (event: unknown, context: ExtensionContext) => unknown;
 
@@ -72,9 +83,11 @@ test("enabled theme with a UI installs the prompt editor and shutdown removes it
     const runtime = await fixture(t);
     await runtime.writeScope("global", { enabled: true, mode: "off" });
     await runtime.emit("session_start");
-    assert.deepEqual(runtime.sets, [createPromptEditor]);
+    assert.equal(runtime.sets.length, 1);
+    assert.ok(buildEditor(runtime.sets[0]) instanceof PromptEditor);
     await runtime.emit("session_shutdown");
-    assert.deepEqual(runtime.sets, [createPromptEditor, undefined]);
+    assert.equal(runtime.sets.length, 2);
+    assert.equal(runtime.sets[1], undefined);
 });
 
 test("disabling the theme removes the prompt editor", async (t) => {
@@ -82,7 +95,8 @@ test("disabling the theme removes the prompt editor", async (t) => {
     await runtime.writeScope("global", { enabled: true, mode: "off" });
     await runtime.emit("session_start");
     await runtime.section().fields[0]!.set(false, "global");
-    assert.deepEqual(runtime.sets, [createPromptEditor, undefined]);
+    assert.equal(runtime.sets.length, 2);
+    assert.equal(runtime.sets[1], undefined);
 });
 
 test("an editor owned by another extension is not replaced or cleared", async (t) => {
@@ -103,7 +117,7 @@ test("shutdown keeps a factory that replaced ours", async (t) => {
     // Another extension takes over the slot after our install.
     runtime.takeOver(other);
     await runtime.emit("session_shutdown");
-    assert.deepEqual(runtime.sets, [createPromptEditor]);
+    assert.equal(runtime.sets.length, 1);
     assert.equal(runtime.current(), other);
 });
 
@@ -126,4 +140,22 @@ test("a ui without editor hooks does not break the enabled theme", async (t) => 
     await runtime.emit("session_start");
     await runtime.emit("session_shutdown");
     assert.deepEqual(runtime.sets, []);
+});
+
+test("imagePlaceholders setting reaches the installed editor", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "theme-editor-img-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const image = join(dir, "pic.png");
+    await writeFile(image, "x");
+    const texts: Record<string, string> = {};
+    for (const imagePlaceholders of [true, false]) {
+        const runtime = await fixture(t);
+        await runtime.writeScope("global", { enabled: true, mode: "off", imagePlaceholders });
+        await runtime.emit("session_start");
+        const editor = buildEditor(runtime.sets[0]) as PromptEditor;
+        editor.insertTextAtCursor(image);
+        texts[String(imagePlaceholders)] = editor.getText();
+        await runtime.emit("session_shutdown");
+    }
+    assert.deepEqual(texts, { true: "[Image #1]", false: image });
 });

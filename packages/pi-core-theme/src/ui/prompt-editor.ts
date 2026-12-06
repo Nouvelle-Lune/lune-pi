@@ -1,18 +1,104 @@
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { ImagePlaceholders } from "./image-placeholders.ts";
 
 /** Two columns: the arrow and one space, so the fake cursor never sits in column 0. */
 export const PROMPT_GUTTER = 2;
 const ARROW = "❯";
 
-type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
 
-/** Pi's own editor with a prompt arrow in the left gutter of the first input line. */
+type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+type SubmitHandler = NonNullable<CustomEditor["onSubmit"]>;
+
+/** The text of one whole bracketed paste, as Pi's terminal delivers it. */
+function pastedText(data: string): string | undefined {
+    if (!data.startsWith(PASTE_START) || !data.endsWith(PASTE_END)) return undefined;
+    const text = data.slice(PASTE_START.length, -PASTE_END.length);
+    return text.includes(PASTE_END) ? undefined : text;
+}
+
+/** Pi's bash mode; its commands need the paths as written, quotes included. */
+const isBashCommand = (text: string) => text.trimStart().startsWith("!");
+
+/** Whether pasted images show as placeholders; read on each paste, so a settings change applies at once. */
+export type CollapseImages = () => boolean;
+
+/**
+ * Pi's own editor with a prompt arrow in the left gutter of the first input line. Pasted images,
+ * from the clipboard, a file drop or a Finder copy, show as `[Image #n]` while collapseImages
+ * allows it; every text Pi takes out of the editor has the paths, also after it is turned off.
+ */
 export class PromptEditor extends CustomEditor {
-    constructor(...[tui, theme, keybindings, options]: ConstructorParameters<typeof CustomEditor>) {
+    private readonly images = new ImagePlaceholders();
+    private readonly collapseImages: CollapseImages;
+
+    constructor(
+        collapseImages: CollapseImages,
+        ...[tui, theme, keybindings, options]: ConstructorParameters<typeof CustomEditor>
+    ) {
         super(tui, theme, keybindings, {
             ...options,
             paddingX: Math.max(PROMPT_GUTTER, options?.paddingX ?? 0),
         });
+        this.collapseImages = collapseImages;
+        // Enter submits through a private Editor method that expands only Pi's own paste markers,
+        // and Pi assigns onSubmit after construction, so the handler is wrapped on assignment.
+        let submit: SubmitHandler | undefined;
+        Object.defineProperty(this, "onSubmit", {
+            configurable: true,
+            enumerable: true,
+            get: () => submit,
+            set: (handler: SubmitHandler | undefined) => {
+                submit = handler && ((text) => handler(this.images.expand(text)));
+            },
+        });
+    }
+
+    // Terminals paste an image or dropped files as their paths.
+    override handleInput(data: string): void {
+        const pasted = pastedText(data);
+        const collapsed =
+            pasted === undefined || !this.collapsing(this.getText())
+                ? pasted
+                : this.images.collapse(pasted);
+        if (pasted === undefined || collapsed === pasted) {
+            super.handleInput(data);
+            return;
+        }
+        // Pi spaces a pasted path from a word before the cursor; a placeholder does not start like a path.
+        const space = /^[/~.]/.test(pasted) && /\w/.test(this.characterBeforeCursor()) ? " " : "";
+        super.handleInput(`${PASTE_START}${space}${collapsed}${PASTE_END}`);
+    }
+
+    // Pi's Ctrl+V inserts the path of a clipboard image or of files copied in Finder.
+    override insertTextAtCursor(text: string): void {
+        super.insertTextAtCursor(
+            this.collapsing(this.getText()) ? this.images.collapse(text) : text,
+        );
+    }
+
+    override setText(text: string): void {
+        super.setText(this.collapsing(text) ? this.images.collapse(text) : text);
+    }
+
+    override getExpandedText(): string {
+        return this.images.expand(super.getExpandedText());
+    }
+
+    // Pi also fills history from earlier sessions; numbering their images would skip numbers here.
+    override addToHistory(text: string): void {
+        super.addToHistory(this.collapsing(text) ? this.images.collapseKnown(text) : text);
+    }
+
+    /** Whether image paths in an input of this text become placeholders. */
+    private collapsing(text: string): boolean {
+        return !isBashCommand(text) && this.collapseImages();
+    }
+
+    private characterBeforeCursor(): string {
+        const { line, col } = this.getCursor();
+        return col > 0 ? (this.getLines()[line]?.[col - 1] ?? "") : "";
     }
 
     // Pi re-applies its editorPaddingX setting through this; a smaller value would eat the gutter.
@@ -30,20 +116,26 @@ export class PromptEditor extends CustomEditor {
     }
 }
 
-/** Matches the options Pi gives its default editor. */
-export const createPromptEditor: EditorFactory = (tui, theme, keybindings) =>
-    new PromptEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+/** An editor factory with the options Pi gives its default editor. */
+export function createPromptEditor(collapseImages: CollapseImages): EditorFactory {
+    return (tui, theme, keybindings) =>
+        new PromptEditor(collapseImages, tui, theme, keybindings, { embedWorkingStatus: true });
+}
 
 /**
  * Installs the prompt editor unless another extension already owns the editor slot; wrapping an
  * arbitrary editor factory cannot be done safely. Returns a release that only removes its own factory.
  */
-export function installPromptEditor(ui: ExtensionContext["ui"]): (() => void) | undefined {
+export function installPromptEditor(
+    ui: ExtensionContext["ui"],
+    collapseImages: CollapseImages,
+): (() => void) | undefined {
     if (typeof ui.setEditorComponent !== "function" || typeof ui.getEditorComponent !== "function")
         return undefined;
     if (ui.getEditorComponent()) return undefined;
-    ui.setEditorComponent(createPromptEditor);
+    const factory = createPromptEditor(collapseImages);
+    ui.setEditorComponent(factory);
     return () => {
-        if (ui.getEditorComponent() === createPromptEditor) ui.setEditorComponent(undefined);
+        if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);
     };
 }

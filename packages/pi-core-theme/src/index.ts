@@ -179,7 +179,10 @@ export function registerTheme(
             }
             syncTerminalColors();
             const wantEditor = enabled && context.hasUI;
-            if (wantEditor && !releaseEditor) releaseEditor = installPromptEditor(context.ui);
+            if (wantEditor && !releaseEditor)
+                releaseEditor = installPromptEditor(context.ui, () =>
+                    view.get("imagePlaceholders"),
+                );
             else if (!wantEditor) {
                 releaseEditor?.();
                 releaseEditor = undefined;
