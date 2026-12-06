@@ -45,7 +45,35 @@ const MIN_MODEL_ROW_WIDTH = 40;
 const MIN_BOX_WIDTH = 24;
 
 /** Longest first, so a narrow row still advertises some key. */
-const KEY_HINTS = ["←→ select · enter open · esc back", "enter open · esc back", "enter open"];
+const KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[] = [
+    [
+        ["←→", "select"],
+        ["enter", "open"],
+        ["esc", "back"],
+    ],
+    [
+        ["enter", "open"],
+        ["esc", "back"],
+    ],
+    [["enter", "open"]],
+];
+
+/**
+ * Each key is a keycap on the raised surface with its action beside it, as in the Core Theme
+ * header; the cap, not a color, marks the key.
+ */
+function keyHints(theme: Theme): string[] {
+    return KEY_HINTS.map((hint) =>
+        hint
+            .map(
+                ([key, action]) =>
+                    theme.bg("userMessageBg", theme.fg("text", ` ${key} `)) +
+                    " " +
+                    theme.fg("muted", action),
+            )
+            .join("  "),
+    );
+}
 
 interface Rows {
     dock: string | undefined;
@@ -92,9 +120,9 @@ export class DockFooter {
         const row = this.cells.render(input.entries, width, theme, input.selectedId, input.mode)[0];
         if (row === undefined) return [];
         if (input.selectedId === undefined) return [row];
-        for (const hint of KEY_HINTS) {
+        for (const hint of keyHints(theme)) {
             const gap = width - visibleWidth(row) - visibleWidth(hint);
-            if (gap >= 3) return [row + " ".repeat(gap) + theme.fg("dim", hint)];
+            if (gap >= 3) return [row + " ".repeat(gap) + hint];
         }
         return [row];
     }
@@ -211,8 +239,8 @@ export class DockFooter {
         // Minimal has no info row to share the line with, so the right side may claim more of it.
         const budget = Math.floor(width * (minimal ? 0.6 : 0.5)) - SEPARATOR_WIDTH;
         if (inlineHints && input.selectedId !== undefined) {
-            const hint = KEY_HINTS.find((candidate) => visibleWidth(candidate) <= budget);
-            if (hint) return flush(theme.fg("dim", hint));
+            const hint = keyHints(theme).find((candidate) => visibleWidth(candidate) <= budget);
+            if (hint) return flush(hint);
         }
         if (!status || width < MIN_MODEL_ROW_WIDTH) return flush("");
         if (minimal && layout.showUsage) {
@@ -259,12 +287,12 @@ export class DockFooter {
 
     /** The hint rides the rule under the cells, so it never takes width from a cell or the model. */
     private renderHintRule(width: number, theme: Theme): string {
-        for (const hint of KEY_HINTS) {
+        for (const hint of keyHints(theme)) {
             const fill = width - visibleWidth(hint) - 3;
             if (fill < 3) continue;
             return (
                 theme.fg("borderMuted", "─".repeat(fill)) +
-                ` ${theme.fg("dim", hint)} ` +
+                ` ${hint} ` +
                 theme.fg("borderMuted", "─")
             );
         }

@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { formatTokens } from "../utils/format-tokens.ts";
+import { indexLabel } from "./style.ts";
 import { TextPanel, type TextPanelItem, type TextPanelOptions } from "./text-panel.ts";
 
 type Color = Parameters<Theme["fg"]>[0];
@@ -137,7 +138,9 @@ function renderDocument(content: string, width: number, theme: Theme): string[] 
 function renderHeader(usage: ContextUsage, width: number, theme: Theme): string[] {
     const { tokens, contextWindow, percent } = usage;
     const color: Color = percent !== null && percent >= 90 ? "warning" : "accent";
-    const title = theme.fg("accent", "◐ ") + theme.bold(theme.fg("text", "LUNE · Context"));
+    // Blue belongs to the crescent; the surface name is an index label.
+    const title =
+        theme.fg("accent", "◐ ") + theme.bold(indexLabel(theme, ["Lune", "Context"], "text"));
     const amount = `${tokens === null ? "?" : formatTokens(tokens)} / ${contextWindow > 0 ? formatTokens(contextWindow) : "?"} tokens`;
     const remaining =
         tokens !== null && contextWindow > 0 ? Math.max(0, contextWindow - tokens) : null;
@@ -185,7 +188,7 @@ export function createContextPanel(
         title: "LUNE · Context",
         maxHeight: 24,
         items,
-        navigationTitle: "Categories · est. tokens",
+        navigationTitle: "Categories / est. tokens",
         header: (width, theme) =>
             renderHeader(usage, width, theme).slice(0, host.rows() < 18 ? 1 : 3),
     });

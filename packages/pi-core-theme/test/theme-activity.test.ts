@@ -124,7 +124,7 @@ test("collapsed header joins the summary with only non-zero attention counts", (
 
     const actual = plain(card(theme, value, false).render(120))[0];
 
-    assert.equal(actual, "● Agents  5 tasks · 2 running · 1 failed · 1 cancelled");
+    assert.equal(actual, "● Agents  5 tasks · 2 running · [X] 1 failed · 1 cancelled");
 });
 
 test("the header has no trailing separator when nothing needs attention and no summary is given", (t) => {
@@ -147,9 +147,9 @@ test("collapsed rows are indented three columns and use a closing branch for the
     const actual = plain(card(theme, value, false).render(120));
 
     const expected = [
-        "● Agents  1 failed · 1 cancelled",
+        "● Agents  [X] 1 failed · 1 cancelled",
         "   ├ ● first  alpha · 1.2s",
-        "   ├ ● second · failed · exit 1",
+        "   ├ ● second · [X] failed · exit 1",
         "   └ ○ third · cancelled",
     ];
     assert.deepEqual(actual, expected);
@@ -167,7 +167,7 @@ test("collapsed output keeps the last preview lines and reports how many earlier
         "       line 3",
         "       line 4",
         "       line 5",
-        "       … 2 earlier lines · ctrl+o to expand",
+        "       [+] 2 earlier lines · ctrl+o to expand",
     ];
     assert.deepEqual(actual, expected);
 });
@@ -180,8 +180,8 @@ test("the hidden-line hint is singular for one earlier line and absent when ever
     const hint = plain(card(theme, oneHidden, false).render(120)).at(-1);
     const fitting = plain(card(theme, fits, false).render(120)).join("\n");
 
-    assert.equal(hint, "       … 1 earlier line · ctrl+o to expand");
-    assert.doesNotMatch(fitting, /…|to expand/);
+    assert.equal(hint, "       [+] 1 earlier line · ctrl+o to expand");
+    assert.doesNotMatch(fitting, /\[\+\]|to expand/);
 });
 
 test("with no preview lines the hint counts all lines without saying earlier", (t) => {
@@ -192,8 +192,8 @@ test("with no preview lines the hint counts all lines without saying earlier", (
     const manyRows = plain(card(theme, many, false).render(120));
     const singleRows = plain(card(theme, single, false).render(120));
 
-    assert.deepEqual(manyRows.slice(2), ["       … 4 lines · ctrl+o to expand"]);
-    assert.deepEqual(singleRows.slice(2), ["       … 1 line · ctrl+o to expand"]);
+    assert.deepEqual(manyRows.slice(2), ["       [+] 4 lines · ctrl+o to expand"]);
+    assert.deepEqual(singleRows.slice(2), ["       [+] 1 line · ctrl+o to expand"]);
 });
 
 test("the hint names the key supplied by the caller each time it renders", (t) => {
@@ -207,8 +207,8 @@ test("the hint names the key supplied by the caller each time it renders", (t) =
     first.invalidate();
     const after = plain(first.render(120)).at(-1);
 
-    assert.equal(before, "       … 1 line · ctrl+o to expand");
-    assert.equal(after, "       … 1 line · alt+e to expand");
+    assert.equal(before, "       [+] 1 line · ctrl+o to expand");
+    assert.equal(after, "       [+] 1 line · alt+e to expand");
 });
 
 test("output wrapped by a narrow width counts wrapped lines and keeps the wrapped tail", (t) => {
@@ -223,7 +223,7 @@ test("output wrapped by a narrow width counts wrapped lines and keeps the wrappe
         `   └ ● ${value.entries[0]!.name}`,
         `       ${"b".repeat(43)}`,
         "       cccc",
-        "       … 1 earlier line · ctrl+o to expand",
+        "       [+] 1 earlier line · ctrl+o to expand",
     ];
     assert.deepEqual(actual, expected);
 });
@@ -238,11 +238,11 @@ test("errors are shown under their row in the error colour ahead of the output, 
 
     const actual = plain(rendered);
     assert.deepEqual(actual, [
-        "● Agents  1 failed",
-        "   └ ● broken · failed",
+        "● Agents  [X] 1 failed",
+        "   └ ● broken · [X] failed",
         "       boom",
         "       second",
-        "       … 1 line · ctrl+o to expand",
+        "       [+] 1 line · ctrl+o to expand",
     ]);
     assert.ok(rendered[2]!.includes(theme.fg("error", "boom")));
     assert.ok(rendered[3]!.includes(theme.fg("error", "second")));
@@ -255,7 +255,7 @@ test("preview output uses the tool output colour and the hint uses the dim colou
     const rendered = card(theme, value, false).render(120);
 
     assert.ok(rendered[2]!.includes(theme.fg("toolOutput", "two")));
-    assert.ok(rendered[3]!.includes(theme.fg("dim", "… 1 earlier line · ctrl+o to expand")));
+    assert.ok(rendered[3]!.includes(theme.fg("dim", "[+] 1 earlier line · ctrl+o to expand")));
 });
 
 test("terminal control sequences and trailing blank lines are stripped from output", (t) => {
@@ -364,7 +364,7 @@ test("attention counts list only running, failed and cancelled calls, and call c
     const settledAttention = plain(attentionCounts(theme, settled)).filter(Boolean);
     const totals = plain([callCounts(theme, statuses), callCounts(theme, ["done"])]);
 
-    assert.deepEqual(attention, ["1 running", "2 failed", "1 cancelled"]);
+    assert.deepEqual(attention, ["1 running", "[X] 2 failed", "1 cancelled"]);
     assert.deepEqual(settledAttention, []);
-    assert.deepEqual(totals, ["6 calls · 1 running · 2 failed · 1 cancelled", "1 call"]);
+    assert.deepEqual(totals, ["6 calls · 1 running · [X] 2 failed · 1 cancelled", "1 call"]);
 });

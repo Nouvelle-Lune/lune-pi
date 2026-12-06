@@ -36,13 +36,13 @@ import {
     setThemeInstance,
 } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { ThinkingAnimation, THINKING_FRAME_MS } from "../src/renderer/thinking-animation.ts";
+import { THINKING_FPS, THINKING_FRAME_MS, thinkingFrame } from "../src/renderer/thinking-clock.ts";
 import { commandSummary, fitSummary } from "../src/renderer/tool/summary.ts";
 import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import { stageText } from "../src/ui/style.ts";
+import { hoverText, stageBadge } from "../src/ui/style.ts";
 import { framedRow } from "../src/renderer/cards.ts";
 import { richDiffSummary } from "../src/renderer/tool/diff/index.ts";
 import {
@@ -118,7 +118,8 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
         if (
             outputPanel &&
             outputReady &&
-            lines(outputPanel).some((line) => line.includes("Full output ·"))
+            // The full-output panel is recognized by its Esc key cap in the footer.
+            lines(outputPanel).some((line) => line.includes(" Esc "))
         ) {
             outputReady(outputPanel);
             outputReady = undefined;
@@ -299,8 +300,8 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
 // A running call shows a moon phase instead of a status word.
 const RUNNING_MARK = "[◐◓◑◒]";
 // Expanded cards frame their section labels; matching the whole row avoids hits on prose.
-const INPUT_LABEL = /^\s*│ input\s*$/m;
-const SCRIPT_LABEL = /^\s*│ script\s*$/m;
+const INPUT_LABEL = /^\s*│ INPUT ─+/m;
+const SCRIPT_LABEL = /^\s*│ SCRIPT ─+/m;
 function lines(component: Component, width = 120) {
     return component.render(width).map(stripVTControlCharacters);
 }
@@ -322,12 +323,12 @@ function click(component: Component, row: number, column: number, width = 120) {
 }
 function clickDisclosure(component: Component) {
     const rendered = lines(component);
-    const row = rendered.findIndex((line) => /click to show more/.test(line));
+    const row = rendered.findIndex((line) => /\[\+\] more/.test(line));
     if (row < 0) {
         click(component, 1, 1);
         return;
     }
-    const column = rendered[row]!.search(/click to show more/);
+    const column = rendered[row]!.search(/\[\+\] more/);
     click(component, row, column);
 }
 
@@ -370,7 +371,7 @@ for (const mode of ["on", "compact"] as const) {
             });
             const target = runtime.target(card);
             const collapsed = output(target);
-            assert.equal((collapsed.match(/click to show more/g) ?? []).length, 1, name);
+            assert.equal((collapsed.match(/\[\+\] more/g) ?? []).length, 1, name);
             assert.doesNotMatch(collapsed, /▸ expand|\[preview\]/);
             click(target, 0, 0);
             click(card, 1, 1);
@@ -379,7 +380,7 @@ for (const mode of ["on", "compact"] as const) {
             clickDisclosure(target);
             const expanded = output(target);
             assert.match(expanded, name === "codemode" ? SCRIPT_LABEL : INPUT_LABEL);
-            assert.doesNotMatch(expanded, /Collapse|click to show more|\[preview\]|↳/);
+            assert.doesNotMatch(expanded, /Collapse|\[\+\] more|\[preview\]|↳/);
             click(target, 3, 1);
             assert.equal(output(target), collapsed, name);
         }
@@ -566,14 +567,14 @@ test("groups expand through one hint, opening another card collapses the previou
     const first = runtime.add("read");
     runtime.add("bash", { command: "echo done" }, undefined, false);
     const group = runtime.target(first);
-    assert.match(output(group), /● tools {2}2 calls · click to show more/);
-    assert.equal((output(group).match(/click to show more/g) ?? []).length, 1);
+    assert.match(output(group), /● tools {2}2 calls · \[\+\] more/);
+    assert.equal((output(group).match(/\[\+\] more/g) ?? []).length, 1);
     clickDisclosure(group);
     assert.doesNotMatch(output(group), /Collapse/);
     assert.match(output(group), INPUT_LABEL);
     const other = runtime.add("ls");
     clickDisclosure(runtime.target(other));
-    assert.match(output(group), /click to show more/);
+    assert.match(output(group), /\[\+\] more/);
     assert.doesNotMatch(output(group), INPUT_LABEL);
     runtime.emit("message_start", { message: { role: "assistant" } });
     assert.match(output(other), INPUT_LABEL);
@@ -629,7 +630,7 @@ test("unchanged completed tools and groups reuse rendering while results, width 
         details: undefined,
         isError: true,
     });
-    assert.match(output(group), /1 failed/);
+    assert.match(output(group), /\[X\] 1 failed/);
     setConfig({ ...config, previewLines: 0 });
     assert.doesNotMatch(output(group), /file\.ts/);
     clickDisclosure(group);
@@ -699,7 +700,7 @@ test("reused streaming result and diff objects refresh rather than retaining cac
         isError: false,
     };
     const edit = runtime.add("edit", { path: "file.ts" }, edited);
-    assert.match(output(edit), /● edit {2}file\.ts · \+1 -1 · .*click to show more/);
+    assert.match(output(edit), /● edit {2}file\.ts · \+1 -1 · .*\[\+\] more/);
     assert.equal(
         lines(edit).filter((row) => row.trim()).length,
         1,
@@ -720,15 +721,15 @@ test("call trees show five rows, overflow opens every call, and panel clicks clo
     assert.doesNotMatch(output(group), /more call|↳/);
     runtime.add("bash", { command: "echo six" }, undefined, false);
     const collapsed = output(group);
-    assert.match(collapsed, /… 1 more call\b/);
+    assert.match(collapsed, /\[\+\] 1 more call\b/);
     assert.match(collapsed, /echo six/, "A settled list keeps its newest calls");
     assert.doesNotMatch(collapsed, /file-0\.ts/);
     const rendered = lines(group);
-    const row = rendered.findIndex((line) => line.includes("… 1 more call"));
+    const row = rendered.findIndex((line) => line.includes("[+] 1 more call"));
     click(group, row, rendered[row]!.indexOf("1 more call"));
     assert.match(output(group), /file-0\.ts/);
     assert.match(output(group), /echo six/);
-    assert.doesNotMatch(output(group), /Collapse|click to show more|more call/);
+    assert.doesNotMatch(output(group), /Collapse|\[\+\] more|more call/);
     click(group, 3, 100);
     assert.equal(output(group), collapsed);
 });
@@ -759,17 +760,17 @@ test("codemode replays a compact call ledger without nested write or edit diffs"
     );
     assert.equal(runtime.target(card), card, "Compact mode keeps codemode as a single card");
     const collapsed = output(card);
-    assert.match(collapsed, /● codemode {2}6 calls · 1 failed · click to show more/);
+    assert.match(collapsed, /● codemode {2}6 calls · \[X\] 1 failed · \[\+\] more/);
     assert.doesNotMatch(collapsed, /0 running|0 failed|\(|:/);
     assert.match(collapsed, /├ ● edit {2}file-1\.ts · \+1 -1 · 60ms/);
-    assert.match(collapsed, /└ ● edit {2}file-5\.ts · failed · 60ms/);
+    assert.match(collapsed, /└ ● edit {2}file-5\.ts · \[X\] failed · 60ms/);
     assert.doesNotMatch(collapsed, /file-0.ts|old_content|new_content|diff|↳/);
-    assert.match(collapsed, /… 1 more call\b/);
+    assert.match(collapsed, /\[\+\] 1 more call\b/);
     clickDisclosure(card);
     const expanded = output(card);
     assert.match(expanded, SCRIPT_LABEL);
-    assert.match(expanded, /└ ● edit {2}file-5\.ts · failed · 60ms/);
-    assert.doesNotMatch(expanded, /old_content|new_content|^\s*│ diff\s*$|diff \+|Collapse/m);
+    assert.match(expanded, /└ ● edit {2}file-5\.ts · \[X\] failed · 60ms/);
+    assert.doesNotMatch(expanded, /old_content|new_content|^\s*│ DIFF ─+|diff \+|Collapse/m);
     click(card, 4, 100);
     assert.equal(output(card), collapsed);
 });
@@ -991,11 +992,10 @@ test("thinking follows streamed tokens and animation frames request throttled re
         requested >= ticks - 2 && requested <= ticks + 2,
         `Animation requests about one render per tick, got ${requested}`,
     );
-    const animation = new ThinkingAnimation();
-    const first = animation.render(runtime.theme, 1000);
-    const second = animation.render(runtime.theme, 1000 + THINKING_FRAME_MS);
-    assert.notEqual(first, second, "Color interpolation advances between glyph changes");
-    assert.match(stripVTControlCharacters(first), /^[·✢✳✶✻✽] Thinking$/);
+    assert.equal(THINKING_FPS, 10, "The thinking clock runs at 10fps");
+    const frame = thinkingFrame();
+    t.mock.timers.tick(THINKING_FRAME_MS);
+    assert.equal(thinkingFrame(), frame + 1, "The clock advances one frame per frame interval");
     runtime.emit("message_end", { message });
     const requestsAtEnd = runtime.requests();
     t.mock.timers.tick(1000);
@@ -1085,11 +1085,11 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
         message,
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
-    assert.match(output(assistant), /Thinking/);
-    assert.doesNotMatch(output(assistant), /click to show more|Collapse/);
+    assert.match(output(assistant), /THINK\b/);
+    assert.doesNotMatch(output(assistant), /\[\+\] more|Collapse/);
     const initialThinking = (
         assistant as unknown as { contentContainer: Container }
-    ).contentContainer.children.find((component) => /Thinking/.test(output(component)));
+    ).contentContainer.children.find((component) => /THINK\b/.test(output(component)));
     const thinking = { type: "thinking" as const, thinking: "```mermaid\ngraph TD; newest_token" };
     message.content[0] = thinking;
     runtime.emit("message_update", {
@@ -1097,17 +1097,17 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
         assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
     });
     assert.match(output(assistant), /newest_token/);
-    assert.match(output(assistant), /click to show more/);
-    const heading = lines(assistant).findIndex((line) => /Thinking/.test(line));
+    assert.match(output(assistant), /\[\+\] more/);
+    const heading = lines(assistant).findIndex((line) => /THINK\b/.test(line));
     assert.match(
         lines(assistant)[heading]!,
-        / Thinking( · [\d.]+s)? · click to show more$/,
+        / THINK {1,2}· ([\d.]+s · )?\[\+\] more$/,
         "The hint trails the heading row",
     );
     assert.match(lines(assistant)[heading + 1]!, /^ {3}\S/, "Preview rows are indented 3 columns");
     assert.equal(
         (assistant as unknown as { contentContainer: Container }).contentContainer.children.find(
-            (component) => /Thinking/.test(output(component)),
+            (component) => /THINK\b/.test(output(component)),
         ),
         initialThinking,
     );
@@ -1118,18 +1118,19 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
         assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
     });
     assert.match(output(assistant), /expanded_stream_token/);
-    assert.doesNotMatch(output(assistant), /Collapse|click to show more/);
+    assert.doesNotMatch(output(assistant), /Collapse|\[\+\] more/);
     click(assistant, 2, 90);
-    assert.match(output(assistant), /click to show more/);
+    assert.match(output(assistant), /\[\+\] more/);
     const stateBefore = structuredClone(message);
     runtime.emit("message_end", { message });
-    assert.match(output(assistant), /^ ✻ Thinking/m, "Completed thinking keeps a plain ✻ mark");
+    assert.match(
+        output(assistant),
+        /^ ✻ {2}THINK/m,
+        "Completed thinking keeps a plain ✻ mark before its chip",
+    );
     assert.ok(
-        assistant
-            .render(120)
-            .join("\n")
-            .includes(stageText(runtime.theme, "thinking", "Thinking")),
-        "The settled heading label uses the thinking stage color",
+        assistant.render(120).join("\n").includes(stageBadge(runtime.theme, "thinking")),
+        "The settled heading chip names THINK in the thinking stage color on the raised surface",
     );
     assert.doesNotMatch(output(assistant), /✓/);
     assert.deepEqual(message, stateBefore, "Rendering never changes the model's thinking content");
@@ -1261,9 +1262,9 @@ for (const mode of ["on", "compact"] as const) {
         // The parent script is still running even though all eight nested calls settled.
         assert.match(
             output(card),
-            new RegExp(`${RUNNING_MARK} codemode {2}8 calls · click to show more`),
+            new RegExp(`${RUNNING_MARK} codemode {2}8 calls · \\[\\+\\] more`),
         );
-        assert.match(output(card), /… 3 more calls/);
+        assert.match(output(card), /\[\+\] 3 more calls/);
         clickDisclosure(card);
         const expanded = output(card);
         for (let index = 0; index < 8; index++)
@@ -1276,7 +1277,7 @@ for (const mode of ["on", "compact"] as const) {
         assert.deepEqual(settled, running);
         assert.match(output(card), /● read {2}step-7\.ts/);
         assert.doesNotMatch(output(card), /step-0\.ts/);
-        assert.match(output(card), /… 3 more calls/);
+        assert.match(output(card), /\[\+\] 3 more calls/);
     });
 
     test(`${mode} grouped tools keep the newest calls when they settle and show live output only after expansion`, (t) => {
@@ -1308,7 +1309,7 @@ for (const mode of ["on", "compact"] as const) {
         }
         const last = cards.at(-1)!;
         const group = runtime.target(last);
-        assert.match(output(group), /7 calls · 1 running · click to show more/);
+        assert.match(output(group), /7 calls · 1 running · \[\+\] more/);
         assert.match(output(group), new RegExp(`${RUNNING_MARK} bash {2}echo step-6`));
         assert.doesNotMatch(output(group), /step-0/);
         const partial = {
@@ -1358,7 +1359,7 @@ for (const mode of ["on", "compact"] as const) {
             isError: false,
         });
         runtime.emit("tool_execution_end", { toolCallId: "tool-6", isError: false });
-        assert.match(output(group), /● bash {2}7 calls$/m);
+        assert.match(output(group), /● bash {2}7 calls · \[-\] less$/m);
         click(group, 0, 100);
         const settled = lines(group);
         assert.equal(settled.length, running.length, "Settling keeps the collapsed row count");
@@ -1511,7 +1512,7 @@ for (const mode of ["on", "compact"] as const) {
         assert.equal(settled.length, 6, "Five calls and the overflow row");
         assert.match(settled[0]!, /list-2\.ts/);
         assert.match(settled[4]!, /list-6\.ts/);
-        assert.match(settled[5]!, /… 2 more calls/);
+        assert.match(settled[5]!, /\[\+\] 2 more calls/);
     });
 }
 
@@ -1626,7 +1627,7 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
             /nested-line-39/,
             "Browsing a child output preserves its expanded parent",
         );
-        assert.doesNotMatch(parent, /click to show more/);
+        assert.doesNotMatch(parent, /\[\+\] more/);
         runtime.emit("tool_execution_end", {
             toolCallId: "child",
             parentToolCallId: "tool-0",
@@ -1636,7 +1637,7 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
                 details: undefined,
             },
         });
-        assert.match(output(card), /1 failed/);
+        assert.match(output(card), /\[X\] 1 failed/);
         assert.match(output(card), /nested-build-failed/);
     });
 }
@@ -1655,8 +1656,8 @@ test("thinking uses live summary stages, reserves its initial row and retains al
         message: initial,
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
-    const expectedRow = lines(assistant).findIndex((line) => /Thinking/.test(line));
-    assert.doesNotMatch(output(assistant), /click to show more/);
+    const expectedRow = lines(assistant).findIndex((line) => /THINK\b/.test(line));
+    assert.doesNotMatch(output(assistant), /\[\+\] more/);
     const first = structuredClone(initial);
     first.content[0] = { type: "thinking", thinking: "**First stage**\n\nfirst-stage-body" };
     runtime.emit("message_update", {
@@ -1665,7 +1666,7 @@ test("thinking uses live summary stages, reserves its initial row and retains al
     });
     assistant.updateContent(first, true);
     assert.equal(
-        lines(assistant).findIndex((line) => /Thinking/.test(line)),
+        lines(assistant).findIndex((line) => /THINK\b/.test(line)),
         expectedRow,
     );
     const latest = structuredClone(first);
@@ -1745,7 +1746,7 @@ test("thinking tokens survive late native refreshes and final messages remain au
     });
     assistant.updateContent(latest, true);
     assert.match(output(assistant), /expanded-newest-token/);
-    assert.doesNotMatch(output(assistant), /click to show more/);
+    assert.doesNotMatch(output(assistant), /\[\+\] more/);
     const completed = structuredClone(expanded);
     completed.content[0] = { type: "thinking", thinking: "authoritative-final-thinking" };
     runtime.emit("message_end", { message: completed });
@@ -1774,7 +1775,7 @@ test("thinking run assembly preserves interleaved native prose, streamed bodies 
     const before = output(assistant);
     assert.match(before, /Native assistant prose/);
     assert.match(before, /earlier-thinking/);
-    const expectedRow = lines(assistant).findLastIndex((line) => /Thinking/.test(line));
+    const expectedRow = lines(assistant).findLastIndex((line) => /THINK\b/.test(line));
     const latest = structuredClone(initial);
     latest.content[2] = { type: "thinking", thinking: "latest-thinking-after-prose" };
     runtime.emit("message_update", {
@@ -1784,7 +1785,7 @@ test("thinking run assembly preserves interleaved native prose, streamed bodies 
     assistant.updateContent(latest, true);
     const actual = output(assistant);
     assert.equal(
-        lines(assistant).findLastIndex((line) => /Thinking/.test(line)),
+        lines(assistant).findLastIndex((line) => /THINK\b/.test(line)),
         expectedRow,
     );
     assert.equal((actual.match(/Native assistant prose/g) ?? []).length, 1);
@@ -1874,9 +1875,9 @@ test("codemode shows live nested calls despite empty or stale partial metadata a
         isError: true,
         durationMs: 90,
     });
-    assert.match(output(card), /2 calls · 1 failed/);
+    assert.match(output(card), /2 calls · \[X\] 1 failed/);
     assert.doesNotMatch(output(card), /running/);
-    assert.match(output(card), /● bash {2}npm run build · failed · 90ms/);
+    assert.match(output(card), /● bash {2}npm run build · \[X\] failed · 90ms/);
 });
 
 for (const mode of ["on", "compact"] as const) {
@@ -2076,14 +2077,14 @@ test("expanded tool and group hidden rows open wrapped output and scrolling reac
         );
         const panel = await ready;
         const panelRows = lines(panel);
-        const footerRow = panelRows.findIndex((row) => row.includes("Full output ·"));
+        const footerRow = panelRows.findIndex((row) => row.includes(" Esc "));
         assert.equal(
             footerRow,
             panelRows.length - 2,
             "Key hints occupy the bottom footer below output",
         );
         assert.match(panelRows[footerRow - 1]!, /^├─+┤$/);
-        assert.match(panelRows[footerRow]!, /c to copy · Esc to close/);
+        assert.match(panelRows[footerRow]!, / c {2}copy +Esc {2}close/);
         assert.doesNotMatch(panelRows[footerRow]!, /\[|\]/);
         assert.doesNotMatch(panelRows[1]!, /↑↓|PgUp|copy|Esc/);
         assert.match(
@@ -2190,8 +2191,8 @@ test("native fullscreen motion clears disclosure hover after leaving a hint or t
     const baseline = card.render(120).join("\n");
     runtime.tui.renderNow();
     const rendered = lines(runtime.chat);
-    const row = rendered.findIndex((line) => line.includes("click to show more"));
-    const column = rendered[row]!.indexOf("click to show more");
+    const row = rendered.findIndex((line) => line.includes("[+] more"));
+    const column = rendered[row]!.indexOf("[+] more");
     runtime.terminalInput(`\x1b[<35;${column + 1};${row + 1}M`);
     assert.notEqual(
         card.render(120).join("\n"),
@@ -2236,7 +2237,7 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
         runtime.terminalInput(`\x1b[<0;${column + 1};${row + 1}M`);
         runtime.terminalInput(`\x1b[<0;${column + 1};${row + 1}m`);
     };
-    sendClick("click to show more");
+    sendClick("[+] more");
     assert.match(output(runtime.chat), INPUT_LABEL);
     const ready = runtime.nextOutput();
     sendClick("more output · click to view full output");
@@ -2244,8 +2245,8 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
     const panel = await ready;
     native.renderNow();
     const screen = native.getScreenLines().map(stripVTControlCharacters);
-    const hintRow = screen.findIndex((line) => line.includes("Esc to close"));
-    const column = screen[hintRow]!.indexOf("Esc to close");
+    const hintRow = screen.findIndex((line) => line.includes("Esc  close"));
+    const column = screen[hintRow]!.indexOf("Esc  close");
     const panelWidth = visibleWidth(screen[hintRow - 1]!.trim());
     const baseline = panel.render(panelWidth).join("\n");
     runtime.terminalInput(`\x1b[<35;${column + 2};${hintRow + 1}M`);
@@ -2264,7 +2265,7 @@ test("native fullscreen clicks open a grouped output browser, its keys scroll, a
     runtime.terminalInput("\x1b[F");
     native.renderNow();
     assert.match(native.getScreenLines().map(stripVTControlCharacters).join("\n"), /native-row-99/);
-    sendClick("Esc to close");
+    sendClick("Esc  close");
     assert.equal(runtime.outputPanel(), panel, "Clicking a keyboard hint has no action");
     runtime.terminalInput("\x1b");
     assert.equal(runtime.outputPanel(), undefined);
@@ -2306,7 +2307,7 @@ test("a mounted host publishes the activity renderer, which renders the host's e
     runtime.mounted.dispose();
 
     assert.equal(published?.version, 1);
-    assert.deepEqual(rendered.slice(-1), ["       … 2 lines · ctrl+o to expand"]);
+    assert.deepEqual(rendered.slice(-1), ["       [+] 2 lines · ctrl+o to expand"]);
     assert.equal(LUNE_THEME_RENDERER in globalThis, false);
 });
 
@@ -2393,11 +2394,11 @@ test("a group formed around a click-opened card starts open and stays open at th
     const opened = output(group);
     assert.notEqual(group, first);
     assert.match(opened, INPUT_LABEL);
-    assert.doesNotMatch(opened, /click to show more/);
+    assert.doesNotMatch(opened, /\[\+\] more/);
 
     runtime.emit("message_start", assistantStart);
     assert.match(output(group), INPUT_LABEL);
-    assert.doesNotMatch(output(group), /click to show more/);
+    assert.doesNotMatch(output(group), /\[\+\] more/);
 });
 
 test("opening another card collapses a group that inherited its open card", (t) => {
@@ -2411,7 +2412,7 @@ test("opening another card collapses a group that inherited its open card", (t) 
     const other = runtime.add("ls");
     clickDisclosure(runtime.target(other));
 
-    assert.match(output(group), /click to show more/);
+    assert.match(output(group), /\[\+\] more/);
     assert.doesNotMatch(output(group), INPUT_LABEL);
     assert.match(output(other), INPUT_LABEL);
 });
@@ -2466,32 +2467,32 @@ test("a keyed activity card shows clickable hints instead of the keyboard hint",
 
     const actual = lines(render({}));
 
-    assert.match(actual[0]!, /^● Agents.*click to show more$/);
-    assert.ok(actual.some((row) => /… 3 earlier lines$/.test(row)));
+    assert.match(actual[0]!, /^● Agents.*\[\+\] more$/);
+    assert.ok(actual.some((row) => /\[\+\] 3 earlier lines$/.test(row)));
     assert.ok(actual.every((row) => !/ctrl\+o/.test(row)));
 });
 
 test("clicking the heading hint expands a keyed card and clicking its content collapses it", (t) => {
     const { render } = activityFixture(t);
     const card = render({});
-    const { row, column } = hintAt(card, /click to show more/);
+    const { row, column } = hintAt(card, /\[\+\] more/);
 
     const opened = mouse(card, "click", row, column);
 
     assert.equal(opened?.handled, true);
     assert.match(output(card), /out 1\b/);
-    assert.doesNotMatch(output(card), /click to show more|earlier lines/);
+    assert.doesNotMatch(output(card), /\[\+\] more|earlier lines/);
 
     const closed = mouse(card, "click", 1, 5);
     assert.equal(closed?.handled, true);
     assert.doesNotMatch(output(card), /out 1\b/);
-    assert.match(output(card), /click to show more/);
+    assert.match(output(card), /\[\+\] more/);
 });
 
 test("clicking the earlier-lines row expands a keyed card", (t) => {
     const { render } = activityFixture(t);
     const card = render({});
-    const { row, column } = hintAt(card, /… 3 earlier lines/);
+    const { row, column } = hintAt(card, /\[\+\] 3 earlier lines/);
 
     const result = mouse(card, "click", row, column);
 
@@ -2503,7 +2504,7 @@ test("clicks away from the hints, with other buttons or with mouse disabled do n
     const { render } = activityFixture(t);
     const card = render({});
     const baseline = output(card);
-    const { row, column } = hintAt(card, /click to show more/);
+    const { row, column } = hintAt(card, /\[\+\] more/);
 
     const onEntry = mouse(card, "click", 1, 5);
     const rightButton = mouse(card, "click", row, column, "right");
@@ -2519,11 +2520,10 @@ test("clicks away from the hints, with other buttons or with mouse disabled do n
 test("hovering a hint highlights it with the accent color and moving away restores it", (t) => {
     const { runtime, render } = activityFixture(t);
     const card = render({});
-    const rawHint = (rows: readonly string[]) =>
-        rows[0]!.slice(rows[0]!.indexOf("click to show more") - 20);
-    const accent = runtime.theme.fg("accent", "click to show more");
-    const dim = runtime.theme.fg("dim", "click to show more");
-    const { row, column } = hintAt(card, /click to show more/);
+    const rawHint = (rows: readonly string[]) => rows[0]!.slice(rows[0]!.indexOf("[+] more") - 20);
+    const accent = hoverText(runtime.theme, "[+] more");
+    const dim = runtime.theme.fg("dim", "[+] more");
+    const { row, column } = hintAt(card, /\[\+\] more/);
     assert.ok(rawHint(card.render(120)).includes(dim));
 
     const over = mouse(card, "move", row, column);
@@ -2542,7 +2542,7 @@ test("a card rebuilt with the same key stays open, another key and a changed hos
     const { render } = activityFixture(t);
     const key = {};
     const first = render(key);
-    const { row, column } = hintAt(first, /click to show more/);
+    const { row, column } = hintAt(first, /\[\+\] more/);
     mouse(first, "click", row, column);
 
     const sameKey = output(render(key));
@@ -2552,7 +2552,7 @@ test("a card rebuilt with the same key stays open, another key and a changed hos
 
     assert.match(sameKey, /out 1\b/);
     assert.doesNotMatch(otherKey, /out 1\b/);
-    assert.match(otherKey, /click to show more/);
+    assert.match(otherKey, /\[\+\] more/);
     assert.match(hostOpened, /out 1\b/);
     assert.doesNotMatch(hostClosed, /out 1\b/);
 });
@@ -2562,7 +2562,7 @@ test("opening another card collapses a click-opened activity card, an assistant 
     const key = {};
     const open = () => {
         const card = render(key);
-        const { row, column } = hintAt(card, /click to show more/);
+        const { row, column } = hintAt(card, /\[\+\] more/);
         mouse(card, "click", row, column);
         return card;
     };
@@ -2583,7 +2583,7 @@ test("an activity card that Pi's expand toggle took over is not closed by openin
     const { runtime, render } = activityFixture(t);
     const key = {};
     const card = render(key);
-    const { row, column } = hintAt(card, /click to show more/);
+    const { row, column } = hintAt(card, /\[\+\] more/);
     mouse(card, "click", row, column);
 
     assert.match(output(render(key, true)), /out 1\b/);
@@ -2600,8 +2600,8 @@ test("an activity card without a key has no click targets", (t) => {
     const result = mouse(card, "click", 0, 5);
 
     assert.equal(result, undefined);
-    assert.doesNotMatch(output(card), /click to show more/);
-    assert.match(output(card), /… 3 earlier lines · ctrl\+o to expand/);
+    assert.doesNotMatch(output(card), /\[\+\] more/);
+    assert.match(output(card), /\[\+\] 3 earlier lines · ctrl\+o to expand/);
 });
 
 const FULL_OUTPUT_ROW = "… more output · click to view full output";
@@ -2628,7 +2628,7 @@ function expandedActivity(
     const render = (options: { key?: object } = { key }) =>
         published.renderActivity(activity, { expanded: false, ...options }, runtime.theme);
     const card = render();
-    const { row, column } = hintAt(card, /click to show more/);
+    const { row, column } = hintAt(card, /\[\+\] more/);
     mouse(card, "click", row, column);
     return { runtime, card, render };
 }
@@ -2691,7 +2691,7 @@ test("clicking the full-output row opens the complete output under the entry's t
     assert.match(output(panel), /out 1\b[\s\S]*out 6\b/);
     assert.match(output(card), /out 4\b/);
     assert.match(output(card), /click to view full output/);
-    assert.doesNotMatch(output(card), /click to show more/);
+    assert.doesNotMatch(output(card), /\[\+\] more/);
 });
 
 test("clicking an expanded card away from its full-output row still collapses it", (t) => {
@@ -2701,7 +2701,7 @@ test("clicking an expanded card away from its full-output row still collapses it
 
     assert.equal(result?.handled, true);
     assert.equal(runtime.outputPanel(), undefined);
-    assert.match(output(card), /click to show more/);
+    assert.match(output(card), /\[\+\] more/);
     assert.doesNotMatch(output(card), /click to view full output/);
 });
 
@@ -2714,7 +2714,12 @@ test("hovering one entry's full-output row lights only that row and moving away 
         ],
         3,
     );
-    const accent = runtime.theme.fg("accent", FULL_OUTPUT_ROW);
+    // The row is repainted on the active surface, so compare the styled text start rather than the closing codes.
+    const hoverStart = hoverText(runtime.theme, FULL_OUTPUT_ROW);
+    const accent = hoverStart.slice(
+        0,
+        hoverStart.indexOf(FULL_OUTPUT_ROW) + FULL_OUTPUT_ROW.length,
+    );
     const dim = runtime.theme.fg("dim", FULL_OUTPUT_ROW);
     const rows = lines(card);
     const first = rows.findIndex((row) => row.includes(FULL_OUTPUT_ROW));
@@ -2739,15 +2744,15 @@ test("hovering one entry's full-output row lights only that row and moving away 
 test("hovering the earlier-lines row of a collapsed keyed card lights the heading hint with it", (t) => {
     const { runtime, render } = activityFixture(t);
     const card = render({});
-    const accent = (text: string) => runtime.theme.fg("accent", text);
-    const { row, column } = hintAt(card, /… 3 earlier lines/);
+    const accent = (text: string) => hoverText(runtime.theme, text);
+    const { row, column } = hintAt(card, /\[\+\] 3 earlier lines/);
 
     const over = mouse(card, "move", row, column);
     const hovered = card.render(120);
 
     assert.equal(over?.render, true);
-    assert.ok(hovered[0]!.endsWith(accent("click to show more")));
-    assert.ok(hovered[row]!.includes(accent("… 3 earlier lines")));
+    assert.ok(hovered[0]!.endsWith(accent("[+] more")));
+    assert.ok(hovered[row]!.includes(accent("[+] 3 earlier lines")));
 });
 
 test("an expanded card without a key shows all output and no full-output row", (t) => {
@@ -2881,7 +2886,7 @@ test("a click-opened tool card is expanded again after Pi rebuilds the transcrip
     const rebuilt = runtime.add("ls");
 
     assert.match(output(rebuilt), INPUT_LABEL);
-    assert.doesNotMatch(output(rebuilt), /click to show more/);
+    assert.doesNotMatch(output(rebuilt), /\[\+\] more/);
 });
 
 test("a click-opened group re-forms expanded after a rebuild, whether it has two or three calls", (t) => {
@@ -2901,7 +2906,7 @@ test("a click-opened group re-forms expanded after a rebuild, whether it has two
         const group = runtime.target(rebuiltFirst);
         assert.notEqual(group, rebuiltFirst, `${extra + 1} calls form a group`);
         assert.match(output(group), INPUT_LABEL);
-        assert.doesNotMatch(output(group), /click to show more/);
+        assert.doesNotMatch(output(group), /\[\+\] more/);
     }
 });
 
@@ -2912,7 +2917,7 @@ test("a tool card that was not click-opened stays collapsed after a rebuild", (t
     runtime.rebuildChat();
     const rebuilt = runtime.add("ls");
 
-    assert.match(output(rebuilt), /click to show more/);
+    assert.match(output(rebuilt), /\[\+\] more/);
     assert.doesNotMatch(output(rebuilt), INPUT_LABEL);
 });
 
@@ -2927,7 +2932,7 @@ test("a tool card the user collapsed again stays collapsed after a rebuild", (t)
     runtime.rebuildChat();
     const rebuilt = runtime.add("ls");
 
-    assert.match(output(rebuilt), /click to show more/);
+    assert.match(output(rebuilt), /\[\+\] more/);
     assert.doesNotMatch(output(rebuilt), INPUT_LABEL);
 });
 
@@ -2941,7 +2946,7 @@ test("opening another card after a rebuild collapses the reopened card", (t) => 
     const other = runtime.add("read");
     clickDisclosure(runtime.target(other));
 
-    assert.match(output(reopened), /click to show more/);
+    assert.match(output(reopened), /\[\+\] more/);
     assert.doesNotMatch(output(reopened), INPUT_LABEL);
     assert.match(output(other), INPUT_LABEL);
 });
@@ -2957,14 +2962,14 @@ test("a collapsed tool group keeps its cached lines when another target is hover
     const expanded = addGroup();
     const hovered = addGroup();
     assert.notEqual(collapsed, expanded);
-    const open = hintAt(expanded, /click to show more/);
+    const open = hintAt(expanded, /\[\+\] more/);
     mouse(expanded, "click", open.row, open.column);
     assert.match(output(expanded), INPUT_LABEL);
     const collapsedBefore = collapsed.render(120);
     const expandedBefore = expanded.render(120);
     assert.equal(collapsed.render(120), collapsedBefore, "Baseline render is cached");
 
-    const hint = hintAt(hovered, /click to show more/);
+    const hint = hintAt(hovered, /\[\+\] more/);
     const over = mouse(hovered, "move", hint.row, hint.column);
     const collapsedOver = collapsed.render(120);
     const expandedOver = expanded.render(120);
@@ -2986,7 +2991,7 @@ test("a collapsed group still re-renders when its own hint is hovered", (t) => {
     runtime.add("read", { path: "other.ts" }, undefined, false);
     const group = runtime.target(runtime.chat.children.at(-1)!);
     const before = group.render(120);
-    const hint = hintAt(group, /click to show more/);
+    const hint = hintAt(group, /\[\+\] more/);
 
     mouse(group, "move", hint.row, hint.column);
     const actual = group.render(120);

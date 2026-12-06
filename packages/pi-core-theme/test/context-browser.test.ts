@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ContextUsage, type Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { backgroundAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { createPalette } from "../src/palette.ts";
 import { palettes, type PaletteName } from "../src/palettes/index.ts";
+import { surface } from "../src/ui/style.ts";
 import { createContextPanel } from "../src/ui/context-browser.ts";
 
 const categories = [
@@ -87,7 +88,12 @@ test("every Lune palette and a live palette change repaint the header, selection
         const colored = frame.join("\n");
         assert.ok(colored.includes(theme.fg("accent", "◐ ")));
         assert.ok(colored.includes(theme.bold(theme.fg("mdHeading", "/project/AGENTS.md"))));
-        const selectionPrefix = theme.bg("selectedBg", "selection").split("selection")[0]!;
+        // The selected row rises to the palette's active surface.
+        const active = surface(theme, "surfaceActive");
+        const selectionPrefix =
+            typeof active === "string"
+                ? theme.getBgAnsi(active)
+                : backgroundAnsi(active, theme.getColorMode());
         assert.ok(colored.includes(selectionPrefix));
         const plain = frame.map(stripVTControlCharacters);
         if (previousPlain) assert.deepEqual(plain, previousPlain);
@@ -258,4 +264,21 @@ test("copying the overview retains exact Pi totals and raw categories without re
             ),
         );
     assert.doesNotMatch(runtime.copied[0]!, /adjustment|Category estimate:|billing|estimator/i);
+});
+
+test("the context title is the crescent followed by the LUNE / CONTEXT index label", () => {
+    const runtime = fixture();
+    const colored = runtime.panel.render(112).join("\n");
+    const theme = runtime.theme();
+    const expected = theme.fg("accent", "◐ ") + theme.bold(theme.fg("text", "LUNE / CONTEXT"));
+    assert.ok(colored.includes(expected), "crescent in accent, label in bold body text");
+    assert.match(runtime.render().join("\n"), /◐ LUNE \/ CONTEXT/);
+    assert.doesNotMatch(runtime.render().join("\n"), /LUNE · Context/);
+});
+
+test("the navigation pane is titled CATEGORIES / EST. TOKENS in dim uppercase", () => {
+    const runtime = fixture();
+    const colored = runtime.panel.render(112).join("\n");
+    assert.ok(colored.includes(runtime.theme().fg("dim", "CATEGORIES / EST. TOKENS")));
+    assert.doesNotMatch(runtime.render().join("\n"), /Categories · est\. tokens/i);
 });

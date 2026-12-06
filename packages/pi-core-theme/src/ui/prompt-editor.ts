@@ -1,5 +1,6 @@
-import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { ImagePlaceholders } from "./image-placeholders.ts";
+import { paintRow, surface } from "./style.ts";
 
 /** Two columns: the arrow and one space, so the fake cursor never sits in column 0. */
 export const PROMPT_GUTTER = 2;
@@ -23,15 +24,20 @@ const isBashCommand = (text: string) => text.trimStart().startsWith("!");
 
 /** Whether pasted images show as placeholders; read on each paste, so a settings change applies at once. */
 export type CollapseImages = () => boolean;
+/** The live Pi theme, read on each render so a palette change repaints the prompt surface. */
+export type PromptTheme = () => Theme | undefined;
 
 /**
  * Pi's own editor with a prompt arrow in the left gutter of the first input line. Pasted images,
  * from the clipboard, a file drop or a Finder copy, show as `[Image #n]` while collapseImages
  * allows it; every text Pi takes out of the editor has the paths, also after it is turned off.
+ * The input rows sit on the raised surface, between Pi's own borders.
  */
 export class PromptEditor extends CustomEditor {
     private readonly images = new ImagePlaceholders();
     private readonly collapseImages: CollapseImages;
+    /** When set, the input rows sit on the raised surface between the two borders. */
+    surfaceTheme?: PromptTheme;
 
     constructor(
         collapseImages: CollapseImages,
@@ -112,14 +118,31 @@ export class PromptEditor extends CustomEditor {
         const padding = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
         if (padding >= PROMPT_GUTTER && lines.length > 1)
             lines[1] = this.borderColor(ARROW) + lines[1]!.slice(1);
+        const theme = this.surfaceTheme?.();
+        // Pi keeps the count private; without it the rows keep the terminal background.
+        const rows = (this as unknown as { renderedVisibleLineCount?: unknown })
+            .renderedVisibleLineCount;
+        if (theme && typeof rows === "number" && rows + 2 <= lines.length) {
+            const background = surface(theme, "surfaceRaised");
+            for (let row = 1; row <= rows; row++)
+                lines[row] = paintRow(theme, lines[row]!, background);
+        }
         return lines;
     }
 }
 
 /** An editor factory with the options Pi gives its default editor. */
-export function createPromptEditor(collapseImages: CollapseImages): EditorFactory {
-    return (tui, theme, keybindings) =>
-        new PromptEditor(collapseImages, tui, theme, keybindings, { embedWorkingStatus: true });
+export function createPromptEditor(
+    collapseImages: CollapseImages,
+    surfaceTheme?: PromptTheme,
+): EditorFactory {
+    return (tui, theme, keybindings) => {
+        const editor = new PromptEditor(collapseImages, tui, theme, keybindings, {
+            embedWorkingStatus: true,
+        });
+        editor.surfaceTheme = surfaceTheme;
+        return editor;
+    };
 }
 
 /**
@@ -133,7 +156,7 @@ export function installPromptEditor(
     if (typeof ui.setEditorComponent !== "function" || typeof ui.getEditorComponent !== "function")
         return undefined;
     if (ui.getEditorComponent()) return undefined;
-    const factory = createPromptEditor(collapseImages);
+    const factory = createPromptEditor(collapseImages, () => ui.theme);
     ui.setEditorComponent(factory);
     return () => {
         if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);

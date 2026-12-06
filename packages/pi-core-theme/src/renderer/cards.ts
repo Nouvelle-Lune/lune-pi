@@ -7,7 +7,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision, getToolDisplayConfig } from "../config/config.ts";
-import { Disclosure } from "../ui/disclosure.ts";
+import { Disclosure, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
@@ -32,7 +32,16 @@ import {
     type ToolActivity,
 } from "./tool/activity.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { branch, SEPARATOR, SHOW_MORE, sectionLabel } from "../ui/style.ts";
+import {
+    branch,
+    hoverText,
+    paintRow,
+    SEPARATOR,
+    SHOW_LESS,
+    SHOW_MORE,
+    sectionLabel,
+    surface,
+} from "../ui/style.ts";
 
 export const NATIVE_RENDERERS = Symbol.for("pi.lune.core.theme.native-renderers");
 export type LuneRenderers = ToolRenderers & { [NATIVE_RENDERERS]: ToolRenderers | undefined };
@@ -78,14 +87,10 @@ export function framedRow(theme: Theme, content: string, width: number, hovered 
     if (width < 4) return truncateToWidth(content, width, "");
     const inner = width - 3;
     const body = truncateToWidth(content, inner, "…");
-    const line = `${theme.fg(hovered ? "accent" : "borderMuted", "│")} ${body}${" ".repeat(Math.max(0, inner - visibleWidth(body)))} `;
-    const background = hovered ? "selectedBg" : config.expandedCardBackground;
-    // Truncation resets SGR; nested diff colors also release their own background.
-    const painted = line.replace(
-        /\x1b\[(?:0|49)?m/g,
-        (reset) => reset + theme.getBgAnsi(background),
-    );
-    return theme.bg(background, painted);
+    const line = `${theme.fg(hovered ? "text" : "borderMuted", "│")} ${body}${" ".repeat(Math.max(0, inner - visibleWidth(body)))} `;
+    // Hover lifts the row one elevation step, to the active surface, instead of a blue wash.
+    const background = hovered ? surface(theme, "surfaceActive") : config.expandedCardBackground;
+    return paintRow(theme, line, background);
 }
 // Nested previews start under the call name, past the tree branch and status mark.
 const NESTED_INDENT = "    ";
@@ -399,7 +404,7 @@ class ToolCard implements Component {
             return [];
         }
         const rows = [
-            sectionLabel(this.theme, script === undefined ? "input" : "script"),
+            sectionLabel(this.theme, script === undefined ? "input" : "script", inner),
             ...lines.slice(0, config.expandedInputMaxLines),
         ];
         if (
@@ -501,7 +506,8 @@ class ToolCard implements Component {
             return rows;
         }
         const lines = [...calls];
-        if (rich || output.trim()) lines.push("", sectionLabel(theme, rich ? "diff" : "output"));
+        if (rich || output.trim())
+            lines.push("", sectionLabel(theme, rich ? "diff" : "output", Math.max(1, width - 3)));
         if (rich) {
             // The diff owns its cached array; attach the browsing action to a copy.
             const body = [...rich.render(Math.max(1, width - 3))];
@@ -563,10 +569,8 @@ class ToolCard implements Component {
         }
         target.content = content;
         this.hiddenRows.set(row, target);
-        return this.theme.fg(
-            this.hover.has(target) ? "accent" : "dim",
-            truncateToWidth(text, width),
-        );
+        const label = truncateToWidth(text, width);
+        return this.hover.has(target) ? hoverText(this.theme, label) : this.theme.fg("dim", label);
     }
     /** Standalone hints live on the heading; only call lists add a trailing overflow row. */
     private addControls(lines: string[], width: number, open: boolean) {
@@ -616,7 +620,7 @@ class ToolCard implements Component {
                       status,
                   );
         }
-        const hint = open || grouped ? "" : SHOW_MORE;
+        const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? visibleWidth(SEPARATOR) + visibleWidth(hint) : 0;
         const line = renderToolLine(theme, (open ? inner : width - 1) - reserve, {
             name: this.name,
@@ -626,7 +630,7 @@ class ToolCard implements Component {
             durationMs: durationMs(context),
             detail: this.detail(status, open, width),
         });
-        if (open) return framedRow(theme, line, width);
+        if (open) return framedRow(theme, hint ? openHint(theme, inner, line) : line, width);
         if (!hint) return truncateToWidth(` ${line}`, width, "");
         return this.disclosure.render(theme, width, 0, this.hovered, ` ${line}`);
     }

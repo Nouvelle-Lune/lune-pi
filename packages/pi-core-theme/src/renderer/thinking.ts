@@ -8,13 +8,13 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import { Disclosure } from "../ui/disclosure.ts";
+import { Disclosure, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
-import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import { thinkingFrame } from "./thinking-clock.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR, stageText } from "../ui/style.ts";
+import { SEPARATOR, stageBadge, statusMark } from "../ui/style.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 
@@ -75,7 +75,6 @@ export function installThinking(
         private preview = "";
         private title?: string;
         private readonly disclosure = new Disclosure();
-        private readonly animation = new ThinkingAnimation();
         private layout?: { key: unknown[]; lines: string[] };
         private rendered?: { key: unknown[]; lines: string[] };
         private bodyRevision = 0;
@@ -173,19 +172,23 @@ export function installThinking(
                 this.layout = { key: layoutKey, lines: rows };
             }
             const elapsed = running ? Date.now() - active!.since : elapsedDone;
-            const heading = running
-                ? this.animation.render(theme, Date.now())
-                : `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thinking")}`;
-            const row = [
-                heading,
-                this.title ? theme.fg("thinkingText", this.title) : "",
-                elapsed ? theme.fg("dim", `${(elapsed / 1000).toFixed(1)}s`) : "",
-            ]
-                .filter(Boolean)
-                .join(theme.fg("dim", SEPARATOR));
+            // The stage chip names the phase; the mark carries its life, like a tool row's moon.
+            const mark = running ? statusMark("running", theme) : theme.fg("dim", THINKING_MARK);
+            const chip = stageBadge(theme, "thinking", open ? "surfaceActive" : "surfaceRaised");
+            const heading = this.title
+                ? `${mark} ${chip} ${theme.fg("thinkingText", this.title)}`
+                : `${mark} ${chip}`;
+            const row = elapsed
+                ? `${heading}${theme.fg("dim", `${SEPARATOR}${(elapsed / 1000).toFixed(1)}s`)}`
+                : heading;
             this.disclosure.reset();
             const top = open
-                ? framedRow(theme, row, width, hovered)
+                ? framedRow(
+                      theme,
+                      this.text.trim() ? openHint(theme, inner, row) : row,
+                      width,
+                      hovered,
+                  )
                 : this.text.trim()
                   ? this.disclosure.render(theme, width, 0, hovered, ` ${row}`)
                   : truncateToWidth(` ${row}`, width, "");

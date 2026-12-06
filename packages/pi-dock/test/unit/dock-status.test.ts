@@ -1362,11 +1362,51 @@ describe("dock extension status row", () => {
         assert.equal(actual && stripTerminalSequences(actual), " alpha beta");
     });
 
-    it("truncates with an ellipsis instead of exceeding the width", () => {
+    it("drops a status that does not fit whole and counts it, never cutting its text", () => {
         const actual = renderStatusRow(["a-very-long-status-text"], 10, identityTheme)!;
 
         assert.ok(visibleWidth(actual) <= 10, `row exceeds the width: ${JSON.stringify(actual)}`);
-        assert.match(stripTerminalSequences(actual), /…/);
+        assert.equal(stripTerminalSequences(actual), " +1");
+    });
+
+    it("drops the last statuses first and keeps the leading ones whole with a +N count", () => {
+        const statuses = ["alpha", "beta", "gamma"];
+
+        const actual = (width: number) =>
+            stripTerminalSequences(renderStatusRow(statuses, width, identityTheme)!);
+
+        assert.equal(actual(40), " alpha beta gamma");
+        assert.equal(actual(14), " alpha beta +1");
+        assert.equal(actual(9), " alpha +2");
+        assert.equal(actual(3), " +3");
+    });
+
+    it("returns an empty row when not even the count fits", () => {
+        assert.equal(renderStatusRow(["alpha", "beta"], 2, identityTheme), "");
+    });
+
+    it("never contains an ellipsis at any width", () => {
+        const statuses = ["alpha", "beta-status", "gamma"];
+        for (let width = 0; width <= 40; width++) {
+            const actual = renderStatusRow(statuses, width, identityTheme)!;
+            assert.ok(visibleWidth(actual) <= width, `width ${width}`);
+            assert.doesNotMatch(actual, /…/, `width ${width}`);
+        }
+    });
+
+    it("dims the +N count", () => {
+        const recording: string[] = [];
+        const theme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => {
+                recording.push(`${color}:${text}`);
+                return text;
+            },
+        } as unknown as typeof identityTheme;
+
+        renderStatusRow(["alpha", "beta"], 9, theme);
+
+        assert.deepEqual(recording, ["dim:+1"]);
     });
 });
 
@@ -1579,5 +1619,46 @@ describe("dock context cell", () => {
         renderContextCell(createStatus({ context: createContext(null, 200_000) }), theme);
 
         assert.deepEqual(colorsOf(cell(null, null, 200_000)), ["muted"]);
+    });
+});
+
+describe("dock info colors", () => {
+    /** Every colour request, so a test sees which role the dock gave to each text. */
+    function recorder() {
+        const requests: { color: string; text: string }[] = [];
+        const theme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => {
+                requests.push({ color, text });
+                return text;
+            },
+        } as unknown as typeof identityTheme;
+        const colorOf = (part: string) =>
+            requests.filter((request) => request.text.includes(part)).map((r) => r.color);
+        return { theme, colorOf };
+    }
+
+    it("draws the provider in dim, not the accent", () => {
+        const { theme, colorOf } = recorder();
+
+        renderModelSegment(createStatus({ showProvider: true }), theme, 60);
+
+        assert.deepEqual(colorOf("(anthropic)"), ["dim"]);
+    });
+
+    it("draws the (auto) compaction mark in dim", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus({ autoCompact: true }), 160, theme);
+
+        assert.deepEqual(colorOf("(auto)"), ["dim"]);
+    });
+
+    it("draws the git branch in body text, not the accent", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus(), 160, theme);
+
+        assert.deepEqual(colorOf("(main)"), ["text"]);
     });
 });

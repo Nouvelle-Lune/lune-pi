@@ -1,11 +1,15 @@
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { parseColor, type Color } from "@earendil-works/pi-tui";
+import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
+import { backgroundAnsi, parseColor, type Color } from "@earendil-works/pi-tui";
 import { palettes } from "../palettes/index.ts";
 import { animationFrame, type CallStatus } from "../renderer/tool/activity.ts";
 
 // Every Lune surface shares this vocabulary so cards, call trees and thinking read as one system.
 export const SEPARATOR = " · ";
-export const SHOW_MORE = "click to show more";
+// Index labels name a section or surface; identifiers such as tool names never pass through them.
+export const LABEL_SEPARATOR = " / ";
+// Disclosure shows its real state: [+] opens a collapsed surface, [-] closes an open one.
+export const SHOW_MORE = "[+] more";
+export const SHOW_LESS = "[-] less";
 export const BRANCH = "├";
 export const LAST_BRANCH = "└";
 // A running call waxes through the moon; settled calls are full or new moons.
@@ -42,19 +46,41 @@ const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
     read: "syntaxFunction",
     edit: "syntaxKeyword",
 };
-const paletteStages = new Map<string, Partial<Record<Stage, Color>>>(
+/** Raised layers by elevation: badges and keys sit on `raised`, hover and tooltips on `active`. */
+export type Surface = "surfaceRaised" | "surfaceActive";
+const SURFACES: readonly Surface[] = ["surfaceRaised", "surfaceActive"];
+// Palettes without elevation vars use Pi's nearest backgrounds, which they already tune.
+const SURFACE_FALLBACK: Readonly<Record<Surface, ThemeBg>> = {
+    surfaceRaised: "userMessageBg",
+    surfaceActive: "selectedBg",
+};
+type PaletteVar = Stage | Surface;
+const paletteVars = new Map<string, Partial<Record<PaletteVar, Color>>>(
     Object.entries(palettes).map(([name, { definition }]) => {
         const vars: Readonly<Record<string, string>> = definition.vars;
-        const stages = STAGES.filter((stage) => vars[stage]).map((stage) => [
-            stage,
-            parseColor(vars[stage]!),
-        ]);
-        return [name, Object.fromEntries(stages)];
+        const known = [...STAGES, ...SURFACES]
+            .filter((key) => vars[key])
+            .map((key) => [key, parseColor(vars[key]!)]);
+        return [name, Object.fromEntries(known)];
     }),
 );
+const paletteVar = (theme: Theme, key: PaletteVar) => paletteVars.get(theme.name ?? "")?.[key];
 
 export function stageColor(theme: Theme, stage: Stage): Color {
-    return paletteStages.get(theme.name ?? "")?.[stage] ?? theme.colors[STAGE_FALLBACK[stage]];
+    return paletteVar(theme, stage) ?? theme.colors[STAGE_FALLBACK[stage]];
+}
+
+export function surface(theme: Theme, layer: Surface): Color | ThemeBg {
+    return paletteVar(theme, layer) ?? SURFACE_FALLBACK[layer];
+}
+
+/** Paints a whole row; truncation resets SGR, and nested colors release their own background. */
+export function paintRow(theme: Theme, line: string, background: ThemeBg | Color): string {
+    const code =
+        typeof background === "string"
+            ? theme.getBgAnsi(background)
+            : backgroundAnsi(background, theme.getColorMode());
+    return `${code}${line.replace(/\x1b\[(?:0|49)?m/g, (reset) => reset + code)}\x1b[49m`;
 }
 
 export function stageText(theme: Theme, stage: Stage, text: string): string {
@@ -75,10 +101,49 @@ export function toolStage(name: string): Stage | undefined {
     return TOOL_STAGES.get(name.slice(name.lastIndexOf(".") + 1));
 }
 
-/** Done is implied by its mark; failures and cancellations stay readable without color. */
+const STAGE_LABELS: Readonly<Record<Stage, string>> = {
+    thinking: "THINK",
+    search: "SEARCH",
+    read: "READ",
+    edit: "EDIT",
+};
+
+/**
+ * A badge is a neutral index tag or an explicit status label. It sits one step above its row:
+ * raised on the canvas, active inside a raised card.
+ */
+export function badge(
+    theme: Theme,
+    text: string,
+    fg: ThemeColor | Color = "text",
+    layer: Surface = "surfaceRaised",
+): string {
+    return theme.style(` ${text.toUpperCase()} `, { fg, bg: surface(theme, layer) });
+}
+
+/** The stage marker names the action, such as THINK in gold, never its outcome. */
+export function stageBadge(theme: Theme, stage: Stage, layer: Surface = "surfaceRaised"): string {
+    return badge(theme, STAGE_LABELS[stage], stageColor(theme, stage), layer);
+}
+
+/** A key cap: the key in body text on the raised surface, as in the header and the dock. */
+export function keyCap(theme: Theme, key: string): string {
+    return theme.style(` ${key} `, { fg: "text", bg: surface(theme, "surfaceRaised") });
+}
+
+/** Uppercase parts joined by " / ", such as `OUTPUT` or `LUNE / CONTEXT`. */
+export function indexLabel(theme: Theme, parts: readonly string[], color: ThemeColor = "muted") {
+    return theme.fg(color, parts.map((part) => part.toUpperCase()).join(LABEL_SEPARATOR));
+}
+
+/**
+ * Outcome markers stay readable without color. Done is implied by its mark, and running and
+ * queued stay neutral, so only failures and cancellations name themselves.
+ */
+export const OUTCOME_FAILED = "[X]";
 export function statusLabel(status: CallStatus, theme: Theme): string {
     return status === "failed"
-        ? theme.fg("error", "failed")
+        ? theme.fg("error", `${OUTCOME_FAILED} failed`)
         : status === "cancelled"
           ? theme.fg("dim", "cancelled")
           : "";
@@ -92,8 +157,19 @@ export function meta(theme: Theme, parts: readonly (string | undefined)[]): stri
         .join(theme.fg("dim", SEPARATOR));
 }
 
-export function sectionLabel(theme: Theme, label: string): string {
-    return theme.fg("dim", label);
+/**
+ * A section heading inside an open card: the muted index label, then a hairline to the row end,
+ * like a table header over its rows.
+ */
+export function sectionLabel(theme: Theme, label: string, width?: number): string {
+    const text = indexLabel(theme, [label]);
+    const rule = width === undefined ? 0 : width - label.length - 1;
+    return rule > 0 ? `${text} ${theme.fg("borderMuted", "─".repeat(rule))}` : text;
+}
+
+/** Hover is monochrome: body text on the active surface, never a blue wash. */
+export function hoverText(theme: Theme, text: string): string {
+    return theme.style(text, { fg: "text", bg: surface(theme, "surfaceActive") });
 }
 
 export function branch(theme: Theme, last: boolean): string {

@@ -71,7 +71,9 @@ Choose a palette in the Theme tab, or **Inherit Pi theme** to keep your current 
 | **Lune Core Cursor**      | Cursor-style pastel syntax on graphite          |
 | **Lune Core Codex**       | Codex-style cyan and magenta on black           |
 
-Each palette tints the crescent and thinking levels along its own gradient and keeps distinct success, error and warning tones. Night and Day follow the Lune design: a black or moon-white canvas, neutral surfaces and a neutral prompt border, with blue kept for the crescent, focus and links. Tool names take a stage color for the kind of action: read, search or edit. Turn **Palette background** on to paint the terminal background and default text in the palette's colors, so a light palette stays light on a dark terminal profile and the other way around; left off, the palette keeps your terminal's colors.
+Each palette tints the crescent and thinking levels along its own gradient and keeps distinct success, error and warning tones. Night and Day follow the Lune design: a black or moon-white canvas, neutral surfaces and a neutral prompt border, with blue kept for the crescent, focus and links. Tool names take a stage color for the kind of action: read, search or edit.
+
+The interface follows the same design language in every palette. The prompt and open cards sit on the raised surface, and a hovered row or hint on the active surface, in body text. Cards open with `[+] more` and show `[-] less` while open. Thinking is a `THINK` chip with no shimmer, a failed count reads `[X] N failed`, input and output sections are uppercase labels with a hairline rule, and header shortcuts show their keys as key caps. Turn **Palette background** on to paint the terminal background and default text in the palette's colors, so a light palette stays light on a dark terminal profile and the other way around; left off, the palette keeps your terminal's colors.
 
 ![Lune Core Theme light palette](docs/theme-light.png)
 
