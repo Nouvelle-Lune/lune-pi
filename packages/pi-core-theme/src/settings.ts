@@ -46,6 +46,7 @@ const properties = {
     animationIntervalMs: integer(300, 40, 2000),
     fullscreenMouse: Type.Boolean({ default: true }),
     showStartupHeader: Type.Boolean({ default: true }),
+    imagePlaceholders: Type.Boolean({ default: true }),
 };
 
 function object<const P extends TProperties>(fields: P) {

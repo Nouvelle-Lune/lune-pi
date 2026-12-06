@@ -10,6 +10,13 @@ All notable changes are documented here using
 - **Prompt arrow in the input box.** A `❯` in the left gutter marks the first input line, and
   the text starts at column 2, so the cursor no longer runs into the terminal margin. It is
   skipped when another extension already provides the editor.
+- **Image placeholders in the input box.** A pasted image shows as `[Image #1]`, `[Image #2]`
+  and so on, not as its long file path. This works for images pasted with Ctrl+V or with the
+  terminal's own paste, image files dragged into the terminal, and image files copied in
+  Finder. Other files keep their paths. The prompt still sends the paths, so the model reads
+  the images as before. Bash commands (`!`) keep the paths as written. Turn
+  **UI · Image placeholders** (`imagePlaceholders`) off to see the paths in the input box;
+  placeholders already in the input box still send their paths.
 
 ## [0.2.0] - 2026-11-28
 

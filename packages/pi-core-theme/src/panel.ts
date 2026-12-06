@@ -198,6 +198,11 @@ export function createThemePanel(header: HeaderOptions) {
                 description: "Show the existing Lune crescent logo and keyboard hints.",
                 preview: ({ theme }) => createLuneHeader(theme, header),
             }),
+            field("imagePlaceholders", {
+                label: "UI · Image placeholders",
+                description:
+                    "Show pasted or dropped image files as [Image #n] in the input box. The prompt still sends the paths. Turn off to see the paths.",
+            }),
         ],
     });
 }
