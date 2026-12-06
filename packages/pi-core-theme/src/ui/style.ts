@@ -181,22 +181,6 @@ export function indexLabel(
     });
 }
 
-/**
- * Outcome markers stay readable without color. Done is implied by its mark, and running and
- * queued stay neutral, so only failures, input waits and cancellations name themselves.
- */
-export const OUTCOME_FAILED = "[X]";
-export const OUTCOME_WAITING = "[?]";
-export function statusLabel(status: CallStatus, theme: Theme): string {
-    return status === "failed"
-        ? theme.fg("error", `${OUTCOME_FAILED} failed`)
-        : status === "waiting"
-          ? theme.fg("warning", `${OUTCOME_WAITING} waiting`)
-          : status === "cancelled"
-            ? theme.fg("dim", "cancelled")
-            : "";
-}
-
 /** Plain parts are dimmed; pre-styled parts keep their own color. */
 export function meta(theme: Theme, parts: readonly (string | undefined)[]): string {
     return parts

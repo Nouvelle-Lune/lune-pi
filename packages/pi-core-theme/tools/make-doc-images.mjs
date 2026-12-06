@@ -85,7 +85,7 @@ function gallery() {
         const info = [
             `${theme.bold(theme.fg("text", label))}  ${theme.fg("muted", description)}  ${theme.fg("dim", definition.name)}`,
             `${theme.fg("syntaxKeyword", "const")} ${theme.fg("syntaxVariable", "delay")} ${theme.fg("syntaxOperator", "=")} ${theme.fg("syntaxFunction", "backoff")}${theme.fg("syntaxPunctuation", "(")}${theme.fg("syntaxString", '"retry"')}${theme.fg("syntaxPunctuation", ",")} ${theme.fg("syntaxNumber", "500")}${theme.fg("syntaxPunctuation", ")")} ${theme.fg("syntaxComment", "// ms")}`,
-            `${theme.fg("success", "●")} ${stageText(theme, "read", "read")} ${theme.fg("muted", "src/retry.ts")} ${theme.fg("dim", "· 8ms")}   ${theme.fg("success", "●")} ${stageText(theme, "edit", "edit")} ${theme.fg("muted", "src/retry.ts")}   ${theme.fg("error", "●")} ${stageText(theme, "run", "bash")} ${theme.fg("muted", "npm test")} ${theme.fg("error", "· [X] failed")}`,
+            `${theme.fg("success", "●")} ${stageText(theme, "read", "read")} ${theme.fg("muted", "src/retry.ts")} ${theme.fg("dim", "· 8ms")}   ${theme.fg("success", "●")} ${stageText(theme, "edit", "edit")} ${theme.fg("muted", "src/retry.ts")}   ${theme.fg("error", "●")} ${stageText(theme, "run", "bash")} ${theme.fg("muted", "npm test")} ${theme.fg("dim", "· 1.2s")}`,
             `${theme.fg("toolDiffAdded", "+ attempts: 3")}   ${theme.fg("toolDiffRemoved", "- attempts: 1")}   ${theme.fg("mdLink", "docs/retry.md")}`,
             `${thinking.map((token) => theme.fg(token, "━━━")).join("")} ${theme.fg("dim", "thinking off → max")}`,
         ];

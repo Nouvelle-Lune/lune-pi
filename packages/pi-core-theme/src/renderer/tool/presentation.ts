@@ -1,16 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../../config/config.ts";
-import {
-    meta,
-    OUTCOME_FAILED,
-    OUTCOME_WAITING,
-    SEPARATOR,
-    stageText,
-    statusLabel,
-    statusMark,
-    toolStage,
-} from "../../ui/style.ts";
+import { meta, SEPARATOR, stageText, statusMark, toolStage } from "../../ui/style.ts";
 import type { CallStatus } from "./activity.ts";
 import { fitSummary } from "./summary.ts";
 
@@ -42,11 +33,7 @@ export function renderToolLine(
     const stage = toolStage(call.name);
     const name = stage ? stageText(theme, stage, call.name) : theme.fg("toolTitle", call.name);
     const title = `${prefix}${statusMark(call.status, theme)} ${name}`;
-    const tail = meta(theme, [
-        statusLabel(call.status, theme),
-        call.detail,
-        formatDuration(call.durationMs),
-    ]);
+    const tail = meta(theme, [call.detail, formatDuration(call.durationMs)]);
     const tailWidth = tail ? visibleWidth(SEPARATOR) + visibleWidth(tail) : 0;
     const room = Math.max(0, width - visibleWidth(title) - tailWidth - 2);
     const summary = fitSummary(call.summary, room, config.toolLabelClip || 80);
@@ -64,8 +51,8 @@ export function attentionCounts(theme: Theme, statuses: readonly CallStatus[]): 
     const cancelled = count("cancelled");
     return [
         running ? theme.fg("muted", `${running} running`) : "",
-        waiting ? theme.fg("warning", `${OUTCOME_WAITING} ${waiting} waiting`) : "",
-        failed ? theme.fg("error", `${OUTCOME_FAILED} ${failed} failed`) : "",
+        waiting ? theme.fg("warning", `${waiting} waiting`) : "",
+        failed ? theme.fg("error", `${failed} failed`) : "",
         cancelled ? `${cancelled} cancelled` : "",
     ];
 }

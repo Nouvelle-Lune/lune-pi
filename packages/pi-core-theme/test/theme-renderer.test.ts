@@ -634,7 +634,8 @@ test("unchanged completed tools and groups reuse rendering while results, width 
         details: undefined,
         isError: true,
     });
-    assert.match(output(group), /\[X\] 1 failed/);
+    assert.match(output(group), /1 failed/);
+    assert.doesNotMatch(output(group), /\[X\]/);
     setConfig({ ...config, previewLines: 0 });
     assert.doesNotMatch(output(group), /file\.ts/);
     clickDisclosure(group);
@@ -764,16 +765,17 @@ test("codemode replays a compact call ledger without nested write or edit diffs"
     );
     assert.equal(runtime.target(card), card, "Compact mode keeps codemode as a single card");
     const collapsed = output(card);
-    assert.match(collapsed, /● codemode {2}6 calls · \[X\] 1 failed · \[\+\] more/);
-    assert.doesNotMatch(collapsed, /0 running|0 failed|\(|:/);
+    assert.match(collapsed, /● codemode {2}6 calls · 1 failed · \[\+\] more/);
+    assert.doesNotMatch(collapsed, /0 running|0 failed|\(|:|\[X\]/);
     assert.match(collapsed, /├ ● edit {2}file-1\.ts · \+1 -1 · 60ms/);
-    assert.match(collapsed, /└ ● edit {2}file-5\.ts · \[X\] failed · 60ms/);
+    assert.match(collapsed, /└ ● edit {2}file-5\.ts · 60ms/);
     assert.doesNotMatch(collapsed, /file-0.ts|old_content|new_content|diff|↳/);
     assert.match(collapsed, /\[\+\] 1 more call\b/);
     clickDisclosure(card);
     const expanded = output(card);
     assert.match(expanded, SCRIPT_LABEL);
-    assert.match(expanded, /└ ● edit {2}file-5\.ts · \[X\] failed · 60ms/);
+    assert.match(expanded, /└ ● edit {2}file-5\.ts · 60ms/);
+    assert.doesNotMatch(expanded, /\[X\]|· failed/);
     assert.doesNotMatch(expanded, /old_content|new_content|^\s*│ DIFF ─+|diff \+|Collapse/m);
     click(card, 4, 100);
     assert.equal(output(card), collapsed);
@@ -1552,7 +1554,11 @@ test(`on failed standalone collapsed card carries the error on its heading witho
     const errorRows = failed.filter((row) => row.includes("Error: boom"));
     assert.equal(errorRows.length, 1, "Error text appears on exactly one row");
     assert.match(errorRows[0]!, /npm test/);
-    assert.match(errorRows[0]!, /failed/);
+    assert.doesNotMatch(errorRows[0]!, /\[X\]|· failed/);
+    const failedHeading = target
+        .render(120)
+        .find((row) => stripVTControlCharacters(row).includes("npm test"))!;
+    assert.ok(failedHeading.includes(runtime.theme.fg("error", "●")));
     clickDisclosure(target);
     const expanded = lines(target);
     assert.ok(
@@ -1563,7 +1569,7 @@ test(`on failed standalone collapsed card carries the error on its heading witho
         expanded.some((row) => /^│?\s*more detail\s*│?$/.test(row)),
         "Body shows full output",
     );
-    assert.doesNotMatch(expanded.find((row) => row.includes("failed")) ?? "", /Error: boom/);
+    assert.doesNotMatch(expanded.find((row) => row.includes("npm test")) ?? "", /Error: boom/);
 });
 
 test(`on failed collapsed card clips a very long error so the command stays visible`, (t) => {
@@ -1576,8 +1582,12 @@ test(`on failed collapsed card clips a very long error so the command stays visi
         details: undefined,
         isError: true,
     });
-    const heading = lines(target).find((row) => row.includes("failed"));
+    const heading = lines(target).find((row) => row.includes("npm run lint"));
     assert.ok(heading, "Heading row exists");
+    const coloredHeading = target
+        .render(120)
+        .find((row) => stripVTControlCharacters(row).includes("npm run lint"))!;
+    assert.ok(coloredHeading.includes(runtime.theme.fg("error", "●")));
     assert.match(heading, /npm run lint/);
     assert.match(heading, /…/);
     assert.doesNotMatch(heading, /x{200}/);
@@ -1653,7 +1663,8 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
                 details: undefined,
             },
         });
-        assert.match(output(card), /\[X\] 1 failed/);
+        assert.match(output(card), /1 failed/);
+        assert.doesNotMatch(output(card), /\[X\]/);
         assert.match(output(card), /nested-build-failed/);
     });
 }
@@ -1891,9 +1902,9 @@ test("codemode shows live nested calls despite empty or stale partial metadata a
         isError: true,
         durationMs: 90,
     });
-    assert.match(output(card), /2 calls · \[X\] 1 failed/);
-    assert.doesNotMatch(output(card), /running/);
-    assert.match(output(card), /● bash {2}npm run build · \[X\] failed · 90ms/);
+    assert.match(output(card), /2 calls · 1 failed/);
+    assert.doesNotMatch(output(card), /running|\[X\]|· failed/);
+    assert.match(output(card), /● bash {2}npm run build · 90ms/);
 });
 
 for (const mode of ["on", "compact"] as const) {
@@ -3106,6 +3117,41 @@ test("the running status mark and the running count use the muted color", () => 
     assert.ok(line.includes(theme.fg("muted", mark)), "running mark is muted");
     const counts = attentionCounts(theme, ["running", "running", "done"]);
     assert.ok(counts.includes(theme.fg("muted", "2 running")));
+});
+
+test("renderToolLine marks failed, waiting, and cancelled calls via statusMark only, and attentionCounts omits bracket prefixes", () => {
+    const theme = getThemeByName("dark")!;
+    const failed = renderToolLine(theme, 120, {
+        name: "bash",
+        summary: "npm test",
+        status: "failed",
+        durationMs: 42,
+    });
+    const waiting = renderToolLine(theme, 120, {
+        name: "ask_user_questions",
+        summary: "confirm",
+        status: "waiting",
+    });
+    const cancelled = renderToolLine(theme, 120, {
+        name: "read",
+        summary: "file.ts",
+        status: "cancelled",
+    });
+
+    assert.equal(stripVTControlCharacters(failed), "● bash  npm test · 42ms");
+    assert.ok(failed.startsWith(theme.fg("error", "●")));
+    assert.equal(stripVTControlCharacters(waiting), "? ask_user_questions  confirm");
+    assert.ok(waiting.startsWith(theme.fg("warning", "?")));
+    assert.equal(stripVTControlCharacters(cancelled), "○ read  file.ts");
+    assert.ok(cancelled.startsWith(theme.fg("dim", "○")));
+
+    const counts = attentionCounts(theme, ["running", "waiting", "failed", "failed", "cancelled"]);
+    assert.deepEqual(counts, [
+        theme.fg("muted", "1 running"),
+        theme.fg("warning", "1 waiting"),
+        theme.fg("error", "2 failed"),
+        "1 cancelled",
+    ]);
 });
 
 test("grouped staged tools color the group header with their stage color while mixed groups use toolTitle", (t) => {

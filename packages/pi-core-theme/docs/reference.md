@@ -52,8 +52,8 @@ The same **Theme** tab configures:
   Archived native bash and codemode output is read from its complete output file.
   Commands use concise argument summaries, with status and duration directly beside
   the command. Headings and tree rows share one mark: a moon phase in a neutral color that
-  turns while running, `?` for waiting (warning color, also labelled `[?] waiting`), `●` for done (success color) or failed (error color, also labelled) and
-  `○` for cancelled; composite headings give failures priority. Tool names stay
+  turns while running, `?` for waiting (warning color), `●` for done (success color) or failed (error color) and
+  `○` for cancelled; individual rows signal their state with that mark alone instead of repeating a status tag, and composite headings give failures priority. Tool names stay
   unchanged and take a stage color that names the action, not its outcome: `read`,
   `memory_location` and `subagent_status` for read; `grep`, `find`, `ls`, `web_search` and
   `tool_search` for search; `edit`, `write` and note-writing tools for edit; `bash`,

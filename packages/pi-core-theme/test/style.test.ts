@@ -21,7 +21,6 @@ import {
     stageBadge,
     stageColor,
     stageText,
-    statusLabel,
     statusMark,
     surface,
 } from "../src/ui/style.ts";
@@ -145,10 +144,12 @@ test("inkColor and inkText use the palette ink var when defined and fall back to
     );
 });
 
-test("waiting status renders a warning ? mark and [?] waiting outcome label", () => {
+test("statusMark renders semantic marks for waiting, failed, cancelled and done", () => {
     const theme = themeFixture();
     assert.equal(statusMark("waiting", theme), theme.fg("warning", "?"));
-    assert.equal(statusLabel("waiting", theme), theme.fg("warning", "[?] waiting"));
+    assert.equal(statusMark("failed", theme), theme.fg("error", "●"));
+    assert.equal(statusMark("cancelled", theme), theme.fg("dim", "○"));
+    assert.equal(statusMark("done", theme), theme.fg("success", "●"));
 });
 
 test("CallList.renderHeader colors staged group labels with their stage color and generic labels with toolTitle", () => {

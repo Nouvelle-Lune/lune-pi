@@ -29,18 +29,20 @@ All notable changes are documented here using
   `search`, `read`, `edit`, `run` and `agent`), covering built-in, shell, subagent, question,
   search and memory tools in both individual cards and grouped call-list headers. Running marks
   and the running count stay neutral instead of blue, while waiting states render `?` and
-  `[?] N waiting` in warning color. All ten bundled palettes define explicit stage, surface and
-  control-border tokens; external Pi themes fall back to syntax and theme roles.
+  `N waiting` in warning color. Individual call rows rely on their leading status mark without
+  duplicating `[X] failed` / `[?] waiting` / `cancelled` tags. All ten bundled palettes define
+  explicit stage, surface and control-border tokens; external Pi themes fall back to syntax and
+  theme roles.
 - **Lune design language across the interface.** Open cards and expanded tool groups sit on the
   raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
   active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`
   / `[+] more diff · open full diff`, show `[-] less` while open, and open long call lists with
   `[+] N more calls`. Active thinking restores the animated `✻ Thinking` gold shimmer sweep on a
-  30fps clock, a failed count reads `[X] N failed`, input/output and diff headers use uppercase
-  muted labels with `borderMuted` hairlines, GitHub admonitions use `[i]`/`[+]`/`[!]`/`[X]`
-  markers, header shortcuts show their keys in body text, and the `/context` browser uses
-  high-emphasis ink headings, rounded borders, six stage category colors and Dock-matching usage
-  meter thresholds.
+  30fps clock, group attention counts render clean `N failed` / `N waiting` labels without
+  duplicate bracket prefixes, input/output and diff headers use uppercase muted labels with
+  `borderMuted` hairlines, GitHub admonitions use `[i]`/`[+]`/`[!]`/`[X]` markers, header
+  shortcuts show their keys in body text, and the `/context` browser uses high-emphasis ink
+  headings, rounded borders, six stage category colors and Dock-matching usage meter thresholds.
 
 ## [0.2.0] - 2026-11-28
 
