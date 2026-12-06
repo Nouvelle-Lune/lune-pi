@@ -8,7 +8,7 @@ keyboard and press Enter to open its existing interface directly; there is no ac
 
 ```text
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ○ Shell │ ○ Ask                                                                │ (anthropic) claude-opus-5-5 • max
+ ○ Shell │ ○ Ask                                                                │ (anthropic) claude-opus-5-5 · max
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
    …/local-extensions/pi-recap   (main)      │ R187k │ CH 98.9% │ ↑28k  ↓5.6k │ $0.008  │  27k/1.0M · 2.7%  │ (auto)
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -18,7 +18,7 @@ The dock **replaces Pi's built-in footer**, so every statistic it showed stays v
 
 | Row  | Left                                         | Right                                                                                                               |
 | ---- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Dock | Module cells, one per contributing extension | `(provider) model • thinking level • 48.2 tok/s`                                                                    |
+| Dock | Module cells, one per contributing extension | `(provider) model · thinking level · 48.2 tok/s`                                                                    |
 | Info | Working directory, git branch, session name  | Cache `W`rite, cache `R`ead, `CH` cache hit, tokens `↑in ↓out`, cost, context use (`used/window · share`), `(auto)` |
 
 Statuses set by other extensions through `ctx.ui.setStatus()` follow on a row of their own. A
@@ -37,11 +37,17 @@ bar that leaves room within half the row, dropping the provider and then the spe
 divider alignment.
 
 The speed segment follows the thinking level (or model name for models without thinking) with single
-spaces and the same `•` bullet, as in `model • max • 48.2 tok/s`. Without a reliable measurement the
+spaces and the same `·` separator, as in `model · max · 48.2 tok/s`. Without a reliable measurement the
 entire segment stays hidden, including its separator and unit. Once measured, the latest speed stays
 visible through subsequent generation and after completion or cancellation, until a new valid
 measurement replaces it. It is highlighted while an assistant response is generating and dimmed when
 finished.
+
+When Lune Core Theme's rounded composer frame is active and Dock uses the `ruled` or `boxed` style,
+Dock attaches directly below the editor as the lower half of one continuous rounded frame (`├...┤`,
+`│...│`, `╰...╯`), embedding workspace and compact usage telemetry into the closing border so no
+duplicate horizontal rules appear between the input box and the dock. `compact`, `minimal`, `classic`
+and standalone sessions without Core Theme keep their existing frames unchanged.
 
 Speed is the provider-reported output tokens divided by Pi's measured response duration, including
 the wait for the first token, not a pure decoding benchmark. Both output tokens and duration must be

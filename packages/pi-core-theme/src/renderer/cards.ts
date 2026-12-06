@@ -36,12 +36,12 @@ import {
     branch,
     hoverText,
     paintRow,
-    SEPARATOR,
     SHOW_LESS,
     SHOW_MORE,
     sectionLabel,
     surface,
 } from "../ui/style.ts";
+import { SPINE_GUTTER, spineRail, spineStart } from "./spine.ts";
 
 export const NATIVE_RENDERERS = Symbol.for("pi.lune.core.theme.native-renderers");
 export type LuneRenderers = ToolRenderers & { [NATIVE_RENDERERS]: ToolRenderers | undefined };
@@ -57,6 +57,8 @@ export interface ToolCardControls {
     toggleTool(id: string, expanded: boolean): void;
     openOutput(title: string, content: OutputContent): void;
     isGrouped(id: string): boolean;
+    isTurnStart?(id: string): boolean;
+    spineRevision?(): number;
 }
 type CardState = {
     startedAt?: number;
@@ -91,6 +93,16 @@ export function framedRow(theme: Theme, content: string, width: number, hovered 
     // Hover lifts the row one elevation step, to the active surface, instead of a blue wash.
     const background = hovered ? surface(theme, "surfaceActive") : config.expandedCardBackground;
     return paintRow(theme, line, background);
+}
+function spineFramedRow(
+    theme: Theme,
+    content: string,
+    width: number,
+    lead: string = spineRail(theme),
+    hovered = false,
+): string {
+    const boxWidth = Math.max(1, width - SPINE_GUTTER);
+    return truncateToWidth(`${lead}${framedRow(theme, content, boxWidth, hovered)}`, width, "");
 }
 // Nested previews start under the call name, past the tree branch and status mark.
 const NESTED_INDENT = "    ";
@@ -388,7 +400,7 @@ class ToolCard implements Component {
             this.name === "codemode" && typeof this.context.args.code === "string"
                 ? this.context.args.code
                 : undefined;
-        const inner = grouped ? Math.max(1, width) : Math.max(1, width - 3);
+        const inner = grouped ? Math.max(1, width) : Math.max(1, width - SPINE_GUTTER - 3);
         const budget = previewCharacters(width, config.expandedInputMaxLines);
         const lines =
             script === undefined
@@ -416,7 +428,7 @@ class ToolCard implements Component {
             key,
             lines: grouped
                 ? rows.map((line) => truncateToWidth(line, inner, "…"))
-                : rows.map((line) => framedRow(this.theme, line, width)),
+                : rows.map((line) => spineFramedRow(this.theme, line, width)),
         };
         return this.inputCache.lines;
     }
@@ -426,12 +438,15 @@ class ToolCard implements Component {
         const current = state(context);
         const open = context.expanded;
         const grouped = this.controls()?.isGrouped(context.toolCallId) ?? false;
+        const turnStart = !grouped && (this.controls()?.isTurnStart?.(context.toolCallId) ?? false);
         const key = [
             width,
             theme.colors,
             configRevision(),
             open,
             grouped,
+            turnStart,
+            this.controls()?.spineRevision?.(),
             this.hovered,
             [...this.hiddenActions.values()].find((target) => this.hover.has(target)),
             current.revision,
@@ -443,18 +458,28 @@ class ToolCard implements Component {
         this.disclosure.reset();
         this.callList.reset();
         this.hiddenRows.clear();
-        const lines = this.renderLines(width, open, grouped);
+        const lines = this.renderLines(width, open, grouped, turnStart);
         this.rendered = { key, lines };
         return lines;
     }
     /** Groups own disclosure; standalone slots render their input, compact output or expanded rich diff. */
-    private renderLines(width: number, open: boolean, grouped: boolean): string[] {
+    private renderLines(
+        width: number,
+        open: boolean,
+        grouped: boolean,
+        turnStart: boolean,
+    ): string[] {
         const theme = this.theme;
         const context = this.context;
-        const inner = grouped ? Math.max(1, width) : Math.max(1, width - 3);
+        const inner = grouped
+            ? Math.max(1, width)
+            : open
+              ? Math.max(1, width - SPINE_GUTTER - 3)
+              : Math.max(1, width - SPINE_GUTTER - 2);
+        const rail = spineRail(theme);
         if (this.slot === "call") {
             const status = callStatus(context.isPartial, context.isError);
-            const lines = [this.heading(width, open, grouped, status)];
+            const lines = [this.heading(width, open, grouped, status, turnStart)];
             // Collapsed codemode has no script preview: its first nested call would replace the
             // streamed code, so the card would flash code and then jump to a call tree.
             if (open) lines.push(...this.input(width, grouped));
@@ -464,8 +489,8 @@ class ToolCard implements Component {
                         open
                             ? grouped
                                 ? truncateToWidth(row, inner, "…")
-                                : framedRow(theme, row, width)
-                            : truncateToWidth(`   ${row}`, width, ""),
+                                : spineFramedRow(theme, row, width)
+                            : truncateToWidth(`${rail}  ${row}`, width, ""),
                     ),
                 );
                 if (!grouped) this.addControls(lines, width, open);
@@ -501,14 +526,14 @@ class ToolCard implements Component {
         const current = state(context);
         const output = current.output ?? "";
         if (!open) {
-            const rows = calls.map((row) => truncateToWidth(`   ${row}`, width, ""));
+            const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, width, ""));
             // Live output stays in expanded cards: collapsed rows that grow while a tool runs and
             // go when it settles move the bottom-pinned transcript twice.
             if (rich)
                 rows.push(
                     ...rich
-                        .render(Math.max(1, width - 3))
-                        .map((row) => truncateToWidth(`   ${row}`, width, "")),
+                        .render(Math.max(1, width - SPINE_GUTTER))
+                        .map((row) => truncateToWidth(`${rail}${row}`, width, "")),
                 );
             if (!grouped) this.addControls(rows, width, false);
             return rows;
@@ -555,7 +580,7 @@ class ToolCard implements Component {
         }
         const rows = grouped
             ? lines.map((line) => truncateToWidth(line, inner, "…"))
-            : lines.map((line) => framedRow(theme, line, width));
+            : lines.map((line) => spineFramedRow(theme, line, width));
         if (!grouped) this.addControls(rows, width, true);
         return rows;
     }
@@ -587,19 +612,26 @@ class ToolCard implements Component {
                 this.calls().length,
                 open,
                 this.hovered,
-                "   ",
+                `${spineRail(this.theme)}  `,
             ),
         );
     }
-    private heading(width: number, open: boolean, grouped: boolean, status: CallStatus): string {
+    private heading(
+        width: number,
+        open: boolean,
+        grouped: boolean,
+        status: CallStatus,
+        turnStart: boolean,
+    ): string {
         const theme = this.theme;
         const context = this.context;
-        const inner = Math.max(1, width - 3);
+        const lead = turnStart ? spineStart(theme) : spineRail(theme);
+        const inner = Math.max(1, width - SPINE_GUTTER - 3);
         if (this.composite) {
             // Only nested calls count; the parent's own status still sets the heading mark.
             const statuses = this.calls().map((call) => call.status);
             return open
-                ? framedRow(
+                ? spineFramedRow(
                       theme,
                       this.callList.renderHeader(
                           theme,
@@ -610,8 +642,10 @@ class ToolCard implements Component {
                           false,
                           "",
                           status,
+                          "right",
                       ),
                       width,
+                      lead,
                   )
                 : this.callList.renderHeader(
                       theme,
@@ -620,27 +654,39 @@ class ToolCard implements Component {
                       statuses,
                       false,
                       this.hovered,
-                      " ",
+                      lead,
                       status,
+                      "right",
                   );
         }
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
-        const reserve = hint ? visibleWidth(SEPARATOR) + visibleWidth(hint) : 0;
-        const contentWidth = grouped ? Math.max(1, width) : open ? inner : width - 1;
-        const line = renderToolLine(theme, contentWidth - reserve, {
-            name: this.name,
-            summary: toolSummary(this.name, context.args, context.cwd),
-            href: toolHref(this.name, context.args, context.cwd),
-            status,
-            durationMs: durationMs(context),
-            detail: this.detail(status, open, width),
-        });
+        const reserve = hint ? 2 + visibleWidth(hint) : 0;
+        const contentWidth = grouped ? Math.max(1, width) : open ? inner : width;
+        const line = renderToolLine(
+            theme,
+            Math.max(1, contentWidth - reserve),
+            {
+                name: this.name,
+                summary: toolSummary(this.name, context.args, context.cwd),
+                href: toolHref(this.name, context.args, context.cwd),
+                status,
+                durationMs: durationMs(context),
+                detail: this.detail(status, open, width),
+            },
+            grouped || open ? "" : lead,
+            grouped ? "inline" : "right",
+        );
         if (open)
             return grouped
                 ? truncateToWidth(line, contentWidth, "…")
-                : framedRow(theme, hint ? openHint(theme, inner, line) : line, width);
-        if (!hint) return truncateToWidth(` ${line}`, width, "");
-        return this.disclosure.render(theme, width, 0, this.hovered, ` ${line}`);
+                : spineFramedRow(
+                      theme,
+                      hint ? openHint(theme, inner, line, SHOW_LESS, "right") : line,
+                      width,
+                      lead,
+                  );
+        if (!hint) return truncateToWidth(line, width, "");
+        return this.disclosure.render(theme, width, 0, this.hovered, line, SHOW_MORE, "right");
     }
     private callDetail(call: NestedCall, open: boolean): string | undefined {
         if (open && call.error) return singleLine(call.error);

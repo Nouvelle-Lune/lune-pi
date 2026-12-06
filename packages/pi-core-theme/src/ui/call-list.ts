@@ -3,7 +3,7 @@ import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
 import { callCounts } from "../renderer/tool/presentation.ts";
 import { overallStatus, type CallStatus } from "../renderer/tool/activity.ts";
-import { Disclosure, openHint } from "./disclosure.ts";
+import { Disclosure, openHint, type DisclosureAlign } from "./disclosure.ts";
 import { stageText, statusMark, toolStage } from "./style.ts";
 
 const PREVIEW_LIMIT = 5;
@@ -40,6 +40,7 @@ export class CallList {
         hovered: boolean,
         indent = "",
         parentStatus?: CallStatus,
+        align: DisclosureAlign = "inline",
     ): string {
         const status = overallStatus(parentStatus ? [...statuses, parentStatus] : statuses);
         const stage = toolStage(label);
@@ -47,8 +48,8 @@ export class CallList {
             ? theme.bold(stageText(theme, stage, label))
             : theme.bold(theme.fg("toolTitle", label));
         const title = `${indent}${statusMark(status, theme)} ${heading}  ${callCounts(theme, statuses)}`;
-        if (expanded) return openHint(theme, width, title);
-        return this.header.render(theme, width, 0, hovered, title);
+        if (expanded) return openHint(theme, width, title, undefined, align);
+        return this.header.render(theme, width, 0, hovered, title, undefined, align);
     }
     renderOverflow(
         theme: Theme,

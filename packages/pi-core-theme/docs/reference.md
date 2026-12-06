@@ -37,9 +37,12 @@ The same **Theme** tab configures:
   or `off` for native Pi tools; tool exclusions and width-aware summaries.
 - **Diff:** automatic/split/unified layouts, inline changes, syntax highlighting,
   indicators, wrapping and collapsed edit/write preview limits.
-- **UI:** bounded input/output previews, compact call trees and fullscreen mouse
-  interactions. Every collapsed card, group and thinking block is one heading row
-  ending in a dim `[+] more` hint, and an open one shows `[-] less`; a hovered hint turns
+- **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
+  interactions. User messages render as full-width raised `YOU ❯` bands (shrinking to `❯` on narrow
+  terminals while preserving Pi's OSC 133 prompt zones and Markdown links). Assistant turns connect
+  thinking, tool calls, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)
+  into indented replies, while pure-prose replies lead with `◐`. Every collapsed card, group and thinking block is one heading row
+  ending in a flush-right dim `[+] more` hint, and an open one shows `[-] less`; a hovered hint turns
   to body text on the active surface. Results summarize on the heading (`40 lines`,
   `+2 -1`). Groups and codemode show the call total with any running, waiting, failed or
   cancelled counts, with up to five call summaries underneath. While tools are

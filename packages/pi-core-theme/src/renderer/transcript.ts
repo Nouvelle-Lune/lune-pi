@@ -6,6 +6,7 @@ import {
 import {
     Container,
     ScrollView,
+    Spacer,
     truncateToWidth,
     type Component,
     type TUI,
@@ -22,9 +23,10 @@ import { toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
 import { branch } from "../ui/style.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
+import { SPINE_GUTTER, SpineConnector, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
-// Expanded group children sit after three spaces and their tree branch.
-const CHILD_INDENT = 4;
+// Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
+const CHILD_INDENT = SPINE_GUTTER + 4;
 
 export interface TranscriptTui {
     readonly mode: TUI["mode"];
@@ -132,6 +134,7 @@ export function installTranscriptGroups(
     getTui: () => TranscriptTui | undefined,
     hover: HoverState,
     expansion: ExpansionState,
+    spine: SpineTracker = new SpineTracker(),
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -180,6 +183,7 @@ export function installTranscriptGroups(
             width: number;
             colors: unknown;
             config: number;
+            continued: boolean;
             hover: boolean;
             hoverVersion: number;
             expanded: boolean;
@@ -277,12 +281,14 @@ export function installTranscriptGroups(
             const colors = palette.colors;
             const configVersion = configRevision();
             const hovered = this.hovered;
+            const continued = spine.role(this).continued;
             const cached = this.cached;
             if (
                 cached &&
                 cached.width === width &&
                 cached.colors === colors &&
                 cached.config === configVersion &&
+                cached.continued === continued &&
                 cached.hover === hovered &&
                 // Collapsed rows only show this group's hover; any other target would rebuild
                 // every group in the transcript on each pointer move.
@@ -317,13 +323,30 @@ export function installTranscriptGroups(
             const label = names.size === 1 ? tools[0]!.toolName : "tools";
             this.callList.reset();
             this.childRows.length = 0;
-            const inner = Math.max(1, width - 3);
+            const lead = continued ? spineRail(palette) : spineStart(palette);
+            const rail = spineRail(palette);
+            const boxWidth = Math.max(1, width - SPINE_GUTTER);
+            const inner = Math.max(1, boxWidth - 3);
             const lines = [
                 this.expanded
-                    ? framedRow(
-                          palette,
-                          this.callList.renderHeader(palette, inner, label, statuses, true, false),
+                    ? truncateToWidth(
+                          `${lead}${framedRow(
+                              palette,
+                              this.callList.renderHeader(
+                                  palette,
+                                  inner,
+                                  label,
+                                  statuses,
+                                  true,
+                                  false,
+                                  "",
+                                  undefined,
+                                  "right",
+                              ),
+                              boxWidth,
+                          )}`,
                           width,
+                          "",
                       )
                     : this.callList.renderHeader(
                           palette,
@@ -332,7 +355,9 @@ export function installTranscriptGroups(
                           statuses,
                           false,
                           hovered,
-                          " ",
+                          lead,
+                          undefined,
+                          "right",
                       ),
             ];
             const active = tools.findLastIndex(
@@ -363,12 +388,16 @@ export function installTranscriptGroups(
                     );
                     lines.push(
                         ...rows.map((row, rowIndex) =>
-                            framedRow(
-                                palette,
-                                rowIndex < anchor
-                                    ? ""
-                                    : `${rowIndex === anchor ? fork : " "} ${row}`,
+                            truncateToWidth(
+                                `${rail}${framedRow(
+                                    palette,
+                                    rowIndex < anchor
+                                        ? ""
+                                        : `${rowIndex === anchor ? fork : " "} ${row}`,
+                                    boxWidth,
+                                )}`,
                                 width,
+                                "",
                             ),
                         ),
                     );
@@ -393,7 +422,7 @@ export function installTranscriptGroups(
                                 durationMs: item.result?.durationMs,
                                 detail: diff,
                             },
-                            `   ${fork} `,
+                            `${rail}  ${fork} `,
                         ),
                         width,
                         "…",
@@ -408,13 +437,14 @@ export function installTranscriptGroups(
                     tools.length,
                     this.expanded,
                     hovered,
-                    "   ",
+                    `${rail}  `,
                 ),
             );
             this.cached = {
                 width,
                 colors,
                 config: configVersion,
+                continued,
                 hover: hovered,
                 hoverVersion: hover.version,
                 expanded: this.expanded,
@@ -432,6 +462,36 @@ export function installTranscriptGroups(
             return lines;
         }
     }
+    const isToolGroup = (component: Component) => component instanceof ToolGroup;
+    const attachToolSpacer = (component: Component) => {
+        if (!owned(component)) return;
+        const item = tool(component);
+        if (item.children[0] instanceof Spacer) {
+            item.children[0] = new SpineConnector(
+                () => context.ui.theme,
+                () =>
+                    membership.has(component) || !spine.role(component).continued
+                        ? "blank"
+                        : "rail",
+            );
+        }
+    };
+    const restoreToolSpacers = () => {
+        walkTranscript(getTui(), (component) => {
+            if (!isTool(component)) return;
+            const item = tool(component);
+            if (item.children[0] instanceof SpineConnector) item.children[0] = new Spacer(1);
+        });
+    };
+    const syncSpine = (parent: Container) => {
+        if (
+            parent instanceof ToolGroup ||
+            parent instanceof ToolExecutionComponent ||
+            parent instanceof ScrollView
+        )
+            return;
+        spine.sync(parent, isToolGroup);
+    };
     const groupChildren = (parent: Container) => {
         if (
             parent instanceof ToolGroup ||
@@ -457,14 +517,17 @@ export function installTranscriptGroups(
         for (const child of parent.children) {
             if (groupable(child)) {
                 indexed.set(tool(child).toolCallId, tool(child));
+                attachToolSpacer(child);
                 run.push(child);
             } else {
+                if (owned(child)) attachToolSpacer(child);
                 flush();
                 children.push(child);
             }
         }
         flush();
         parent.children = children;
+        syncSpine(parent);
     };
     const ungroup = () => {
         walkTranscript(getTui(), (component) => {
@@ -510,8 +573,13 @@ export function installTranscriptGroups(
     const installed = {
         addChild(this: Container, component: Component) {
             original.addChild.call(this, component);
-            if (!active || rebuilding || this instanceof ToolGroup || !owned(component)) return;
+            if (!active || rebuilding || this instanceof ToolGroup) return;
+            if (!owned(component)) {
+                syncSpine(this);
+                return;
+            }
             indexed.set(tool(component).toolCallId, tool(component));
+            attachToolSpacer(component);
             if (groupable(component)) {
                 const previous = this.children.at(-2);
                 if (previous instanceof ToolGroup) {
@@ -520,6 +588,7 @@ export function installTranscriptGroups(
                 } else if (previous && groupable(previous)) groupChildren(this);
                 else if (config.mode === "compact") groupChildren(this);
             }
+            syncSpine(this);
             reopen(tool(component));
         },
         removeChild(this: Container, component: Component) {
@@ -531,10 +600,12 @@ export function installTranscriptGroups(
                     groups.delete(group);
                     original.removeChild.call(this, group);
                 }
+                syncSpine(this);
                 return;
             }
             forget(component);
             original.removeChild.call(this, component);
+            syncSpine(this);
         },
         clear(this: Container) {
             for (const child of this.children) forget(child);
@@ -548,6 +619,13 @@ export function installTranscriptGroups(
         isGrouped(id: string) {
             const component = indexed.get(id);
             return !!component && membership.has(component);
+        },
+        isTurnStart(id: string) {
+            const component = indexed.get(id);
+            return !!component && !spine.role(component).continued;
+        },
+        spineRevision() {
+            return spine.revision;
         },
         invalidateTool(id: string) {
             const component = indexed.get(id);
@@ -564,7 +642,10 @@ export function installTranscriptGroups(
             try {
                 ungroup();
                 walkTranscript(getTui(), (component) => {
-                    if (owned(component)) indexed.set(tool(component).toolCallId, tool(component));
+                    if (owned(component)) {
+                        indexed.set(tool(component).toolCallId, tool(component));
+                        attachToolSpacer(component);
+                    }
                     if (component instanceof Container) groupChildren(component);
                 });
             } finally {
@@ -574,6 +655,7 @@ export function installTranscriptGroups(
         dispose() {
             active = false;
             ungroup();
+            restoreToolSpacers();
             if (prototype.addChild === installed.addChild) prototype.addChild = original.addChild;
             if (prototype.removeChild === installed.removeChild)
                 prototype.removeChild = original.removeChild;

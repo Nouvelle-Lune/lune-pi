@@ -122,6 +122,34 @@ test("a collapsed disclosure hint is clickable and hover repaints it on the acti
     assert.equal(disclosure.contains(at(0, 4)), false);
 });
 
+test("right-aligned disclosure flushes the hint right with whitespace and hits only the hint columns", () => {
+    const theme = themeFixture();
+    const disclosure = new Disclosure();
+    const resting = disclosure.render(theme, 40, 2, false, "lead", undefined, "right");
+    const hovered = disclosure.render(theme, 40, 2, true, "lead", undefined, "right");
+    assert.equal(visibleWidth(resting), 40);
+    assert.equal(plain(resting), `lead${" ".repeat(40 - 4 - 8)}[+] more`);
+    assert.ok(!plain(resting).includes("·"));
+    assert.ok(hovered.endsWith(hoverText(theme, "[+] more")));
+    const at = (x: number, y: number) => ({ type: "press", button: "left", x, y }) as TuiMouseEvent;
+    assert.equal(disclosure.contains(at(10, 2)), false);
+    assert.equal(disclosure.contains(at(31, 2)), false);
+    assert.equal(disclosure.contains(at(32, 2)), true);
+    assert.equal(disclosure.contains(at(39, 2)), true);
+    assert.equal(disclosure.contains(at(40, 2)), false);
+
+    // Tight width falls back to inline when room < 2-col gap, and truncates lead in right mode first.
+    const tight = plain(disclosure.render(theme, 15, 2, false, "long-lead", undefined, "right"));
+    assert.equal(tight, "long…  [+] more");
+    const tiny = plain(disclosure.render(theme, 9, 2, false, "lead", undefined, "right"));
+    assert.equal(tiny, "[+] more");
+
+    const opened = openHint(theme, 30, "lead", undefined, "right");
+    assert.equal(visibleWidth(opened), 30);
+    assert.equal(plain(opened), `lead${" ".repeat(30 - 4 - 8)}[-] less`);
+    assert.ok(opened.endsWith(theme.fg("dim", "[-] less")));
+});
+
 test("inkColor and inkText use the palette ink var when defined and fall back to text otherwise", () => {
     const builtin = themeFixture();
     const darkPalette = createPalette("pi-core-dark", builtin);

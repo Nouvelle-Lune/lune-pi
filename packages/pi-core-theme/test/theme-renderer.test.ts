@@ -7,6 +7,7 @@ import {
     type Theme,
     initTheme,
     ToolExecutionComponent,
+    UserMessageComponent,
     createReadToolDefinition,
     createEditToolDefinition,
     createWriteToolDefinition,
@@ -46,8 +47,16 @@ import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import { hoverText, stageText } from "../src/ui/style.ts";
+import { hoverText, inkText, stageText, surface } from "../src/ui/style.ts";
 import { framedRow } from "../src/renderer/cards.ts";
+import {
+    SPINE_GUTTER,
+    SpineTracker,
+    spineEnd,
+    spineMoon,
+    spineRail,
+    spineStart,
+} from "../src/renderer/spine.ts";
 import { richDiffSummary } from "../src/renderer/tool/diff/index.ts";
 import {
     createWriteMetadataAdapter,
@@ -280,6 +289,7 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
         target,
         emit,
         chat,
+        context,
         theme,
         tui,
         terminalInput: (data: string) => terminalInput?.(data),
@@ -304,8 +314,8 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on", nativeMouse = fa
 // A running call shows a moon phase instead of a status word.
 const RUNNING_MARK = "[◐◓◑◒]";
 // Expanded cards frame their section labels; matching the whole row avoids hits on prose.
-const INPUT_LABEL = /^│ (?: {2})?INPUT ─+/m;
-const SCRIPT_LABEL = /^│ (?: {2})?SCRIPT ─+/m;
+const INPUT_LABEL = /^ │ │ (?: {2})?INPUT ─+/m;
+const SCRIPT_LABEL = /^ │ │ (?: {2})?SCRIPT ─+/m;
 function lines(component: Component, width = 120) {
     return component.render(width).map(stripVTControlCharacters);
 }
@@ -379,7 +389,7 @@ for (const mode of ["on", "compact"] as const) {
             assert.doesNotMatch(collapsed, /▸ expand|\[preview\]/);
             click(target, 0, 0);
             click(card, 1, 1);
-            click(target, target.render(120).length - 1, 119);
+            click(target, target.render(120).length - 1, 20);
             assert.equal(output(target), collapsed, name);
             clickDisclosure(target);
             const expanded = output(target);
@@ -392,9 +402,10 @@ for (const mode of ["on", "compact"] as const) {
 }
 
 test("expanded card backgrounds survive clipped summaries, syntax resets and nested diff backgrounds", (t) => {
-    const assertBackground = (row: string) => {
+    const assertBackground = (row: string, skipSpine = false) => {
         let background = false;
         let inside = false;
+        let column = 0;
         for (const token of row.matchAll(/\x1b\[([\d;]*)m|([^\x1b]+)/g)) {
             if (token[1] !== undefined) {
                 const parameters = token[1] ? token[1].split(";").map(Number) : [0];
@@ -411,12 +422,13 @@ test("expanded card backgrounds survive clipped summaries, syntax resets and nes
                 }
             } else {
                 for (const character of token[2]!) {
-                    if (character === "│") inside = true;
+                    if (character === "│" && (!skipSpine || column >= SPINE_GUTTER)) inside = true;
                     if (inside)
                         assert.ok(
                             background,
                             `Expanded content lost its background: ${JSON.stringify(row)}`,
                         );
+                    column += 1;
                 }
             }
         }
@@ -460,7 +472,7 @@ test("expanded card backgrounds survive clipped summaries, syntax resets and nes
             for (const row of rendered.filter((line) =>
                 stripVTControlCharacters(line).includes("│"),
             ))
-                assertBackground(row);
+                assertBackground(row, true);
         }
         for (const hovered of [false, true])
             assertBackground(
@@ -571,7 +583,7 @@ test("groups expand through one hint, opening another card collapses the previou
     const first = runtime.add("read");
     runtime.add("bash", { command: "echo done" }, undefined, false);
     const group = runtime.target(first);
-    assert.match(output(group), /● tools {2}2 calls · \[\+\] more/);
+    assert.match(output(group), /● tools {2}2 calls +\[\+\] more/);
     assert.equal((output(group).match(/\[\+\] more/g) ?? []).length, 1);
     clickDisclosure(group);
     assert.doesNotMatch(output(group), /Collapse/);
@@ -675,7 +687,7 @@ test("reused streaming result and diff objects refresh rather than retaining cac
         isError: false,
     };
     const card = runtime.add("read", { path: "file.ts" }, result);
-    assert.match(output(card), /● read {2}file\.ts · 1 line · /);
+    assert.match(output(card), /● read {2}file\.ts +1 line · /);
     result.content[0]!.text = "one\ntwo\nthree\nfour\nfive\nsix";
     card.updateResult(result, true);
     assert.doesNotMatch(output(card), /six/, "A collapsed streaming card shows no output rows");
@@ -692,7 +704,7 @@ test("reused streaming result and diff objects refresh rather than retaining cac
     click(card, 1, 1);
     assert.doesNotMatch(output(card), /1 line\b/);
     card.updateResult(result);
-    assert.match(output(card), /● read {2}file\.ts · 6 lines · /);
+    assert.match(output(card), /● read {2}file\.ts +6 lines · /);
     result.content[0]!.text = "finished";
     card.updateResult(result);
     clickDisclosure(card);
@@ -705,7 +717,7 @@ test("reused streaming result and diff objects refresh rather than retaining cac
         isError: false,
     };
     const edit = runtime.add("edit", { path: "file.ts" }, edited);
-    assert.match(output(edit), /● edit {2}file\.ts · \+1 -1 · .*\[\+\] more/);
+    assert.match(output(edit), /● edit {2}file\.ts +\+1 -1 · .*\[\+\] more/);
     assert.equal(
         lines(edit).filter((row) => row.trim()).length,
         1,
@@ -765,7 +777,7 @@ test("codemode replays a compact call ledger without nested write or edit diffs"
     );
     assert.equal(runtime.target(card), card, "Compact mode keeps codemode as a single card");
     const collapsed = output(card);
-    assert.match(collapsed, /● codemode {2}6 calls · 1 failed · \[\+\] more/);
+    assert.match(collapsed, /● codemode {2}6 calls · 1 failed +\[\+\] more/);
     assert.doesNotMatch(collapsed, /0 running|0 failed|\(|:|\[X\]/);
     assert.match(collapsed, /├ ● edit {2}file-1\.ts · \+1 -1 · 60ms/);
     assert.match(collapsed, /└ ● edit {2}file-5\.ts · 60ms/);
@@ -796,7 +808,7 @@ test("shell summaries describe command chains and keep outcome metadata next to 
     const head = lines(card)[1]!;
     assert.match(
         head,
-        /● bash {2}bash .scripts\/format-ts.sh · npm run typecheck · \+2 commands · 2 lines/,
+        /● bash {2}bash .scripts\/format-ts.sh · npm run typecheck · \+2 commands +2 lines/,
     );
     assert.doesNotMatch(head, /\{"command"|experimental-strip-types|\bdone\b/);
     clickDisclosure(card);
@@ -1051,7 +1063,7 @@ test("native write captures new-file and overwrite diffs, including large replac
         { path: "probe.ts", content: "export const created = true;\n" },
         created,
     );
-    assert.match(output(newFile), /● write {2}probe\.ts · new file · \+1 -0/);
+    assert.match(output(newFile), /● write {2}probe\.ts +new file · \+1 -0/);
     const before = Array.from({ length: 1500 }, (_, index) => `const old_${index} = 1;`).join("\n");
     const after = Array.from({ length: 1500 }, (_, index) => `const new_${index} = 2;`).join("\n");
     await writeFile(join(directory, "probe.ts"), before);
@@ -1065,7 +1077,7 @@ test("native write captures new-file and overwrite diffs, including large replac
     assert.equal(result.details?.luneThemeWrite?.previousContent, before);
     assert.equal(await readFile(join(directory, "probe.ts"), "utf8"), after);
     const card = runtime.add("write", { path: "probe.ts", content: after }, result);
-    assert.match(output(card), /● write {2}probe\.ts · \+1500 -1500/);
+    assert.match(output(card), /● write {2}probe\.ts +\+1500 -1500/);
     setConfig({ ...config, diffViewMode: "split" });
     clickDisclosure(card);
     const actual = output(card);
@@ -1111,10 +1123,14 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     const heading = lines(assistant).findIndex((line) => /Thinking\b/.test(line));
     assert.match(
         lines(assistant)[heading]!,
-        / Thinking · ([\d.]+s · )?\[\+\] more$/,
+        / Thinking( · [\d.]+s)? +\[\+\] more$/,
         "The hint trails the heading row",
     );
-    assert.match(lines(assistant)[heading + 1]!, /^ {3}\S/, "Preview rows are indented 3 columns");
+    assert.match(
+        lines(assistant)[heading + 1]!,
+        /^ │ \S/,
+        "Preview rows align with the spine rail",
+    );
     assert.equal(
         (assistant as unknown as { contentContainer: Container }).contentContainer.children.find(
             (component) => /Thinking\b/.test(output(component)),
@@ -1135,7 +1151,7 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     runtime.emit("message_end", { message });
     assert.match(
         output(assistant),
-        /^ ✻ Thinking/m,
+        /^ ◐ ✻ Thinking/m,
         "Completed thinking keeps a dim ✻ mark before Thinking",
     );
     const settledRow = assistant.render(120).find((line) => /Thinking\b/.test(line))!;
@@ -1280,7 +1296,7 @@ for (const mode of ["on", "compact"] as const) {
         // The parent script is still running even though all eight nested calls settled.
         assert.match(
             output(card),
-            new RegExp(`${RUNNING_MARK} codemode {2}8 calls · \\[\\+\\] more`),
+            new RegExp(`${RUNNING_MARK} codemode {2}8 calls +\\[\\+\\] more`),
         );
         assert.match(output(card), /\[\+\] 3 more calls/);
         clickDisclosure(card);
@@ -1327,7 +1343,7 @@ for (const mode of ["on", "compact"] as const) {
         }
         const last = cards.at(-1)!;
         const group = runtime.target(last);
-        assert.match(output(group), /7 calls · 1 running · \[\+\] more/);
+        assert.match(output(group), /7 calls · 1 running +\[\+\] more/);
         assert.match(output(group), new RegExp(`${RUNNING_MARK} bash {2}echo step-6`));
         assert.doesNotMatch(output(group), /step-0/);
         const partial = {
@@ -1377,7 +1393,7 @@ for (const mode of ["on", "compact"] as const) {
             isError: false,
         });
         runtime.emit("tool_execution_end", { toolCallId: "tool-6", isError: false });
-        assert.match(output(group), /● bash {2}7 calls · \[-\] less\s*$/m);
+        assert.match(output(group), /● bash {2}7 calls +\[-\] less\s*$/m);
         click(group, 0, 100);
         const settled = lines(group);
         assert.equal(settled.length, running.length, "Settling keeps the collapsed row count");
@@ -1562,11 +1578,11 @@ test(`on failed standalone collapsed card carries the error on its heading witho
     clickDisclosure(target);
     const expanded = lines(target);
     assert.ok(
-        expanded.some((row) => /^│?\s*Error: boom\s*│?$/.test(row)),
+        expanded.some((row) => /^ │ │ Error: boom\s*$/.test(row)),
         "Body shows first line",
     );
     assert.ok(
-        expanded.some((row) => /^│?\s*more detail\s*│?$/.test(row)),
+        expanded.some((row) => /^ │ │ more detail\s*$/.test(row)),
         "Body shows full output",
     );
     assert.doesNotMatch(expanded.find((row) => row.includes("npm test")) ?? "", /Error: boom/);
@@ -1991,7 +2007,8 @@ for (const mode of ["on", "compact"] as const) {
         // Raw code or the empty-script placeholder would flash before the call tree replaces it.
         const scriptPreview = /const |tools\.|text\(|Preparing script/;
         // Status marks and durations change in place; the call name and summary identify the row.
-        const callLabel = (row: string) => row.replace(/^\s*[├└] \S /, "").replace(/ · \d+ms$/, "");
+        const callLabel = (row: string) =>
+            row.replace(/^(?: │ )?\s*[├└] \S /, "").replace(/ · \d+ms$/, "");
         const card = runtime.stream("codemode");
         const frames: string[][] = [];
         const capture = () => {
@@ -3198,16 +3215,19 @@ test("expanded ToolGroup uses one continuous outer frame, body colors for args/o
     const colored = group.render(100);
     const plainRows = colored.map(stripVTControlCharacters);
     assert.ok(
-        plainRows.every((row) => row.startsWith("│ ") && !row.slice(2).includes("│ ")),
-        "Expanded group wraps header and children in one outer frame without inner child frames",
+        plainRows.every(
+            (row, index) =>
+                row.startsWith(index === 0 ? " ╭ │ " : " │ │ ") && !row.slice(5).includes("│ "),
+        ),
+        "Expanded group wraps header and children in one outer frame inside the Lunar Spine",
     );
     assert.ok(
-        plainRows.some((row) => /^│ ├ ● read/.test(row)),
+        plainRows.some((row) => /^ │ │ ├ ● read/.test(row)),
         "First child anchor keeps branch and alignment inside the outer frame",
     );
     assert.ok(
-        plainRows.some((row) => /^│ {3}INPUT /.test(row)),
-        "Child sections align at CHILD_INDENT = 4 inside the outer frame",
+        plainRows.some((row) => /^ │ │ {3}INPUT /.test(row)),
+        "Child sections align at CHILD_INDENT = 7 inside the spine and outer frame",
     );
     // Expanded argument values and non-error output use text color, while arg keys use muted.
     const argRow = colored.find((row) => stripVTControlCharacters(row).includes("path  alpha.ts"))!;
@@ -3256,7 +3276,7 @@ test("active thinking animates rotating star and gold shimmer sweep until messag
     const firstHeading = assistant
         .render(120)
         .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
-    assert.match(stripVTControlCharacters(firstHeading), /^ [·✢✳✶✻✽] Thinking/);
+    assert.match(stripVTControlCharacters(firstHeading), /^ ◐ [·✢✳✶✻✽] Thinking/);
     t.mock.timers.tick(120);
     const laterHeading = assistant
         .render(120)
@@ -3272,7 +3292,7 @@ test("active thinking animates rotating star and gold shimmer sweep until messag
     const settled = assistant
         .render(120)
         .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
-    assert.match(stripVTControlCharacters(settled), /^ ✻ Thinking · 0\.4s · \[\+\] more$/);
+    assert.match(stripVTControlCharacters(settled), /^ ◐ ✻ Thinking · 0\.4s +\[\+\] more$/);
     assert.ok(
         settled.includes(
             `${runtime.theme.fg("dim", "✻")} ${stageText(runtime.theme, "thinking", "Thinking")}`,
@@ -3332,4 +3352,226 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
         hoveredRow.includes(hoverStart),
         "hovered diff disclosure uses hoverText on surfaceActive",
     );
+});
+
+test("UserMessageComponent renders raised YOU ❯ band, narrow fallback, OSC 133 prompt zones, live palette switch, and clean dispose", (t) => {
+    const runtime = fixture(t);
+    const paletteTheme = createPalette("pi-core-dark", runtime.theme);
+    const ui = runtime.context.ui as { theme: Theme };
+    ui.theme = paletteTheme;
+    setThemeInstance(paletteTheme);
+    const userMessage = new UserMessageComponent("first line\nsecond line", getMarkdownTheme());
+    runtime.chat.addChild(userMessage);
+
+    const wideRaw = userMessage.render(48);
+    const widePlain = wideRaw.map(stripVTControlCharacters);
+    assert.equal(wideRaw.length, 4, "top blank row, two content rows, bottom blank row");
+    for (const line of widePlain) assert.equal(visibleWidth(line), 48);
+    assert.ok(wideRaw[0]!.startsWith("\x1b]133;A\x07"), "preserves OSC 133 zone start");
+    assert.ok(
+        wideRaw.at(-1)!.startsWith("\x1b]133;B\x07\x1b]133;C\x07"),
+        "preserves OSC 133 zone end",
+    );
+    assert.match(widePlain[0]!, /^ +$/);
+    assert.match(widePlain[1]!, /^ {2}YOU ❯ {2}first line +$/);
+    assert.match(widePlain[2]!, /^ {9}second line +$/);
+    assert.match(widePlain[3]!, /^ +$/);
+    assert.ok(wideRaw[1]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))));
+    assert.ok(wideRaw[1]!.includes(inkText(paletteTheme, "first line")));
+
+    const raised = surface(paletteTheme, "surfaceRaised");
+    assert.ok(typeof raised !== "string");
+    const raisedHex = paletteTheme.style("X", { bg: raised }).split("X")[0]!;
+    for (const row of wideRaw) assert.ok(row.includes(raisedHex), "every row paints surfaceRaised");
+
+    // Narrow (< 24 columns) shrinks the gutter to ` ❯ `.
+    const narrowRaw = userMessage.render(20);
+    const narrowPlain = narrowRaw.map(stripVTControlCharacters);
+    assert.match(narrowPlain[1]!, /^ ❯ first line +$/);
+    assert.match(narrowPlain[2]!, /^ {3}second line +$/);
+
+    // Switching palettes updates the raised surface and inkText live.
+    const lightPalette = createPalette("pi-core-light", runtime.theme);
+    ui.theme = lightPalette;
+    setThemeInstance(lightPalette);
+    const switched = userMessage.render(48);
+    const lightRaised = surface(lightPalette, "surfaceRaised");
+    assert.ok(typeof lightRaised !== "string");
+    const lightBg = lightPalette.style("X", { bg: lightRaised }).split("X")[0]!;
+    assert.ok(switched[1]!.includes(lightBg));
+    assert.ok(switched[1]!.includes(inkText(lightPalette, "first line")));
+
+    // Disposing restores Pi's native UserMessageComponent rendering without the YOU ❯ band.
+    runtime.mounted.dispose();
+    const afterDispose = userMessage.render(48).map(stripVTControlCharacters).join("\n");
+    assert.doesNotMatch(afterDispose, /YOU ❯/);
+    assert.match(afterDispose, /first line/);
+});
+
+test("Lunar Spine connects thinking, tools, and prose across turns and resets on user or summary boundaries", (t) => {
+    const runtime = fixture(t, "on");
+
+    // 1. Standalone pure-prose turn opens with ` ◐ ` and indents continuation lines.
+    const pureProse = new AssistantMessageComponent(
+        {
+            role: "assistant",
+            content: [{ type: "text", text: "solo line one\nsolo line two" }],
+            timestamp: 1001,
+        } as AssistantMessage,
+        false,
+        getMarkdownTheme(),
+        undefined,
+        1,
+    );
+    runtime.chat.addChild(pureProse);
+    const pureLines = pureProse.render(80);
+    const purePlain = pureLines.map(stripVTControlCharacters);
+    assert.equal(purePlain[0], "");
+    assert.match(purePlain[1]!, /^ ◐ solo line one/);
+    assert.match(purePlain[2]!, /^ {3}solo line two/);
+    assert.ok(pureLines[1]!.includes(runtime.theme.fg("accent", "◐")));
+
+    // 2. Multi-step turn: User -> Thinking -> Tool -> Final prose.
+    runtime.chat.addChild(new UserMessageComponent("next turn", getMarkdownTheme()));
+    const openingThinking = new AssistantMessageComponent(
+        {
+            role: "assistant",
+            content: [
+                { type: "thinking", thinking: "pondering turn" },
+                { type: "text", text: "checking files" },
+                { type: "toolCall", id: "tc-1", name: "read", arguments: { path: "a.ts" } },
+            ],
+            timestamp: 1002,
+        } as unknown as AssistantMessage,
+        false,
+        getMarkdownTheme(),
+        undefined,
+        1,
+    );
+    runtime.chat.addChild(openingThinking);
+    const toolCard = runtime.add("read", { path: "a.ts" });
+    const finalProse = new AssistantMessageComponent(
+        {
+            role: "assistant",
+            content: [{ type: "text", text: "final answer" }],
+            timestamp: 1003,
+        } as AssistantMessage,
+        false,
+        getMarkdownTheme(),
+        undefined,
+        1,
+    );
+    runtime.chat.addChild(finalProse);
+
+    const thinkingOut = openingThinking.render(80);
+    const thinkingPlain = thinkingOut.map(stripVTControlCharacters);
+    assert.match(thinkingPlain[1]!, /^ ◐ ✻ Thinking/);
+    assert.match(thinkingPlain[2]!, /^ │ pondering turn/);
+    assert.match(thinkingPlain[3]!, /^ │ $/);
+    assert.match(thinkingPlain[4]!, /^ │ checking files/);
+    assert.ok(thinkingOut[1]!.includes(spineMoon(runtime.theme).trim()));
+    assert.ok(thinkingOut[2]!.includes(spineRail(runtime.theme).trim()));
+
+    const toolOut = toolCard.render(80);
+    const toolPlain = toolOut.map(stripVTControlCharacters);
+    assert.equal(toolPlain[0], "");
+    assert.match(toolPlain[1]!, /^ │ ● read {2}a\.ts/);
+    assert.ok(toolOut[1]!.includes(spineRail(runtime.theme).trim()));
+
+    const finalOut = finalProse.render(80);
+    const finalPlain = finalOut.map(stripVTControlCharacters);
+    assert.equal(finalPlain[0], " ╰─");
+    assert.ok(finalOut[0]!.includes(spineEnd(runtime.theme)));
+    assert.match(finalPlain[1]!, /^ {3}final answer/);
+
+    // 3. A Summary boundary resets the turn so the following tool opens with ` ╭ `.
+    class BranchSummaryComponent implements Component {
+        invalidate() {}
+        render() {
+            return ["summary"];
+        }
+    }
+    runtime.chat.addChild(new BranchSummaryComponent());
+    const freshTool = runtime.add("bash", { command: "echo fresh" });
+    const freshOut = freshTool.render(80);
+    const freshPlain = freshOut.map(stripVTControlCharacters);
+    assert.equal(freshPlain[0], "");
+    assert.match(freshPlain[1]!, /^ ╭ ● bash {2}echo fresh/);
+    assert.ok(freshOut[1]!.includes(spineStart(runtime.theme)));
+
+    // 4. Disposing restores ToolExecutionComponent's native Spacer(1) without spine prefixes.
+    runtime.mounted.dispose();
+    const afterDispose = freshTool.render(80).map(stripVTControlCharacters);
+    assert.equal(afterDispose[0], "");
+    assert.doesNotMatch(afterDispose.join("\n"), /[╭│╰◐]/);
+});
+
+test("renderToolLine right-aligns metadata when room permits and collapsed cards ignore clicks in the whitespace gap", (t) => {
+    const runtime = fixture(t, "on");
+    const wide = stripVTControlCharacters(
+        renderToolLine(
+            runtime.theme,
+            60,
+            { name: "read", summary: "file.ts", status: "done", detail: "4 lines", durationMs: 12 },
+            " ╭ ",
+            "right",
+        ),
+    );
+    assert.equal(visibleWidth(wide), 60);
+    assert.match(wide, /^ ╭ ● read {2}file\.ts {2,}4 lines · 12ms$/);
+
+    const tight = stripVTControlCharacters(
+        renderToolLine(
+            runtime.theme,
+            24,
+            { name: "read", summary: "file.ts", status: "done", detail: "4 lines", durationMs: 12 },
+            " ╭ ",
+            "right",
+        ),
+    );
+    assert.match(tight, /· 4 lines · 12ms$/);
+
+    const card = runtime.add("read", { path: "gap.ts" });
+    const collapsed = output(card);
+    click(card, 1, 60);
+    assert.equal(output(card), collapsed, "clicking whitespace gap does not expand");
+    click(card, 1, 115);
+    assert.match(output(card), INPUT_LABEL, "clicking right-aligned [+] more expands");
+});
+
+test("SpineTracker updates revision only when turn roles change", () => {
+    const tracker = new SpineTracker();
+    const container = new Container();
+    const toolA = new ToolExecutionComponent(
+        "read",
+        "t1",
+        { path: "a.ts" },
+        { showImages: false },
+        undefined,
+        { terminal: { rows: 40, columns: 80 }, requestRender() {} } as never,
+        process.cwd(),
+    );
+    const toolB = new ToolExecutionComponent(
+        "read",
+        "t2",
+        { path: "b.ts" },
+        { showImages: false },
+        undefined,
+        { terminal: { rows: 40, columns: 80 }, requestRender() {} } as never,
+        process.cwd(),
+    );
+    container.addChild(toolA);
+    container.addChild(toolB);
+    assert.equal(
+        tracker.sync(container, () => false),
+        true,
+    );
+    const rev1 = tracker.revision;
+    assert.equal(tracker.role(toolA).continued, false);
+    assert.equal(tracker.role(toolB).continued, true);
+    assert.equal(
+        tracker.sync(container, () => false),
+        false,
+    );
+    assert.equal(tracker.revision, rev1);
 });

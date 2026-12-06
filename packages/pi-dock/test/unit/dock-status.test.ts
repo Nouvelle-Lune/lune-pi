@@ -7,6 +7,7 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
 import {
     DockStatusSource,
+    renderBorderInfoParts,
     renderContextCell,
     renderInfoRow,
     renderModelSegment,
@@ -1670,5 +1671,173 @@ describe("dock info colors", () => {
         const bars = colorOf(" │ ");
         assert.ok(bars.length > 0 && bars.every((color) => color === "borderMuted"), String(bars));
         assert.deepEqual(colorOf(" · my-session"), ["dim"]);
+    });
+});
+
+describe("renderBorderInfoParts", () => {
+    function tagTheme() {
+        const FG: Record<string, string> = {
+            text: "\x1b[38;5;1m",
+            muted: "\x1b[38;5;2m",
+            dim: "\x1b[38;5;3m",
+            warning: "\x1b[38;5;4m",
+            error: "\x1b[38;5;5m",
+        };
+        return {
+            FG,
+            theme: {
+                ...identityTheme,
+                fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+            } as unknown as typeof identityTheme,
+        };
+    }
+
+    function richStatus(
+        overrides: Partial<Omit<DockStatus, "usage">> & {
+            usage?: Partial<DockStatus["usage"]>;
+        } = {},
+    ): DockStatus {
+        return createStatus({
+            sessionName: "my-session",
+            autoCompact: true,
+            usage: {
+                input: 1500,
+                output: 20,
+                cacheRead: 3000,
+                cacheWrite: 400,
+                cost: 0.123,
+                cacheHitRate: 50,
+            },
+            ...overrides,
+        });
+    }
+
+    it("renders full workspace and usage stats joined with dim middots", () => {
+        const { FG, theme } = tagTheme();
+        const parts = renderBorderInfoParts(richStatus(), 160, theme, {
+            workspace: true,
+            usage: true,
+        });
+
+        assert.ok(parts);
+        assert.ok(parts.left.startsWith(" ") && parts.left.endsWith(" "));
+        assert.ok(parts.right.startsWith(" ") && parts.right.endsWith(" "));
+
+        const plainLeft = stripTerminalSequences(parts.left);
+        const plainRight = stripTerminalSequences(parts.right);
+        assert.match(plainLeft, /^ \S {2}\/work\/project {2}\S \(main\) · my-session $/);
+        assert.equal(
+            plainRight,
+            " W400 · R3.0k · CH 50.0% · ↑1.5k ↓20 · $0.123 · 25k/200k · 12.3% · (auto) ",
+        );
+
+        assert.ok(parts.left.includes(`${FG.dim}  /work/project\x1b[39m`));
+        assert.ok(parts.left.includes(`${FG.text}   (main)\x1b[39m`));
+        assert.ok(parts.left.includes(`${FG.dim} · my-session\x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.dim} · \x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.muted}25k/200k · 12.3%\x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.dim}(auto)\x1b[39m`));
+    });
+
+    it("colors context usage warning above 70 percent and error above 90 percent", () => {
+        const { FG, theme } = tagTheme();
+        const warn = renderBorderInfoParts(
+            createStatus({ context: createContext(75, 200_000) }),
+            80,
+            theme,
+            { workspace: false, usage: true },
+        );
+        const err = renderBorderInfoParts(
+            createStatus({ context: createContext(95, 200_000) }),
+            80,
+            theme,
+            { workspace: false, usage: true },
+        );
+
+        assert.ok(warn?.right.includes(`${FG.warning}150k/200k · 75.0%\x1b[39m`));
+        assert.ok(err?.right.includes(`${FG.error}190k/200k · 95.0%\x1b[39m`));
+    });
+
+    it("drops weakest stats first, drops workspace before context, and preserves the dash budget", () => {
+        const status = richStatus({
+            cwd: "/workspace/alpha/beta/project",
+        });
+
+        for (let width = 120; width >= 1; width--) {
+            const parts = renderBorderInfoParts(status, width, identityTheme, {
+                workspace: true,
+                usage: true,
+            });
+            if (!parts) continue;
+            assert.ok(
+                visibleWidth(parts.left) + visibleWidth(parts.right) + 1 <= width,
+                `width ${width}: ${JSON.stringify(parts)}`,
+            );
+        }
+
+        // At width 65 with workspace present, stats drop weakest-first while keeping context and (auto).
+        const narrowed = renderBorderInfoParts(status, 65, identityTheme, {
+            workspace: true,
+            usage: true,
+        });
+        assert.ok(narrowed);
+        const rightNarrow = stripTerminalSequences(narrowed.right);
+        assert.ok(rightNarrow.includes("25k/200k · 12.3%"));
+        assert.ok(!rightNarrow.includes("W400"), `expected W400 dropped: ${rightNarrow}`);
+
+        // Essential context + spaces (" 25k/200k · 12.3% ") is 18 cols; width 19 leaves only 1 dash.
+        const essentialOnly = renderBorderInfoParts(status, 19, identityTheme, {
+            workspace: true,
+            usage: true,
+        });
+        assert.deepEqual(essentialOnly, { left: "", right: " 25k/200k · 12.3% " });
+    });
+
+    it("keeps workspace when usage is disabled and keeps stats when workspace is disabled", () => {
+        const status = richStatus();
+
+        const workspaceOnly = renderBorderInfoParts(status, 45, identityTheme, {
+            workspace: true,
+            usage: false,
+        });
+        assert.ok(workspaceOnly);
+        assert.notEqual(workspaceOnly.left, "");
+        assert.equal(workspaceOnly.right, "");
+        assert.ok(visibleWidth(workspaceOnly.left) + 1 <= 45);
+
+        const usageOnly = renderBorderInfoParts(status, 90, identityTheme, {
+            workspace: false,
+            usage: true,
+        });
+        assert.ok(usageOnly);
+        assert.equal(usageOnly.left, "");
+        assert.ok(usageOnly.right.includes("25k/200k · 12.3%"));
+    });
+
+    it("returns undefined when both sides are disabled or nothing fits with one dash", () => {
+        const status = richStatus();
+
+        assert.equal(
+            renderBorderInfoParts(status, 80, identityTheme, {
+                workspace: false,
+                usage: false,
+            }),
+            undefined,
+        );
+        // Essential context (" 25k/200k · 12.3% ", 18 cols) needs >= 19 cols for one dash.
+        assert.equal(
+            renderBorderInfoParts(status, 18, identityTheme, {
+                workspace: true,
+                usage: true,
+            }),
+            undefined,
+        );
+        assert.equal(
+            renderBorderInfoParts(status, 8, identityTheme, {
+                workspace: true,
+                usage: false,
+            }),
+            undefined,
+        );
     });
 });

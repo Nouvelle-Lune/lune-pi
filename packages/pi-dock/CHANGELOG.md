@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Unified Lunar Console deck with Core Theme.** When Lune Core Theme's rounded composer frame is
+  active and Dock uses the `ruled` or `boxed` style, Dock attaches directly below the editor as one
+  continuous rounded frame (`├...┤`, `│...│`, `╰...╯`) with workspace and compact usage telemetry
+  embedded into the closing border, removing duplicate horizontal rules. Standalone styles and
+  `compact`/`minimal`/`classic` keep their existing layouts unchanged.
 - **The Lune design language in the dock.** Key hints show their keys in body text without
   a background, with the action in muted text. The provider and `(auto)` are dim and the branch is
   body text, so blue stays on the focus pointer and the live token speed. Selected modules highlight

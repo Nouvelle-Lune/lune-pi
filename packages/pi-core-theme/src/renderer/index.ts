@@ -24,6 +24,8 @@ import {
 } from "./cards.ts";
 import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } from "./transcript.ts";
 import { installThinking } from "./thinking.ts";
+import { installUserMessages } from "./user-message.ts";
+import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { publishThemeRenderer } from "../protocol.ts";
 import { animationInterval, ToolActivity } from "./tool/activity.ts";
@@ -122,13 +124,17 @@ export function createThemeRendererHost(
             const repaint = () => {
                 if (!disposed) tui?.requestRender();
             };
-            const groups = installTranscriptGroups(current, () => tui, hover, expansion);
-            const thinking = installThinking(current, () => tui, hover, expansion);
+            const spine = new SpineTracker();
+            const groups = installTranscriptGroups(current, () => tui, hover, expansion, spine);
+            const thinking = installThinking(current, () => tui, hover, expansion, spine);
+            const userMessages = installUserMessages(current, () => tui);
             controls = {
                 activity,
                 toggleTool: groups.toggleTool,
                 openOutput: outputBrowser.open,
                 isGrouped: groups.isGrouped,
+                isTurnStart: groups.isTurnStart,
+                spineRevision: groups.spineRevision,
             };
             let rendererPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;
             const syncMouse = () => {
@@ -171,6 +177,7 @@ export function createThemeRendererHost(
                 refreshToolRenderers(tui, resolve, true);
                 groups.refresh();
                 thinking.refresh();
+                userMessages.refresh();
                 repaint();
             };
             // The empty widget only acquires Pi's lazy TUI; native jump-to-latest owns navigation.
@@ -294,6 +301,7 @@ export function createThemeRendererHost(
                     outputBrowser.dispose();
                     for (const unsubscribe of subscriptions.splice(0).reverse()) unsubscribe();
                     expansion.collapse();
+                    userMessages.dispose();
                     thinking.dispose();
                     groups.dispose();
                     context = undefined;

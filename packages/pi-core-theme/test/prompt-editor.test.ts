@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
-import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { KeybindingsManager } from "@earendil-works/pi-tui";
-import { createPromptEditor, installPromptEditor, PromptEditor } from "../src/ui/prompt-editor.ts";
+import { after, test, type TestContext } from "node:test";
+import { initTheme, CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import {
+    createPromptEditor,
+    installPromptEditor,
+    PROMPT_GUTTER,
+    PromptEditor,
+} from "../src/ui/prompt-editor.ts";
 
 const id = (text: string) => text;
 // Visible marker so the arrow's use of borderColor can be asserted.
@@ -46,68 +52,117 @@ function build<T extends CustomEditor>(
 const TEXT = "hello\nworld";
 // Strip ANSI escapes, including the cursor marker Pi emits.
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
+const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 
-test("render replaces column 0 of the first content line with the themed arrow only", () => {
+function dockFixture(t: TestContext, attaches: () => boolean) {
+    const globals = globalThis as Record<symbol, unknown>;
+    const previous = Object.getOwnPropertyDescriptor(globals, DOCK_DECK_SYMBOL);
+    globals[DOCK_DECK_SYMBOL] = { version: 1, attachesToComposer: attaches };
+    t.after(() => {
+        delete globals[DOCK_DECK_SYMBOL];
+        if (previous) Object.defineProperty(globals, DOCK_DECK_SYMBOL, previous);
+    });
+}
+
+test("below 24 columns render falls back to plain borders with the themed arrow in column 0", () => {
     const actual = build(CollapsingEditor, 2, TEXT).render(20);
-    const base = build(CustomEditor, 2, TEXT).render(20);
+    const base = build(CustomEditor, 5, TEXT).render(20);
     assert.equal(actual.length, base.length);
     assert.ok(actual[1]!.startsWith("<❯>"));
     assert.equal(actual[1], "<❯>" + base[1]!.slice(1));
-    // Everything except line 1 (borders, later content lines) is untouched.
+    assert.match(plain(actual[1]!), /^<❯> {4}hello/);
+    // Everything except line 1 (borders, later content lines) matches a padding-5 plain editor.
     for (let i = 0; i < actual.length; i++) if (i !== 1) assert.equal(actual[i], base[i]);
 });
 
-test("text starts at column 2 after the arrow and a space", () => {
-    const line = plain(build(CollapsingEditor, 2, TEXT).render(20)[1]!);
-    assert.match(line, /^<❯> hello/);
+test("widths >= 24 render the rounded composer frame with accent arrow and top working/scroll indicators", () => {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
+    const ansiTheme = {
+        borderColor: (text: string) => piTheme.fg("border", text),
+        selectList: theme.selectList,
+    };
+    const editor = new PromptEditor(() => true, tui as never, ansiTheme as never, keybindings, {
+        getTheme: () => piTheme,
+    });
+    editor.setText("hello\nworld");
+    const lines = editor.render(40);
+    const plainLines = lines.map(stripTerminalSequences);
+    assert.equal(lines.length, 4);
+    for (const line of lines) assert.equal(visibleWidth(line), 40);
+    assert.equal(plainLines[0], ` ╭${"─".repeat(36)}╮ `);
+    assert.equal(plainLines[3], ` ╰${"─".repeat(36)}╯ `);
+    assert.ok(lines[1]!.includes(piTheme.fg("accent", "❯")), "prompt arrow uses accent");
+    assert.match(plainLines[1]!, /^ │ ❯ hello +│ $/);
+    assert.match(plainLines[2]!, /^ │ {3}world +│ $/);
+
+    // Bash commands keep the plain borderColor arrow instead of accent.
+    editor.setText("!ls");
+    const bashLines = editor.render(40);
+    assert.ok(!bashLines[1]!.includes(piTheme.fg("accent", "❯")));
+    assert.ok(bashLines[1]!.includes(ansiTheme.borderColor("❯")));
 });
 
-test("autocomplete rows and the bottom border match a plain editor", () => {
-    const actual = build(CollapsingEditor, 2, TEXT).render(20);
-    const base = build(CustomEditor, 2, TEXT).render(20);
-    assert.equal(actual.at(-1), base.at(-1));
-    assert.deepEqual(actual.slice(2), base.slice(2));
-    assert.equal(actual[0], base[0]);
+test("top border preserves Pi working spinner and hidden-line scroll indicator inside rounded corners", () => {
+    class TopProbeEditor extends PromptEditor {
+        probeTop(width: number, hidden: number) {
+            return this.renderTopBorder(width, hidden);
+        }
+    }
+    const editor = new TopProbeEditor(() => true, tui as never, theme as never, keybindings, {
+        embedWorkingStatus: true,
+    });
+    editor.setWorkingStatusIndicator({
+        renderInBorder: () => "⠋ Working",
+        renderSpinnerInBorder: () => "⠋",
+    } as never);
+    const working = editor.probeTop(40, 0);
+    assert.match(working, /^ <╭><── >⠋ Working< ─+><╮> $/);
+
+    editor.setWorkingStatusIndicator(undefined);
+    const scrolled = editor.probeTop(40, 3);
+    assert.match(scrolled, /^ <╭><─+ ↑ 3 more ─+><╮> $/);
 });
 
-for (const paddingX of [undefined, 0, 1]) {
-    test(`constructor padding ${String(paddingX)} is raised to 2`, () => {
-        assert.equal(build(CollapsingEditor, paddingX, TEXT).getPaddingX(), 2);
+for (const paddingX of [undefined, 0, 1, 2, 4]) {
+    test(`constructor padding ${String(paddingX)} is raised to PROMPT_GUTTER (${PROMPT_GUTTER})`, () => {
+        assert.equal(build(CollapsingEditor, paddingX, TEXT).getPaddingX(), PROMPT_GUTTER);
     });
 }
 
-for (const padding of [0, 1, Number.NaN]) {
-    test(`setPaddingX(${padding}) clamps to 2`, () => {
-        const editor = build(CollapsingEditor, 2, TEXT);
+for (const padding of [0, 1, 4, Number.NaN]) {
+    test(`setPaddingX(${padding}) clamps to PROMPT_GUTTER (${PROMPT_GUTTER})`, () => {
+        const editor = build(CollapsingEditor, 5, TEXT);
         editor.setPaddingX(padding);
-        assert.equal(editor.getPaddingX(), 2);
+        assert.equal(editor.getPaddingX(), PROMPT_GUTTER);
     });
 }
 
-test("larger padding is kept with the arrow in column 0 and text at column 4", () => {
-    const editor = build(CollapsingEditor, 4, TEXT);
-    assert.equal(editor.getPaddingX(), 4);
-    editor.setPaddingX(5);
-    editor.setPaddingX(4);
-    assert.equal(editor.getPaddingX(), 4);
+test("larger padding is kept above PROMPT_GUTTER", () => {
+    const editor = build(CollapsingEditor, 6, TEXT);
+    assert.equal(editor.getPaddingX(), 6);
+    editor.setPaddingX(7);
+    editor.setPaddingX(6);
+    assert.equal(editor.getPaddingX(), 6);
     const line = plain(editor.render(30)[1]!);
-    assert.match(line, /^<❯> {3}hello/);
+    assert.match(line, /^ <│> <❯> {2}hello/);
 });
 
 for (const width of [1, 2, 3, 4]) {
     test(`width ${width} draws no arrow, does not throw and keeps line widths`, () => {
-        const lines = build(CollapsingEditor, 2, TEXT).render(width);
-        const base = build(CustomEditor, 2, TEXT).render(width);
+        const lines = build(CollapsingEditor, 5, TEXT).render(width);
+        const base = build(CustomEditor, 5, TEXT).render(width);
         assert.deepEqual(lines, base);
         assert.ok(!lines.some((line) => line.includes("❯")));
     });
 }
 
-test("createPromptEditor builds a PromptEditor", () => {
+test("createPromptEditor builds a PromptEditor with PROMPT_GUTTER padding", () => {
     const factory = createPromptEditor(() => true);
     const editor = factory(tui as never, theme as never, keybindings);
     assert.ok(editor instanceof PromptEditor);
-    assert.equal(editor.getPaddingX(), 2);
+    assert.equal(editor.getPaddingX(), PROMPT_GUTTER);
 });
 
 function fakeUi(initial?: unknown) {
@@ -123,16 +178,25 @@ function fakeUi(initial?: unknown) {
     return { ui: ui as unknown as ExtensionContext["ui"], sets, current: () => current };
 }
 
-test("installPromptEditor installs a factory that builds a PromptEditor and its release removes only that factory", () => {
+test("installPromptEditor installs a factory, publishes composer-frame/v1, and release cleans up both", (t) => {
+    const globals = globalThis as Record<symbol, unknown>;
+    const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_FRAME_SYMBOL);
+    delete globals[COMPOSER_FRAME_SYMBOL];
+    t.after(() => {
+        delete globals[COMPOSER_FRAME_SYMBOL];
+        if (previous) Object.defineProperty(globals, COMPOSER_FRAME_SYMBOL, previous);
+    });
     const fake = fakeUi();
     const release = installPromptEditor(fake.ui, () => true)!;
     const installed = fake.current() as ReturnType<typeof createPromptEditor>;
     assert.equal(typeof installed, "function");
     assert.deepEqual(fake.sets, [installed]);
+    assert.deepEqual(globals[COMPOSER_FRAME_SYMBOL], { version: 1, active: true });
     assert.ok(installed(tui as never, theme as never, keybindings) instanceof PromptEditor);
     release();
     assert.deepEqual(fake.sets, [installed, undefined]);
     assert.equal(fake.current(), undefined);
+    assert.equal(COMPOSER_FRAME_SYMBOL in globals, false);
 });
 
 test("a release does not remove the factory of a later install", () => {
@@ -417,15 +481,74 @@ test("the same editor follows the switch live without being rebuilt", () => {
     assert.equal(editor.getText(), `[Image #1]${imageB} [Image #2]`);
 });
 
-test("no row carries a background escape and only the arrow differs from Pi's own rows", () => {
-    const actual = build(CollapsingEditor, 2, TEXT).render(20);
-    const base = build(CustomEditor, 2, TEXT).render(20);
+test("no row carries a background escape across standalone, docked, and autocomplete composer frames", async (t) => {
     const background = /\x1b\[(?:[0-9;]*;)?(?:4[0-7]|10[0-7]|48)(?:;[0-9;]*)?m/;
-    assert.ok(actual.length > 3, "The render includes both input rows between the borders");
+    const editor = build(CollapsingEditor, 5, TEXT);
+    const standalone = editor.render(40);
+    assert.ok(standalone.length === 4);
     assert.deepEqual(
-        actual.filter((line) => background.test(line)),
+        standalone.filter((line) => background.test(line)),
         [],
     );
-    const expected = base.map((line, row) => (row === 1 ? "<❯>" + line.slice(1) : line));
-    assert.deepEqual(actual, expected);
+    assert.ok(standalone.at(-1)!.startsWith(" <╰>"));
+
+    // Docked without autocomplete or linesBelow omits the closing bottom border.
+    let attaches = true;
+    dockFixture(t, () => attaches);
+    const docked = editor.render(40);
+    assert.equal(docked.length, 3);
+    assert.ok(docked[0]!.startsWith(" <╭>"));
+    assert.match(plain(docked.at(-1)!), /^ <│> {3}world/);
+
+    // When the dock detaches dynamically, the closing border reappears on the next render.
+    attaches = false;
+    const detached = editor.render(40);
+    assert.equal(detached.length, 4);
+    assert.ok(detached.at(-1)!.startsWith(" <╰>"));
+
+    // Docked with hidden lines below the viewport renders a tee divider instead of omitting the border.
+    attaches = true;
+    const tallTui = { terminal: { rows: 9 }, requestRender() {} };
+    const scrolled = new CollapsingEditor(tallTui as never, theme as never, keybindings, {});
+    scrolled.setText(Array.from({ length: 12 }, (_, index) => `line-${index}`).join("\n"));
+    for (let index = 0; index < 12; index++) scrolled.handleInput("\x1b[A");
+    const scrolledLines = scrolled.render(40);
+    assert.match(scrolledLines.at(-1)!, /^ <├><─+ ↓ \d+ more ─+><┤> $/);
+
+    // Autocomplete open frames rows with ├───┤ divider (and ╰───╯ only when undocked).
+    const complete = build(CollapsingEditor, 5, "");
+    complete.setAutocompleteProvider({
+        triggerCharacters: ["/"],
+        getSuggestions: () => ({
+            items: [
+                { value: "help", label: "help", description: "Show commands" },
+                { value: "clear", label: "clear" },
+            ],
+            prefix: "/",
+        }),
+        applyCompletion: (lines: string[], line: number, col: number, item: { value: string }) => ({
+            lines,
+            cursorLine: line,
+            cursorCol: col,
+            inserted: item.value,
+        }),
+    } as never);
+    complete.setText("/");
+    complete.handleInput("\t");
+    for (let tick = 0; tick < 8 && !complete.isShowingAutocomplete(); tick++)
+        await Promise.resolve();
+    assert.equal(complete.isShowingAutocomplete(), true);
+
+    attaches = false;
+    const openUndocked = complete.render(40);
+    assert.equal(openUndocked[2], ` <├><${"─".repeat(36)}><┤> `);
+    assert.ok(stripTerminalSequences(openUndocked[3]!).includes("help"));
+    assert.match(stripTerminalSequences(openUndocked[3]!), /^ <│> .* <│> $/);
+    assert.equal(openUndocked.at(-1), ` <╰><${"─".repeat(36)}><╯> `);
+
+    attaches = true;
+    const openDocked = complete.render(40);
+    assert.equal(openDocked[2], ` <├><${"─".repeat(36)}><┤> `);
+    assert.ok(stripTerminalSequences(openDocked.at(-1)!).includes("clear"));
+    assert.ok(!openDocked.at(-1)!.includes("╰"));
 });

@@ -14,7 +14,15 @@ import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR, stageText } from "../ui/style.ts";
+import { SEPARATOR, SHOW_LESS, SHOW_MORE, stageText } from "../ui/style.ts";
+import {
+    SPINE_GUTTER,
+    SpineConnector,
+    SpineProse,
+    SpineTracker,
+    spineMoon,
+    spineRail,
+} from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 
@@ -40,6 +48,7 @@ export function installThinking(
     getTui: () => TranscriptTui | undefined,
     hover: HoverState,
     expansion: ExpansionState,
+    spine: SpineTracker = new SpineTracker(),
 ) {
     const prototype = AssistantMessageComponent.prototype as unknown as AssistantInternals;
     const original = prototype.updateContent;
@@ -84,7 +93,11 @@ export function installThinking(
         readonly timestamp: number;
         readonly start: number;
         end: number;
-        constructor(assistant: AssistantInternals, run: ThinkingRun) {
+        private readonly assistant: AssistantInternals;
+        private readonly isFirstRun: boolean;
+        constructor(assistant: AssistantInternals, run: ThinkingRun, isFirstRun: boolean) {
+            this.assistant = assistant;
+            this.isFirstRun = isFirstRun;
             this.timestamp = assistant.lastMessage!.timestamp;
             this.start = run.start;
             this.end = run.end;
@@ -125,7 +138,9 @@ export function installThinking(
             const theme = context.ui.theme;
             const open = this.state.expanded;
             const hovered = hover.has(this.state);
-            const inner = Math.max(1, width - 3);
+            const opening = this.isFirstRun && !spine.role(this.assistant).continued;
+            const boxWidth = Math.max(1, width - SPINE_GUTTER);
+            const inner = open ? Math.max(1, boxWidth - 3) : Math.max(1, width - SPINE_GUTTER);
             const running = this.running;
             const elapsedDone = durations.get(key(this.timestamp, this.start));
             const layoutKey = [
@@ -138,11 +153,13 @@ export function installThinking(
             ];
             const cacheKey = [
                 ...layoutKey,
+                opening,
                 this.title,
                 running ? thinkingFrame() : undefined,
                 elapsedDone,
             ];
             if (equal(this.rendered?.key, cacheKey)) return this.rendered!.lines;
+            const rail = spineRail(theme);
             if (!equal(this.layout?.key, layoutKey)) {
                 let source = open ? this.text : this.preview;
                 if (!open) {
@@ -167,8 +184,8 @@ export function installThinking(
                 const rows = shown.map((line) => {
                     const text = theme.italic(theme.fg("thinkingText", line));
                     return open
-                        ? framedRow(theme, text, width)
-                        : truncateToWidth(`   ${text}`, width, "");
+                        ? truncateToWidth(`${rail}${framedRow(theme, text, boxWidth)}`, width, "")
+                        : truncateToWidth(`${rail}${text}`, width, "");
                 });
                 this.layout = { key: layoutKey, lines: rows };
             }
@@ -183,17 +200,30 @@ export function installThinking(
             ]
                 .filter(Boolean)
                 .join(theme.fg("dim", SEPARATOR));
+            const lead = opening ? spineMoon(theme) : rail;
             this.disclosure.reset();
             const top = open
-                ? framedRow(
-                      theme,
-                      this.text.trim() ? openHint(theme, inner, row) : row,
+                ? truncateToWidth(
+                      `${lead}${framedRow(
+                          theme,
+                          this.text.trim() ? openHint(theme, inner, row, SHOW_LESS, "right") : row,
+                          boxWidth,
+                          hovered,
+                      )}`,
                       width,
-                      hovered,
+                      "",
                   )
                 : this.text.trim()
-                  ? this.disclosure.render(theme, width, 0, hovered, ` ${row}`)
-                  : truncateToWidth(` ${row}`, width, "");
+                  ? this.disclosure.render(
+                        theme,
+                        width,
+                        0,
+                        hovered,
+                        `${lead}${row}`,
+                        SHOW_MORE,
+                        "right",
+                    )
+                  : truncateToWidth(`${lead}${row}`, width, "");
             const lines = [top, ...this.layout!.lines];
             this.rendered = { key: cacheKey, lines };
             return lines;
@@ -280,22 +310,56 @@ export function installThinking(
         this.hasToolCalls = hasToolCalls;
         assistants.set(message.timestamp, new WeakRef(this));
         const activeIndex = active?.timestamp === message.timestamp ? active.index : -1;
+        const hasThinking =
+            message.content.some(
+                (block, idx) =>
+                    block.type === "thinking" && (!!block.thinking.trim() || idx === activeIndex),
+            ) ?? false;
         const visible = message.content.some((block) =>
             block.type === "text"
                 ? block.text.trim()
                 : block.type === "thinking" && block.thinking.trim(),
         );
+        const themeOf = () => context.ui.theme;
         const parts: Component[] =
-            visible || message.content[activeIndex]?.type === "thinking" ? [new Spacer(1)] : [];
+            visible || message.content[activeIndex]?.type === "thinking"
+                ? [
+                      new SpineConnector(themeOf, () =>
+                          !spine.role(this).continued
+                              ? "blank"
+                              : hasThinking || hasToolCalls
+                                ? "rail"
+                                : "end",
+                      ),
+                  ]
+                : [];
         let byStart = cards.get(this);
         if (!byStart) {
             byStart = new Map();
             cards.set(this, byStart);
         }
+        let sawThinkingHere = false;
         for (let index = 0; index < message.content.length; index++) {
             const block = message.content[index]!;
             if (block.type === "text" && block.text.trim()) {
-                parts.push(skeleton!.prose.get(index)!);
+                const priorThinking = sawThinkingHere;
+                const moreAfter =
+                    hasToolCalls ||
+                    message.content
+                        .slice(index + 1)
+                        .some((item) => item.type === "thinking" && item.thinking.trim());
+                parts.push(
+                    new SpineProse(
+                        skeleton!.prose.get(index)!,
+                        themeOf,
+                        () => {
+                            const hasPriorSpine = spine.role(this).continued || priorThinking;
+                            if (moreAfter) return hasPriorSpine ? "rail" : "standalone";
+                            return hasPriorSpine ? "indented" : "standalone";
+                        },
+                        this.outputPad,
+                    ),
+                );
                 continue;
             }
             if (block.type !== "thinking") continue;
@@ -303,24 +367,33 @@ export function installThinking(
             index = run.end;
             const running = activeIndex >= run.start && activeIndex <= run.end;
             if (!run.text && !running) continue;
-            if (parts.length && !(parts.at(-1) instanceof Spacer)) parts.push(new Spacer(1));
+            const isFirstRun = !sawThinkingHere;
+            sawThinkingHere = true;
+            if (
+                parts.length &&
+                !(parts.at(-1) instanceof Spacer) &&
+                !(parts.at(-1) instanceof SpineConnector)
+            )
+                parts.push(new SpineConnector(themeOf, () => "rail"));
             let card = byStart.get(run.start);
             if (card) card.update(this, run);
             else {
-                card = new ThinkingCard(this, run);
+                card = new ThinkingCard(this, run, isFirstRun);
                 byStart.set(run.start, card);
             }
             parts.push(card);
-            if (
-                message.content
-                    .slice(index + 1)
-                    .some((item) =>
-                        item.type === "text"
-                            ? item.text.trim()
-                            : item.type === "thinking" && item.thinking.trim(),
-                    )
-            )
-                parts.push(new Spacer(1));
+            const rest = message.content.slice(index + 1);
+            const hasMoreThinking = rest.some(
+                (item) => item.type === "thinking" && item.thinking.trim(),
+            );
+            const hasMoreText = rest.some((item) => item.type === "text" && item.text.trim());
+            if (hasMoreThinking || hasMoreText) {
+                parts.push(
+                    new SpineConnector(themeOf, () =>
+                        hasMoreThinking || hasToolCalls ? "rail" : "end",
+                    ),
+                );
+            }
         }
         for (const component of skeleton!.tail) parts.push(new Spacer(1), component);
         this.contentContainer.children = parts;

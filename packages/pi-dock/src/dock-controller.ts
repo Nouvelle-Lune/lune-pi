@@ -24,6 +24,17 @@ import { DockStatusSource, type DockMessageEvent, type DockStatus } from "./dock
 
 export const WIDGET_ID = "pi-dock";
 
+/**
+ * Read by Core Theme's prompt editor, declared here rather than imported: the two packages share
+ * only this global handle, so either can load first and either can be toggled at runtime.
+ */
+const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
+
+interface ComposerDockHost {
+    readonly version: 1;
+    attachesToComposer(): boolean;
+}
+
 export class DockComponent implements Component {
     private isFocused = false;
     private readonly controller: DockController;
@@ -110,6 +121,7 @@ export class DockController {
     /** Owned by the controller, not the component: the widget factory may build a new component at any time. */
     readonly view = new DockFooter();
     private ctx: ExtensionContext | undefined;
+    private deck: ComposerDockHost | undefined;
     private footerData: ReadonlyFooterDataProvider | undefined;
     private footerMounted = false;
     private tui: TuiMainScreen | TuiAltScreen | undefined;
@@ -170,6 +182,7 @@ export class DockController {
         this.detach();
         if (ctx.mode !== "tui") return;
         this.ctx = ctx;
+        this.publishDeck();
         if (replacesFooter(this.layout.style)) this.mountFooter();
         this.mountWidget();
         this.unsubscribeInput = ctx.ui.onTerminalInput((data) => {
@@ -192,6 +205,7 @@ export class DockController {
     detach(): void {
         this.generation++;
         this.queuedGeneration = undefined;
+        this.withdrawDeck();
         this.statusSource.resetTokenSpeed();
         this.unsubscribeInput?.();
         this.unsubscribeInput = undefined;
@@ -255,6 +269,31 @@ export class DockController {
                 this.leaveFocus();
             }
         });
+    }
+
+    /**
+     * The editor asks on every frame whether it should leave its bottom edge to this deck. The
+     * handle reads live state, so a style switch takes effect without republishing it.
+     */
+    private publishDeck(): void {
+        const deck: ComposerDockHost = {
+            version: 1,
+            attachesToComposer: () =>
+                this.ctx !== undefined &&
+                this.footerData !== undefined &&
+                (this.layout.style === "ruled" || this.layout.style === "boxed"),
+        };
+        this.deck = deck;
+        (globalThis as Record<symbol, unknown>)[DOCK_DECK_SYMBOL] = deck;
+    }
+
+    /** Removing another owner's deck would leave the editor attached to a footer that is not ours. */
+    private withdrawDeck(): void {
+        const deck = this.deck;
+        if (!deck) return;
+        this.deck = undefined;
+        const hosts = globalThis as Record<symbol, unknown>;
+        if (hosts[DOCK_DECK_SYMBOL] === deck) delete hosts[DOCK_DECK_SYMBOL];
     }
 
     /**

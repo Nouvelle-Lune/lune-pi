@@ -1,15 +1,46 @@
-import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { ImagePlaceholders } from "./image-placeholders.ts";
 
-/** Two columns: the arrow and one space, so the fake cursor never sits in column 0. */
-export const PROMPT_GUTTER = 2;
+/**
+ * Handshake with the dock, declared on both sides so neither package imports the other. Each side
+ * reads the other's handle live, so load order and runtime toggles never leave a stale frame.
+ */
+const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
+
+interface ComposerFrameHost {
+    readonly version: 1;
+    readonly active: boolean;
+}
+
+interface ComposerDockHost {
+    readonly version: 1;
+    attachesToComposer(): boolean;
+}
+
+/**
+ * Columns the framed editor spends on its left gutter, mirrored as right padding: a space, the
+ * wall, a space, the arrow and a space. The frame needs all five to slice the padding safely.
+ */
+const FRAME_PADDING = 5;
+/** Columns reserved at each side of the input, so the fake cursor never sits in column 0. */
+export const PROMPT_GUTTER = FRAME_PADDING;
+/** The unboxed fallback only needs the arrow and the space after it. */
+const ARROW_GUTTER = 2;
+/** Below this width the walls would leave no room for text, so the editor keeps plain rules. */
+const MIN_FRAME_WIDTH = 24;
+
 const ARROW = "❯";
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
 type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+type EditorArguments = ConstructorParameters<typeof CustomEditor>;
 type SubmitHandler = NonNullable<CustomEditor["onSubmit"]>;
+
+/** Pi's options plus Lune's theme getter; the factory theme only carries borders and the select list. */
+type PromptEditorOptions = NonNullable<EditorArguments[3]> & { getTheme?: () => Theme };
 
 /** The text of one whole bracketed paste, as Pi's terminal delivers it. */
 function pastedText(data: string): string | undefined {
@@ -25,24 +56,33 @@ const isBashCommand = (text: string) => text.trimStart().startsWith("!");
 export type CollapseImages = () => boolean;
 
 /**
- * Pi's own editor with a prompt arrow in the left gutter of the first input line. Pasted images,
- * from the clipboard, a file drop or a Finder copy, show as `[Image #n]` while collapseImages
- * allows it; every text Pi takes out of the editor has the paths, also after it is turned off.
+ * Pi's own editor inside the composer frame: a rounded box whose top rule carries Pi's working
+ * spinner and whose body keeps the prompt arrow in the left wall. Pasted images, from the
+ * clipboard, a file drop or a Finder copy, show as `[Image #n]` while collapseImages allows it;
+ * every text Pi takes out of the editor has the paths, also after it is turned off.
  * The input rows keep the terminal background, like the rest of the transcript.
  */
 export class PromptEditor extends CustomEditor {
     private readonly images = new ImagePlaceholders();
     private readonly collapseImages: CollapseImages;
+    private readonly getTheme: (() => Theme) | undefined;
+    // The dock deck draws the closing edge, but only when nothing below this frame needs one.
+    private lastLinesBelow = 0;
 
     constructor(
         collapseImages: CollapseImages,
-        ...[tui, theme, keybindings, options]: ConstructorParameters<typeof CustomEditor>
+        tui: EditorArguments[0],
+        theme: EditorArguments[1],
+        keybindings: EditorArguments[2],
+        options?: PromptEditorOptions,
     ) {
+        const { getTheme, ...editorOptions } = options ?? {};
         super(tui, theme, keybindings, {
-            ...options,
-            paddingX: Math.max(PROMPT_GUTTER, options?.paddingX ?? 0),
+            ...editorOptions,
+            paddingX: Math.max(FRAME_PADDING, editorOptions.paddingX ?? 0),
         });
         this.collapseImages = collapseImages;
+        this.getTheme = getTheme;
         // Enter submits through a private Editor method that expands only Pi's own paste markers,
         // and Pi assigns onSubmit after construction, so the handler is wrapped on assignment.
         let submit: SubmitHandler | undefined;
@@ -102,26 +142,101 @@ export class PromptEditor extends CustomEditor {
         return col > 0 ? (this.getLines()[line]?.[col - 1] ?? "") : "";
     }
 
-    // Pi re-applies its editorPaddingX setting through this; a smaller value would eat the gutter.
+    // Pi re-applies its editorPaddingX setting through this; a smaller value would eat the frame.
     override setPaddingX(padding: number): void {
-        super.setPaddingX(Math.max(PROMPT_GUTTER, Number.isFinite(padding) ? padding : 0));
+        super.setPaddingX(Math.max(FRAME_PADDING, Number.isFinite(padding) ? padding : 0));
+    }
+
+    // Pi's own rule already carries the working spinner and the `↑ N more` indicator, so the
+    // frame only rounds its ends instead of reimplementing them.
+    protected override renderTopBorder(width: number, hiddenLineCount: number): string {
+        if (width < MIN_FRAME_WIDTH) return super.renderTopBorder(width, hiddenLineCount);
+        const inner = super.renderTopBorder(width - 4, hiddenLineCount);
+        return " " + this.borderColor("╭") + inner + this.borderColor("╮") + " ";
+    }
+
+    protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
+        this.lastLinesBelow = hiddenLineCount;
+        if (width < MIN_FRAME_WIDTH) return super.renderBottomBorder(width, hiddenLineCount);
+        const inner = super.renderBottomBorder(width - 4, hiddenLineCount);
+        // An open menu or a dock deck continues the frame below, so the closed corner waits.
+        const open = this.isShowingAutocomplete() || (this.isDocked(width) && hiddenLineCount > 0);
+        return open
+            ? " " + this.borderColor("├") + inner + this.borderColor("┤") + " "
+            : " " + this.borderColor("╰") + inner + this.borderColor("╯") + " ";
     }
 
     override render(width: number): string[] {
+        this.lastLinesBelow = 0;
         const lines = super.render(width);
-        // Narrow widths clamp the padding below the gutter; the text then keeps its column.
+        const arrow = this.promptArrow();
+        // Narrow widths clamp the padding below the frame; the text then keeps its column.
         const padding = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
-        if (padding >= PROMPT_GUTTER && lines.length > 1)
-            lines[1] = this.borderColor(ARROW) + lines[1]!.slice(1);
+        if (width < MIN_FRAME_WIDTH || lines.length < 3) {
+            if (padding >= ARROW_GUTTER && lines.length > 1) lines[1] = arrow + lines[1]!.slice(1);
+            return lines;
+        }
+        const autocomplete = this.isShowingAutocomplete();
+        const bottom = autocomplete ? 1 + this.visibleLineCount(lines) : lines.length - 1;
+        for (let index = 1; index < lines.length; index++) {
+            if (index === bottom) continue;
+            const line = lines[index]!;
+            // Pi pads both ends with plain spaces, also when the cursor overflows into the
+            // padding, so the walls can never cut through an escape sequence.
+            if (!line.startsWith("     ") || !line.endsWith("  ")) continue;
+            const gutter =
+                index === 1
+                    ? ` ${this.borderColor("│")} ${arrow} `
+                    : ` ${this.borderColor("│")}   `;
+            lines[index] = gutter + line.slice(FRAME_PADDING, -2) + this.borderColor("│") + " ";
+        }
+        const docked = this.isDocked(width);
+        // The deck draws the frame's closing edge, so a docked editor leaves it out unless an
+        // open menu or hidden lines above still need a border of their own.
+        if (!autocomplete && this.lastLinesBelow === 0 && docked) lines.pop();
+        else if (autocomplete && !docked)
+            lines.push(
+                " " +
+                    this.borderColor("╰") +
+                    this.borderColor("─".repeat(width - 4)) +
+                    this.borderColor("╯") +
+                    " ",
+            );
         return lines;
+    }
+
+    /** Bash commands keep the plain border colour; the prompt pointer takes the accent. */
+    private promptArrow(): string {
+        if (isBashCommand(this.getText())) return this.borderColor(ARROW);
+        return this.getTheme?.()?.fg("accent", ARROW) ?? this.borderColor(ARROW);
+    }
+
+    private visibleLineCount(lines: readonly string[]): number {
+        // Pi keeps the count private; it is the number of body rows before the bottom border.
+        const count = (this as unknown as { renderedVisibleLineCount?: number })
+            .renderedVisibleLineCount;
+        return count ?? lines.length - 2;
+    }
+
+    /** Read on every frame: the dock publishes and withdraws its deck without notifying the editor. */
+    private isDocked(width: number): boolean {
+        if (width < MIN_FRAME_WIDTH) return false;
+        const dock = (globalThis as Record<symbol, unknown>)[DOCK_DECK_SYMBOL] as
+            | ComposerDockHost
+            | undefined;
+        return dock?.version === 1 && dock.attachesToComposer();
     }
 }
 
 /** An editor factory with the options Pi gives its default editor. */
-export function createPromptEditor(collapseImages: CollapseImages): EditorFactory {
+export function createPromptEditor(
+    collapseImages: CollapseImages,
+    getTheme?: () => Theme,
+): EditorFactory {
     return (tui, theme, keybindings) =>
         new PromptEditor(collapseImages, tui, theme, keybindings, {
             embedWorkingStatus: true,
+            getTheme,
         });
 }
 
@@ -136,9 +251,14 @@ export function installPromptEditor(
     if (typeof ui.setEditorComponent !== "function" || typeof ui.getEditorComponent !== "function")
         return undefined;
     if (ui.getEditorComponent()) return undefined;
-    const factory = createPromptEditor(collapseImages);
+    const factory = createPromptEditor(collapseImages, () => ui.theme);
+    const frame: ComposerFrameHost = { version: 1, active: true };
+    const hosts = globalThis as Record<symbol, unknown>;
     ui.setEditorComponent(factory);
+    hosts[COMPOSER_FRAME_SYMBOL] = frame;
     return () => {
         if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);
+        // Another owner may have replaced the frame while this release was pending.
+        if (hosts[COMPOSER_FRAME_SYMBOL] === frame) delete hosts[COMPOSER_FRAME_SYMBOL];
     };
 }

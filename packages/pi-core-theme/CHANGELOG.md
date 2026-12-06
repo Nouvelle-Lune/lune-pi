@@ -7,9 +7,12 @@ All notable changes are documented here using
 
 ### Added
 
-- **Prompt arrow in the input box.** A `❯` in the left gutter marks the first input line, and
-  the text starts at column 2, so the cursor no longer runs into the terminal margin. It is
-  skipped when another extension already provides the editor.
+- **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
+  frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
+  and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is
+  active in `ruled` or `boxed` style, the bottom border connects seamlessly into the Dock deck
+  without duplicate horizontal rules. It is skipped when another extension already provides the
+  editor.
 - **Image placeholders in the input box.** A pasted image shows as `[Image #1]`, `[Image #2]`
   and so on, not as its long file path. This works for images pasted with Ctrl+V or with the
   terminal's own paste, image files dragged into the terminal, and image files copied in
@@ -33,6 +36,11 @@ All notable changes are documented here using
   duplicating `[X] failed` / `[?] waiting` / `cancelled` tags. All ten bundled palettes define
   explicit stage, surface and control-border tokens; external Pi themes fall back to syntax and
   theme roles.
+- **Lunar Spine transcript layout and `YOU ❯` user bands.** User messages render as full-width
+  raised bands anchored by an accent `YOU ❯` gutter (keeping Pi's OSC 133 prompt zones and
+  Markdown links). Assistant turns connect thinking, tool rows, tool groups and diffs along a
+  continuous vertical spine (`◐` → `│` → `╰─`) into indented replies, with right-aligned tool
+  metadata and `[+] more` / `[-] less` disclosure hints.
 - **Lune design language across the interface.** Open cards and expanded tool groups sit on the
   raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
   active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`

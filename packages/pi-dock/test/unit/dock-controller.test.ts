@@ -993,3 +993,86 @@ describe("dock controller footer ownership by style", () => {
         assert.match(info!, /\(feature\)/);
     });
 });
+
+describe("composer deck protocol", () => {
+    const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
+
+    interface PublishedDeck {
+        version: number;
+        attachesToComposer(): boolean;
+    }
+
+    function withDeckSymbolCleanup(run: () => void): void {
+        const globals = globalThis as Record<symbol, unknown>;
+        const hadOwn = Object.prototype.hasOwnProperty.call(globals, DOCK_DECK_SYMBOL);
+        const previous = globals[DOCK_DECK_SYMBOL];
+        try {
+            run();
+        } finally {
+            if (hadOwn) globals[DOCK_DECK_SYMBOL] = previous;
+            else delete globals[DOCK_DECK_SYMBOL];
+        }
+    }
+
+    it("publishes DOCK_DECK_SYMBOL on TUI attach, requires footerData, and flips across styles", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ui, ctx, controller } = createTestContext();
+            controller.detach();
+            let pendingFactory: Parameters<typeof ui.setFooter>[0];
+            const originalSetFooter = ui.setFooter.bind(ui);
+            ui.setFooter = (factory) => {
+                pendingFactory = factory;
+            };
+
+            controller.attach(ctx);
+            const deck = globals[DOCK_DECK_SYMBOL] as PublishedDeck | undefined;
+            assert.equal(deck?.version, 1);
+            assert.equal(
+                deck?.attachesToComposer(),
+                false,
+                "cannot attach before footerData is provided",
+            );
+
+            ui.setFooter = originalSetFooter;
+            ui.setFooter(pendingFactory);
+            assert.equal(deck?.attachesToComposer(), true);
+
+            for (const [style, expected] of [
+                ["ruled", true],
+                ["boxed", true],
+                ["compact", false],
+                ["minimal", false],
+                ["classic", false],
+                ["boxed", true],
+                ["ruled", true],
+            ] as const) {
+                controller.configure(createControllerSettings({ style }));
+                assert.equal(deck?.attachesToComposer(), expected, `style=${style}`);
+            }
+
+            controller.detach();
+            assert.equal(globals[DOCK_DECK_SYMBOL], undefined);
+            assert.equal(deck?.attachesToComposer(), false);
+        });
+    });
+
+    it("does not publish in non-TUI mode and preserves a foreign deck on detach", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ctx, controller } = createTestContext();
+            controller.detach();
+
+            controller.attach({ ...ctx, mode: "rpc" });
+            assert.equal(globals[DOCK_DECK_SYMBOL], undefined);
+
+            controller.attach(ctx);
+            assert.ok(globals[DOCK_DECK_SYMBOL]);
+
+            const foreign = { version: 1, attachesToComposer: () => false };
+            globals[DOCK_DECK_SYMBOL] = foreign;
+            controller.detach();
+            assert.equal(globals[DOCK_DECK_SYMBOL], foreign);
+        });
+    });
+});

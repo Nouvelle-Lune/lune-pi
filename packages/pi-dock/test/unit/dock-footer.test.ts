@@ -980,3 +980,179 @@ describe("dock key hint caps", () => {
         assert.ok(rules.length > 0 && rules.every((c) => c === "borderMuted"), String(rules));
     });
 });
+
+describe("attached composer deck", () => {
+    const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+
+    function withComposerFrame(value: unknown, run: () => void): void {
+        const globals = globalThis as Record<symbol, unknown>;
+        const hadOwn = Object.prototype.hasOwnProperty.call(globals, COMPOSER_FRAME_SYMBOL);
+        const previous = globals[COMPOSER_FRAME_SYMBOL];
+        if (value === undefined) delete globals[COMPOSER_FRAME_SYMBOL];
+        else globals[COMPOSER_FRAME_SYMBOL] = value;
+        try {
+            run();
+        } finally {
+            if (hadOwn) globals[COMPOSER_FRAME_SYMBOL] = previous;
+            else delete globals[COMPOSER_FRAME_SYMBOL];
+        }
+    }
+
+    it("renders ruled and boxed as the lower rounded deck across widths with exact width", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            for (const style of ["ruled", "boxed"] as const) {
+                for (const width of [120, 80, 48, 24]) {
+                    const lines = new DockFooter().render(
+                        width,
+                        identityTheme,
+                        input({
+                            layout: createLayout({ style }),
+                            status: createStatus({ sessionName: "deck" }),
+                        }),
+                    );
+
+                    assert.equal(lines.length, 3, `${style} at width ${width}`);
+                    for (const line of lines) {
+                        assert.equal(visibleWidth(line), width, `${style} ${width}: "${line}"`);
+                    }
+                    assert.equal(lines[0], ` ├${"─".repeat(width - 4)}┤ `);
+                    assert.match(lines[1]!, /^ │ .* │ $/);
+                    if (width >= 80) assert.ok(lines[1]!.includes("shells │ questions"));
+                    else assert.ok(lines[1]!.includes("shells"));
+                    if (width >= 48) assert.ok(lines[1]!.includes("claude-test · high"));
+                    assert.match(lines[2]!, /^ ╰.*─.*╯ $/);
+                    assert.ok(lines[2]!.includes("25k/200k · 12.3%"));
+                }
+            }
+        });
+    });
+
+    it("colors outer frame in border, top connector dashes in borderMuted, and embeds focus hints in ├...┤", () => {
+        const FG: Record<string, string> = {
+            border: "\x1b[38;5;1m",
+            borderMuted: "\x1b[38;5;2m",
+            text: "\x1b[38;5;3m",
+            muted: "\x1b[38;5;4m",
+            dim: "\x1b[38;5;5m",
+        };
+        const tagTheme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+        } as unknown as typeof identityTheme;
+
+        withComposerFrame({ version: 1, active: true }, () => {
+            const unfocused = new DockFooter().render(
+                80,
+                tagTheme,
+                input({ layout: createLayout({ style: "ruled" }) }),
+            );
+            assert.equal(
+                unfocused[0],
+                ` ${FG.border}├\x1b[39m${FG.borderMuted}${"─".repeat(76)}\x1b[39m${FG.border}┤\x1b[39m `,
+            );
+            assert.ok(unfocused[2]!.startsWith(` ${FG.border}╰\x1b[39m`));
+            assert.ok(unfocused[2]!.endsWith(`${FG.border}╯\x1b[39m `));
+
+            const focusedWide = new DockFooter()
+                .render(
+                    80,
+                    tagTheme,
+                    input({
+                        selectedId: "shells",
+                        layout: createLayout({ style: "boxed" }),
+                    }),
+                )
+                .map(stripTerminalSequences);
+            assert.match(focusedWide[0]!, /^ ├─+ ←→ select {2}enter open {2}esc back ─┤ $/);
+            assert.equal(visibleWidth(focusedWide[0]!), 80);
+
+            const focusedNarrow = new DockFooter()
+                .render(
+                    24,
+                    tagTheme,
+                    input({
+                        selectedId: "shells",
+                        layout: createLayout({ style: "ruled" }),
+                    }),
+                )
+                .map(stripTerminalSequences);
+            assert.match(focusedNarrow[0]!, /^ ├─+ enter open ─┤ $/);
+            assert.equal(visibleWidth(focusedNarrow[0]!), 24);
+        });
+    });
+
+    it("frames extension statuses inside │...│ and falls back to plain ╰───╯ when bottom info is omitted", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            const withStatuses = new DockFooter().render(
+                80,
+                identityTheme,
+                input({
+                    entries: [],
+                    status: createStatus({ extensionStatuses: ["lint ok", "mcp ready"] }),
+                    layout: createLayout({
+                        style: "ruled",
+                        showModel: false,
+                        showWorkspace: false,
+                        showUsage: false,
+                    }),
+                }),
+            );
+
+            assert.equal(withStatuses.length, 3);
+            assert.equal(withStatuses[0], ` ├${"─".repeat(76)}┤ `);
+            assert.match(withStatuses[1]!, /^ │ lint ok mcp ready +│ $/);
+            assert.equal(withStatuses[2], ` ╰${"─".repeat(76)}╯ `);
+            for (const line of withStatuses) assert.equal(visibleWidth(line), 80);
+        });
+    });
+
+    it("keeps compact, minimal, classic, narrow < 24, and inactive composer hosts standalone", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            for (const style of ["compact", "minimal", "classic"] as const) {
+                const lines = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style }) }),
+                );
+                assert.doesNotMatch(lines.join("\n"), /[├╰]/, `${style} must remain standalone`);
+            }
+
+            const narrowRuled = new DockFooter().render(
+                23,
+                identityTheme,
+                input({ layout: createLayout({ style: "ruled" }) }),
+            );
+            assert.equal(narrowRuled[0], "─".repeat(23));
+
+            const narrowBoxed = new DockFooter().render(
+                23,
+                identityTheme,
+                input({ layout: createLayout({ style: "boxed" }) }),
+            );
+            assert.doesNotMatch(narrowBoxed.join("\n"), /[├╰╭]/);
+        });
+
+        for (const frame of [
+            undefined,
+            { version: 1, active: false },
+            { version: 2, active: true },
+        ]) {
+            withComposerFrame(frame, () => {
+                const ruled = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style: "ruled" }) }),
+                );
+                assert.equal(ruled[0], "─".repeat(80));
+                assert.doesNotMatch(ruled.join("\n"), /[├╰]/);
+
+                const boxed = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style: "boxed" }) }),
+                );
+                assert.match(boxed[0]!, /^╭─+╮$/);
+            });
+        }
+    });
+});

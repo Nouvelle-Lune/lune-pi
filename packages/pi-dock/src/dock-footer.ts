@@ -5,6 +5,7 @@ import { DockView, type VisibleDockItem } from "./dock-renderer.ts";
 import {
     CELL_SEPARATOR,
     modelSegmentVariants,
+    renderBorderInfoParts,
     renderContextCell,
     renderInfoRow,
     renderModelSegment,
@@ -43,6 +44,26 @@ export function replacesFooter(style: DockStyle): boolean {
 const MIN_MODEL_ROW_WIDTH = 40;
 /** A box narrower than this has no room for its border and a cell, so it degrades to compact. */
 const MIN_BOX_WIDTH = 24;
+
+/**
+ * Read from Core Theme's editor, declared here rather than imported: the two packages share only
+ * this global handle, so either can load first and either can be toggled at runtime.
+ */
+const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+
+interface ComposerFrameHost {
+    readonly version: 1;
+    readonly active: boolean;
+}
+
+/** The composer frame owns the top of the deck, so these styles draw only its lower half. */
+function isComposerAttached(style: DockStyle, width: number): boolean {
+    if ((style !== "ruled" && style !== "boxed") || width < MIN_BOX_WIDTH) return false;
+    const frame = (globalThis as Record<symbol, unknown>)[COMPOSER_FRAME_SYMBOL] as
+        | ComposerFrameHost
+        | undefined;
+    return frame?.version === 1 && frame.active;
+}
 
 /** Longest first, so a narrow row still advertises some key. */
 const KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[] = [
@@ -95,6 +116,8 @@ export class DockFooter {
     render(width: number, theme: Theme, input: DockFooterInput): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
+        if (isComposerAttached(input.layout.style, width))
+            return this.renderAttached(width, theme, input);
         switch (input.layout.style) {
             case "classic":
                 return this.renderClassic(width, theme, input);
@@ -108,6 +131,78 @@ export class DockFooter {
             case "ruled":
                 return this.renderRuled(width, theme, input);
         }
+    }
+
+    /**
+     * Lower half of the composer frame: its bottom edge becomes this deck's top connector, so the
+     * cells, statistics and closing border read as one surface below the input. The one-column
+     * margin and side walls match the editor's own frame exactly.
+     */
+    private renderAttached(width: number, theme: Theme, input: DockFooterInput): string[] {
+        const inner = width - 4;
+        const edge = (text: string) => theme.fg("border", text);
+        const hairline = (text: string) => theme.fg("borderMuted", text);
+        const cell = (content: string) =>
+            " " +
+            edge("│") +
+            content +
+            " ".repeat(Math.max(0, inner - visibleWidth(content))) +
+            edge("│") +
+            " ";
+
+        // The connector takes the key hints while the dock is focused, exactly as the rule does.
+        const lines = [
+            " " +
+                edge("├") +
+                (input.selectedId === undefined
+                    ? hairline("─".repeat(inner))
+                    : this.renderHintRule(inner, theme)) +
+                edge("┤") +
+                " ",
+        ];
+        // The cells use the row's own gutter instead of the wall cell's leading space, and the
+        // model stays flush against the right wall rather than drifting with the padding.
+        const row = this.renderDockRow(inner - 1, theme, input, false);
+        if (row !== undefined)
+            lines.push(
+                " " +
+                    edge("│") +
+                    row +
+                    " ".repeat(Math.max(0, inner - 1 - visibleWidth(row))) +
+                    " " +
+                    edge("│") +
+                    " ",
+            );
+        const statuses =
+            input.status && renderStatusRow(input.status.extensionStatuses, inner, theme);
+        if (statuses) lines.push(cell(statuses));
+
+        const { status, layout } = input;
+        const embedded =
+            status && (layout.showWorkspace || layout.showUsage)
+                ? renderBorderInfoParts(status, inner, theme, {
+                      workspace: layout.showWorkspace,
+                      usage: layout.showUsage,
+                  })
+                : undefined;
+        if (embedded) {
+            const dash = Math.max(
+                1,
+                inner - visibleWidth(embedded.left) - visibleWidth(embedded.right),
+            );
+            lines.push(
+                " " +
+                    edge("╰") +
+                    embedded.left +
+                    edge("─".repeat(dash)) +
+                    embedded.right +
+                    edge("╯") +
+                    " ",
+            );
+        } else {
+            lines.push(" " + edge("╰") + edge("─".repeat(inner)) + edge("╯") + " ");
+        }
+        return lines;
     }
 
     /** The original single row: cells with the key hint on the right, nothing else. */

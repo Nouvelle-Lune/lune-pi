@@ -29,17 +29,24 @@ export function renderToolLine(
         href?: string;
     },
     prefix = "",
+    align: "inline" | "right" = "inline",
 ): string {
     const stage = toolStage(call.name);
     const name = stage ? stageText(theme, stage, call.name) : theme.fg("toolTitle", call.name);
     const title = `${prefix}${statusMark(call.status, theme)} ${name}`;
     const tail = meta(theme, [call.detail, formatDuration(call.durationMs)]);
-    const tailWidth = tail ? visibleWidth(SEPARATOR) + visibleWidth(tail) : 0;
+    const gapWidth = align === "right" ? 2 : visibleWidth(SEPARATOR);
+    const tailWidth = tail ? gapWidth + visibleWidth(tail) : 0;
     const room = Math.max(0, width - visibleWidth(title) - tailWidth - 2);
     const summary = fitSummary(call.summary, room, config.toolLabelClip || 80);
     const text = theme.fg("muted", summary);
     const head = summary ? `${title}  ${call.href ? hyperlink(text, call.href) : text}` : title;
-    return tail ? `${head}${theme.fg("dim", SEPARATOR)}${tail}` : head;
+    if (!tail) return head;
+    if (align === "right") {
+        const gap = width - visibleWidth(head) - visibleWidth(tail);
+        if (gap >= 2) return `${head}${" ".repeat(gap)}${tail}`;
+    }
+    return `${head}${theme.fg("dim", SEPARATOR)}${tail}`;
 }
 
 /** Only non-zero outcomes that need attention; empty parts are dropped by `meta`. */

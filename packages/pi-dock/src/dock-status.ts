@@ -597,6 +597,115 @@ export function renderInfoRow(
     return left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 }
 
+/** The two sides of the composer frame's bottom border, each already spaced for embedding. */
+export interface BorderInfoParts {
+    left: string;
+    right: string;
+}
+
+/** Sharing statistics with the workspace means the middot, not the wide bar of a standalone row. */
+const BORDER_JOINER = " · ";
+
+interface BorderStat {
+    /** Higher survives longer when the border is narrow. */
+    keep: number;
+    text: string;
+}
+
+/**
+ * The same statistics as the info row, richest first in display order. Context use stays longest,
+ * then (auto), the hit rate, the cost and the token counters; the silence of an unused cache goes first.
+ */
+function borderStats(status: DockStatus, theme: Theme): BorderStat[] {
+    const { usage, context } = status;
+    const stats: BorderStat[] = [];
+    if (usage.cacheWrite > 0)
+        stats.push({ keep: 1, text: theme.fg("muted", "W" + formatTokens(usage.cacheWrite)) });
+    if (usage.cacheRead > 0)
+        stats.push({ keep: 2, text: theme.fg("muted", "R" + formatTokens(usage.cacheRead)) });
+    if ((usage.cacheRead > 0 || usage.cacheWrite > 0) && usage.cacheHitRate !== undefined)
+        stats.push({ keep: 6, text: theme.fg("muted", `CH ${formatPercent(usage.cacheHitRate)}`) });
+    if (usage.input > 0 || usage.output > 0)
+        stats.push({
+            keep: 4,
+            text: theme.fg("muted", `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)}`),
+        });
+    if (usage.cost > 0) stats.push({ keep: 5, text: theme.fg("muted", formatCost(usage.cost)) });
+    const { tokens, percent, window } = context;
+    stats.push({
+        keep: 9,
+        text: theme.fg(
+            (percent ?? 0) > 90 ? "error" : (percent ?? 0) > 70 ? "warning" : "muted",
+            `${tokens === null ? "?" : formatTokens(tokens)}/${formatTokens(window)}${BORDER_JOINER}${percent === null ? "?" : formatPercent(percent)}`,
+        ),
+    });
+    if (status.autoCompact) stats.push({ keep: 8, text: theme.fg("dim", "(auto)") });
+    return stats;
+}
+
+function joinBorderStats(stats: readonly BorderStat[], theme: Theme): string {
+    return stats.length
+        ? ` ${stats.map((stat) => stat.text).join(theme.fg("dim", BORDER_JOINER))} `
+        : "";
+}
+
+/** Drops the weakest statistic until the rest fit, the way the info row drops whole slots. */
+function fitBorderStats(stats: BorderStat[], budget: number, theme: Theme): string {
+    const kept = [...stats];
+    while (kept.length > 0 && visibleWidth(joinBorderStats(kept, theme)) > budget) {
+        const weakest = kept.reduce((low, stat) => (stat.keep < low.keep ? stat : low));
+        kept.splice(kept.indexOf(weakest), 1);
+    }
+    return joinBorderStats(kept, theme);
+}
+
+/** Folder, branch and session keep the row's colours, trimmed to one space on each side. */
+function borderWorkspace(status: DockStatus, theme: Theme, budget: number): string {
+    const text = workspaceVariants(status).find((variant) => {
+        const trimmed = (variant.folder + variant.branch + variant.session).trim();
+        return visibleWidth(trimmed) + 2 <= budget;
+    });
+    if (!text) return "";
+    // Strip leading padding before styling so ANSI escapes never defeat trimming.
+    const folder = text.folder.trimStart();
+    const branch = folder ? text.branch : text.branch.trimStart();
+    const styled =
+        (folder && theme.fg("dim", folder)) +
+        (branch && theme.fg("text", branch)) +
+        (text.session && theme.fg("dim", text.session));
+    return ` ${styled} `;
+}
+
+/**
+ * Directory on the left, usage on the right, sized for the composer's bottom border: middot
+ * separators replace the info row's fixed columns, so both sides contract instead of overlapping.
+ * The row needs one dash between them, and nothing is returned once even that cannot fit.
+ */
+export function renderBorderInfoParts(
+    status: DockStatus,
+    maxTotalWidth: number,
+    theme: Theme,
+    parts: InfoRowParts,
+): BorderInfoParts | undefined {
+    const room = maxTotalWidth - 1;
+    const stats = parts.usage ? borderStats(status, theme) : [];
+    // Context use is the last statistic to go, so only its columns are reserved for the right side.
+    const essential = stats.reduce<BorderStat | undefined>(
+        (best, stat) => (best === undefined || stat.keep > best.keep ? stat : best),
+        undefined,
+    );
+    const reserve = essential ? visibleWidth(joinBorderStats([essential], theme)) : 0;
+    let left = parts.workspace ? borderWorkspace(status, theme, Math.max(0, room - reserve)) : "";
+    let right = fitBorderStats(stats, room - visibleWidth(left), theme);
+    if (parts.usage && stats.length > 0 && !right && left) {
+        // The statistics outrank the directory, so a directory that crowds them out gives way.
+        left = "";
+        right = fitBorderStats(stats, room, theme);
+    }
+    if (!left && !right) return undefined;
+    return { left, right };
+}
+
 /**
  * Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them.
  * A status that does not fit is dropped whole, last first, and a `+N` count stands in for it.

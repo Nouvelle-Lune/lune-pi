@@ -176,11 +176,13 @@ export class ActivityCard implements Component {
             expanded
                 ? framedRow(
                       theme,
-                      this.interaction ? openHint(theme, inner, heading) : heading,
+                      this.interaction
+                          ? openHint(theme, inner, heading, undefined, "right")
+                          : heading,
                       width,
                   )
                 : this.interaction
-                  ? this.header.render(theme, width, 0, this.hovered, heading)
+                  ? this.header.render(theme, width, 0, this.hovered, heading, undefined, "right")
                   : truncateToWidth(heading, width, "…"),
         ];
         for (const [index, entry] of entries.entries()) {
