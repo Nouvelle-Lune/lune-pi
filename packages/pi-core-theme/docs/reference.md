@@ -68,8 +68,8 @@ The same **Theme** tab configures:
   signatures select the final compact summary. Collapsed thinking follows the latest
   text, and expanded thinking retains every stage and updates live. Empty thinking
   has no expansion hint and reserves its row before the first token arrives. The
-  `THINK` chip uses the thinking stage color (gold in Night and Day) on the raised
-  surface, and has no shimmer. Its elapsed time runs on a separate 10fps clock; tool
+  `THINK` label uses the thinking stage color (gold in Night and Day) without a
+  background, and has no shimmer. Its elapsed time runs on a separate 10fps clock; tool
   activity retains a 300ms minimum.
   A mouse-expanded card stays open while the agent keeps working and when Pi rebuilds the
   transcript; it closes when clicked or when another card is opened, and panels opened with

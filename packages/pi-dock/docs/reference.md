@@ -68,8 +68,8 @@ Every cell composes exactly one physical row. Plugins own their complete text, m
 styling. Dock selects a level, allocates horizontal width, separates cells with a dim bar and
 highlights the selected contribution. Focus places `❯` directly beside the selected module using
 existing space, so module spacing and content widths stay the same. The highlight preserves plugin
-status colors. In `ruled` and `boxed`, key hints ride the rule under the cells. Each key is a key cap
-on the raised surface, with its action in muted text beside it. With no contributions
+status colors. In `ruled` and `boxed`, key hints ride the rule under the cells. Each key is body text
+without a background, with its action in muted text beside it. With no contributions
 the model and info rows still render.
 
 Pi allows one custom footer: if another extension installs its own after the dock, that footer

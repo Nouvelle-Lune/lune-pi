@@ -4,8 +4,8 @@
 
 ### Changed
 
-- **The Lune design language in the dock.** Key hints show their keys as key caps on the raised
-  surface, with the action in muted text. The provider and `(auto)` are dim and the branch is
+- **The Lune design language in the dock.** Key hints show their keys in body text without
+  a background, with the action in muted text. The provider and `(auto)` are dim and the branch is
   body text, so blue stays on the focus pointer and the live token speed.
 - **Extension statuses drop whole.** A status that does not fit is dropped from the end of the
   status row, and a dim `+N` counts the hidden ones, instead of a status cut off with `…`.

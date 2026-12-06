@@ -59,18 +59,13 @@ const KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[
 ];
 
 /**
- * Each key is a keycap on the raised surface with its action beside it, as in the Core Theme
- * header; the cap, not a color, marks the key.
+ * Each key is body text with its muted action beside it, as in the Core Theme header; the
+ * contrast, not a background, marks the key.
  */
 function keyHints(theme: Theme): string[] {
     return KEY_HINTS.map((hint) =>
         hint
-            .map(
-                ([key, action]) =>
-                    theme.bg("userMessageBg", theme.fg("text", ` ${key} `)) +
-                    " " +
-                    theme.fg("muted", action),
-            )
+            .map(([key, action]) => theme.fg("text", key) + " " + theme.fg("muted", action))
             .join("  "),
     );
 }

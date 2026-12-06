@@ -676,13 +676,13 @@ describe("dock controller footer", () => {
         registerContribution(registry, ctx.ui, "shells");
         const component = componentOf(ui);
         const ruleUnderCells = () => stripTerminalSequences(component.render(120)[2]!);
-        assert.doesNotMatch(ruleUnderCells(), /enter {2}open/);
+        assert.doesNotMatch(ruleUnderCells(), /enter open/);
 
         focusDock(ui);
-        assert.match(ruleUnderCells(), /←→ {2}select {3}enter {2}open {3}esc {2}back/);
+        assert.match(ruleUnderCells(), /←→ select {2}enter open {2}esc back/);
 
         component.handleInput(keys.escape);
-        assert.doesNotMatch(ruleUnderCells(), /enter {2}open/);
+        assert.doesNotMatch(ruleUnderCells(), /enter open/);
     });
 
     it("restores Pi's footer on detach", () => {
@@ -862,13 +862,13 @@ describe("dock controller settings", () => {
             registerContribution(registry, ctx.ui, "shells");
             const component = componentOf(ui);
             const text = () => component.render(120).map(stripTerminalSequences).join("\n");
-            assert.doesNotMatch(text(), /enter {2}open/, `${style} unfocused`);
+            assert.doesNotMatch(text(), /enter open/, `${style} unfocused`);
 
             focusDock(ui);
-            assert.match(text(), /enter {2}open {3}esc {2}back/, `${style} focused`);
+            assert.match(text(), /enter open {2}esc back/, `${style} focused`);
 
             component.handleInput(keys.escape);
-            assert.doesNotMatch(text(), /enter {2}open/, `${style} after Escape`);
+            assert.doesNotMatch(text(), /enter open/, `${style} after Escape`);
         }
     });
 });
