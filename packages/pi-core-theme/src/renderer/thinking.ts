@@ -14,7 +14,7 @@ import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR } from "../ui/style.ts";
+import { SEPARATOR, stageText } from "../ui/style.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 
@@ -175,7 +175,7 @@ export function installThinking(
             const elapsed = running ? Date.now() - active!.since : elapsedDone;
             const heading = running
                 ? this.animation.render(theme, Date.now())
-                : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("thinkingText", "Thinking")}`;
+                : `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thinking")}`;
             const row = [
                 heading,
                 this.title ? theme.fg("thinkingText", this.title) : "",

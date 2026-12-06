@@ -1,5 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { foregroundAnsi, mixColors } from "@earendil-works/pi-tui";
+import { foregroundAnsi, mixColors, type Color } from "@earendil-works/pi-tui";
+import { stageColor } from "../ui/style.ts";
 
 // Every frame re-renders the whole transcript, so long sessions pay this rate in CPU while thinking.
 export const THINKING_FPS = 30;
@@ -10,13 +11,17 @@ const stars = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "�
 // Only the thinking heading animates; cached Markdown rows never participate in these color frames.
 export class ThinkingAnimation {
     private colors?: Theme["colors"];
+    private gold?: Color;
     private palette: string[] = [];
+    // The shimmer swells from quiet text to the thinking stage color.
     private color(theme: Theme, amount: number): string {
-        if (this.colors !== theme.colors) {
+        const gold = stageColor(theme, "thinking");
+        if (this.colors !== theme.colors || this.gold !== gold) {
             this.colors = theme.colors;
+            this.gold = gold;
             this.palette = Array.from({ length: 64 }, (_, index) =>
                 foregroundAnsi(
-                    mixColors(theme.colors.thinkingText, theme.colors.accent, index / 63, "srgb"),
+                    mixColors(theme.colors.thinkingText, gold, index / 63, "srgb"),
                     theme.getColorMode(),
                 ),
             );
