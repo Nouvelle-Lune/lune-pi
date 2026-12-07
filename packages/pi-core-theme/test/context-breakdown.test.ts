@@ -55,6 +55,56 @@ test("replaced and removed system sections use Pi's current state instead of sum
     );
 });
 
+test("lune-memory recall counts as Memory after project instructions until its section is removed", () => {
+    // The section key order is reversed so the preview order cannot come from insertion order.
+    const sessionManager = SessionManager.inMemory();
+    sessionManager.appendMessage({
+        role: "system",
+        content: "",
+        timestamp: 0,
+        sections: {
+            "lune-memory-context": "recalled-memory".repeat(100),
+            project_context: "project-rules",
+            runtime: "runtime-notes",
+        },
+    });
+    const systemOnly = estimateTokens({
+        role: "system",
+        content: "",
+        timestamp: 0,
+        sections: { runtime: "runtime-notes" },
+    });
+    const added = assertPiEstimate(sessionManager);
+    assert.equal(part(added, "System prompt"), systemOnly);
+    assert.match(added.previews.memoryFiles, /^project-rules\s+(recalled-memory){100}$/);
+    assert.doesNotMatch(added.previews.systemPrompt, /recalled-memory/);
+
+    sessionManager.appendMessage({
+        role: "system",
+        content: "",
+        timestamp: 1,
+        sections: { "lune-memory-context": null },
+    });
+    const removed = assertPiEstimate(sessionManager);
+    assert.equal(part(removed, "System prompt"), systemOnly);
+    assert.equal(removed.previews.memoryFiles, "project-rules");
+    assert.doesNotMatch(Object.values(removed.previews).join("\n"), /recalled-memory/);
+});
+
+test("lune-memory recall is the Memory content when there are no project instruction files", () => {
+    const sessionManager = SessionManager.inMemory();
+    sessionManager.appendMessage({
+        role: "system",
+        content: "",
+        timestamp: 0,
+        sections: { "lune-memory-context": "m".repeat(400) },
+    });
+    const result = assertPiEstimate(sessionManager);
+    assert.equal(part(result, "Memory"), 100);
+    assert.equal(part(result, "System prompt"), 0);
+    assert.equal(result.previews.memoryFiles, "m".repeat(400));
+});
+
 test("category allocation preserves Pi's whole-prompt rounding at section boundaries", () => {
     // Independent per-section ceilings would invent tokens when several short sections share one token.
     const sessionManager = SessionManager.inMemory();

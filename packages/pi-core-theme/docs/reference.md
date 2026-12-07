@@ -109,7 +109,8 @@ The following are enabled automatically with Core theme and have no separate set
   while Cmd is held in Ghostty.
 - **Context:** `/context` shows Pi context usage separately from estimated category
   sizes, with browsable System prompt, Memory, Skills, Tool definitions, Tool results
-  and Messages categories. A persistent usage meter, category token counts and an
+  and Messages categories. Memory holds the project instruction files and the recall that
+  lune-memory adds to the prompt. A persistent usage meter, category token counts and an
   overview chart use the active theme's colors and update when the palette changes.
   The centered panel is capped at 100 columns and 24 rows and adapts to smaller terminals.
   Header usage, percentage and available capacity come directly from Pi, matching Dock.
