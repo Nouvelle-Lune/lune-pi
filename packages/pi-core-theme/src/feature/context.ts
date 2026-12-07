@@ -53,9 +53,14 @@ export function collectContextBreakdown(
     let memory = "";
     let skills = "";
     if (system) {
-        const { project_context, ...withoutMemory } = system.sections ?? {};
+        // The second key is the section that the lune-memory extension adds to Pi's prompt.
+        const {
+            project_context,
+            "lune-memory-context": luneMemory,
+            ...withoutMemory
+        } = system.sections ?? {};
         const { skills: skillsSection, ...withoutSkills } = withoutMemory;
-        memory = project_context ?? "";
+        memory = [project_context, luneMemory].filter(Boolean).join("\n\n");
         skills = skillsSection ?? "";
         const prompt = { ...system, toolsAdded: undefined };
         const promptWithoutMemory = { ...prompt, sections: withoutMemory };

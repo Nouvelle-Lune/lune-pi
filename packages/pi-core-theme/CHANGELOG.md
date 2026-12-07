@@ -52,6 +52,12 @@ All notable changes are documented here using
   shortcuts show their keys in body text, and the `/context` browser uses high-emphasis ink
   headings, rounded borders, six stage category colors and Dock-matching usage meter thresholds.
 
+### Fixed
+
+- **`/context` counts lune-memory recall as Memory.** The `lune-memory-context` prompt section
+  was counted and shown under System prompt. It now appears under Memory, after the project
+  instruction files.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
