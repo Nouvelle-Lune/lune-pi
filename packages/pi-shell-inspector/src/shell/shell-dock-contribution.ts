@@ -97,7 +97,7 @@ export class ShellDockContribution {
             color = "error";
             marker = "✕";
         } else if (running.length > 0) {
-            color = "muted";
+            color = "warning";
             marker = "◐";
         } else if (failed.length > 0) {
             // Settled with failures: green would claim success, and red stays for new failures.

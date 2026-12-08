@@ -14,8 +14,9 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 - **Aligned `/agents` inspector, Dock and notice styling.** The inspector frame uses rounded
   `╭─╮` / `╰─╯` corners with `borderMuted` inner rules, neutral `userMessageBg` selection rows
   with ANSI-safe scrollbars, uppercase detail section rules and body-text/muted footer key hints.
-  Running states render in neutral `muted`, cancelled tool calls in `dim`, and waiting /
-  `needs_input` prompts in `warning` (mapping to the theme's `waiting` activity status).
+  Running states in the inspector and notices render in neutral `muted`, cancelled tool calls in
+  `dim`, and waiting / `needs_input` prompts in `warning` (mapping to the theme's `waiting` activity
+  status). The Dock status marker keeps its status colors.
 
 ## [0.2.0] - 2026-11-28
 

@@ -426,7 +426,7 @@ describe("shell dock contribution", () => {
             t.mock.timers.tick(ALERT_MS);
             addJob(manager, "run", "running");
             assert.equal(fx.marker(), "◐");
-            assert.equal(fx.color(), "muted");
+            assert.equal(fx.color(), "warning");
 
             manager.settleJob("run", { type: "killed", error: "killed by test" });
             assert.equal(fx.marker(), "✕", "the kill is a new failure with its own window");
