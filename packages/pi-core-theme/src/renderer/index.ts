@@ -27,7 +27,17 @@ import { installThinking } from "./thinking.ts";
 import { installUserMessages } from "./user-message.ts";
 import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
+import { RecordCard } from "./record-card.ts";
 import { publishThemeRenderer } from "../protocol.ts";
+import {
+    controlBorderColor,
+    inkColor,
+    inkText,
+    paintRow,
+    stageColor,
+    stageText,
+    surface,
+} from "../ui/style.ts";
 import { animationInterval, ToolActivity } from "./tool/activity.ts";
 import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
@@ -118,6 +128,22 @@ export function createThemeRendererHost(
                         expandKey,
                         options.key && { key: options.key, interaction },
                     ),
+                renderRecord: (record, options, theme) =>
+                    new RecordCard(
+                        record,
+                        options.expanded,
+                        theme,
+                        options.key && { key: options.key, interaction },
+                    ),
+                tokens: (theme) => ({
+                    stageColor: (stage) => stageColor(theme, stage),
+                    stageText: (stage, text) => stageText(theme, stage, text),
+                    inkColor: () => inkColor(theme),
+                    inkText: (text) => inkText(theme, text),
+                    controlBorderColor: () => controlBorderColor(theme),
+                    surface: (layer) => surface(theme, layer),
+                    paintRow: (line, layer) => paintRow(theme, line, surface(theme, layer)),
+                }),
             });
             const subscriptions: (() => void)[] = [];
             const widgetKey = "pi-core-theme-runtime";

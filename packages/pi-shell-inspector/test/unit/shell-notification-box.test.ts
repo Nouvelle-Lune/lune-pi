@@ -347,9 +347,11 @@ const THEME_RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 interface ThemeActivity {
     title: string;
     summary?: string;
+    stage?: "thinking" | "search" | "read" | "edit" | "run" | "agent";
     entries: {
         name: string;
         summary?: string;
+        stage?: "thinking" | "search" | "read" | "edit" | "run" | "agent";
         status: "running" | "done" | "failed" | "cancelled";
         detail?: string;
         durationMs?: number;
@@ -483,10 +485,12 @@ describe("background shell notification box under Lune Core's theme", () => {
         const expected = {
             title: "background shell",
             summary: undefined,
+            stage: "run",
             entries: [
                 {
                     name: "bash",
                     summary: "npm run build --watch",
+                    stage: "run",
                     status: "done",
                     detail: "exit 0",
                     durationMs: 4200,
@@ -521,10 +525,12 @@ describe("background shell notification box under Lune Core's theme", () => {
         const expected = {
             title: "background shells",
             summary: "2 jobs",
+            stage: "run",
             entries: [
                 {
                     name: "bash",
                     summary: "echo a",
+                    stage: "run",
                     status: "done",
                     detail: "exit 0",
                     durationMs: 4200,
@@ -535,6 +541,7 @@ describe("background shell notification box under Lune Core's theme", () => {
                 {
                     name: "bash",
                     summary: "make test",
+                    stage: "run",
                     status: "failed",
                     detail: "exit 3",
                     durationMs: 90,
@@ -546,6 +553,38 @@ describe("background shell notification box under Lune Core's theme", () => {
         };
 
         assert.deepEqual(renderer.calls[0]![0], expected);
+    });
+
+    it("names the run stage on the activity and on every job entry", () => {
+        // Core Theme would infer "run" from `name: "bash"`, but the box states it explicitly so a
+        // heading and its rows never depend on that mapping staying in place.
+        const renderer = createFakeRenderer();
+        publishRenderer(renderer);
+        const { box } = createBox([
+            job({ jobId: "job-a", jobCommand: "echo a" }),
+            job({
+                jobId: "job-b",
+                jobCommand: "make test",
+                jobStatus: "failed",
+                jobExitCode: 3,
+                jobError: "Background shell exited with code 3",
+            }),
+        ]);
+
+        box.render(WIDTH);
+
+        const activity = renderer.calls[0]![0];
+
+        assert.equal(
+            activity.stage,
+            "run",
+            "the heading must inherit the run stage instead of falling back to plain white",
+        );
+        assert.deepEqual(
+            activity.entries.map((entry) => entry.stage),
+            ["run", "run"],
+            "every settled job entry must state the same run stage",
+        );
     });
 
     it("hands each job's full output path to the activity entry and omits it for jobs without one", () => {

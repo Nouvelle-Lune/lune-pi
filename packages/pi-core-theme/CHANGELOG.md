@@ -20,6 +20,14 @@ All notable changes are documented here using
   the images as before. Bash commands (`!`) keep the paths as written. Turn
   **UI · Image placeholders** (`imagePlaceholders`) off to see the paths in the input box;
   placeholders already in the input box still send their paths.
+- **Structured tool presenters.** Extensions can register headings and structured bodies through
+  `LUNE_TOOL_PRESENTERS`. An expanded tool card shows its body once as partial and final results
+  arrive.
+- **Record cards and theme tokens.** `LUNE_THEME_RENDERER` adds `renderRecord` for collapsible
+  records and `tokens` for sharing stage colors, ink, borders and surfaces with extension UI.
+- **Floating composer banners.** `COMPOSER_FRAME_SYMBOL` adds `renderAboveBanner` for notices
+  above the input box. The raised strip lines up with the editor and shows right-aligned status
+  when space allows.
 
 ### Changed
 
@@ -54,6 +62,12 @@ All notable changes are documented here using
 - **Thinking follows the active theme's accent color.** The animation blends into the accent
   color, and the completed title uses the same color. This also applies when inheriting the Pi
   theme.
+- **Tool heading colors and weight.** Tool groups and composite calls inherit a shared stage
+  color. Mixed stages use the theme's tool title color. Standalone tool names are bold, and
+  nested call rows stay regular weight.
+- **Activity and record headings.** Activity headings inherit a stage shared by their entries.
+  Extensions can set the stage on an activity or an individual entry. Record headings display
+  stage colors in bold.
 
 ### Fixed
 

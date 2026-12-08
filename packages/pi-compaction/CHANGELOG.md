@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Neutral `Tool review` notice lead.** The review progress and transcript rows now style their
   leading glyph in `muted` and the `Tool review` title in `text`, reserving `accent` for focus
   indicators.
+- **Tool review inside Core Theme.** While the theme renders the transcript, the progress row becomes
+  the composer deck's `◐ TOOL REVIEW` banner and the saved result becomes the theme's record card
+  with the model, reviewed calls and the truncation/classifier split. Without the theme both keep
+  their existing rows, and a card that fails to render falls back to them instead of taking the
+  process down.
 
 ## [0.2.0] - 2026-11-28
 

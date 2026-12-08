@@ -16,6 +16,9 @@
   separators use `·` consistently across the model, speed and workspace segments.
 - **Extension statuses drop whole.** A status that does not fit is dropped from the end of the
   status row, and a dim `+N` counts the hidden ones, instead of a status cut off with `…`.
+- **Telemetry tray on the palette's raised surface.** The attached deck's tray now paints with Lune
+  Core Theme's `surfaceRaised` token when the theme is loaded, so it follows every palette, and keeps
+  Pi's `userMessageBg` otherwise. The focus pill and the status markers are unchanged.
 
 ## [0.2.0] - 2026-11-28
 

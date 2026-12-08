@@ -1,9 +1,69 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../../config/config.ts";
-import { meta, SEPARATOR, stageText, statusMark, toolStage } from "../../ui/style.ts";
+import type {
+    LuneTone,
+    LuneToolHeadingPresentation,
+    LuneToolPresenter,
+    LuneToolPresenterContext,
+} from "../../protocol.ts";
+import {
+    meta,
+    normalizeTone,
+    SEPARATOR,
+    stageText,
+    statusMark,
+    toolStage,
+    type Stage,
+} from "../../ui/style.ts";
 import type { CallStatus } from "./activity.ts";
-import { fitSummary } from "./summary.ts";
+import { fitSummary, singleLine } from "./summary.ts";
+
+export function safePresenterCall<T>(present: () => T): T | undefined {
+    try {
+        return present();
+    } catch {
+        return undefined;
+    }
+}
+
+export function presentToolHeading(
+    theme: Theme,
+    presenter: LuneToolPresenter | undefined,
+    context: LuneToolPresenterContext,
+): LuneToolHeadingPresentation | undefined {
+    return safePresenterCall(() => {
+        const heading = presenter?.presentHeading?.(context);
+        if (!heading) return undefined;
+        const { stage, status, summary, detail, detailTone } = heading;
+        if (
+            stage === undefined &&
+            status === undefined &&
+            summary === undefined &&
+            detail === undefined
+        )
+            return undefined;
+        return {
+            stage,
+            status,
+            summary: summary === undefined ? undefined : singleLine(summary),
+            detail: detail === undefined ? undefined : presenterDetail(theme, detail, detailTone),
+        };
+    });
+}
+
+function presenterDetail(theme: Theme, detail: string, tone?: LuneTone): string {
+    if (!detail) return "";
+    if (!detail.includes("\x1b[")) {
+        const text = singleLine(detail);
+        return text && tone !== undefined ? theme.fg(normalizeTone(tone, "dim"), text) : text;
+    }
+    // Preserve the presenter's SGR styles while removing terminal controls that move the cursor.
+    return detail
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/\x1b\[[0-9;:]*m|[\x00-\x1f\x7f-\x9f]/g, (part) => (part.length > 1 ? part : ""))
+        .trim();
+}
 
 export function formatDuration(milliseconds: number | undefined): string {
     if (milliseconds === undefined) return "";
@@ -23,6 +83,8 @@ export function renderToolLine(
         name: string;
         summary: string;
         status: CallStatus;
+        stage?: Stage;
+        bold?: boolean;
         durationMs?: number;
         detail?: string;
         /** Links the summary after clipping, which would otherwise cut the OSC 8 sequence. */
@@ -31,8 +93,9 @@ export function renderToolLine(
     prefix = "",
     align: "inline" | "right" = "inline",
 ): string {
-    const stage = toolStage(call.name);
-    const name = stage ? stageText(theme, stage, call.name) : theme.fg("toolTitle", call.name);
+    const stage = call.stage ?? toolStage(call.name);
+    const baseName = stage ? stageText(theme, stage, call.name) : theme.fg("toolTitle", call.name);
+    const name = call.bold ? theme.bold(baseName) : baseName;
     const title = `${prefix}${statusMark(call.status, theme)} ${name}`;
     const tail = meta(theme, [call.detail, formatDuration(call.durationMs)]);
     const gapWidth = align === "right" ? 2 : visibleWidth(SEPARATOR);

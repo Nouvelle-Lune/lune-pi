@@ -40,6 +40,9 @@ const EXPAND_KEY = "ctrl+o";
  */
 const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
+/** Lune's stage vocabulary: the theme colours a row by the action its stage names. */
+type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
+
 /** The part of the theme's renderer contract this box uses; the theme is never a dependency. */
 interface LuneThemeRenderer {
     readonly version: 1;
@@ -47,9 +50,13 @@ interface LuneThemeRenderer {
         activity: {
             title: string;
             summary?: string;
+            /** Stage hue for the heading; every settled job here is a run. */
+            stage?: LuneStage;
             entries: readonly {
                 name: string;
                 summary?: string;
+                /** Stage hue for this row, stated explicitly so the box never relies on the theme's own mapping. */
+                stage?: LuneStage;
                 status: "running" | "done" | "failed" | "cancelled";
                 detail?: string;
                 durationMs?: number;
@@ -214,9 +221,12 @@ class BackgroundShellNotificationBox implements Component {
         return {
             title: total === 1 ? "background shell" : "background shells",
             summary: total === 1 ? undefined : `${total} jobs`,
+            // Every job in the batch is a run, so the heading inherits that one stage hue.
+            stage: "run",
             entries: this.jobs.map((job) => ({
                 name: "bash",
                 summary: collapseShellCommand(job.command),
+                stage: "run",
                 status:
                     job.status === "completed"
                         ? "done"

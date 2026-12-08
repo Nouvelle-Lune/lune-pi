@@ -7,6 +7,12 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision, getToolDisplayConfig } from "../config/config.ts";
+import {
+    lookupToolPresenter,
+    type LuneToolExpandedPresentation,
+    type LuneToolHeadingPresentation,
+    type LuneToolPresenterContext,
+} from "../protocol.ts";
 import { Disclosure, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
@@ -20,10 +26,12 @@ import {
     type WriteExecutionMetadataStore,
 } from "./tool/diff/index.ts";
 import { toolHref, toolSummary, singleLine } from "./tool/summary.ts";
-import { renderToolLine } from "./tool/presentation.ts";
+import { presentToolHeading, renderToolLine, safePresenterCall } from "./tool/presentation.ts";
+import { renderBlocks } from "./blocks.ts";
 import {
     animationFrame,
     callStatus,
+    nestedArgs,
     nestedCalls,
     nestedHref,
     nestedSummary,
@@ -40,6 +48,8 @@ import {
     SHOW_MORE,
     sectionLabel,
     surface,
+    toolStage,
+    uniformStage,
 } from "../ui/style.ts";
 import { SPINE_GUTTER, spineRail, spineStart } from "./spine.ts";
 
@@ -185,7 +195,7 @@ class ToolCard implements Component {
     }
     private body: Component | undefined;
     private bodyKey: unknown[] | undefined;
-    private rendered: { key: unknown[]; lines: string[] } | undefined;
+    private rendered: { key: unknown[]; lines: string[]; frame?: number } | undefined;
     private callsCache: { key: unknown[]; calls: NestedCall[] } | undefined;
     private readonly nestedDiffs = new Map<string, { key: unknown[]; body?: Component }>();
     private inputCache: { key: unknown[]; lines: string[] } | undefined;
@@ -439,6 +449,14 @@ class ToolCard implements Component {
         const open = context.expanded;
         const grouped = this.controls()?.isGrouped(context.toolCallId) ?? false;
         const turnStart = !grouped && (this.controls()?.isTurnStart?.(context.toolCallId) ?? false);
+        const presenter = lookupToolPresenter(this.name);
+        // Nested presenters can change without a new tool result.
+        const nestedPresenters =
+            this.slot === "call"
+                ? this.calls().map(({ rendererName, name }) =>
+                      lookupToolPresenter(rendererName ?? name),
+                  )
+                : [];
         const key = [
             width,
             theme.colors,
@@ -452,14 +470,49 @@ class ToolCard implements Component {
             current.revision,
             !!current.result,
             this.controls()?.activity.version(context.toolCallId),
-            context.isPartial ? animationFrame() : undefined,
+            presenter,
+            ...nestedPresenters,
         ];
-        if (sameKeys(this.rendered?.key, key)) return this.rendered!.lines;
+        const cached = this.rendered;
+        if (
+            cached &&
+            sameKeys(cached.key, key) &&
+            (cached.frame === undefined || cached.frame === animationFrame())
+        )
+            return cached.lines;
+
+        const presenterContext: LuneToolPresenterContext = {
+            toolName: this.name,
+            args: context.args,
+            cwd: context.cwd,
+            isPartial: context.isPartial,
+            isError: context.isError,
+            result: current.result ?? this.result,
+        };
+        const heading =
+            this.slot === "call"
+                ? presentToolHeading(theme, presenter, presenterContext)
+                : undefined;
+        const status = heading?.status ?? callStatus(context.isPartial, context.isError);
+        const expanded =
+            open && presenter
+                ? safePresenterCall(() => {
+                      const presentation = presenter.presentExpanded?.(presenterContext);
+                      if (Array.isArray(presentation?.blocks) && presentation.blocks.length)
+                          return presentation;
+                      return undefined;
+                  })
+                : undefined;
         this.disclosure.reset();
         this.callList.reset();
         this.hiddenRows.clear();
-        const lines = this.renderLines(width, open, grouped, turnStart);
-        this.rendered = { key, lines };
+        const frame = status === "running" || context.isPartial ? animationFrame() : undefined;
+        const lines = this.renderLines(width, open, grouped, turnStart, {
+            status,
+            heading,
+            expanded,
+        });
+        this.rendered = { key, lines, frame };
         return lines;
     }
     /** Groups own disclosure; standalone slots render their input, compact output or expanded rich diff. */
@@ -468,6 +521,11 @@ class ToolCard implements Component {
         open: boolean,
         grouped: boolean,
         turnStart: boolean,
+        presentation: {
+            status: CallStatus;
+            heading?: LuneToolHeadingPresentation;
+            expanded?: LuneToolExpandedPresentation;
+        },
     ): string[] {
         const theme = this.theme;
         const context = this.context;
@@ -479,13 +537,35 @@ class ToolCard implements Component {
               ? Math.max(1, width - SPINE_GUTTER - 3)
               : Math.max(1, safeWidth - SPINE_GUTTER - 2);
         const rail = spineRail(theme);
+        const frameLines = (lines: string[]) =>
+            grouped
+                ? lines.map((line) => truncateToWidth(line, inner, "…"))
+                : lines.map((line) => spineFramedRow(theme, line, width));
+        const expanded = presentation.expanded;
+        const current = state(context);
         if (this.slot === "call") {
-            const status = callStatus(context.isPartial, context.isError);
-            const lines = [this.heading(width, open, grouped, status, turnStart)];
-            // Collapsed codemode has no script preview: its first nested call would replace the
-            // streamed code, so the card would flash code and then jump to a call tree.
-            if (open) lines.push(...this.input(width, grouped));
-            if (!state(context).result) {
+            const lines = [
+                this.heading(
+                    width,
+                    open,
+                    grouped,
+                    presentation.status,
+                    turnStart,
+                    presentation.heading,
+                ),
+            ];
+            if (open) {
+                if (!expanded) lines.push(...this.input(width, grouped));
+                // Pi mounts both slots as soon as any result arrives, including a partial result.
+                else if (!current.result) {
+                    const body = safePresenterCall(() =>
+                        renderBlocks(theme, expanded.blocks, inner),
+                    );
+                    for (const line of body ? frameLines(body.lines) : this.input(width, grouped))
+                        lines.push(line);
+                }
+            }
+            if (!current.result) {
                 lines.push(
                     ...this.callRows(inner, open, lines.length).map((row) =>
                         open
@@ -500,6 +580,33 @@ class ToolCard implements Component {
             return lines;
         }
         if (!this.result) return [];
+        if (open && expanded) {
+            const result = this.result;
+            const body = safePresenterCall(() => {
+                const rendered = renderBlocks(theme, expanded.blocks, inner);
+                const fullOutput = expanded.fullOutput;
+                const text = fullOutput?.text.trimEnd();
+                const hidden =
+                    rendered.truncated ||
+                    (!!text && outputPreview(text, inner, rendered.lines.length, false).hidden);
+                return { lines: rendered.lines, hidden, fullOutput };
+            });
+            if (body) {
+                const { lines, hidden, fullOutput } = body;
+                if (hidden)
+                    lines.push(
+                        this.hiddenLine(
+                            "output",
+                            inner,
+                            lines.length,
+                            HIDDEN_OUTPUT,
+                            () => fullOutput?.text ?? fullResultText(result),
+                            fullOutput?.title,
+                        ),
+                    );
+                return frameLines(lines);
+            }
+        }
         const calls = this.callRows(inner, open);
         const bodyKey = [
             context.args,
@@ -525,7 +632,6 @@ class ToolCard implements Component {
             this.bodyKey = bodyKey;
         }
         const rich = this.body;
-        const current = state(context);
         const output = current.output ?? "";
         if (!open) {
             const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, safeWidth, ""));
@@ -580,9 +686,7 @@ class ToolCard implements Component {
                     ),
                 );
         }
-        const rows = grouped
-            ? lines.map((line) => truncateToWidth(line, inner, "…"))
-            : lines.map((line) => spineFramedRow(theme, line, width));
+        const rows = frameLines(lines);
         if (!grouped) this.addControls(rows, width, true);
         return rows;
     }
@@ -592,12 +696,14 @@ class ToolCard implements Component {
         row: number,
         text: string,
         content: OutputContent,
+        title = `${this.name} · full output`,
     ): string {
         let target = this.hiddenActions.get(key);
         if (!target) {
-            target = { title: `${this.name} · full output`, content };
+            target = { title, content };
             this.hiddenActions.set(key, target);
         }
+        target.title = title;
         target.content = content;
         this.hiddenRows.set(row, target);
         const label = truncateToWidth(text, width);
@@ -624,15 +730,34 @@ class ToolCard implements Component {
         grouped: boolean,
         status: CallStatus,
         turnStart: boolean,
+        presentation?: LuneToolHeadingPresentation,
     ): string {
         const theme = this.theme;
         const context = this.context;
         const lead = turnStart ? spineStart(theme) : spineRail(theme);
         const safeWidth = Math.max(1, width - 1);
         const inner = Math.max(1, width - SPINE_GUTTER - 3);
-        if (this.composite) {
+        if (this.composite && !presentation) {
+            const calls = this.calls();
             // Only nested calls count; the parent's own status still sets the heading mark.
-            const statuses = this.calls().map((call) => call.status);
+            const statuses = calls.map((call) => call.status);
+            const stages = calls.map((call) => {
+                const name = call.rendererName ?? call.name;
+                const presenter = lookupToolPresenter(name);
+                const override = safePresenterCall(
+                    () =>
+                        presenter?.presentHeading?.({
+                            toolName: name,
+                            args: nestedArgs(call) ?? {},
+                            cwd: context.cwd,
+                            isPartial: call.status === "running",
+                            isError: call.status === "failed" || call.status === "cancelled",
+                            result: call.result,
+                        })?.stage,
+                );
+                return override ?? toolStage(name);
+            });
+            const headerStage = uniformStage(stages) ?? null;
             return open
                 ? spineFramedRow(
                       theme,
@@ -646,6 +771,7 @@ class ToolCard implements Component {
                           "",
                           status,
                           "right",
+                          headerStage,
                       ),
                       width,
                       lead,
@@ -660,21 +786,30 @@ class ToolCard implements Component {
                       lead,
                       status,
                       "right",
+                      headerStage,
                   );
         }
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? 2 + visibleWidth(hint) : 0;
         const contentWidth = grouped ? Math.max(1, width) : open ? inner : safeWidth;
+        const summary = presentation?.summary;
+        const detail = presentation?.detail;
         const line = renderToolLine(
             theme,
             Math.max(1, contentWidth - reserve),
             {
                 name: this.name,
-                summary: toolSummary(this.name, context.args, context.cwd),
-                href: toolHref(this.name, context.args, context.cwd),
+                stage: presentation?.stage,
+                bold: !grouped,
+                summary: summary ?? toolSummary(this.name, context.args, context.cwd),
+                href:
+                    summary === undefined
+                        ? toolHref(this.name, context.args, context.cwd)
+                        : undefined,
                 status,
                 durationMs: durationMs(context),
-                detail: this.detail(status, open, width),
+                detail:
+                    detail === undefined ? this.detail(status, open, width) : detail || undefined,
             },
             grouped || open ? "" : lead,
             grouped ? "inline" : "right",
@@ -731,9 +866,7 @@ class ToolCard implements Component {
     }
     handleMouse(event: TuiMouseEvent) {
         const hidden = this.hiddenRows.get(event.y);
-        const hint = this.composite
-            ? this.callList.contains(event)
-            : this.disclosure.contains(event);
+        const hint = this.callList.contains(event) || this.disclosure.contains(event);
         if (event.type === "move") {
             if (!config.fullscreenMouse) return undefined;
             let changed: boolean;

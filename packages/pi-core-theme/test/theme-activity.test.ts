@@ -13,11 +13,14 @@ import {
     publishThemeRenderer,
     type LuneActivity,
     type LuneActivityEntry,
+    type LuneStage,
     type LuneThemeRenderer,
 } from "../src/protocol.ts";
 import { ActivityCard } from "../src/renderer/activity-card.ts";
 import { nestedCalls, overallStatus } from "../src/renderer/tool/activity.ts";
 import { attentionCounts, callCounts } from "../src/renderer/tool/presentation.ts";
+import { stageText } from "../src/ui/style.ts";
+import { enableBoldStyling } from "./harness/theme.ts";
 
 const globals = globalThis as Record<symbol, unknown>;
 
@@ -137,6 +140,78 @@ test("the header has no trailing separator when nothing needs attention and no s
     assert.equal(actual, "● Agents");
 });
 
+test("a background shell activity inherits the run stage from its bash entries", (t) => {
+    const theme = cardFixture(t);
+    enableBoldStyling(t, theme);
+    const value = activity(
+        [
+            entry({ name: "bash", summary: "first job" }),
+            entry({ name: "bash", summary: "second job" }),
+        ],
+        { title: "background shell" },
+    );
+    const expected = theme.bold(stageText(theme, "run", value.title));
+    const regularName = stageText(theme, "run", "bash");
+    const boldName = theme.bold(regularName);
+
+    for (const expanded of [false, true]) {
+        const [heading, ...rows] = card(theme, value, expanded).render(120);
+        assert.ok(heading?.includes(expected), `staged heading with expanded=${expanded}`);
+        assert.equal(rows.length, value.entries.length);
+        for (const row of rows) {
+            assert.ok(row.includes(regularName), "entry uses the run stage");
+            assert.ok(!row.includes(boldName), "entry stays regular weight");
+        }
+    }
+});
+
+test("explicit entry stages override name inference and can set the activity heading color", (t) => {
+    const theme = cardFixture(t);
+    enableBoldStyling(t, theme);
+    const value = activity(
+        [entry({ name: "worker", stage: "agent" }), entry({ name: "bash", stage: "agent" })],
+        { title: "subagent" },
+    );
+    const expected = theme.bold(stageText(theme, "agent", value.title));
+
+    const [heading, worker, bash] = card(theme, value, false).render(120);
+    assert.ok(heading?.includes(expected), "entry overrides produce a common agent stage");
+    assert.ok(worker?.includes(stageText(theme, "agent", "worker")));
+    assert.ok(bash?.includes(stageText(theme, "agent", "bash")));
+});
+
+test("mixed activity stages use toolTitle until an explicit activity stage takes precedence", (t) => {
+    const theme = cardFixture(t);
+    enableBoldStyling(t, theme);
+    const mixed = activity([entry({ name: "read" }), entry({ name: "bash" })]);
+    const genericTitle = theme.bold(theme.fg("toolTitle", mixed.title));
+    const agentTitle = theme.bold(stageText(theme, "agent", mixed.title));
+
+    const [generic] = card(theme, mixed, false).render(120);
+    const [explicit, read, bash] = card(theme, { ...mixed, stage: "agent" }, false).render(120);
+    assert.ok(generic?.includes(genericTitle), "mixed stages use the generic heading color");
+    assert.ok(explicit?.includes(agentTitle), "the explicit activity stage colors the heading");
+    assert.ok(read?.includes(stageText(theme, "read", "read")));
+    assert.ok(bash?.includes(stageText(theme, "run", "bash")));
+});
+
+test("unknown activity and entry stages fall back to the inferred stage or toolTitle", (t) => {
+    const theme = cardFixture(t);
+    enableBoldStyling(t, theme);
+    const stage = "unknown-stage" as unknown as LuneStage;
+    const bash = entry({ name: "bash", stage });
+    const worker = entry({ name: "worker", stage });
+    const fromName = activity([bash], { stage });
+    const noStage = activity([bash, worker], { stage });
+
+    const [stagedTitle, stagedRow] = card(theme, fromName, false).render(120);
+    const [genericTitle, , genericRow] = card(theme, noStage, false).render(120);
+    assert.ok(stagedTitle?.includes(theme.bold(stageText(theme, "run", fromName.title))));
+    assert.ok(stagedRow?.includes(stageText(theme, "run", bash.name)));
+    assert.ok(genericTitle?.includes(theme.bold(theme.fg("toolTitle", noStage.title))));
+    assert.ok(genericRow?.includes(theme.fg("toolTitle", worker.name)));
+});
+
 test("collapsed rows are indented three columns and use a closing branch for the last entry", (t) => {
     const theme = cardFixture(t);
     const value = activity([
@@ -214,10 +289,10 @@ test("the hint names the key supplied by the caller each time it renders", (t) =
 
 test("output wrapped by a narrow width counts wrapped lines and keeps the wrapped tail", (t) => {
     const theme = cardFixture(t, 2);
-    // Body width is 50 - 3 - 4 = 43 columns, so the 90 characters wrap onto three lines.
+    // A 51-column row leaves 43 for the body after the scrollbar and both indents.
     const value = activity([entry({ output: `${"a".repeat(43)}${"b".repeat(43)}cccc` })]);
 
-    const actual = plain(card(theme, value, false).render(50));
+    const actual = plain(card(theme, value, false).render(51));
 
     const expected = [
         "● Agents",
@@ -294,7 +369,7 @@ test("expanded cards keep tree branches for several entries", (t) => {
     assert.deepEqual(actual, ["│ ● Agents", "│ ├ ● a", "│ └ ● b"]);
 });
 
-test("rendered rows never exceed the width, including wide characters, at narrow and normal widths", (t) => {
+test("collapsed rows reserve a scrollbar column and expanded rows fit the full width", (t) => {
     const theme = cardFixture(t, 3);
     const value = activity(
         [
@@ -317,9 +392,10 @@ test("rendered rows never exceed the width, including wide characters, at narrow
     for (const expanded of [false, true]) {
         for (const width of widths) {
             const rows = card(theme, value, expanded).render(width);
+            const limit = expanded || width === 1 ? width : width - 1;
             for (const row of rows)
                 assert.ok(
-                    visibleWidth(row) <= width,
+                    visibleWidth(row) <= limit,
                     `expanded=${expanded} width=${width}: ${JSON.stringify(stripVTControlCharacters(row))} is ${visibleWidth(row)} columns`,
                 );
         }

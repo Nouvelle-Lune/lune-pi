@@ -3,6 +3,7 @@ import type {
     AgentActivityOutcome,
     ExtensionAPI,
     ExtensionContext,
+    Theme,
 } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
@@ -849,23 +850,81 @@ export class RecapRuntime {
 }
 
 /**
+ * Composer banner handshake with Core Theme, declared here rather than imported: the two packages
+ * share one versioned global symbol, so either can load first and either can be toggled at runtime.
+ */
+const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+
+type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
+
+interface ComposerBannerOptions {
+    readonly glyph?: string;
+    readonly label: string;
+    readonly body: string;
+    readonly stage?: LuneStage;
+    readonly right?: string;
+    readonly maxLines?: number;
+}
+
+interface ComposerFrameHost {
+    readonly version: 1;
+    readonly active: boolean;
+    borderColor?(text: string): string;
+    renderAboveBanner?(width: number, theme: Theme, options: ComposerBannerOptions): string[];
+}
+
+function composerFrame(): ComposerFrameHost | undefined {
+    const frame = (globalThis as Record<symbol, unknown>)[COMPOSER_FRAME_SYMBOL] as
+        | ComposerFrameHost
+        | undefined;
+
+    return frame?.version === 1 && frame.active ? frame : undefined;
+}
+
+/**
  * A widget can be removed when the next round starts; notify() would leave
  * stale recap text in the terminal history.
  */
 export function showRecap(ctx: ExtensionContext, text: string): void {
-    ctx.ui.setWidget("pi-recap", (_tui, theme) => ({
-        // The marker and separator recede so the summary body stays readable, not faint.
-        render: (width) => {
-            const lead =
-                theme.fg("dim", "☾") +
-                " " +
-                theme.fg("muted", "RECAP") +
-                theme.fg("dim", " · ") +
-                theme.fg("muted", text);
-            return wrapTextWithAnsi(lead, width);
-        },
-        invalidate() {},
-    }));
+    ctx.ui.setWidget("pi-recap", (_tui, theme) => {
+        // A banner host that already threw is skipped until a different handle replaces it: the
+        // widget renders on every frame, so retrying the same broken host repeats one failure.
+        let brokenFrame: ComposerFrameHost | undefined;
+
+        return {
+            render: (width) => {
+                // Looked up on every frame: the theme may load, unload, or be switched off while the
+                // widget is mounted, and the strip must follow whichever handle is live.
+                const frame = composerFrame();
+
+                if (frame && frame !== brokenFrame && frame.renderAboveBanner) {
+                    try {
+                        return frame.renderAboveBanner(width, theme, {
+                            glyph: "☾",
+                            label: "RECAP",
+                            body: text,
+                            stage: "thinking",
+                            maxLines: 2,
+                        });
+                    } catch {
+                        // The widget renders outside any error boundary, so it contains the failure
+                        // itself and keeps the recap visible instead of ending the turn.
+                        brokenFrame = frame;
+                    }
+                }
+
+                // The marker and separator recede so the summary body stays readable, not faint.
+                const lead =
+                    theme.fg("dim", "☾") +
+                    " " +
+                    theme.fg("muted", "RECAP") +
+                    theme.fg("dim", " · ") +
+                    theme.fg("muted", text);
+                return wrapTextWithAnsi(lead, width);
+            },
+            invalidate() {},
+        };
+    });
 }
 
 export function clearRecap(ctx: ExtensionContext): void {

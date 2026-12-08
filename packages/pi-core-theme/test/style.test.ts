@@ -74,6 +74,18 @@ test("sectionLabel fills the rest of the row with a rule and omits it without ro
     assert.equal(plain(sectionLabel(theme, "input", 5)), "INPUT");
 });
 
+test("sectionLabel fills wide labels by their visible width and clips one that overflows", () => {
+    const theme = themeFixture();
+
+    const actual = plain(sectionLabel(theme, "输入输出", 20));
+    const expected = `输入输出 ${"─".repeat(20 - 8 - 1)}`;
+    assert.equal(actual, expected);
+    assert.equal(visibleWidth(actual), 20);
+
+    const clipped = visibleWidth(plain(sectionLabel(theme, "输入输出", 7)));
+    assert.ok(clipped <= 7, `a wide label clips to the width, got ${clipped}`);
+});
+
 test("hoverText is body text on the active surface, not an accent", () => {
     const theme = themeFixture();
     const actual = hoverText(theme, "[+] more");

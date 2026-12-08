@@ -12,7 +12,16 @@ import { Disclosure, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
-import { branch, hoverText, meta, statusMark } from "../ui/style.ts";
+import {
+    branch,
+    hoverText,
+    meta,
+    stageText,
+    statusMark,
+    toolStage,
+    uniformStage,
+    validStage,
+} from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
@@ -160,16 +169,23 @@ export class ActivityCard implements Component {
         const theme = this.theme;
         const expanded = this.state.expanded;
         const safeWidth = Math.max(1, width - 1);
-        const inner = Math.max(1, width - 3);
-        const { entries } = this.activity;
+        const inner = Math.max(1, expanded ? width - 3 : safeWidth - ROW_INDENT.length);
+        const { entries, title, stage, summary } = this.activity;
         const statuses = entries.map((entry) => entry.status);
-        const title = `${statusMark(overallStatus(statuses), theme)} ${theme.bold(theme.fg("toolTitle", this.activity.title))}`;
-        const counts = meta(theme, [this.activity.summary, ...attentionCounts(theme, statuses)]);
-        const heading = counts ? `${title}  ${counts}` : title;
+        const entryStages = entries.map(
+            (entry) => validStage(entry.stage) ?? toolStage(entry.name),
+        );
+        const headingStage = validStage(stage) ?? uniformStage(entryStages);
+        const styledTitle = headingStage
+            ? stageText(theme, headingStage, title)
+            : theme.fg("toolTitle", title);
+        const lead = `${statusMark(overallStatus(statuses), theme)} ${theme.bold(styledTitle)}`;
+        const counts = meta(theme, [summary, ...attentionCounts(theme, statuses)]);
+        const heading = counts ? `${lead}  ${counts}` : lead;
         const frame = (row: string) =>
             expanded
                 ? framedRow(theme, row, width)
-                : truncateToWidth(`${ROW_INDENT}${row}`, width, "");
+                : truncateToWidth(`${ROW_INDENT}${row}`, safeWidth, "");
         this.header.reset();
         this.hints.length = 0;
         this.outputRows.clear();
@@ -200,7 +216,12 @@ export class ActivityCard implements Component {
                     renderToolLine(
                         theme,
                         inner,
-                        { ...entry, summary: entry.summary ?? "" },
+                        {
+                            ...entry,
+                            stage: entryStages[index],
+                            bold: false,
+                            summary: entry.summary ?? "",
+                        },
                         `${branch(theme, index === entries.length - 1)} `,
                     ),
                 ),
@@ -248,7 +269,7 @@ export class ActivityCard implements Component {
             lines.push(
                 hint.render(
                     theme,
-                    width,
+                    safeWidth,
                     lines.length,
                     this.hovered,
                     ROW_INDENT + BODY_INDENT,

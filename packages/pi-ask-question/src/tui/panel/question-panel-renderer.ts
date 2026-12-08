@@ -27,6 +27,7 @@ import {
     summarizeText,
 } from "../../core/question-format.ts";
 import type { AskQuestion, AskQuestionAnswer } from "../../core/question-types.ts";
+import { luneThemeTokens, type LuneThemeTokens } from "../lune-theme.ts";
 import {
     MIN_BLOCK_ROWS,
     STACKED_GAP_ROWS,
@@ -250,12 +251,20 @@ export class QuestionPanelRenderer {
 
     private renderHeader(width: number): string {
         const contentWidth = width - 2;
-        const title = this.theme.bold(this.theme.fg("text", "Questions"));
+        const tokens = this.luneTokens();
+        const title = this.theme.bold(
+            tokens ? tokens.stageText("agent", "Questions") : this.theme.fg("text", "Questions"),
+        );
         const answered = this.view.draft.answers.filter((answer) => answer !== undefined).length;
         const status = `${answered}/${this.view.questions.length} answered`;
         const gap = Math.max(1, contentWidth - visibleWidth(title) - visibleWidth(status));
 
         return this.cell(`${title}${" ".repeat(gap)}${this.theme.fg("muted", status)}`, width);
+    }
+
+    /** Core Theme's tokens while the theme draws the panel; absent keeps the standalone colours. */
+    private luneTokens(): LuneThemeTokens | undefined {
+        return luneThemeTokens(this.theme);
     }
 
     /** The hints of the current mode, in reading order; a narrow footer gives up the lowest rank. */
@@ -356,12 +365,12 @@ export class QuestionPanelRenderer {
 
         // One question needs no label at all: the tab strip is what names the questions, and
         // the question text already says what is being asked.
-        pushWrapped(
-            lines,
-            contentWidth,
-            "",
-            this.theme.fg("text", this.theme.bold(question.question)),
-        );
+        const tokens = this.luneTokens();
+        const prompt = tokens
+            ? this.theme.bold(tokens.inkText(question.question))
+            : this.theme.fg("text", this.theme.bold(question.question));
+
+        pushWrapped(lines, contentWidth, "", prompt);
 
         if (question.displayText) {
             lines.push("");
@@ -603,6 +612,12 @@ export class QuestionPanelRenderer {
         target?: TabTarget;
     }> {
         const plain = (text: string) => text;
+        const tokens = this.luneTokens();
+        // The focused tab sits on the theme's active surface; without tokens it keeps pi's own.
+        const activeTab = (text: string) =>
+            tokens
+                ? tokens.paintRow(this.theme.bold(tokens.inkText(text)), "surfaceActive")
+                : this.theme.bg("userMessageBg", this.theme.bold(this.theme.fg("text", text)));
         const segments: ReturnType<QuestionPanelRenderer["tabSegments"]> = [
             { text: "←", style: plain, target: { kind: "step", step: -1 } },
             { text: " ", style: plain },
@@ -615,12 +630,7 @@ export class QuestionPanelRenderer {
             segments.push({
                 text: ` ${answered ? "■" : "□"} ${questionTabLabel(question)} `,
                 style: (text) =>
-                    active
-                        ? this.theme.bg(
-                              "userMessageBg",
-                              this.theme.bold(this.theme.fg("text", text)),
-                          )
-                        : this.theme.fg(answered ? "success" : "muted", text),
+                    active ? activeTab(text) : this.theme.fg(answered ? "success" : "muted", text),
                 target: { kind: "tab", index },
             });
             segments.push({ text: " ", style: plain });
@@ -631,10 +641,7 @@ export class QuestionPanelRenderer {
                 text: " ✓ Submit ",
                 style: (text) =>
                     this.view.isSubmitTab
-                        ? this.theme.bg(
-                              "userMessageBg",
-                              this.theme.bold(this.theme.fg("text", text)),
-                          )
+                        ? activeTab(text)
                         : this.theme.fg(this.view.allAnswered() ? "success" : "dim", text),
                 target: { kind: "tab", index: this.view.questions.length },
             },

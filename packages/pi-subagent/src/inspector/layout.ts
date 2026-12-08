@@ -1,6 +1,8 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
+import type { LuneThemeTokens } from "../render/lune-theme.ts";
+
 const LEFT_PANE_RATIO = 0.28;
 const LEFT_PANE_MIN_WIDTH = 22;
 const LEFT_PANE_MAX_WIDTH = 36;
@@ -101,7 +103,12 @@ export function assembleFrame(theme: Theme, geometry: PaneGeometry, parts: Frame
  * The last column stays unpainted: the scrollbar paint replaces it, and a background reset cut
  * there would corrupt the escape sequence.
  */
-export function paintSelectedRow(theme: Theme, row: string): string {
+export function paintSelectedRow(theme: Theme, row: string, tokens?: LuneThemeTokens): string {
+    // Core Theme's own token keeps the selection on the palette's active surface.
+    if (tokens) {
+        return tokens.paintRow(row, "surfaceActive");
+    }
+
     const body = row.endsWith(" ") ? row.slice(0, -1) : row;
     // Reapply the background across ANSI resets while keeping the scrollbar column unpainted.
     const painted = body

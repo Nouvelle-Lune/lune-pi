@@ -1,5 +1,10 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import {
+    visibleWidth,
+    type Component,
+    type TuiMouseEvent,
+    type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import type { CompactionRunListener, CompactionRunUpdate } from "../compaction-controller.ts";
 import type { ProtectedTool } from "../tool-review/candidates.ts";
 import { summarizeReview, type ToolReviewReport } from "../tool-review/review.ts";
@@ -14,6 +19,92 @@ export const COMPACT_NOTICE_WIDTH = 48;
 export const FULL_NOTICE_WIDTH = 72;
 
 const TITLE = "Tool review";
+
+type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
+type LuneActivityStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
+type LuneTone = "text" | "muted" | "dim" | "accent" | "success" | "warning" | "error";
+
+interface LuneToolMetaItem {
+    readonly label: string;
+    readonly value: string;
+    readonly tone?: LuneTone;
+}
+
+interface LuneToolFieldItem {
+    readonly label: string;
+    readonly value: string;
+    readonly tone?: LuneTone;
+}
+
+type LuneToolBlock =
+    | { readonly kind: "meta"; readonly items: readonly LuneToolMetaItem[] }
+    | { readonly kind: "section"; readonly title: string }
+    | { readonly kind: "fields"; readonly items: readonly LuneToolFieldItem[] }
+    | { readonly kind: "markdown"; readonly text: string; readonly maxLines?: number }
+    | {
+          readonly kind: "text";
+          readonly text: string;
+          readonly tone?: LuneTone;
+          readonly maxLines?: number;
+      };
+
+/** A surface outside Pi's tool-renderer chain, as Core Theme's record card takes it. */
+interface LuneRecord {
+    readonly title: string;
+    readonly stage?: LuneStage;
+    readonly status: LuneActivityStatus;
+    readonly summary?: string;
+    readonly detail?: string;
+    readonly detailTone?: LuneTone;
+    readonly blocks: readonly LuneToolBlock[];
+    readonly collapsedBlocks?: readonly LuneToolBlock[];
+    readonly fullOutput?: { readonly title?: string; readonly text: string };
+}
+
+/**
+ * Core Theme handles, declared here rather than imported: the two packages share only these
+ * versioned global symbols, so either can load first and either can be toggled at runtime.
+ */
+const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
+const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+
+interface LuneThemeRenderer {
+    readonly version: 1;
+    renderRecord?(
+        record: LuneRecord,
+        options: { expanded: boolean; key?: object },
+        theme: Theme,
+    ): Component;
+}
+
+interface ComposerBannerOptions {
+    readonly glyph?: string;
+    readonly label: string;
+    readonly body: string;
+    readonly stage?: LuneStage;
+    readonly right?: string;
+    readonly maxLines?: number;
+}
+
+interface ComposerFrameHost {
+    readonly version: 1;
+    readonly active: boolean;
+    renderAboveBanner?(width: number, theme: Theme, options: ComposerBannerOptions): string[];
+}
+
+function luneThemeRenderer(): LuneThemeRenderer | undefined {
+    const renderer = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
+        | LuneThemeRenderer
+        | undefined;
+    return renderer?.version === 1 ? renderer : undefined;
+}
+
+function composerFrame(): ComposerFrameHost | undefined {
+    const frame = (globalThis as Record<symbol, unknown>)[COMPOSER_FRAME_SYMBOL] as
+        | ComposerFrameHost
+        | undefined;
+    return frame?.version === 1 && frame.active ? frame : undefined;
+}
 
 export type ProtectedCategory = "recent" | "error" | "not-permitted" | "nested" | "media" | "other";
 
@@ -229,8 +320,8 @@ function leads(glyph: string, theme: Theme): readonly string[] {
     return [`${marker} ${theme.fg("text", TITLE)}`, marker];
 }
 
-/** `−3 calls · −13 fragments · 989k → 515k`, with the edits outranking the size. */
-function resultParts(record: ToolReviewRecord): Part[] {
+/** The applied edits, outranking the size wherever both appear. */
+function editParts(record: ToolReviewRecord): Part[] {
     const edits: Part[] = [];
     if (record.removedCalls > 0)
         edits.push({ text: `−${count(record.removedCalls, "call")}`, rank: 9 });
@@ -241,10 +332,29 @@ function resultParts(record: ToolReviewRecord): Part[] {
     if (record.unreviewed > 0)
         edits.push({ text: `${record.unreviewed} kept unreviewed`, rank: 5 });
     if (edits.length === 0) edits.push({ text: "nothing removed", rank: 9 });
+    return edits;
+}
+
+/** The collapsed result row: the edits, then the size they produced. */
+function resultParts(record: ToolReviewRecord): Part[] {
     return [
-        ...edits,
+        ...editParts(record),
         { text: `${size(record.charsBefore)} → ${size(record.charsAfter)}`, rank: 6 },
     ];
+}
+
+/** The edits as one plain line, for surfaces that lay out their own rows. */
+function editSummary(record: ToolReviewRecord): string {
+    return editParts(record)
+        .map((part) => part.text)
+        .join(" · ");
+}
+
+/** One plain line of the applied result, for surfaces that draw their own layout. */
+function resultSummary(record: ToolReviewRecord): string {
+    return resultParts(record)
+        .map((part) => part.text)
+        .join(" · ");
 }
 
 /** One row that keeps the editor in place: preparing, request progress, then the edits while the summary runs. */
@@ -328,13 +438,45 @@ class ReviewEntryComponent implements Component {
     private readonly theme: Theme;
     private readonly expanded: boolean;
 
+    private themed: { renderer: LuneThemeRenderer; component: Component } | undefined;
+
+    /** Renderer whose card already failed here; Pi redraws this entry on every frame. */
+    private brokenRenderer: LuneThemeRenderer | undefined;
+
     constructor(record: ToolReviewRecord, theme: Theme, expanded: boolean) {
         this.record = record;
         this.theme = theme;
         this.expanded = expanded;
     }
 
-    render(width: number): string[] {
+    render(width: number): readonly string[] {
+        const renderer = luneThemeRenderer();
+
+        // While the theme draws the transcript it also draws this entry, so the click that expands
+        // the card reaches the theme's component through the forwarding methods below. A card that
+        // already threw is never rebuilt: an exception here would take the whole process down.
+        if (renderer?.renderRecord && renderer !== this.brokenRenderer) {
+            try {
+                if (this.themed?.renderer !== renderer) {
+                    this.themed = {
+                        renderer,
+                        component: renderer.renderRecord(
+                            this.luneRecord(),
+                            { expanded: this.expanded, key: this.record },
+                            this.theme,
+                        ),
+                    };
+                }
+
+                return this.themed.component.render(width);
+            } catch {
+                this.brokenRenderer = renderer;
+                this.themed = undefined;
+            }
+        }
+
+        this.themed = undefined;
+
         return reviewEntryLines(
             this.record,
             width - ENTRY_PADDING.length,
@@ -343,7 +485,70 @@ class ReviewEntryComponent implements Component {
         ).map((line) => ENTRY_PADDING + line);
     }
 
-    invalidate(): void {}
+    invalidate(): void {
+        this.themed?.component.invalidate();
+    }
+
+    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+        try {
+            return this.themed?.component.handleMouse?.(event);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** The saved result as the theme's record card: the outcome on the row, the detail behind it. */
+    private luneRecord(): LuneRecord {
+        const record = this.record;
+        const fields: LuneToolFieldItem[] = [
+            { label: "edits", value: editSummary(record) },
+            {
+                label: "size",
+                value: `${size(record.charsBefore)} → ${size(record.charsAfter)} (truncation ${saved(record.charsBefore - record.charsAfterTruncation)}, classifier ${saved(record.charsAfterTruncation - record.charsAfter)})`,
+            },
+        ];
+        if (record.protectedReasons.length > 0) {
+            fields.push({
+                label: "protected",
+                value: record.protectedReasons
+                    .map((reason) => `${reason.count} ${CATEGORY_LABELS[reason.category]}`)
+                    .join(" · "),
+            });
+        }
+
+        return {
+            title: TITLE,
+            stage: "thinking",
+            status: "done",
+            summary: resultSummary(record),
+            detail: record.model,
+            detailTone: "dim",
+            blocks: [
+                {
+                    kind: "meta",
+                    items: [
+                        { label: "model", value: record.model },
+                        {
+                            label: "reviewed",
+                            value: `${record.candidateTools}/${record.candidateTools + record.protectedTools}`,
+                        },
+                        { label: "protected", value: `${record.protectedTools}` },
+                    ],
+                },
+                { kind: "fields", items: fields },
+            ],
+        };
+    }
+}
+
+/** The banner body: the current state, then the call review or the result it applied. */
+function progressBody(view: ReviewProgressView): string {
+    const parts: string[] = [];
+    if (view.state !== "reviewing") parts.push(view.state);
+    if (view.state === "summarizing" && view.result) parts.push(resultSummary(view.result));
+    else if (view.calls)
+        parts.push(count(view.calls.total, "call"), `${view.calls.reviewed} in review`);
+    return parts.join(" · ");
 }
 
 class ReviewProgressComponent implements Component {
@@ -372,7 +577,27 @@ class ReviewProgressComponent implements Component {
     render(width: number): string[] {
         if (this.broken) return [];
         try {
-            return [reviewProgressLine(this.view, width, this.theme())];
+            const theme = this.theme();
+            const frame = composerFrame();
+
+            // Inside the composer deck the notice is the theme's own raised strip, so it reads as
+            // part of the editor instead of as a row floating over it.
+            if (frame?.renderAboveBanner) {
+                return frame.renderAboveBanner(width, theme, {
+                    glyph: "◐",
+                    label: "TOOL REVIEW",
+                    body: progressBody(this.view),
+                    ...(this.view.batches
+                        ? {
+                              right: `${this.view.batches.completed}/${this.view.batches.total} requests`,
+                          }
+                        : {}),
+                    stage: "thinking",
+                    maxLines: 1,
+                });
+            }
+
+            return [reviewProgressLine(this.view, width, theme)];
         } catch (error) {
             this.broken = true;
             this.onRenderError(error);

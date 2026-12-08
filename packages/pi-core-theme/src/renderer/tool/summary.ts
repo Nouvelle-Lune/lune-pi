@@ -1,12 +1,12 @@
 import { posix, win32 } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { fileHref, hyperlinksEnabled } from "../../utils/links.ts";
+import { sanitizeToolResultText } from "../../utils/tool-result-sanitize.ts";
 
 export function singleLine(value: unknown): string {
     return typeof value === "string"
-        ? value
-              .replace(/[\r\n\t]+/g, " ")
-              .replace(/[\u0000-\u001f\u007f]/g, "")
+        ? sanitizeToolResultText(value)
+              .replace(/[\n\t]+/g, " ")
               .trim()
         : "";
 }
