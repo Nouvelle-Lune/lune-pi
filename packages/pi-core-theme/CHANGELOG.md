@@ -45,12 +45,15 @@ All notable changes are documented here using
   raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
   active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`
   / `[+] more diff · open full diff`, show `[-] less` while open, and open long call lists with
-  `[+] N more calls`. Active thinking restores the animated `✻ Thinking` gold shimmer sweep on a
-  30fps clock, group attention counts render clean `N failed` / `N waiting` labels without
-  duplicate bracket prefixes, input/output and diff headers use uppercase muted labels with
-  `borderMuted` hairlines, GitHub admonitions use `[i]`/`[+]`/`[!]`/`[X]` markers, header
+  `[+] N more calls`. Active thinking animates its `✻ Thinking` header at 30fps. Group attention
+  counts render clean `N failed` / `N waiting` labels without duplicate bracket prefixes.
+  Input/output and diff headers use uppercase muted labels with `borderMuted` hairlines, GitHub
+  admonitions use `[i]`/`[+]`/`[!]`/`[X]` markers, header
   shortcuts show their keys in body text, and the `/context` browser uses high-emphasis ink
   headings, rounded borders, six stage category colors and Dock-matching usage meter thresholds.
+- **Thinking follows the active theme's accent color.** The animation blends into the accent
+  color, and the completed title uses the same color. This also applies when inheriting the Pi
+  theme.
 
 ## [0.2.0] - 2026-11-28
 

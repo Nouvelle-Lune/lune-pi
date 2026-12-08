@@ -1,32 +1,33 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { foregroundAnsi, mixColors, type Color } from "@earendil-works/pi-tui";
-import { stageColor } from "../ui/style.ts";
+import { foregroundAnsi, mixColors } from "@earendil-works/pi-tui";
 
 // Every frame re-renders the whole transcript, so long sessions pay this rate in CPU while thinking.
 export const THINKING_FPS = 30;
 export const THINKING_FRAME_MS = 1000 / THINKING_FPS;
 export const thinkingFrame = () => Math.floor(Date.now() / THINKING_FRAME_MS);
 const stars = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const LAST_COLOR_STEP = 63;
 
-// Only the thinking heading animates; cached Markdown rows never participate in these color frames.
+// Only the thinking heading animates; cached body rows never participate in these color frames.
 export class ThinkingAnimation {
     private colors?: Theme["colors"];
-    private gold?: Color;
     private palette: string[] = [];
-    // The shimmer swells from quiet text to the thinking stage color.
     private color(theme: Theme, amount: number): string {
-        const gold = stageColor(theme, "thinking");
-        if (this.colors !== theme.colors || this.gold !== gold) {
-            this.colors = theme.colors;
-            this.gold = gold;
-            this.palette = Array.from({ length: 64 }, (_, index) =>
-                foregroundAnsi(
-                    mixColors(theme.colors.thinkingText, gold, index / 63, "srgb"),
-                    theme.getColorMode(),
-                ),
-            );
+        const colors = theme.colors;
+        if (this.colors !== colors) {
+            const { thinkingText, accent } = colors;
+            const mode = theme.getColorMode();
+            this.palette = Array.from({ length: LAST_COLOR_STEP + 1 }, (_, step) => {
+                // Keep an indexed accent in the terminal's own palette at the peak.
+                const color =
+                    step === LAST_COLOR_STEP
+                        ? accent
+                        : mixColors(thinkingText, accent, step / LAST_COLOR_STEP, "srgb");
+                return foregroundAnsi(color, mode);
+            });
+            this.colors = colors;
         }
-        return this.palette[Math.round(amount * 63)]!;
+        return this.palette[Math.round(amount * LAST_COLOR_STEP)]!;
     }
     render(theme: Theme, now: number): string {
         const phase = now / 900;
