@@ -7,7 +7,8 @@
 - **Aligned `/shell` inspector and Dock styling.** The inspector frame now uses rounded `╭─╮` /
   `╰─╯` corners with `borderMuted` inner dividers, neutral `userMessageBg` selection rows with
   ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running
-  states render in `muted` and killed states in `dim` across the inspector and Dock.
+  states render in `muted` and killed states in `dim` in the inspector and the standalone row; the
+  Dock status marker keeps its status colors.
 
 ### Fixed
 
