@@ -75,7 +75,8 @@ The same **Theme** tab configures:
   signatures select the final compact summary. Collapsed thinking follows the latest
   text, and expanded thinking retains every stage and updates live. Empty thinking
   has no expansion hint and reserves its row before the first token arrives. Active
-  thinking animates its `✻ Thinking` header with a 30fps gold shimmer sweep; tool
+  thinking animates its `✻ Thinking` header at 30fps, blending from the thinking text
+  color to the active theme's accent. The completed title uses the accent color. Tool
   activity retains a 300ms minimum.
   A mouse-expanded card stays open while the agent keeps working and when Pi rebuilds the
   transcript; it closes when clicked or when another card is opened, and panels opened with

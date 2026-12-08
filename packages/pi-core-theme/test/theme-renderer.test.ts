@@ -1009,7 +1009,7 @@ test("thinking follows streamed tokens and animation frames request throttled re
         t.mock.timers.tick(THINKING_FRAME_MS);
         animatedFrames.add(animatedHeading());
     }
-    assert.ok(animatedFrames.size > 1, "Active thinking animates its gold shimmer across frames");
+    assert.ok(animatedFrames.size > 1, "Active thinking animates its shimmer across frames");
     assert.equal(layouts, 0, "Animation frames reuse unchanged text and Markdown layouts");
     assert.equal(runtime.immediateFrames(), 0, "Animation never forces an immediate render");
     const requested = runtime.requests() - requestsBefore;
@@ -1158,11 +1158,10 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
         "Completed thinking keeps a dim ✻ mark before Thinking",
     );
     const settledRow = assistant.render(120).find((line) => /Thinking\b/.test(line))!;
+    const expectedHeading = `${runtime.theme.fg("dim", "✻")} ${runtime.theme.fg("accent", "Thinking")}`;
     assert.ok(
-        settledRow.includes(
-            `${runtime.theme.fg("dim", "✻")} ${stageText(runtime.theme, "thinking", "Thinking")}`,
-        ),
-        "The settled heading renders ✻ in dim and Thinking in the thinking stage color",
+        settledRow.includes(expectedHeading),
+        "The settled heading renders ✻ in dim and Thinking in accent",
     );
     assert.doesNotMatch(
         settledRow,
@@ -3261,8 +3260,8 @@ test("expanded ToolGroup uses one continuous outer frame, body colors for args/o
     assert.match(output(group), /\[\+\] more$/m);
 });
 
-test("active thinking animates rotating star and gold shimmer sweep until message_end settles it", (t) => {
-    t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1000 });
+test("active thinking follows the current theme accent while streaming and when settled", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 0 });
     const runtime = fixture(t);
     const message = {
         role: "assistant",
@@ -3276,31 +3275,36 @@ test("active thinking animates rotating star and gold shimmer sweep until messag
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
 
-    const firstHeading = assistant
-        .render(120)
-        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    const heading = () =>
+        assistant.render(120).find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    const firstHeading = heading();
     assert.match(stripVTControlCharacters(firstHeading), /^ ◐ [·✢✳✶✻✽] Thinking/);
-    t.mock.timers.tick(120);
-    const laterHeading = assistant
-        .render(120)
-        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
-    assert.notEqual(
-        laterHeading,
-        firstHeading,
-        "30fps shimmer and star rotation update ANSI heading",
+    // The initial frame puts the first letter of the title at the peak of the color sweep.
+    const inheritedAccent = ` ${runtime.theme.getFgAnsi("accent")}T`;
+    assert.ok(
+        firstHeading.includes(inheritedAccent),
+        "The streaming title uses the Pi theme accent",
     );
+
+    const palette = createPalette("pi-core-aurora", runtime.theme);
+    const ui = runtime.context.ui as { theme: Theme };
+    ui.theme = palette;
+    const switchedHeading = heading();
+    const paletteAccent = ` ${palette.getFgAnsi("accent")}T`;
+    assert.ok(
+        switchedHeading.includes(paletteAccent),
+        "The same frame uses the new palette accent",
+    );
+
+    t.mock.timers.tick(120);
+    assert.notEqual(heading(), switchedHeading, "The shimmer and rotating star update the heading");
 
     t.mock.timers.tick(300);
     runtime.emit("message_end", { message });
-    const settled = assistant
-        .render(120)
-        .find((line) => /Thinking\b/.test(stripVTControlCharacters(line)))!;
+    const settled = heading();
     assert.match(stripVTControlCharacters(settled), /^ ◐ ✻ Thinking · 0\.4s +\[\+\] more$/);
-    assert.ok(
-        settled.includes(
-            `${runtime.theme.fg("dim", "✻")} ${stageText(runtime.theme, "thinking", "Thinking")}`,
-        ),
-    );
+    const expectedHeading = `${palette.fg("dim", "✻")} ${palette.fg("accent", "Thinking")}`;
+    assert.ok(settled.includes(expectedHeading));
 });
 
 test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hunks, and hoverText disclosure", (t) => {
