@@ -169,8 +169,11 @@ class RunNotificationBox implements Component {
         return {
             title: total === 1 ? "subagent" : "subagents",
             summary: total === 1 ? undefined : `${total} runs`,
+            // Every run is delegated work, so the card and its rows share the agent stage hue.
+            stage: "agent",
             entries: this.runs.map((run) => ({
                 name: run.name,
+                stage: "agent",
                 summary: run.question ?? run.reason ?? firstLine(this.body(run)),
                 status: activityStatus(run.state, run.reportStatus),
                 detail:

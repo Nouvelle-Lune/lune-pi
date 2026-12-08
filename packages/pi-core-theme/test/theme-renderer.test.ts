@@ -71,6 +71,7 @@ import { LUNE_THEME_RENDERER, type LuneThemeRenderer } from "../src/protocol.ts"
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
+import { enableBoldStyling } from "./harness/theme.ts";
 
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
@@ -1612,6 +1613,45 @@ test(`on failed collapsed card clips a very long error so the command stays visi
 });
 
 for (const name of ["codemode", "multi_tool_use.parallel"]) {
+    test(`${name} headings inherit a shared stage and use toolTitle for mixed or empty lists`, (t) => {
+        const runtime = fixture(t, "compact");
+        enableBoldStyling(t, runtime.theme);
+        const sharedStage = stageText(runtime.theme, "read", name);
+        const toolTitle = runtime.theme.fg("toolTitle", name);
+        for (const [children, title] of [
+            [["read", "read"], sharedStage],
+            [["read", "edit"], toolTitle],
+            [[], toolTitle],
+        ] as const) {
+            const args =
+                name === "codemode"
+                    ? {}
+                    : {
+                          tool_uses: children.map((recipient_name) => ({
+                              recipient_name,
+                              parameters: {},
+                          })),
+                      };
+            const details =
+                name === "codemode"
+                    ? { calls: children.map((child) => ({ name: child, status: "done" })) }
+                    : undefined;
+            const card = runtime.add(name, args, { content: [], details });
+            const heading = () =>
+                card.render(120).find((row) => stripVTControlCharacters(row).includes(name));
+            const expected = runtime.theme.bold(title);
+            assert.ok(
+                heading()?.includes(expected),
+                `collapsed heading for ${JSON.stringify(children)}`,
+            );
+            card.setExpanded(true);
+            assert.ok(
+                heading()?.includes(expected),
+                `expanded heading for ${JSON.stringify(children)}`,
+            );
+        }
+    });
+
     test(`${name} nested partial events repaint output and expose all hidden lines`, async (t) => {
         const runtime = fixture(t, "compact");
         const card = runtime.add(name, {}, { content: [], details: { calls: [] } }, true, true);
@@ -3175,6 +3215,7 @@ test("renderToolLine marks failed, waiting, and cancelled calls via statusMark o
 
 test("grouped staged tools color the group header with their stage color while mixed groups use toolTitle", (t) => {
     const runtime = fixture(t, "compact");
+    enableBoldStyling(t, runtime.theme);
     const bashA = runtime.add("bash", { command: "echo a" });
     runtime.add("bash", { command: "echo b" }, undefined, false);
     const bashGroup = runtime.target(bashA);
@@ -3194,6 +3235,51 @@ test("grouped staged tools color the group header with their stage color while m
             .includes(runtime.theme.bold(runtime.theme.fg("toolTitle", "tools"))),
         "mixed tool group header uses toolTitle",
     );
+});
+
+test("different tools with a shared read stage render a bold read-colored group label", (t) => {
+    const runtime = fixture(t, "compact");
+    enableBoldStyling(t, runtime.theme);
+    const first = runtime.add("read", { path: "alpha.ts" });
+    runtime.add("subagent_status", { runId: "run-1" }, undefined, false);
+    const group = runtime.target(first);
+    const expected = runtime.theme.bold(stageText(runtime.theme, "read", "tools"));
+
+    const collapsed = group.render(120)[0]!;
+    assert.ok(collapsed.includes(expected), "collapsed group heading");
+    clickDisclosure(group);
+    const expanded = group.render(120)[0]!;
+    assert.match(stripVTControlCharacters(expanded), /\[-\] less/);
+    assert.ok(expanded.includes(expected), "expanded group heading");
+});
+
+test("a standalone tool name is bold while the same name in a group is regular weight", (t) => {
+    const runtime = fixture(t, "on");
+    enableBoldStyling(t, runtime.theme);
+    const card = runtime.add("read", { path: "alpha.ts" });
+    assert.equal(runtime.target(card), card);
+    const regularName = stageText(runtime.theme, "read", "read");
+    const boldName = runtime.theme.bold(regularName);
+    assert.notEqual(boldName, regularName);
+    const standalone = card.render(120).find((row) => row.includes(regularName));
+    assert.ok(standalone?.includes(boldName), "standalone tool heading");
+
+    runtime.add("grep", { pattern: "beta" }, undefined, false);
+    const group = runtime.target(card);
+    assert.notEqual(group, card);
+    const collapsedChild = group
+        .render(120)
+        .slice(1)
+        .find((row) => row.includes(regularName));
+    assert.ok(collapsedChild, "collapsed child keeps its read color");
+    assert.ok(!collapsedChild.includes(boldName), "collapsed child is regular weight");
+
+    clickDisclosure(group);
+    const expanded = group.render(120);
+    assert.match(stripVTControlCharacters(expanded[0]!), /\[-\] less/);
+    const expandedChild = expanded.slice(1).find((row) => row.includes(regularName));
+    assert.ok(expandedChild, "expanded child keeps its read color");
+    assert.ok(!expandedChild.includes(boldName), "expanded child is regular weight");
 });
 
 test("expanded ToolGroup uses one continuous outer frame, body colors for args/output, and accurate child hit testing", async (t) => {

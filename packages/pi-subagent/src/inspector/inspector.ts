@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { displayedStatus, reportColor, stateColor } from "../notify/notification-box.ts";
+import { luneThemeTokens, type LuneThemeTokens } from "../render/lune-theme.ts";
 import { clipToWidth, displayLine, fitRanked, type RankedPart } from "../render/text.ts";
 import type { RunManager } from "../run/run-manager.ts";
 import type { Run } from "../run/run.ts";
@@ -253,7 +254,9 @@ export class SubagentInspector implements Component {
         const geometry = paneGeometry(width, this.terminalRows());
         const { bodyHeight, leftWidth, rightWidth } = geometry;
         const listStart = listWindowStart(Math.max(0, index), rows.length, bodyHeight);
-        const left = this.listRows(rows, listStart, index, leftWidth, bodyHeight);
+        // Looked up on every frame: Core Theme can be switched while the panel stays open.
+        const tokens = luneThemeTokens(this.theme);
+        const left = this.listRows(rows, listStart, index, leftWidth, bodyHeight, tokens);
         let right: string[];
 
         if (row?.kind === "fold") {
@@ -282,7 +285,7 @@ export class SubagentInspector implements Component {
             }
 
             right = [
-                cell(this.title(selected, view.newestHidden, contentWidth), rightWidth),
+                cell(this.title(selected, view.newestHidden, contentWidth, tokens), rightWidth),
                 ...agentRows.map((row) => cell(row, rightWidth)),
                 ...modelRows.map((row) => cell(row, rightWidth)),
                 ...paintScrollbar(this.theme, rows, view.start, capacity, transcript.length),
@@ -294,7 +297,7 @@ export class SubagentInspector implements Component {
         this.layout = { geometry, listStart, order: rows.map(rowId) };
 
         return assembleFrame(this.theme, geometry, {
-            header: cell(this.header(rows, geometry.innerWidth - 2), geometry.innerWidth),
+            header: cell(this.header(rows, geometry.innerWidth - 2, tokens), geometry.innerWidth),
             left,
             right,
             footer: this.footer(geometry.innerWidth, row, rows),
@@ -406,6 +409,7 @@ export class SubagentInspector implements Component {
         selected: number,
         width: number,
         height: number,
+        tokens: LuneThemeTokens | undefined,
     ): string[] {
         const rows: string[] = [];
         const contentWidth = width - 2;
@@ -416,7 +420,7 @@ export class SubagentInspector implements Component {
             const emphasize = (text: string): string =>
                 index === selected ? this.theme.bold(text) : text;
             const pushRow = (line: string): void => {
-                rows.push(index === selected ? paintSelectedRow(this.theme, line) : line);
+                rows.push(index === selected ? paintSelectedRow(this.theme, line, tokens) : line);
             };
 
             if (entry.kind === "fold") {
@@ -467,7 +471,7 @@ export class SubagentInspector implements Component {
     }
 
     /** Counts of the unarchived runs, and of the archived ones; a narrow header drops whole counts. */
-    private header(rows: readonly Row[], width: number): string {
+    private header(rows: readonly Row[], width: number, tokens?: LuneThemeTokens): string {
         const runs = rows.filter((row) => row.kind === "run");
         const running = runs.filter((entry) => entry.run.state === "running").length;
         const here = runs.filter((entry) => !entry.elsewhere && !entry.archived).length;
@@ -485,7 +489,9 @@ export class SubagentInspector implements Component {
                 ? { text: this.theme.fg("muted", `${running} running`), rank: 5 }
                 : undefined,
         ];
-        const name = this.theme.bold(this.theme.fg("text", "Subagents"));
+        const name = this.theme.bold(
+            tokens ? tokens.stageText("agent", "Subagents") : this.theme.fg("text", "Subagents"),
+        );
 
         return (
             fitRanked(
@@ -500,12 +506,19 @@ export class SubagentInspector implements Component {
     }
 
     /** The run's title and every label that fits; a narrow pane leaves out the least useful first. */
-    private title(entry: Entry, newestHidden: number, width: number): string {
+    private title(
+        entry: Entry,
+        newestHidden: number,
+        width: number,
+        tokens?: LuneThemeTokens,
+    ): string {
         const { run } = entry;
         const report =
             run.lastTurn &&
             displayedStatus(run.state, run.lastTurn.report?.status, run.lastTurn.cutShort);
-        const title = this.theme.bold(this.theme.fg("text", run.title));
+        const title = this.theme.bold(
+            tokens ? tokens.inkText(run.title) : this.theme.fg("text", run.title),
+        );
         const parts: Array<RankedPart | undefined> = [
             // A run without a readable snapshot is already named by its ID.
             run.title !== run.id ? { text: this.theme.fg("dim", run.id), rank: 1 } : undefined,

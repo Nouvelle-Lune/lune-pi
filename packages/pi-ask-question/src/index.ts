@@ -11,12 +11,13 @@ import {
 import { QuestionManager } from "./core/questionManager.ts";
 import { askUserQuestions } from "./tools/ask-user-questions.ts";
 import { withdrawUserQuestions } from "./tools/withdraw-user-questions.ts";
+import { acquireQuestionToolPresenters } from "./tui/lune-theme.ts";
+import { QuestionPanels } from "./tui/panel/question-panel.ts";
 import {
-    renderQuestionAnswerMessage,
+    QuestionAnswerMessageComponent,
     type AskQuestionAnswerMessageDetails,
 } from "./tui/question-answer-message.ts";
 import { createQuestionDockContribution } from "./tui/question-dock-contribution.ts";
-import { QuestionPanels } from "./tui/panel/question-panel.ts";
 
 export default function (pi: ExtensionAPI): void {
     installAskQuestion(pi);
@@ -64,6 +65,15 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
         unsubscribeNotifications = undefined;
     };
 
+    // Registered at load, so the tools present themselves as soon as the first card renders;
+    // the registry is global, so the release is what keeps a reload or a disable from leaking.
+    let releasePresenters: (() => void) | undefined = acquireQuestionToolPresenters();
+
+    const releaseToolPresenters = (): void => {
+        releasePresenters?.();
+        releasePresenters = undefined;
+    };
+
     /** Report a delivery attempt that pi rejected synchronously; the outbox keeps the request. */
     const deliveryOptions = (ctx: ExtensionContext): QuestionDeliveryOptions => ({
         onError: (error) => {
@@ -75,6 +85,9 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
     });
 
     pi.on("session_start", (_event, ctx) => {
+        // A load that outlived its previous session registers again for this one.
+        releasePresenters ??= acquireQuestionToolPresenters();
+
         // The previous session's listeners close over its ctx and a duplicate subscription
         // would render and persist twice per event, so they go first - before the state
         // changes below would wake them.
@@ -133,6 +146,7 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
         // Drafts change without a manager event, so the final snapshot is written here.
         persist(ctx);
         unsubscribe();
+        releaseToolPresenters();
         dock.detach();
         // A panel that is still up belongs to the session that ends; the reset stops it from
         // continuing after the boundary.
@@ -164,7 +178,14 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
 
     pi.registerMessageRenderer<AskQuestionAnswerMessageDetails>(
         ASK_QUESTION_ANSWER_MESSAGE,
-        (message, _options, theme) => renderQuestionAnswerMessage(message.details, theme),
+        (message, options, theme) =>
+            new QuestionAnswerMessageComponent({
+                details: message.details,
+                expanded: options.expanded,
+                // The message's own data outlives the component pi rebuilds on every invalidation.
+                key: message.details ?? message,
+                theme,
+            }),
     );
 
     return questionManager;

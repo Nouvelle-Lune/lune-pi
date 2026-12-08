@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { config } from "../../config/config.ts";
+import type { LuneActivityStatus } from "../../protocol.ts";
 import { resultText } from "./output.ts";
 import { singleLine, toolHref, toolSummary } from "./summary.ts";
 
 type ToolResult = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 
-export type CallStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
+export type CallStatus = LuneActivityStatus;
 export interface NestedCall {
     id?: string;
     name: string;
@@ -176,7 +177,7 @@ export function nestedCalls(
     });
 }
 
-function nestedArgs(call: NestedCall): Record<string, unknown> | undefined {
+export function nestedArgs(call: NestedCall): Record<string, unknown> | undefined {
     let args = call.args;
     if (typeof args === "string") {
         try {

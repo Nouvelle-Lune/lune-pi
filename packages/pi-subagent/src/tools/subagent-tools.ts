@@ -1,4 +1,9 @@
-import { defineTool, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+    defineTool,
+    type AgentToolResult,
+    type Theme,
+    type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, Text } from "@earendil-works/pi-tui";
 import Type, { type TSchema } from "typebox";
 
@@ -11,6 +16,15 @@ import type { Run, SendOutcome } from "../run/run.ts";
 import { ISOLATION_MODES, THINKING_LEVELS } from "../run/types.ts";
 import { stringEnum } from "../schema.ts";
 import { formatRunList, formatRunStatus, formatStarted } from "./format.ts";
+import {
+    archiveDetails,
+    sendDetails,
+    startDetails,
+    statusListDetails,
+    statusOneDetails,
+    stopDetails,
+    type SubagentToolDetails,
+} from "./tool-details.ts";
 
 export const SUBAGENT_TOOL_NAMES = [
     "subagent_start",
@@ -86,7 +100,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             return {
                 content: [{ type: "text", text: formatStarted(run) }],
-                details: undefined,
+                details: startDetails(run, input.task),
             };
         },
 
@@ -132,7 +146,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             return {
                 content: [{ type: "text", text: sendText(run.id, outcome) }],
-                details: undefined,
+                details: sendDetails(run, outcome, params.message),
             };
         },
 
@@ -162,20 +176,26 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             ),
         }),
 
-        async execute(_toolCallId, params) {
-            let text: string;
-
+        async execute(_toolCallId, params): Promise<AgentToolResult<SubagentToolDetails>> {
             if (params.runId === undefined) {
                 const { here, elsewhere, archive } = manager.runsByBranch();
 
-                text = formatRunList(here, elsewhere.length, archive);
-            } else {
-                const run = manager.branchRun(params.runId);
-
-                text = formatRunStatus(run, manager.archivedBy(run));
+                return {
+                    content: [
+                        { type: "text", text: formatRunList(here, elsewhere.length, archive) },
+                    ],
+                    details: statusListDetails(here, elsewhere.length, archive),
+                };
             }
 
-            return { content: [{ type: "text", text }], details: undefined };
+            const run = manager.branchRun(params.runId);
+            const archivedBy = manager.archivedBy(run);
+            const text = formatRunStatus(run, archivedBy);
+
+            return {
+                content: [{ type: "text", text }],
+                details: statusOneDetails(run, archivedBy !== undefined, text),
+            };
         },
 
         renderCall(args, theme) {
@@ -208,7 +228,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
                 ? `Stopped run ${run.id}.\n\n${formatRunStatus(run)}`
                 : `Run ${run.id} is not running; its state is ${run.state}.`;
 
-            return { content: [{ type: "text", text }], details: undefined };
+            return { content: [{ type: "text", text }], details: stopDetails(run, stopped) };
         },
 
         renderCall(args, theme) {
@@ -274,7 +294,10 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             manager.archive(archiving, "main-agent");
 
-            return { content: [{ type: "text", text: lines.join("\n") }], details: undefined };
+            return {
+                content: [{ type: "text", text: lines.join("\n") }],
+                details: archiveDetails(archiving, [...new Set(params.runIds)], refused),
+            };
         },
 
         renderCall(args, theme) {

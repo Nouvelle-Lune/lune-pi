@@ -4,6 +4,7 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ShellJob } from "../shell-manager.ts";
 import { cell, fill } from "./cells.ts";
 import { jobMeta, statusColor, type CommandPreviews, type ThemeColor } from "./job-format.ts";
+import { luneThemeTokens, type LuneThemeTokens } from "./lune-tokens.ts";
 import type { WrappedOutput } from "./output-rows.ts";
 import type { OutputViewport } from "./output-viewport.ts";
 import { paintScrollbar, scrollThumb } from "./scrollbar.ts";
@@ -30,6 +31,7 @@ export function renderJobList(
     height: number,
 ): string[] {
     const contentWidth = width - 2;
+    const tokens = luneThemeTokens(theme);
 
     const rows = view.visibleJobs.map((job, offset) => {
         const color = statusColor(job.status);
@@ -40,7 +42,9 @@ export function renderJobList(
         // reserves a gap column so it never touches the status text.
         const nameWidth = Math.max(4, contentWidth - 5 - visibleWidth(status));
         const preview = previews.fit(job.label ?? job.command, nameWidth);
-        const name = selected ? theme.bold(theme.fg("text", preview)) : theme.fg("muted", preview);
+        const name = selected
+            ? theme.bold(bodyText(theme, tokens, preview))
+            : theme.fg("muted", preview);
 
         const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - visibleWidth(status));
 
@@ -51,7 +55,7 @@ export function renderJobList(
             width,
         );
 
-        return selected ? paintSelectedRow(theme, row) : row;
+        return selected ? paintSelectedRow(theme, tokens, row) : row;
     });
 
     return paintScrollbar(
@@ -83,8 +87,9 @@ export function renderDetails(
     const { job, output } = view;
     const contentWidth = width - 2;
     const color = statusColor(job.status);
+    const tokens = luneThemeTokens(theme);
     const command = theme.bold(
-        theme.fg("text", previews.fit(job.command, Math.max(4, contentWidth - 2))),
+        bodyText(theme, tokens, previews.fit(job.command, Math.max(4, contentWidth - 2))),
     );
 
     const rows: string[] = [
@@ -141,14 +146,25 @@ function wrap(theme: Theme, text: string, width: number, color?: ThemeColor): st
     return wrapTextWithAnsi(text, width).map((line) => (color ? theme.fg(color, line) : line));
 }
 
+/** Body text under the theme's own ink; the standalone fallback keeps the plain `text` token. */
+function bodyText(theme: Theme, tokens: LuneThemeTokens | undefined, text: string): string {
+    return tokens ? tokens.inkText(text) : theme.fg("text", text);
+}
+
 /**
  * Paints a whole row with the neutral raised surface the other Lune surfaces use for selection.
  *
  * The last column stays unpainted: the scrollbar paint replaces it, and a background reset cut
  * there would corrupt the escape sequence.
  */
-function paintSelectedRow(theme: Theme, row: string): string {
+function paintSelectedRow(theme: Theme, tokens: LuneThemeTokens | undefined, row: string): string {
     const body = row.endsWith(" ") ? row.slice(0, -1) : row;
+
+    // The theme's own painter re-applies the surface across inner resets and closes it after the row.
+    if (tokens) {
+        return `${tokens.paintRow(body, "surfaceActive")}${row.slice(body.length)}`;
+    }
+
     // Reapply the background across ANSI resets while keeping the scrollbar column unpainted.
     const painted = body
         .split(/(\x1b\[[\d;:]*m)/)

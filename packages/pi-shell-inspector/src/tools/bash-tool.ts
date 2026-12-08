@@ -29,7 +29,7 @@ import Type from "typebox";
 
 import { startBackgroundShell, backgroundStartOutputSchema } from "./background-bash.ts";
 
-import type { ShellJob, ShellManager } from "../shell/shell-manager.ts";
+import type { ShellJob, ShellJobStatus, ShellManager } from "../shell/shell-manager.ts";
 /**
  * Build the wrapper definition for one extension load.
  *
@@ -157,11 +157,59 @@ const backgroundJobsSchema = Type.Object({
     ),
 });
 
-/** Text-only result, the response shape of every `background_shell` branch. */
-function backgroundShellText(text: string): AgentToolResult {
+/** One job as both inspection tools report it; the command and label are what a presenter shows. */
+export interface BackgroundShellJobDetails {
+    id: string;
+    command: string;
+    label?: string;
+    status: ShellJobStatus;
+}
+
+/** An inspected job carries its screen when the request asked for output. */
+export interface BackgroundShellInspectedJobDetails extends BackgroundShellJobDetails {
+    /** The job's screen as logical lines joined by newlines; the same text the caller receives. */
+    output?: string;
+}
+
+/** Structured result of `background_shell`: either the whole job list or the requested jobs. */
+export type BackgroundShellDetails =
+    | { kind: "background_shell_list"; jobs: BackgroundShellJobDetails[] }
+    | {
+          kind: "background_shell_inspect";
+          jobs: BackgroundShellInspectedJobDetails[];
+          unknownIds: string[];
+      };
+
+/** Structured result of `kill_background_shell`: which answer the kill produced. */
+export type KillBackgroundShellDetails =
+    | { kind: "kill_background_shell"; status: "unknown"; jobId: string }
+    | {
+          kind: "kill_background_shell";
+          status: "not-running";
+          jobId: string;
+          command: string;
+          label?: string;
+          previousStatus: ShellJobStatus;
+      }
+    | {
+          kind: "kill_background_shell";
+          status: "killed";
+          jobId: string;
+          command: string;
+          label?: string;
+          durationMs: number;
+      };
+
+/**
+ * A text answer plus the structured facts behind it.
+ *
+ * The content text stays the model-facing contract; `details` is display data for presenters and is
+ * never read back by the tools themselves.
+ */
+function shellToolResult<TDetails>(text: string, details: TDetails): AgentToolResult<TDetails> {
     return {
         content: [{ type: "text" as const, text }],
-        details: undefined,
+        details,
     };
 }
 
@@ -181,6 +229,13 @@ function formatJobLine(job: Readonly<ShellJob>): string {
 async function readJobScreen(manager: ShellManager, job: Readonly<ShellJob>): Promise<string[]> {
     await new Promise<void>((resolve) => job.terminal.write("", () => resolve()));
     return manager.getScreenLines(job.id);
+}
+
+/** One requested id as inspection resolves it: the answer text plus the details of what was found. */
+interface InspectedJob {
+    text: string;
+    entry?: BackgroundShellInspectedJobDetails;
+    unknownId?: string;
 }
 
 /**
@@ -214,34 +269,63 @@ export function BackgroundShellTool(manager: ShellManager) {
             const jobs = params.jobs ?? [];
             if (jobs.length === 0) {
                 const allJobs = manager.getAllJobsList();
+                const details: BackgroundShellDetails = {
+                    kind: "background_shell_list",
+                    jobs: allJobs.map((job) => ({
+                        id: job.id,
+                        command: job.command,
+                        status: job.status,
+                        ...(job.label === undefined ? {} : { label: job.label }),
+                    })),
+                };
                 if (allJobs.length === 0) {
-                    return backgroundShellText("No background shells.");
+                    return shellToolResult("No background shells.", details);
                 }
-                return backgroundShellText(allJobs.map(formatJobLine).join("\n"));
+                return shellToolResult(allJobs.map(formatJobLine).join("\n"), details);
             }
 
             // One block per requested shell, in the order asked for. An unknown id is answered
             // inline instead of thrown, so one stale id cannot fail the whole query.
-            const blocks = await Promise.all(
-                jobs.map(async (job) => {
+            const inspected = await Promise.all(
+                jobs.map(async (job): Promise<InspectedJob> => {
                     const jobInfo = manager.getJob(job.jobID);
                     if (!jobInfo) {
-                        return `Unknown background shell: ${job.jobID}`;
+                        return {
+                            text: `Unknown background shell: ${job.jobID}`,
+                            unknownId: job.jobID,
+                        };
                     }
 
                     const line = formatJobLine(jobInfo);
+                    const entry: BackgroundShellInspectedJobDetails = {
+                        id: jobInfo.id,
+                        command: jobInfo.command,
+                        status: jobInfo.status,
+                        ...(jobInfo.label === undefined ? {} : { label: jobInfo.label }),
+                    };
                     if (job.includeOutput !== true) {
-                        return line;
+                        return { text: line, entry };
                     }
 
                     const screen = await readJobScreen(manager, jobInfo);
-                    return screen.length === 0
-                        ? `${line}\n(no output yet)`
-                        : `${line}\n${screen.join("\n")}`;
+                    const output = screen.join("\n");
+                    return {
+                        text:
+                            screen.length === 0 ? `${line}\n(no output yet)` : `${line}\n${output}`,
+                        entry: screen.length === 0 ? entry : { ...entry, output },
+                    };
                 }),
             );
 
-            return backgroundShellText(blocks.join("\n\n"));
+            const details: BackgroundShellDetails = {
+                kind: "background_shell_inspect",
+                jobs: inspected.flatMap((result) => (result.entry ? [result.entry] : [])),
+                unknownIds: inspected.flatMap((result) =>
+                    result.unknownId ? [result.unknownId] : [],
+                ),
+            };
+
+            return shellToolResult(inspected.map((result) => result.text).join("\n\n"), details);
         },
     });
 }
@@ -279,7 +363,11 @@ export function KillBackgroundShellTool(manager: ShellManager) {
             // Unknown ids and jobs that already settled are caller mistakes, not tool failures, so
             // they are answered inline instead of thrown.
             if (!job) {
-                return backgroundShellText(`Unknown background shell: ${params.jobID}`);
+                return shellToolResult(`Unknown background shell: ${params.jobID}`, {
+                    kind: "kill_background_shell",
+                    status: "unknown",
+                    jobId: params.jobID,
+                } satisfies KillBackgroundShellDetails);
             }
 
             // settleJob is the manager's single terminal-state entry point, so an agent kill goes
@@ -291,12 +379,29 @@ export function KillBackgroundShellTool(manager: ShellManager) {
             });
 
             if (!settled) {
-                return backgroundShellText(
+                return shellToolResult(
                     `Background shell ${params.jobID} is not running: ${job.status}`,
+                    {
+                        kind: "kill_background_shell",
+                        status: "not-running",
+                        jobId: job.id,
+                        command: job.command,
+                        ...(job.label === undefined ? {} : { label: job.label }),
+                        previousStatus: job.status,
+                    } satisfies KillBackgroundShellDetails,
                 );
             }
 
-            return backgroundShellText(`Background shell ${params.jobID} killed.`);
+            // The manager settled the live job, so its finish time is the kill time.
+            const killed = manager.getJob(params.jobID);
+            return shellToolResult(`Background shell ${params.jobID} killed.`, {
+                kind: "kill_background_shell",
+                status: "killed",
+                jobId: job.id,
+                command: job.command,
+                ...(job.label === undefined ? {} : { label: job.label }),
+                durationMs: Math.max(0, (killed?.finishedAt ?? Date.now()) - job.startedAt),
+            } satisfies KillBackgroundShellDetails);
         },
     });
 }

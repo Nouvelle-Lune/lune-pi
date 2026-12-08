@@ -244,6 +244,30 @@ test("with Core Theme the box delegates to its activity renderer, keeping state 
     assert.equal(calls[0]!.activity.entries[1]!.summary, "First line.");
 });
 
+test("with Core Theme the notification and every run use the agent stage hue", () => {
+    const calls: LuneActivity[] = [];
+
+    globals[RENDERER_KEY] = {
+        version: 1,
+        renderActivity: (activity: LuneActivity) => {
+            calls.push(activity);
+
+            return { render: () => ["themed"], invalidate() {} };
+        },
+    };
+
+    const { content, details } = message([notice("r1"), notice("r2"), notice("r3")]);
+
+    renderRunNotificationBox({ content, details }, options(), fakeTheme())!.render(50);
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.stage, "agent");
+    assert.deepEqual(
+        calls[0]!.entries.map((entry) => entry.stage),
+        ["agent", "agent", "agent"],
+    );
+});
+
 test("with Core Theme the detail is the task status, or idle for a cut-short turn, not the session state", () => {
     const calls: LuneActivity[] = [];
 

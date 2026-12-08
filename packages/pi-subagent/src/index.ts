@@ -15,6 +15,7 @@ import { openSubagentInspector } from "./inspector/inspector.ts";
 import { allowedModelRefs } from "./models.ts";
 import { renderRunNotificationBox } from "./notify/notification-box.ts";
 import { RUN_NOTIFICATION_TYPE, type RunNotificationDetails } from "./notify/notifier.ts";
+import { acquireSubagentToolPresenters } from "./render/tool-presenters.ts";
 import { RunManager } from "./run/run-manager.ts";
 import { createSubagentPanel } from "./settings/panel.ts";
 import { autoModelSettings, subagentSettings } from "./settings/schema.ts";
@@ -28,6 +29,9 @@ export default function (pi: ExtensionAPI): void {
 
     const resources = new ResourceScope();
     const settings = resources.use(bindSettings(pi, subagentSettings));
+
+    // Core Theme may load before or after this package, and overlapping loads share one set.
+    resources.defer(acquireSubagentToolPresenters());
 
     resources.use(
         registerSettingsPanel(

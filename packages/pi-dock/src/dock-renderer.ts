@@ -26,6 +26,8 @@ function renderCellText(entry: VisibleDockItem, mode: LuneDockDisplayMode, width
 }
 
 function highlight(theme: Theme, text: string): string {
+    // The focus pill keeps Pi's midnight-blue `selectedBg` on purpose: Core Theme's `surfaceActive`
+    // is a neutral grey, and the accent pointer needs the saturated ground to stay legible.
     // Reapply selection after ANSI style changes so plugin resets cannot clear its background.
     return text
         .split(/(\x1b\[[\d;:]*m)/)

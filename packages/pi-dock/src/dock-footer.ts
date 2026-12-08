@@ -67,8 +67,43 @@ function composerFrame(): ComposerFrameHost | undefined {
     return frame?.version === 1 && frame.active ? frame : undefined;
 }
 
-/** Reapplies surface background across inner ANSI resets so the footer tray stays unbroken. */
+/**
+ * Palette token handle, declared on both sides like the composer frame. Read on every frame: the
+ * theme can be reloaded or disabled while the footer stays mounted.
+ */
+const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
+
+interface LuneThemeTokens {
+    paintRow(line: string, layer: "surfaceRaised" | "surfaceActive"): string;
+}
+
+interface LuneThemeRenderer {
+    readonly version: 1;
+    tokens?(theme: Theme): LuneThemeTokens;
+}
+
+function luneThemeTokens(theme: Theme): LuneThemeTokens | undefined {
+    const renderer = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
+        | LuneThemeRenderer
+        | undefined;
+    if (renderer?.version !== 1) return undefined;
+    try {
+        return renderer.tokens?.(theme);
+    } catch {
+        // A malformed theme must not take the footer down with it.
+        return undefined;
+    }
+}
+
+/**
+ * Reapplies the tray background across inner ANSI resets so the telemetry strip stays unbroken.
+ *
+ * The Lune theme's own painter already does that against its palette's `surfaceRaised` variable;
+ * without the theme the footer keeps Pi's `userMessageBg`, which is the same token by another name.
+ */
 function paintSurface(theme: Theme, text: string): string {
+    const tokens = luneThemeTokens(theme);
+    if (tokens) return tokens.paintRow(text, "surfaceRaised");
     return text
         .split(/(\x1b\[[\d;:]*m)/)
         .map((part, index) =>

@@ -1,20 +1,20 @@
 import { stripVTControlCharacters } from "node:util";
 import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+    COMPOSER_FRAME_SYMBOL,
+    type ComposerBannerOptions,
+    type ComposerFrameHost,
+} from "../protocol.ts";
+import { singleLine } from "../renderer/tool/summary.ts";
 import { ImagePlaceholders } from "./image-placeholders.ts";
+import { paintRow, SEPARATOR, stageText, surface } from "./style.ts";
 
 /**
  * Handshake with the dock, declared on both sides so neither package imports the other. Each side
  * reads the other's handle live, so load order and runtime toggles never leave a stale frame.
  */
-const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
 const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
-
-interface ComposerFrameHost {
-    readonly version: 1;
-    readonly active: boolean;
-    /** Colors outer frame glyphs with the editor's active border (thinking level or bash mode). */
-    borderColor?(text: string): string;
-}
 
 interface ComposerDockHost {
     readonly version: 1;
@@ -38,6 +38,42 @@ export const PROMPT_GUTTER = FRAME_PADDING;
 const ARROW_GUTTER = 2;
 /** Below this width the walls would leave no room for text, so the editor keeps plain rules. */
 const MIN_FRAME_WIDTH = 24;
+
+export function renderAboveBanner(
+    width: number,
+    theme: Theme,
+    { glyph, label, body, stage = "thinking", right, maxLines = 2 }: ComposerBannerOptions,
+): string[] {
+    if (width <= 0 || maxLines <= 0) return [];
+    const heading =
+        (glyph ? `${stageText(theme, stage, glyph)} ` : "") +
+        stageText(theme, stage, label.toUpperCase());
+    const detail = heading + (body ? theme.fg("dim", SEPARATOR) + theme.fg("text", body) : "");
+    if (width < MIN_FRAME_WIDTH) {
+        const line = detail + (right ? theme.fg("dim", SEPARATOR) + theme.fg("muted", right) : "");
+        return wrapTextWithAnsi(line, width)
+            .slice(0, maxLines)
+            .map((row) => truncateToWidth(row, width, ""));
+    }
+
+    const innerWidth = width - 4;
+    const status = right ? theme.fg("muted", singleLine(right)) : "";
+    const background = surface(theme, "surfaceRaised");
+    const rows = wrapTextWithAnsi(detail, innerWidth);
+    return rows.slice(0, maxLines).map((row, index, visible) => {
+        const ellipsis = rows.length > visible.length && index === visible.length - 1;
+        let text = ellipsis
+            ? truncateToWidth(row, innerWidth - 1, "") + "…"
+            : truncateToWidth(row, innerWidth, "");
+        // A clipped continuation takes precedence over status on a one-line banner.
+        if (index === 0 && status && !ellipsis) {
+            const gap = innerWidth - visibleWidth(text) - visibleWidth(status);
+            if (gap >= 2) text += " ".repeat(gap) + status;
+        }
+        const fill = text + " ".repeat(innerWidth - visibleWidth(text));
+        return ` ${paintRow(theme, ` ${fill} `, background)} `;
+    });
+}
 
 const ARROW = "❯";
 /** Quiet multiline hint embedded on the right of the top rule when Pi's status leaves room. */
@@ -304,6 +340,7 @@ export function installPromptEditor(
         active: true,
         borderColor: (text: string) =>
             activeEditor ? activeEditor.borderColor(text) : ui.theme.fg("border", text),
+        renderAboveBanner,
     };
     const hosts = globalThis as Record<symbol, unknown>;
     ui.setEditorComponent(factory);

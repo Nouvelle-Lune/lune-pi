@@ -4,6 +4,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { cell, pad } from "./cells.ts";
 import type { PaneGeometry } from "./geometry.ts";
 import type { Notice } from "./footer-notice.ts";
+import { luneThemeTokens } from "./lune-tokens.ts";
 
 const BACK_TO_BOTTOM_LABEL = "[ ↓ Back to bottom · End ]";
 const BACK_TO_BOTTOM_LABEL_WIDTH = visibleWidth(BACK_TO_BOTTOM_LABEL);
@@ -63,7 +64,11 @@ export function renderHeader(
 ): string {
     // Everything goes through cell(), so every budget is the pane width minus its two padding columns.
     const contentWidth = width - 2;
-    const title = theme.bold(theme.fg("text", "Shell inspector"));
+    const tokens = luneThemeTokens(theme);
+    // The title names the surface's own action, so it wears the run stage hue when one is published.
+    const title = theme.bold(
+        tokens ? tokens.stageText("run", "Shell inspector") : theme.fg("text", "Shell inspector"),
+    );
 
     const shells = `${totalJobs} ${totalJobs === 1 ? "shell" : "shells"}`;
     const status = truncateToWidth(

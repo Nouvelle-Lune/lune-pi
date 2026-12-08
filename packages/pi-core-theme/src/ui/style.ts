@@ -1,6 +1,13 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, parseColor, type Color } from "@earendil-works/pi-tui";
+import {
+    backgroundAnsi,
+    parseColor,
+    truncateToWidth,
+    visibleWidth,
+    type Color,
+} from "@earendil-works/pi-tui";
 import { palettes } from "../palettes/index.ts";
+import type { LuneStage, LuneTone } from "../protocol.ts";
 import { animationFrame, type CallStatus } from "../renderer/tool/activity.ts";
 
 // Every Lune surface shares this vocabulary so cards, call trees and thinking read as one system.
@@ -41,7 +48,7 @@ export function statusMark(status: CallStatus, theme: Theme): string {
 }
 
 /** A stage names the kind of action, never its outcome. */
-export type Stage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
+export type Stage = LuneStage;
 const STAGES: readonly Stage[] = ["thinking", "search", "read", "edit", "run", "agent"];
 // Palettes without stage vars borrow the nearest semantic role, so stages stay apart in any theme.
 const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
@@ -107,6 +114,10 @@ export function stageText(theme: Theme, stage: Stage, text: string): string {
     return theme.style(text, { fg: stageColor(theme, stage) });
 }
 
+export function validStage(value: unknown): Stage | undefined {
+    return STAGES.find((stage) => stage === value);
+}
+
 const TOOL_STAGES = new Map<string, Stage>([
     ["read", "read"],
     ["memory_location", "read"],
@@ -141,6 +152,11 @@ const TOOL_STAGES = new Map<string, Stage>([
 /** Built-in and Lune tools by base name, so namespaced calls such as `fs.read` keep their stage. */
 export function toolStage(name: string): Stage | undefined {
     return TOOL_STAGES.get(name.slice(name.lastIndexOf(".") + 1));
+}
+
+export function uniformStage(stages: readonly (Stage | undefined)[]): Stage | undefined {
+    const first = stages[0];
+    return first !== undefined && stages.every((stage) => stage === first) ? first : undefined;
 }
 
 const STAGE_LABELS: Readonly<Record<Stage, string>> = {
@@ -181,6 +197,20 @@ export function indexLabel(
     });
 }
 
+const LUNE_TONES: ReadonlySet<unknown> = new Set<LuneTone>([
+    "text",
+    "muted",
+    "dim",
+    "accent",
+    "success",
+    "warning",
+    "error",
+]);
+
+export function normalizeTone(tone: unknown, fallback: LuneTone = "text"): LuneTone {
+    return LUNE_TONES.has(tone) ? (tone as LuneTone) : fallback;
+}
+
 /** Plain parts are dimmed; pre-styled parts keep their own color. */
 export function meta(theme: Theme, parts: readonly (string | undefined)[]): string {
     return parts
@@ -195,8 +225,11 @@ export function meta(theme: Theme, parts: readonly (string | undefined)[]): stri
  */
 export function sectionLabel(theme: Theme, label: string, width?: number): string {
     const text = indexLabel(theme, [label]);
-    const rule = width === undefined ? 0 : width - label.length - 1;
-    return rule > 0 ? `${text} ${theme.fg("borderMuted", "─".repeat(rule))}` : text;
+    if (width === undefined) return text;
+    const rule = width - visibleWidth(text) - 1;
+    return rule > 0
+        ? `${text} ${theme.fg("borderMuted", "─".repeat(rule))}`
+        : truncateToWidth(text, width, "…");
 }
 
 /** Hover is monochrome: body text on the active surface, never a blue wash. */

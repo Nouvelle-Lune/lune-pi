@@ -4,7 +4,7 @@ import { config } from "../config/config.ts";
 import { callCounts } from "../renderer/tool/presentation.ts";
 import { overallStatus, type CallStatus } from "../renderer/tool/activity.ts";
 import { Disclosure, openHint, type DisclosureAlign } from "./disclosure.ts";
-import { stageText, statusMark, toolStage } from "./style.ts";
+import { stageText, statusMark, toolStage, type Stage } from "./style.ts";
 
 const PREVIEW_LIMIT = 5;
 
@@ -30,7 +30,10 @@ export class CallList {
         const focus = running ? current : total - 1;
         return Math.max(0, Math.min(total - count, focus - count + 1));
     }
-    /** `indent` is part of the returned row so hint hit-testing matches what is painted. */
+    /**
+     * `indent` is part of the returned row so hint hit-testing matches what is painted.
+     * A null stage suppresses the stage implied by the label.
+     */
     renderHeader(
         theme: Theme,
         width: number,
@@ -41,11 +44,12 @@ export class CallList {
         indent = "",
         parentStatus?: CallStatus,
         align: DisclosureAlign = "inline",
+        stage?: Stage | null,
     ): string {
         const status = overallStatus(parentStatus ? [...statuses, parentStatus] : statuses);
-        const stage = toolStage(label);
-        const heading = stage
-            ? theme.bold(stageText(theme, stage, label))
+        const resolved = stage === undefined ? toolStage(label) : (stage ?? undefined);
+        const heading = resolved
+            ? theme.bold(stageText(theme, resolved, label))
             : theme.bold(theme.fg("toolTitle", label));
         const title = `${indent}${statusMark(status, theme)} ${heading}  ${callCounts(theme, statuses)}`;
         if (expanded) return openHint(theme, width, title, undefined, align);

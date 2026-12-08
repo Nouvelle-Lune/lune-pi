@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Lune tool cards for the question tools.** `ask_user_questions` and `withdraw_user_questions`
+  register structured Core Theme presenters, so the transcript shows an `agent`-stage heading with
+  the waiting, answered or skipped outcome and an expanded card listing the questions and answers
+  instead of raw arguments. The presenters are registered per load, released on `session_shutdown`,
+  and the tools keep their own renderers while the theme is off.
+
+- **Collapsible answer record.** The follow-up answer message draws as a Lune record while Core
+  Theme is active: a single summary row that opens the stored Q&A when expanded, and the
+  existing standalone row otherwise. Replayed answers whose holes come back as `null`, and a theme
+  renderer that throws, now fall back instead of taking the transcript down.
+
+- **`/question` panel theme tokens.** The panel title, question prompt and active tab use Core
+  Theme's palette-bound tokens when it is active, including the `agent` stage colour and the
+  `surfaceActive` tab surface; without the theme the panel renders exactly as before.
+
 ### Changed
 
 - **Aligned `/question` panel and answer styling.** The panel and preview box now use rounded

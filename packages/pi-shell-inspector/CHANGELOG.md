@@ -9,6 +9,11 @@
   ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running
   states render in `muted` and killed states in `dim` in the inspector and the standalone row; the
   Dock status marker keeps its status colors.
+- **Background shells as Core Theme rows.** `bash` in background mode, `background_shell` and
+  `kill_background_shell` register Lune tool presenters, so the theme draws them as staged tool rows
+  with job metadata and screen output behind `[+] more`. Foreground `bash` keeps Pi's own
+  `$ <command>` row, labels are stripped of terminal control sequences, and a failed background call
+  keeps the theme's red error summary. Without the theme nothing changes.
 
 ### Fixed
 

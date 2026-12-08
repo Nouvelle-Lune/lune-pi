@@ -12,15 +12,16 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
+import { lookupToolPresenter, type LuneToolPresenter } from "../protocol.ts";
 import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import { animationFrame, callStatus } from "./tool/activity.ts";
-import { renderToolLine } from "./tool/presentation.ts";
+import { presentToolHeading, renderToolLine } from "./tool/presentation.ts";
 import { toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
-import { branch } from "../ui/style.ts";
+import { branch, toolStage, uniformStage } from "../ui/style.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import { SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
@@ -166,6 +167,7 @@ export function installTranscriptGroups(
         expanded: boolean;
         partial: boolean;
         revision: number | undefined;
+        presenter: LuneToolPresenter | undefined;
     };
     // These groups replace adjacent tool slots, leaving assistant prose and native navigation untouched.
     class ToolGroup extends Container {
@@ -303,7 +305,8 @@ export function installTranscriptGroups(
                         snapshot.result === item.result &&
                         snapshot.expanded === item.expanded &&
                         snapshot.partial === item.isPartial &&
-                        snapshot.revision === revision(item)
+                        snapshot.revision === revision(item) &&
+                        snapshot.presenter === lookupToolPresenter(item.toolName)
                     );
                 })
             )
@@ -314,9 +317,27 @@ export function installTranscriptGroups(
                 this.expanded = hostExpansion;
                 this.lastHostExpansion = hostExpansion;
             }
-            const statuses = tools.map((item) =>
-                callStatus(!item.result || item.isPartial, !!item.result?.isError),
-            );
+            const presentations = tools.map((item) => {
+                const presenter = lookupToolPresenter(item.toolName);
+                const isPartial = !item.result || item.isPartial;
+                const isError = !!item.result?.isError;
+                const heading = presentToolHeading(palette, presenter, {
+                    toolName: item.toolName,
+                    args: item.args,
+                    cwd: context.cwd,
+                    isPartial,
+                    isError,
+                    result: item.result,
+                });
+                return {
+                    presenter,
+                    heading,
+                    stage: heading?.stage ?? toolStage(item.toolName),
+                    status: heading?.status ?? callStatus(isPartial, isError),
+                };
+            });
+            const headerStage = uniformStage(presentations.map(({ stage }) => stage)) ?? null;
+            const statuses = presentations.map(({ status }) => status);
             const pending = statuses.includes("running");
             const names = new Set(tools.map((item) => item.toolName));
             const label = names.size === 1 ? tools[0]!.toolName : "tools";
@@ -342,6 +363,7 @@ export function installTranscriptGroups(
                                   "",
                                   undefined,
                                   "right",
+                                  headerStage,
                               ),
                               boxWidth,
                           )}`,
@@ -358,6 +380,7 @@ export function installTranscriptGroups(
                           lead,
                           undefined,
                           "right",
+                          headerStage,
                       ),
             ];
             const active = tools.findLastIndex(
@@ -405,10 +428,13 @@ export function installTranscriptGroups(
                 }
                 // A collapsed call is one row without live output: rows that grow while a tool
                 // runs and go when it settles move the bottom-pinned transcript twice.
+                const { heading, stage, status } = presentations[start + index]!;
+                const summary = heading?.summary;
+                const detail = heading?.detail;
                 const diff =
-                    !item.isPartial && !item.result?.isError
+                    detail === undefined && !item.isPartial && !item.result?.isError
                         ? richDiffSummary(palette, item.toolName, item.args, item.result?.details)
-                        : "";
+                        : undefined;
                 lines.push(
                     truncateToWidth(
                         renderToolLine(
@@ -416,13 +442,19 @@ export function installTranscriptGroups(
                             safeWidth,
                             {
                                 name: item.toolName,
-                                summary: toolSummary(item.toolName, item.args, context.cwd),
-                                href: toolHref(item.toolName, item.args, context.cwd),
-                                status: statuses[start + index]!,
+                                stage,
+                                summary:
+                                    summary ?? toolSummary(item.toolName, item.args, context.cwd),
+                                href:
+                                    summary === undefined
+                                        ? toolHref(item.toolName, item.args, context.cwd)
+                                        : undefined,
+                                status,
                                 durationMs: item.result?.durationMs,
-                                detail: diff,
+                                detail: (detail ?? diff) || undefined,
                             },
                             `${rail}  ${fork} `,
+                            detail ? "right" : "inline",
                         ),
                         safeWidth,
                         "…",
@@ -449,13 +481,14 @@ export function installTranscriptGroups(
                 hoverVersion: hover.version,
                 expanded: this.expanded,
                 frame: pending ? animationFrame() : undefined,
-                tools: tools.map((item) => ({
+                tools: tools.map((item, index) => ({
                     item,
                     args: item.args,
                     result: item.result,
                     expanded: item.expanded,
                     partial: item.isPartial,
                     revision: revision(item),
+                    presenter: presentations[index]?.presenter,
                 })),
                 lines,
             };
