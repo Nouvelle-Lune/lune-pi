@@ -9,9 +9,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 
+import { recapSchema } from "../src/settings.ts";
 import { showRecap } from "../src/runtime.ts";
+
+/** TypeBox keeps the bounds on the schema object; the static type only models the value. */
+const maxLinesSchema = recapSchema.properties.maxLines as unknown as {
+    default: number;
+    minimum: number;
+    maximum: number;
+};
 
 const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
 
@@ -36,7 +44,11 @@ function withFrame<T>(value: unknown, run: () => T): T {
 }
 
 /** Mount the recap widget the way Pi does and keep the live component. */
-function mountRecap(text = "done"): Component {
+function mountRecap(
+    text = "done",
+    maxLines: () => number = () => maxLinesSchema.default,
+    theme: Theme = markerTheme,
+): Component {
     let component: Component | undefined;
     const ctx = {
         ui: {
@@ -44,12 +56,12 @@ function mountRecap(text = "done"): Component {
                 _key: string,
                 factory?: (_tui: unknown, theme: Theme) => Component,
             ): void => {
-                component = factory?.({}, markerTheme);
+                component = factory?.({}, theme);
             },
         },
     } as unknown as ExtensionContext;
 
-    showRecap(ctx, text);
+    showRecap(ctx, text, maxLines);
     assert.ok(component, "showRecap must mount its widget");
 
     return component;
@@ -80,7 +92,7 @@ describe("recap banner", () => {
                     label: "RECAP",
                     body: "done",
                     stage: "thinking",
-                    maxLines: 2,
+                    maxLines: maxLinesSchema.default,
                 },
             },
         ]);
@@ -174,5 +186,58 @@ describe("recap banner", () => {
             ["<recovered>"],
             "a replaced frame must be used even though the previous one broke",
         );
+    });
+
+    it("passes the configured limit to the banner and re-reads it on every render", () => {
+        let limit = 4;
+        const seen: unknown[] = [];
+        const widget = mountRecap("done", () => limit);
+        const frame = {
+            version: 1,
+            active: true,
+            renderAboveBanner: (_width: number, _theme: Theme, options: { maxLines?: number }) => {
+                seen.push(options.maxLines);
+                return ["<banner>"];
+            },
+        };
+
+        withFrame(frame, () => widget.render(80));
+        limit = 7;
+        withFrame(frame, () => widget.render(80));
+
+        assert.deepEqual(seen, [4, 7]);
+    });
+
+    describe("standalone row line limit", () => {
+        const plainTheme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+        const long = "word ".repeat(40).trim();
+
+        it("returns exactly the limit, ending the last row with an ellipsis that fits the width", () => {
+            const widget = mountRecap(long, () => 2, plainTheme);
+
+            const rows = widget.render(30);
+
+            assert.equal(rows.length, 2);
+            assert.ok(rows[1]!.endsWith("…"));
+            assert.ok(rows.every((row) => visibleWidth(row) <= 30));
+        });
+
+        it("leaves text that fits within the limit unchanged", () => {
+            const widget = mountRecap("done", () => 1, plainTheme);
+
+            assert.deepEqual(widget.render(80), ["☾ RECAP · done"]);
+        });
+
+        it("follows a limit change between renders", () => {
+            let limit = 1;
+            const widget = mountRecap(long, () => limit, plainTheme);
+
+            const before = widget.render(30);
+            limit = 3;
+            const after = widget.render(30);
+
+            assert.deepEqual([before.length, after.length], [1, 3]);
+            assert.ok(after[2]!.endsWith("…"));
+        });
     });
 });

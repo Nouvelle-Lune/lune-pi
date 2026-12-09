@@ -4,7 +4,16 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Maximum recap lines.** A new Recap setting limits the rows the recap uses above the editor, from
+  1 to 10 (default 3), in the composer banner and the standalone row. A longer recap ends with `…`.
+  Changing it redraws the shown recap without a new request.
+
 ### Changed
+
+- **Shorter recaps.** The recap limit drops from 400 to 200 characters, so a full recap fits the
+  default three rows at 80 columns.
 
 - **Readable `RECAP` widget styling.** The above-editor reminder now renders its moon marker and
   separator in `dim` with an uppercase `RECAP` label and summary body in `muted`, improving
