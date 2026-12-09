@@ -5,7 +5,7 @@ import type {
     ExtensionContext,
     Theme,
 } from "@earendil-works/pi-coding-agent";
-import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { observeTerminalFocus, type TerminalInputSource } from "./focus.ts";
 import { collectRecapInput, fingerprintRecapInput, type RecapInput } from "./input.ts";
@@ -141,8 +141,13 @@ export class RecapRuntime {
     }
 
     private settingsKey(): string {
-        // Changing the delay only re-arms the timer, even if a recap is already in flight.
-        const { autoDelaySeconds: _autoDelaySeconds, ...settings } = this.settings();
+        // Changing the delay only re-arms the timer, even if a recap is already in flight. The line
+        // limit only changes how the shown recap is drawn, so it keeps the recap and any request.
+        const {
+            autoDelaySeconds: _autoDelaySeconds,
+            maxLines: _maxLines,
+            ...settings
+        } = this.settings();
         return JSON.stringify(settings);
     }
 
@@ -545,7 +550,7 @@ export class RecapRuntime {
 
         this.pendingDisplay = undefined;
 
-        showRecap(this.ctx, data.text);
+        showRecap(this.ctx, data.text, () => this.settings().maxLines);
         this.displayedKey = data.key;
 
         // Showing a recap again after reload or focus-in must not grow the session.
@@ -884,8 +889,11 @@ function composerFrame(): ComposerFrameHost | undefined {
 /**
  * A widget can be removed when the next round starts; notify() would leave
  * stale recap text in the terminal history.
+ *
+ * `maxLines` is read on every frame, so a settings change redraws the shown recap
+ * without asking the model again.
  */
-export function showRecap(ctx: ExtensionContext, text: string): void {
+export function showRecap(ctx: ExtensionContext, text: string, maxLines: () => number): void {
     ctx.ui.setWidget("pi-recap", (_tui, theme) => {
         // A banner host that already threw is skipped until a different handle replaces it: the
         // widget renders on every frame, so retrying the same broken host repeats one failure.
@@ -896,6 +904,7 @@ export function showRecap(ctx: ExtensionContext, text: string): void {
                 // Looked up on every frame: the theme may load, unload, or be switched off while the
                 // widget is mounted, and the strip must follow whichever handle is live.
                 const frame = composerFrame();
+                const limit = maxLines();
 
                 if (frame && frame !== brokenFrame && frame.renderAboveBanner) {
                     try {
@@ -904,7 +913,7 @@ export function showRecap(ctx: ExtensionContext, text: string): void {
                             label: "RECAP",
                             body: text,
                             stage: "thinking",
-                            maxLines: 2,
+                            maxLines: limit,
                         });
                     } catch {
                         // The widget renders outside any error boundary, so it contains the failure
@@ -920,7 +929,12 @@ export function showRecap(ctx: ExtensionContext, text: string): void {
                     theme.fg("muted", "RECAP") +
                     theme.fg("dim", " · ") +
                     theme.fg("muted", text);
-                return wrapTextWithAnsi(lead, width);
+                const rows = wrapTextWithAnsi(lead, width);
+                if (rows.length <= limit) return rows;
+
+                // Same rule as the banner: the last row that fits ends with an ellipsis.
+                const last = truncateToWidth(rows[limit - 1] ?? "", width - 1, "");
+                return [...rows.slice(0, limit - 1), last + theme.fg("muted", "…")];
             },
             invalidate() {},
         };

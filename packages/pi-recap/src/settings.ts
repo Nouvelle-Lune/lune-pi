@@ -13,6 +13,8 @@ export const recapSchema = Type.Object({
         default: 180,
     }),
     maxRetries: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, default: 3 }),
+    // Display only: three rows hold a full-length recap at 80 columns.
+    maxLines: Type.Integer({ minimum: 1, maximum: 10, default: 3 }),
     model: Type.Union(
         [
             Type.Null(),

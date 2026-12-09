@@ -31,7 +31,7 @@ After the current task and pending prompts finish, run:
 ## What it does
 
 - **Gets to the point.** A recap covers the active goal, concrete progress, the current blocker and at most one supported next step, following your latest correction and language.
-- **Stays close to the editor.** A subtle moon-marked `RECAP` widget wraps to the terminal width and clears when you start the next task.
+- **Stays close to the editor.** A subtle moon-marked `RECAP` widget wraps to the terminal width, up to **Maximum recap lines**, and clears when you start the next task.
 - **Uses the context that matters.** Recaps draw on the retained compaction summary and recent activity, leaving large tool bodies, thinking blocks and images out of the request.
 - **Lets you choose the model.** Follow the session model or select a dedicated recap model and thinking level.
 - **Reuses a matching recap.** A saved recap can reappear after reload or branch restoration without another model request.
@@ -49,15 +49,17 @@ Use `/recap` in terminals that do not report focus. A recap uses the selected mo
 
 ## Recap settings
 
-The Recap tab controls automatic mode, its delay, the recap model, thinking level and **Maximum retries**. The default model follows the session, and recap thinking defaults to `off`.
+The Recap tab controls automatic mode, its delay, the recap model, thinking level, **Maximum retries** and **Maximum recap lines**. The default model follows the session, and recap thinking defaults to `off`.
 
 **Auto recap delay (seconds)** defaults to 180 seconds. Set it to `0` to allow automatic generation as soon as the focus and eligibility conditions are met.
 
 Maximum retries defaults to `3`: the initial request plus up to three retries, for at most four attempts. Set it to `0` to disable retries. Both manual and automatic recaps use Pi's retry policy for temporary provider errors only. Non-retryable errors, incomplete responses (including `toolUse` and `length`), tool calls and empty text end the operation without another attempt.
 
+**Maximum recap lines** defaults to `3` and accepts 1 to 10. It limits the rows the recap uses above the editor; a longer recap ends with `…`. Changing it redraws the shown recap without a new request.
+
 Intermediate failures stay silent. A successful retry shows the recap normally; a final failure produces one warning with the actual attempt count. Cancellation produces no warning. Automatic mode does not repeat a failed snapshot, including after reload; run `/recap` to start a fresh attempt sequence. Final failure records retain bounded protocol metadata, attempt counts and a Recap-owned error summary, not raw provider errors or response content.
 
-`Ctrl+G` switches global/project scope; `Ctrl+R` removes the selected override. Changing Maximum retries does not regenerate a matching saved recap. Recaps are limited to 400 characters and wrap near the editor.
+`Ctrl+G` switches global/project scope; `Ctrl+R` removes the selected override. Changing Maximum retries does not regenerate a matching saved recap. Recaps are limited to 200 characters.
 
 ## Development
 

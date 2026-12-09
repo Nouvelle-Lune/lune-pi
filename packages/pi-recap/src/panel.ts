@@ -53,5 +53,11 @@ export const recapPanel = defineSettingsPanel(recapSettings, {
             description:
                 "Retries after the initial attempt, for temporary provider errors only. Intermediate failures stay silent. 0 disables retries.",
         },
+        {
+            path: "maxLines",
+            label: "Maximum recap lines",
+            description:
+                "Rows the recap may use above the editor, 1 to 10. A longer recap ends with …. Defaults to 3. Changing it only redraws the recap.",
+        },
     ],
 });

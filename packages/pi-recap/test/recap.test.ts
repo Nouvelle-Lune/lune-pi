@@ -30,7 +30,7 @@ import {
     setGlobalDispatcher,
 } from "undici";
 import { acquireSettings } from "@lune_99/pi-lune-extensions-core/settings/advanced";
-import { recapSettings, type RecapSettingsView } from "../src/settings.ts";
+import { recapSchema, recapSettings, type RecapSettingsView } from "../src/settings.ts";
 import { recapPanel } from "../src/panel.ts";
 import { createDefinedSettingsSection } from "@lune_99/pi-lune-extensions-core/panel/host";
 const createRecapSection = (settings: RecapSettingsView) =>
@@ -41,10 +41,18 @@ import { collectRecapInput, fingerprintRecapInput, serializeRecapInput } from ".
 import {
     generateRecap,
     normalizeRecap,
+    RECAP_LENGTH_LIMIT,
     RecapGenerationError,
     withAbort,
     type RecapFailureDiagnostics,
 } from "../src/generate.ts";
+
+/** TypeBox keeps the bounds on the schema object; the static type only models the value. */
+const maxLinesSchema = recapSchema.properties.maxLines as unknown as {
+    default: number;
+    minimum: number;
+    maximum: number;
+};
 
 const model: Model<string> = {
     id: "recap-test",
@@ -357,7 +365,7 @@ describe("recap session lifecycle", { concurrency: false, timeout: 10000 }, () =
             },
         } as unknown as ExtensionContext;
 
-        showRecap(ctx, "done");
+        showRecap(ctx, "done", () => maxLinesSchema.default);
 
         assert.deepEqual(widget?.render(80), [
             "<dim>☾</dim> <muted>RECAP</muted><dim> · </dim><muted>done</muted>",
@@ -863,6 +871,73 @@ describe("recap automatic delay settings", { concurrency: false, timeout: 10000 
         await field.set(30, "global");
         assert.ok(f.widget(), "a delay-only edit must not unmount the matching recap");
         assert.equal(f.calls.length, 1);
+    });
+});
+
+describe("recap line limit setting", { concurrency: false, timeout: 10000 }, () => {
+    const { default: defaultLines, minimum, maximum } = maxLinesSchema;
+    const linesField = (manager: RecapSettingsView) => {
+        const field = createRecapSection(manager).fields.find(
+            (candidate) => candidate.id === "maxLines",
+        );
+        assert.ok(field, "the Recap panel must expose maxLines");
+        return field;
+    };
+
+    test("the Recap panel exposes maxLines with its schema default", async (t) => {
+        const f = await fixture(t);
+        const field = linesField(f.manager);
+        assert.equal(field.label, "Maximum recap lines");
+        const inspection = field.inspect();
+        const expected = { defaultValue: defaultLines, value: defaultLines };
+        const actual = { defaultValue: inspection.defaultValue, value: inspection.value };
+        assert.deepEqual(actual, expected);
+    });
+
+    test("maxLines accepts its bounds and rejects values outside them", async (t) => {
+        const f = await fixture(t);
+        const field = linesField(f.manager);
+
+        await field.set(minimum, "global");
+        assert.equal(f.manager.get("maxLines"), minimum);
+        await field.set(maximum, "global");
+        assert.equal(f.manager.get("maxLines"), maximum);
+
+        for (const invalid of [minimum - 1, maximum + 1, 1.5]) {
+            await assert.rejects(f.manager.set("maxLines", invalid));
+        }
+        assert.equal(f.manager.get("maxLines"), maximum);
+    });
+
+    test("changing maxLines keeps the shown recap and its cache, and the next render uses the new limit", async (t) => {
+        const f = await fixture(t);
+        f.provider(async () => response("word ".repeat(30).trim()));
+        f.addRound();
+        await f.runtime.manual(f.ctx);
+        const mounted = f.widget();
+        assert.ok(mounted);
+        await f.manager.set("maxLines", 1);
+        const narrow = mounted.render(20);
+
+        await f.manager.set("maxLines", 3);
+        const wide = mounted.render(20);
+
+        assert.equal(f.calls.length, 1);
+        assert.strictEqual(f.widget(), mounted);
+        assert.deepEqual([narrow.length, wide.length], [1, 3]);
+        await f.runtime.manual(f.ctx);
+        assert.equal(f.calls.length, 1);
+    });
+
+    test("changing a generation setting still drops the shown recap", async (t) => {
+        const f = await fixture(t);
+        f.addRound();
+        await f.runtime.manual(f.ctx);
+        assert.ok(f.widget());
+
+        await f.manager.set("thinkingLevel", "high");
+
+        assert.equal(f.widget(), undefined);
     });
 });
 
@@ -1788,7 +1863,7 @@ describe("recap input and provider validation", { concurrency: false, timeout: 1
     });
     test("sanitization strips terminal commands, produces one line and limits Unicode code points", () => {
         const text = normalizeRecap("\x1b[31m完了\x1b[0m\n次の一手\x00 " + "😀".repeat(500));
-        assert.equal(Array.from(text).length, 400);
+        assert.equal(Array.from(text).length, RECAP_LENGTH_LIMIT);
         assert.doesNotMatch(text, /[\x00-\x1f]/);
         assert.match(text, /^完了 次の一手/);
     });

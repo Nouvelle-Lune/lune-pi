@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { showRecap } from "../src/runtime.ts";
-import { recapSettings } from "../src/settings.ts";
+import { recapSchema, recapSettings } from "../src/settings.ts";
 import { recapPanel } from "../src/panel.ts";
 import { makeTheme, settingsFrame, writeFrames } from "./doc-images.mjs";
 
@@ -22,6 +22,7 @@ function widgetFrame(width) {
             },
         },
         text,
+        () => recapSchema.properties.maxLines.default,
     );
     const mounted = new Container();
     // Pi gives below-editor widgets one column of horizontal padding.
