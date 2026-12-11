@@ -150,7 +150,7 @@ class RunNotificationBox implements Component {
             }
 
             if (run.question) {
-                rows.push(...this.bodyRows(`Question: ${run.question}`, bodyWidth, "warning"));
+                rows.push(...this.bodyRows(`Question: ${run.question}`, bodyWidth, "accent"));
             }
 
             rows.push(...this.reportRows(run, bodyWidth));
@@ -277,7 +277,7 @@ class RunNotificationBox implements Component {
         }
 
         if (earlier.question) {
-            rows.push(...this.bodyRows(`Question: ${earlier.question}`, width, "warning"));
+            rows.push(...this.bodyRows(`Question: ${earlier.question}`, width, "accent"));
         }
 
         rows.push(...this.bodyRows(this.slice(earlier.summary), width, "toolOutput"));

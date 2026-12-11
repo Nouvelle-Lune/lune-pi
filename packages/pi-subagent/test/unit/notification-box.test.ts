@@ -397,7 +397,7 @@ test("an expanded box shows each earlier report with its reason, question and su
     assert.match(text, /Second try\./);
 });
 
-test("the earlier report rows use the muted, error and warning colours", () => {
+test("the earlier report rows use the muted, error and accent colours", () => {
     const { content, details } = message([earlierNotice()]);
     const text = renderRunNotificationBox(
         { content, details },
@@ -409,7 +409,7 @@ test("the earlier report rows use the muted, error and warning colours", () => {
 
     assert.match(text, /<muted:Earlier report: blocked/);
     assert.match(text, /<error:Reason: No key\./);
-    assert.match(text, /<warning:Question: Which\?/);
+    assert.match(text, /<accent:Question: Which\?/);
 });
 
 test("with Core Theme the entry counts the earlier reports and appends their text to its output", () => {
@@ -508,6 +508,7 @@ test("activityStatus maps idle + needs_input to waiting, and stateColor/reportCo
         .join("\n");
     assert.match(rendered, /<dim:interrupted>/);
     assert.match(rendered, /<accent:needs_input>/);
+    assert.match(rendered, /<accent:Question: Which\?>/);
 
     const calls: LuneActivity[] = [];
     globals[RENDERER_KEY] = {
