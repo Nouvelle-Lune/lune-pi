@@ -373,11 +373,13 @@ function firstLine(text: string): string | undefined {
 export function stateColor(state: string): ThemeColor {
     switch (state) {
         case "running":
-            return "muted";
+            return "warning";
         case "idle":
             return "success";
         case "failed":
             return "error";
+        case "interrupted":
+            return "dim";
         default:
             return "muted";
     }
@@ -404,7 +406,7 @@ export function reportColor(status: string | undefined): ThemeColor {
         case "blocked":
             return "error";
         case "needs_input":
-            return "warning";
+            return "accent";
         default:
             return "warning";
     }

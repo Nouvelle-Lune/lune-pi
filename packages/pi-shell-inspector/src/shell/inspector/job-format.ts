@@ -49,13 +49,25 @@ export class CommandPreviews {
 export function statusColor(status: ShellJobStatus): ThemeColor {
     switch (status) {
         case "running":
-            return "muted";
+            return "warning";
         case "completed":
             return "success";
         case "failed":
             return "error";
         case "killed":
             return "dim";
+    }
+}
+
+export function statusMarker(status: ShellJobStatus): string {
+    switch (status) {
+        case "running":
+            return "◐";
+        case "killed":
+            return "○";
+        case "completed":
+        case "failed":
+            return "●";
     }
 }
 

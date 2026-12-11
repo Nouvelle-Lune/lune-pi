@@ -465,15 +465,49 @@ test("with Core Theme a single earlier report is counted in the singular", () =>
     assert.equal(calls[0]!.entries[0]!.detail, "done · 1 earlier report");
 });
 
-test("activityStatus maps idle + needs_input to waiting, and running/needs_input colors are muted/warning", () => {
+test("activityStatus maps idle + needs_input to waiting, and stateColor/reportColor map every state and report", () => {
     assert.equal(activityStatus("idle", "needs_input"), "waiting");
     assert.equal(activityStatus("running"), "running");
     assert.equal(activityStatus("idle"), "done");
     assert.equal(activityStatus("failed"), "failed");
     assert.equal(activityStatus("interrupted"), "cancelled");
 
-    assert.equal(stateColor("running"), "muted");
-    assert.equal(reportColor("needs_input"), "warning");
+    assert.deepEqual(
+        [
+            stateColor("running"),
+            stateColor("interrupted"),
+            stateColor("idle"),
+            stateColor("failed"),
+            stateColor("unknown"),
+        ],
+        ["warning", "dim", "success", "error", "muted"],
+    );
+    assert.deepEqual(
+        [
+            reportColor("needs_input"),
+            reportColor("done"),
+            reportColor("blocked"),
+            reportColor(undefined),
+        ],
+        ["accent", "success", "error", "warning"],
+    );
+
+    const taggedMessage = message([
+        notice("r1", turn({ state: "interrupted", stoppedBy: "user" })),
+        notice(
+            "r2",
+            turn({ report: { status: "needs_input", summary: "Need choice", question: "Which?" } }),
+        ),
+    ]);
+    const rendered = renderRunNotificationBox(
+        taggedMessage,
+        options(false),
+        fakeTheme({ tag: true }),
+    )!
+        .render(100)
+        .join("\n");
+    assert.match(rendered, /<dim:interrupted>/);
+    assert.match(rendered, /<accent:needs_input>/);
 
     const calls: LuneActivity[] = [];
     globals[RENDERER_KEY] = {

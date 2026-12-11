@@ -456,14 +456,15 @@ export class SubagentInspector implements Component {
             const name = clipToWidth(run.title, Math.max(0, contentWidth - 5 - status.length));
             const title = this.theme.fg(dimmed ? "muted" : "text", name);
             const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - status.length);
+            const statusColor = report ? reportColor(report) : stateColor(run.state);
             const text =
                 cursor +
                 " " +
-                this.theme.fg(dimmed ? "dim" : stateColor(run.state), marker) +
+                this.theme.fg(dimmed ? "dim" : statusColor, marker) +
                 " " +
                 emphasize(title) +
                 " ".repeat(gap) +
-                this.theme.fg(report ? reportColor(report) : stateColor(run.state), status);
+                this.theme.fg(statusColor, status);
             pushRow(cell(text, width));
         }
 
@@ -486,7 +487,7 @@ export class SubagentInspector implements Component {
                 ? { text: this.theme.fg("muted", `${archived} archived`), rank: 2 }
                 : undefined,
             running > 0
-                ? { text: this.theme.fg("muted", `${running} running`), rank: 5 }
+                ? { text: this.theme.fg("warning", `${running} running`), rank: 5 }
                 : undefined,
         ];
         const name = this.theme.bold(
@@ -942,7 +943,15 @@ function listMarker(run: Run, elsewhere: boolean): string {
         return "↪";
     }
 
-    return run.state === "running" ? "◐" : "●";
+    if (run.state === "running") {
+        return "◐";
+    }
+
+    if (run.state === "interrupted") {
+        return "○";
+    }
+
+    return "●";
 }
 
 /** Both groups of unarchived runs keep start order, so a row moves only when its run starts or ends a turn. */

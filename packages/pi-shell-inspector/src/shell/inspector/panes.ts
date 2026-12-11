@@ -3,7 +3,13 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import type { ShellJob } from "../shell-manager.ts";
 import { cell, fill } from "./cells.ts";
-import { jobMeta, statusColor, type CommandPreviews, type ThemeColor } from "./job-format.ts";
+import {
+    jobMeta,
+    statusColor,
+    statusMarker,
+    type CommandPreviews,
+    type ThemeColor,
+} from "./job-format.ts";
 import { luneThemeTokens, type LuneThemeTokens } from "./lune-tokens.ts";
 import type { WrappedOutput } from "./output-rows.ts";
 import type { OutputViewport } from "./output-viewport.ts";
@@ -20,8 +26,8 @@ export interface JobListView {
 
 /**
  * The left pane.
- * › ● npm test                    running
- *   ● npm example bash ...        running
+ * › ◐ npm test                    running
+ *   ◐ npm example bash ...        running
  */
 export function renderJobList(
     theme: Theme,
@@ -50,7 +56,7 @@ export function renderJobList(
 
         const row = cell(
             (selected ? theme.fg("accent", "›") : " ") +
-                ` ${theme.fg(color, "●")} ${name}` +
+                ` ${theme.fg(color, statusMarker(job.status))} ${name}` +
                 `${" ".repeat(gap)}${status}`,
             width,
         );
@@ -93,7 +99,7 @@ export function renderDetails(
     );
 
     const rows: string[] = [
-        cell(`${theme.fg(color, "●")} ${command}`, width),
+        cell(`${theme.fg(color, statusMarker(job.status))} ${command}`, width),
         ...wrap(
             theme,
             theme.fg(color, job.status) + theme.fg("muted", ` · ${jobMeta(job)}`),

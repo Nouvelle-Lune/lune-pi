@@ -254,7 +254,7 @@ test("a restored run with messages after its last idle turn shows interrupted, n
     assert.equal(run.state, "interrupted");
     assert.equal(run.lastTurn?.state, "idle");
     assert.equal(right(140)[0], "reviewer · aaaa0001 · interrupted");
-    assert.match(screen, /● reviewer +interrupted │/);
+    assert.match(screen, /○ reviewer +interrupted │/);
     assert.doesNotMatch(screen, /done/);
 });
 
@@ -567,13 +567,16 @@ test("the Agent row colors the label muted, the name text, the separator dim and
     );
 });
 
-test("header, running count, details, auto tier, newer indicator, and chat prompt use neutral text/muted tokens", (t) => {
+test("header running count uses warning while details, auto tier, newer indicator, and chat prompt use neutral text/muted tokens", (t) => {
     const { inspector, run } = panel(t, autoRun(tierRating()), { tag: true });
     run.state = "running";
     inspector.handleInput("d");
 
     const screen = inspector.render(140).join("\n");
-    assert.match(screen, /<text:Subagents> {2}<muted:1 on this branch><dim: · ><muted:1 running>/);
+    assert.match(
+        screen,
+        /<text:Subagents> {2}<muted:1 on this branch><dim: · ><warning:1 running>/,
+    );
     assert.match(screen, /<muted:details>/);
     assert.match(screen, /<muted:auto complex 71%>/);
 

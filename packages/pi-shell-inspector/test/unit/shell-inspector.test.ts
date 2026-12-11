@@ -31,7 +31,8 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 import { ShellInspector } from "../../src/shell/shell-inspector.ts";
-import { renderFooter } from "../../src/shell/inspector/frame.ts";
+import { renderFooter, renderHeader } from "../../src/shell/inspector/frame.ts";
+import { statusColor, statusMarker } from "../../src/shell/inspector/job-format.ts";
 import { paintScrollbar } from "../../src/shell/inspector/scrollbar.ts";
 import { ShellManager, type ShellJobOutcome } from "../../src/shell/shell-manager.ts";
 import { readJobScreen } from "../harness.ts";
@@ -220,7 +221,7 @@ describe("shell inspector", () => {
     /** The paused marker of the newest frame, if its `Output` header drew one. */
     function pausedMarker(): string | undefined {
         return frame()
-            .fgCalls.filter((call) => call.color === "warning")
+            .fgCalls.filter((call) => call.color === "warning" && call.text.startsWith(" · paused"))
             .at(-1)?.text;
     }
 
@@ -316,9 +317,24 @@ describe("shell inspector", () => {
         assert.equal(pausedMarker(), undefined, "a short job has nothing to pause");
     });
 
-    it("renders every settled status with its own colour", () => {
-        // Contract: the inspector colours a job by status in both panes - running is muted,
-        // completed is success, failed is error, and killed is dim.
+    it("maps each job status to its colour and marker", () => {
+        const expected = [
+            ["running", "warning", "◐"],
+            ["completed", "success", "●"],
+            ["failed", "error", "●"],
+            ["killed", "dim", "○"],
+        ] as const;
+
+        const actual = expected.map(
+            ([status]) => [status, statusColor(status), statusMarker(status)] as const,
+        );
+
+        assert.deepEqual(actual, expected);
+    });
+
+    it("renders every status with its own colour and marker in both panes", () => {
+        // Contract: the inspector colours a job and its marker by status in both panes - running
+        // is warning (◐), completed is success (●), failed is error (●), and killed is dim (○).
         manager.startJob({
             id: "running",
             command: "sleep 30",
@@ -351,24 +367,63 @@ describe("shell inspector", () => {
         });
         manager.settleJob("killed", { type: "killed", error: "timeout:1" });
 
-        const { fgCalls } = frame();
+        const mark = (name: string, value: string) => `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+        const decode = (lines: string[]) =>
+            lines.map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>")).join("\n");
+        const taggedTheme = {
+            fg: (color: string, value: string) => mark(color, value),
+            bg: (_color: string, value: string) => value,
+            bold: (value: string) => value,
+        } as unknown as Theme;
+        const taggedInspector = new ShellInspector(
+            { ui: { theme: taggedTheme } } as unknown as ExtensionContext,
+            manager,
+            () => undefined,
+            () => undefined,
+            () => TERMINAL_ROWS,
+            taggedTheme,
+        );
 
-        assert.ok(
-            fgCalls.some((call) => call.color === "muted" && call.text === "running"),
-            `a running shell must be drawn muted, got ${JSON.stringify(fgCalls)}`,
-        );
-        assert.ok(
-            fgCalls.some((call) => call.color === "success" && call.text === "completed"),
-            `a completed shell must be drawn in the success colour, got ${JSON.stringify(fgCalls)}`,
-        );
-        assert.ok(
-            fgCalls.some((call) => call.color === "error" && call.text === "failed"),
-            `a failed shell must be drawn in the error colour, got ${JSON.stringify(fgCalls)}`,
-        );
-        assert.ok(
-            fgCalls.some((call) => call.color === "dim" && call.text === "killed"),
-            `a killed shell must be drawn dim, got ${JSON.stringify(fgCalls)}`,
-        );
+        try {
+            const firstScreen = decode(taggedInspector.render(WIDTH));
+            // Left pane shows all four statuses with matching marker and label colors.
+            assert.match(
+                firstScreen,
+                /<warning>◐<\/warning> <text>sleep 30<\/text> +<warning>running<\/warning>/,
+            );
+            assert.match(
+                firstScreen,
+                /<success>●<\/success> <muted>echo done<\/muted> +<success>completed<\/success>/,
+            );
+            assert.match(
+                firstScreen,
+                /<error>●<\/error> <muted>exit 1<\/muted> +<error>failed<\/error>/,
+            );
+            assert.match(firstScreen, /<dim>○<\/dim> <muted>sleep 60<\/muted> +<dim>killed<\/dim>/);
+            assert.match(
+                firstScreen,
+                /<borderMuted>│<\/borderMuted> <warning>◐<\/warning> <text>sleep 30<\/text>/,
+            );
+            assert.match(firstScreen, /<warning>running<\/warning><muted> · /);
+
+            // Step through each job to verify the right-pane details marker and status line.
+            taggedInspector.handleInput("j");
+            const completedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(completedScreen, /<success>●<\/success> <text>echo done<\/text>/);
+            assert.match(completedScreen, /<success>completed<\/success><muted> · /);
+
+            taggedInspector.handleInput("j");
+            const failedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(failedScreen, /<error>●<\/error> <text>exit 1<\/text>/);
+            assert.match(failedScreen, /<error>failed<\/error><muted> · /);
+
+            taggedInspector.handleInput("j");
+            const killedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(killedScreen, /<dim>○<\/dim> <text>sleep 60<\/text>/);
+            assert.match(killedScreen, /<dim>killed<\/dim><muted> · /);
+        } finally {
+            taggedInspector.dispose();
+        }
     });
 
     it("scrolls one line back with Shift+Up and pauses the newest output", async () => {
@@ -539,7 +594,7 @@ describe("shell inspector", () => {
         assert.ok(
             frame()
                 .lines.map(leftCell)
-                .some((cell) => cell.startsWith("› ● cmd-b")),
+                .some((cell) => cell.startsWith("› ◐ cmd-b")),
             `the reopened inspector must highlight that shell, got ${JSON.stringify(frame().lines.map(leftCell))}`,
         );
     });
@@ -1391,7 +1446,7 @@ describe("shell inspector", () => {
             assert.ok(
                 frame()
                     .lines.map(leftCell)
-                    .some((cell) => cell.startsWith("› ● cmd-b")),
+                    .some((cell) => cell.startsWith("› ◐ cmd-b")),
                 "the clicked shell must be highlighted",
             );
             assert.deepEqual(
@@ -1573,13 +1628,13 @@ describe("shell inspector", () => {
         );
 
         const lines = inspector.render(WIDTH);
-        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ●"));
-        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("● "));
+        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ◐"));
+        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("◐ "));
 
-        assert.ok(listRow?.startsWith("› ● training run"), `unexpected job row: ${listRow}`);
+        assert.ok(listRow?.startsWith("› ◐ training run"), `unexpected job row: ${listRow}`);
         assert.equal(
             detailsCommand,
-            "● python train.py --config configs/long.json",
+            "◐ python train.py --config configs/long.json",
             "the details pane must keep the full command",
         );
     });
@@ -1597,18 +1652,18 @@ describe("shell inspector", () => {
         });
 
         const lines = inspector.render(WIDTH);
-        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ●"));
-        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("● "));
+        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ◐"));
+        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("◐ "));
 
         assert.ok(
             lines.every((line) => !/[\r\n\t]/.test(line)),
             `each rendered element must contain one plain terminal row, got ${JSON.stringify(lines)}`,
         );
-        assert.ok(listRow?.startsWith(`› ● ${normalized}`), `unexpected job row: ${listRow}`);
+        assert.ok(listRow?.startsWith(`› ◐ ${normalized}`), `unexpected job row: ${listRow}`);
         assert.ok(listRow?.endsWith("running"), `unexpected job status: ${listRow}`);
         assert.equal(
             detailsCommand,
-            `● ${normalized}`,
+            `◐ ${normalized}`,
             "the details pane must show the same normalized command as the list",
         );
         assert.ok(
@@ -1665,20 +1720,29 @@ describe("shell inspector", () => {
             );
             assert.match(
                 lines[1]!,
-                /<bold><text>Shell inspector<\/text><\/bold> +<muted>2 shells<\/muted><muted> · 2 running<\/muted>/,
+                /<bold><text>Shell inspector<\/text><\/bold> +<muted>2 shells<\/muted><muted> · <\/muted><warning>2 running<\/warning>/,
             );
             assert.match(
                 lines[3]!,
-                /^<border>│<\/border><bg:userMessageBg> <accent>›<\/accent> <muted>●<\/muted> <bold><text>echo first<\/text><\/bold> +<muted>running<\/muted><\/bg:userMessageBg> <borderMuted>│<\/borderMuted>/,
+                /^<border>│<\/border><bg:userMessageBg> <accent>›<\/accent> <warning>◐<\/warning> <bold><text>echo first<\/text><\/bold> +<warning>running<\/warning><\/bg:userMessageBg> <borderMuted>│<\/borderMuted>/,
             );
             // Selected row leaves the trailing scrollbar column before the divider unpainted.
             assert.match(lines[3]!, /<\/bg:userMessageBg> <borderMuted>│<\/borderMuted>/);
             // Unselected row uses muted preview and no background paint.
             assert.doesNotMatch(lines[4]!, /<bg:/);
             assert.match(lines[4]!, /<muted>echo second<\/muted>/);
-            // Details command is bold text and output header is muted OUTPUT + dim line count.
-            assert.match(joined, /<bold><text>echo first<\/text><\/bold>/);
+            // Details command uses the running warning marker and bold text; output header is muted OUTPUT + dim line count.
+            assert.match(joined, /<warning>◐<\/warning> <bold><text>echo first<\/text><\/bold>/);
             assert.match(joined, /<muted>OUTPUT<\/muted><dim> · 30 lines<\/dim>/);
+            // Header omits the running count when zero shells are running.
+            const settledHeader = renderHeader(taggedTheme, WIDTH - 2, 2, 0).replace(
+                /\x1b_([^\x07]*)\x07/g,
+                "<$1>",
+            );
+            assert.match(
+                settledHeader,
+                /^ <bold><text>Shell inspector<\/text><\/bold> +<muted>2 shells<\/muted> $/,
+            );
         } finally {
             taggedInspector.dispose();
         }
