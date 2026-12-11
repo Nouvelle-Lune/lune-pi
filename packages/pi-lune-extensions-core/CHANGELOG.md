@@ -16,6 +16,14 @@ All notable changes are documented here using
 
 ### Changed
 
+- **`@@` searches by keywords.** Type keywords after `@@`, separated by spaces, to find the
+  sessions that hold all of them in their title, project, source or message text. Matches are
+  ranked with BM25 instead of newest first: a whole word counts more than a longer word that a
+  keyword starts, and sessions with the keywords in their title, project or source come first.
+  A keyword now matches from the start of a word, so `@@cap` no longer finds `recap`. Camel-case
+  words are also found by their parts, and Chinese and Japanese text by pairs of characters. A
+  space continues the keywords while the list is open. The word index is built in memory in
+  short slices; the session index file does not change.
 - **Neutral styling in `/lune-core-settings`.** Panel rules and split dividers use `borderMuted`,
   titles, active tabs and selected labels use bold body text while keeping `accent` on the focus
   prefix, and preview headers use uppercase muted labels (`PREVIEW` / `PREVIEW · UNSAVED`). Footer

@@ -1,10 +1,11 @@
 import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
 import type { SessionCatalog } from "./catalog.ts";
 import { mentionToken } from "./mention.ts";
+import { prepareSearch, searchSessions } from "./search.ts";
 import { SOURCE_NAMES, type LocalSession } from "./session.ts";
 import { formatAge, projectName, SEPARATOR, sessionTitle, TOKEN_BOUNDARY } from "./text.ts";
 
-/** `@@query` lists sessions only and searches their messages too. */
+/** `@@keywords` lists sessions only and searches their messages too. */
 export const SESSION_TRIGGER = "@@";
 /** Source tags are padded to the widest one so the age and project columns line up. */
 const SOURCE_TAG_WIDTH = Math.max(...Object.keys(SOURCE_NAMES).map((source) => source.length + 2));
@@ -15,6 +16,24 @@ const SESSION_LIST_ROWS = 50;
 /** An `@` at a word start, up to the cursor. A quote after it is pi's quoted path syntax. */
 const AT_WORD = new RegExp(`${TOKEN_BOUNDARY}(@(?:(?!${SEPARATOR})[^"])*)$`, "u");
 
+/**
+ * `@@` at a word start and its keywords up to the cursor. Spaces separate the keywords. A later
+ * word with a folder, a quote or a completion trigger is not a keyword: `@@plan ./src/` and
+ * `@@plan @file` end the `@@` token, so their last word completes as it would without it.
+ */
+function sessionQuery(triggers: readonly string[]): RegExp {
+    const excluded = ['"', "/", "@", ...triggers].map((character) =>
+        character.replace(/[\\\]^-]/g, "\\$&"),
+    );
+    const first = `(?:(?!${SEPARATOR})[^"@])*`;
+    // A keyword is never empty, so a run of separators splits only one way.
+    const keyword = `(?:(?!${SEPARATOR})[^${excluded.join("")}])+`;
+    return new RegExp(
+        `${TOKEN_BOUNDARY}(${SESSION_TRIGGER}${first}(?:${SEPARATOR}+${keyword})*${SEPARATOR}*)$`,
+        "u",
+    );
+}
+
 export interface MentionAutocompleteOptions {
     catalog: SessionCatalog;
     /** The running session's file, left out of the list. */
@@ -22,13 +41,19 @@ export interface MentionAutocompleteOptions {
 }
 
 /**
- * `@query` lists matching sessions with pi's own file matches, and `@@query` lists sessions only.
- * Everything that is not an `@` token goes to the provider underneath.
+ * `@query` lists matching sessions with pi's own file matches, and `@@keywords` lists sessions
+ * only, found by keyword search (see searchSessions). Everything that is not an `@` token goes
+ * to the provider underneath.
  *
  * A plain `@` never waits for the session list: its rows come from what the catalog has read,
  * so file matches are not delayed. `@@` lists nothing but sessions, and the editor asks again
- * only on a keystroke, so before the first load it waits for that load instead of answering
- * empty. The editor aborts a pending request on the next keystroke, which ends the wait.
+ * only on a keystroke, so before the first load it waits for that load, and for the search
+ * index of a list read for the first time, instead of answering empty. The editor aborts a
+ * pending request on the next keystroke, which ends the wait.
+ *
+ * The editor asks again on every key while its list is open, so a space continues the `@@`
+ * keywords. Once the list closes, a space no longer opens it; Tab does. A later word that
+ * names a path or starts another completion is left to the provider underneath.
  */
 export function createMentionAutocomplete(
     current: AutocompleteProvider,
@@ -36,16 +61,23 @@ export function createMentionAutocomplete(
 ): AutocompleteProvider {
     // The editor passes back the item objects it received, so membership marks session rows.
     const sessionRows = new WeakSet<AutocompleteItem>();
-    const sessionItems = (query: string, limit: number, searchText: boolean) => {
-        const sessions = options.catalog.snapshot();
+    const sessionKeywords = sessionQuery(current.triggerCharacters ?? []);
+    const sessionItems = (
+        sessions: readonly LocalSession[],
+        matches: readonly LocalSession[],
+        limit: number,
+    ) => {
         const now = Date.now();
-        return matchSessions(sessions, query, options.currentSessionFile, searchText)
-            .slice(0, limit)
-            .map((session) => {
-                const item = sessionItem(session, sessions, now);
-                sessionRows.add(item);
-                return item;
-            });
+        return matches.slice(0, limit).map((session) => {
+            const item = sessionItem(session, sessions, now);
+            sessionRows.add(item);
+            return item;
+        });
+    };
+    const namedItems = (query: string) => {
+        const sessions = options.catalog.snapshot();
+        const matches = matchSessions(sessions, query, options.currentSessionFile);
+        return sessionItems(sessions, matches, SESSION_ROWS);
     };
 
     return {
@@ -56,18 +88,24 @@ export function createMentionAutocomplete(
             : undefined,
 
         async getSuggestions(lines, cursorLine, cursorCol, request) {
-            const prefix = AT_WORD.exec((lines[cursorLine] ?? "").slice(0, cursorCol))?.[1];
-            if (!prefix) return current.getSuggestions(lines, cursorLine, cursorCol, request);
-            if (prefix.startsWith(SESSION_TRIGGER)) {
+            const before = (lines[cursorLine] ?? "").slice(0, cursorCol);
+            const keywords = sessionKeywords.exec(before)?.[1];
+            if (keywords) {
                 await options.catalog.whenLoaded(request.signal);
                 if (request.signal.aborted) return null;
-                const query = prefix.slice(SESSION_TRIGGER.length);
-                const items = sessionItems(query, SESSION_LIST_ROWS, true);
-                return items.length > 0 ? { items, prefix } : null;
+                const sessions = options.catalog.snapshot();
+                await prepareSearch(sessions, request.signal);
+                if (request.signal.aborted) return null;
+                const query = keywords.slice(SESSION_TRIGGER.length);
+                const matches = searchSessions(sessions, query, options.currentSessionFile);
+                const items = sessionItems(sessions, matches, SESSION_LIST_ROWS);
+                return items.length > 0 ? { items, prefix: keywords } : null;
             }
+            const prefix = AT_WORD.exec(before)?.[1];
+            if (!prefix) return current.getSuggestions(lines, cursorLine, cursorCol, request);
             const query = prefix.slice(1);
             // A folder in the query names a path.
-            const sessions = query.includes("/") ? [] : sessionItems(query, SESSION_ROWS, false);
+            const sessions = query.includes("/") ? [] : namedItems(query);
             const files = await current.getSuggestions(lines, cursorLine, cursorCol, request);
             if (request.signal.aborted) return null;
             // No rows to add, or the provider underneath read a different token.
@@ -107,19 +145,18 @@ function withSessions(
     return [...named, ...sessions, ...others];
 }
 
-interface SessionSearch {
+interface SessionNames {
     id: string;
     title: string;
     project: string;
     source: string;
-    text?: string;
 }
 
 // The catalog keeps one list until its next reload, so the lower-case copies are made once per
 // session and list, not once per keystroke.
-const searches = new WeakMap<LocalSession, SessionSearch>();
+const searches = new WeakMap<LocalSession, SessionNames>();
 
-function searchOf(session: LocalSession): SessionSearch {
+function searchOf(session: LocalSession): SessionNames {
     let search = searches.get(session);
     if (!search) {
         search = {
@@ -135,31 +172,28 @@ function searchOf(session: LocalSession): SessionSearch {
 }
 
 /**
- * Id and title matches rank above project matches, which rank above matches in the session's
- * messages. Equal ranks keep the catalog's newest-first order because the sort is stable.
+ * The rows for a plain `@query`: id and title matches rank above project and source matches,
+ * and message text is not searched. Equal ranks keep the catalog's newest-first order because
+ * the sort is stable.
  */
-export function matchSessions(
+function matchSessions(
     sessions: readonly LocalSession[],
     query: string,
     excludePath: string | undefined,
-    searchText: boolean,
 ): LocalSession[] {
     const needle = query.toLowerCase();
     return sessions
         .filter((session) => session.path !== excludePath && session.messageCount > 0)
-        .map((session) => ({ session, rank: needle ? matchRank(session, needle, searchText) : 1 }))
+        .map((session) => ({ session, rank: needle ? matchRank(session, needle) : 1 }))
         .filter(({ rank }) => rank > 0)
         .sort((a, b) => b.rank - a.rank)
         .map(({ session }) => session);
 }
 
-function matchRank(session: LocalSession, needle: string, searchText: boolean): number {
+function matchRank(session: LocalSession, needle: string): number {
     const search = searchOf(session);
-    if (search.id.startsWith(needle) || search.title.includes(needle)) return 3;
-    if (search.project.includes(needle) || search.source.includes(needle)) return 2;
-    if (!searchText) return 0;
-    search.text ??= session.allMessagesText.toLowerCase();
-    return search.text.includes(needle) ? 1 : 0;
+    if (search.id.startsWith(needle) || search.title.includes(needle)) return 2;
+    return search.project.includes(needle) || search.source.includes(needle) ? 1 : 0;
 }
 
 /** Source, age and project fill pi's label column, which leaves the wide one for the title. */
