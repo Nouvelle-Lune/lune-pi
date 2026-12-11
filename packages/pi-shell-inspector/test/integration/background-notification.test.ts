@@ -3,8 +3,9 @@
  *
  * Terminal job events (completed, failed, killed) are batched into steering messages, so the agent
  * learns about detached shells it could no longer observe. Non-terminal events stay silent.
- * Direct manager clears notify for kills while subscribed; session lifecycle clears unsubscribe
- * first and stay silent. Pending notifications are cancelled on unsubscribe, so they cannot leak
+ * A kill the agent asked for through `kill_background_shell` stays silent, because the tool result
+ * already reported it; every other kill notifies. Direct manager clears notify for kills while
+ * subscribed; session lifecycle clears unsubscribe first and stay silent. Pending notifications are cancelled on unsubscribe, so they cannot leak
  * into another session. Repeated settles cannot duplicate a notification.
  * `pi.sendMessage` belongs to pi's lifecycle, not to the extension: the API returns void and pi
  * attaches its own rejection handling. Errors visible to the buffer (including synchronous throws
@@ -28,9 +29,11 @@ import {
     openSession,
     registerExtension,
     removeTempWorkDir,
+    sessionTool,
     startBackgroundBashCommand,
     waitFor,
     waitForJobSettled,
+    waitPastNotificationWindow,
     type ExtensionSession,
     type SendMessageCall,
 } from "../harness.ts";
@@ -332,6 +335,66 @@ describe("pi-shell-inspector background notifications", () => {
             assert.ok(
                 !text.includes("undefined"),
                 `absent optional fields must be omitted: ${text}`,
+            );
+        });
+    });
+
+    it("notifies a kill that is not the agent's while the agent's own kill in the same session stays silent", async () => {
+        // Contract: only `byAgent` kills are skipped. Both shells settle in the same batching
+        // window, so the one notice proves the filter works per event and not per window.
+        await withSession("notify-kill-mix", async (session) => {
+            const agentShell = await startBackgroundBashCommand(session.tool, {
+                command: "sleep 5",
+                ctx: session.ctx,
+                toolCallId: "call-mix-agent",
+            });
+            const otherShell = await startBackgroundBashCommand(session.tool, {
+                command: "sleep 6",
+                ctx: session.ctx,
+                toolCallId: "call-mix-other",
+            });
+            const killTool = sessionTool(session, "kill_background_shell");
+            const execute = killTool.execute as unknown as (
+                toolCallId: string,
+                params: { jobID: string },
+            ) => Promise<unknown>;
+
+            await execute("call-kill-agent", { jobID: agentShell.jobId });
+            assert.equal(
+                session.manager.settleJob(otherShell.jobId, {
+                    type: "killed",
+                    error: "Shell killed by user",
+                }),
+                true,
+                "the non-agent kill must be accepted",
+            );
+
+            await waitFor(
+                "the notice for the non-agent kill",
+                () => session.host.sendMessageCalls.length >= 1,
+            );
+            await waitPastNotificationWindow();
+
+            assert.equal(
+                session.host.sendMessageCalls.length,
+                1,
+                "exactly one notice must be sent for the two kills",
+            );
+            const notification = sentMessage(session.host.sendMessageCalls, 0);
+            const jobs = (notification.message.details as BackgroundShellNotificationDetails).jobs;
+            assert.deepEqual(
+                jobs.map(({ shellJobId, status }) => ({ shellJobId, status })),
+                [{ shellJobId: otherShell.jobId, status: "killed" }],
+                "the notice must cover only the non-agent kill",
+            );
+            const text = messageText(notification);
+            assert.ok(
+                text.includes("Error: Shell killed by user"),
+                `the notice must carry the user's reason: ${text}`,
+            );
+            assert.ok(
+                !text.includes(agentShell.jobId),
+                `the notice must not mention the agent-killed shell: ${text}`,
             );
         });
     });

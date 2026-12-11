@@ -372,10 +372,12 @@ export function KillBackgroundShellTool(manager: ShellManager) {
 
             // settleJob is the manager's single terminal-state entry point, so an agent kill goes
             // through the same killed outcome path as `/shell`'s kill key; a refusal means the job
-            // is no longer running and the kill must leave it untouched.
+            // is no longer running and the kill must leave it untouched. This result is the agent's
+            // report of the kill, so `byAgent` keeps the settled-shell notice from repeating it.
             const settled = manager.settleJob(params.jobID, {
                 type: "killed",
                 error: "Shell killed by agent",
+                byAgent: true,
             });
 
             if (!settled) {

@@ -99,7 +99,8 @@ export type ShellManagerEvent =
     | { type: "job-started"; id: string }
     | { type: "job-completed"; id: string }
     | { type: "job-failed"; id: string }
-    | { type: "job-killed"; id: string }
+    /** `byAgent` marks a kill the agent asked for; it is absent on every other kill. */
+    | { type: "job-killed"; id: string; byAgent?: true }
     | { type: "job-cleared"; id: string }
     | { type: "output-updated"; id: string }
     | { type: "jobs-cleared" };
@@ -117,6 +118,8 @@ export type ShellJobOutcome =
     | {
           type: "killed";
           error?: string;
+          /** The agent asked for the kill, so its own tool result already reports it. */
+          byAgent?: true;
       };
 
 export type ShellManagerListener = (event: ShellManagerEvent) => void;
@@ -428,7 +431,7 @@ export class ShellManager {
         } else if (outcome.type === "failed") {
             this.failJob(id, outcome.error, outcome.exitCode);
         } else if (outcome.type === "killed") {
-            this.killJob(id, outcome.error ?? "killed");
+            this.killJob(id, outcome.error ?? "killed", outcome.byAgent === true);
         }
 
         return true;
@@ -550,7 +553,7 @@ export class ShellManager {
         });
     }
 
-    private killJob(id: string, error: string): void {
+    private killJob(id: string, error: string, byAgent = false): void {
         const job = this.getRunningJob(id);
         const now = Date.now();
 
@@ -564,10 +567,7 @@ export class ShellManager {
         this.jobsStatusStat.runningCount--;
         this.jobsStatusStat.killedCount++;
 
-        this.emit({
-            type: "job-killed",
-            id: id,
-        });
+        this.emit(byAgent ? { type: "job-killed", id, byAgent: true } : { type: "job-killed", id });
     }
 
     clearJob(id: string): boolean {

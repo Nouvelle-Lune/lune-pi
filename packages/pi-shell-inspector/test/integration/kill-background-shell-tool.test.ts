@@ -11,7 +11,9 @@
  * These tests drive real background commands through the registered `bash` tool, so they prove the
  * process tree is actually cancelled and not merely marked killed. Settled or unknown ids are
  * answered as model-facing results, never thrown, and a refusal must not emit another terminal
- * event or notify the agent again. The manager-level operation is covered by
+ * event. The tool result is the agent's own report of the kill, so the kill event is marked
+ * `byAgent` and the settled-shell notice is not sent for it (kills by the user or the session still
+ * notify; see `test/integration/background-notification.test.ts`). The manager-level operation is covered by
  * `test/unit/shell-manager.test.ts`; the tool schema by `test/integration/extension-registration.test.ts`.
  */
 import assert from "node:assert/strict";
@@ -20,7 +22,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { ShellManager } from "../../src/shell/shell-manager.ts";
-import type { BackgroundShellNotificationDetails } from "../../src/shell/shell-notification.ts";
 import {
     createTempWorkDir,
     sessionTool,
@@ -31,6 +32,7 @@ import {
     startBackgroundBashCommand,
     waitFor,
     waitForJobSettled,
+    waitPastNotificationWindow,
     type BashToolDefinition,
     type BashToolResult,
     type ExtensionSession,
@@ -77,11 +79,6 @@ async function inspectShell(tool: BashToolDefinition, jobID: string): Promise<st
     return resultText(
         await execute("call-inspect", { jobs: [{ jobID }] }, undefined, undefined, undefined),
     );
-}
-
-/** Text of one captured `pi.sendMessage` call. */
-function messageText(call: SendMessageCall): string {
-    return typeof call.message.content === "string" ? call.message.content : "";
 }
 
 /** Notifications the session sent for one job, in call order. */
@@ -220,15 +217,16 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
         );
     });
 
-    it("notifies the agent exactly once and keeps the job when the aborted execution rejects", async () => {
+    it("sends no notice and keeps the job when the aborted execution rejects", async () => {
         // The kill settles the job before `backgroundOps.exec` rejects with its abort error; that
         // rejection calls settleJob again, and the refused settle must not emit a second kill event,
-        // send a second notification, drop the job or rewrite the recorded reason.
+        // send a notice (the tool result already told the agent), drop the job or rewrite the
+        // recorded reason.
         const markerPath = join(workDir, "after-kill.txt");
         const { jobId } = await startBackgroundBashCommand(session.tool, {
             command: `printf 'ready\\n'; sleep 1; printf 'late\\n' > '${markerPath}'`,
             ctx: session.ctx,
-            toolCallId: "call-notify-once",
+            toolCallId: "call-silent-kill",
         });
         await waitFor("the shell to start running", () =>
             (session.manager.getJob(jobId)?.output.content ?? "").includes("ready"),
@@ -243,64 +241,11 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
                 ["job-killed"],
                 "an agent kill must emit exactly one kill event",
             );
-            await waitFor(
-                "the batched kill notification",
-                () => notificationsFor(session, jobId).length === 1,
-            );
-            const notifications = notificationsFor(session, jobId);
-            assert.equal(notifications.length, 1, "an agent kill must notify exactly once");
 
-            const call = notifications[0]!;
-            assert.equal(
-                call.message.customType,
-                "background-shell-notification",
-                "the kill must notify under the shell notification type",
-            );
-            assert.equal(
-                call.message.display,
-                true,
-                "the notification must enter the transcript, where the box renders it",
-            );
-            assert.equal(call.options?.triggerTurn, true, "the agent must get a turn to read it");
-            assert.equal(
-                call.options?.deliverAs,
-                "steer",
-                "the notification must steer the running turn",
-            );
-
-            const killed = (call.message.details as BackgroundShellNotificationDetails).jobs;
-            assert.deepEqual(
-                killed.map(({ shellJobId, status, exitCode }) => ({
-                    shellJobId,
-                    status,
-                    exitCode,
-                })),
-                [{ shellJobId: jobId, status: "killed", exitCode: undefined }],
-                "the notification must identify the killed shell",
-            );
-            assert.equal(
-                killed[0]!.command,
-                `printf 'ready\\n'; sleep 1; printf 'late\\n' > '${markerPath}'`,
-                "the box must render the killed shell's command",
-            );
-
-            const text = messageText(call);
-            assert.ok(
-                text.startsWith(`Background shell ${jobId} killed.`),
-                `the notification must open with the job id and status: ${text}`,
-            );
-            assert.ok(
-                text.includes("Error: Shell killed by agent"),
-                `the notification must report the agent's reason: ${text}`,
-            );
-            assert.ok(
-                text.includes("Output:\nready"),
-                `the output collected before the kill must reach the agent: ${text}`,
-            );
-
-            // The fixture's own deadline is one second; waiting past it means a surviving process
-            // would have written, and the runner's abort rejection has been delivered either way.
-            await new Promise((resolve) => setTimeout(resolve, 1_500));
+            // The window outlasts both the fixture's own one-second deadline (a surviving process
+            // would have written by then) and the notifier's batching delay, and the runner's abort
+            // rejection has been delivered either way.
+            await waitPastNotificationWindow();
 
             assert.equal(
                 existsSync(markerPath),
@@ -312,10 +257,10 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
                 ["job-killed"],
                 "a late rejection must not emit a second event",
             );
-            assert.equal(
-                notificationsFor(session, jobId).length,
-                1,
-                "a late rejection must not notify again",
+            assert.deepEqual(
+                notificationsFor(session, jobId),
+                [],
+                "neither the kill nor the late rejection may notify the agent",
             );
 
             const job = session.manager.getJob(jobId);
@@ -339,6 +284,29 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
         } finally {
             terminalEvents.stop();
         }
+    });
+
+    it("marks the kill event it emits as requested by the agent", async () => {
+        const { jobId } = await startBackgroundBashCommand(session.tool, {
+            command: "exec sleep 300",
+            ctx: session.ctx,
+            toolCallId: "call-by-agent",
+        });
+        const killEvents: unknown[] = [];
+        const unsubscribe = session.manager.subscribe((event) => {
+            if (event.type === "job-killed") {
+                killEvents.push(event);
+            }
+        });
+
+        try {
+            await killShell(killTool, jobId);
+        } finally {
+            unsubscribe();
+        }
+
+        const expected = [{ type: "job-killed", id: jobId, byAgent: true }];
+        assert.deepEqual(killEvents, expected, "the tool's kill event must carry byAgent");
     });
 
     it("stops the managed process so its late side effect never happens", async () => {
@@ -532,7 +500,7 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
         });
     }
 
-    it("keeps the first agent kill final when the same job is killed again", async () => {
+    it("keeps the first agent kill final and silent when the same job is killed again", async () => {
         const { jobId } = await startBackgroundBashCommand(session.tool, {
             command: "exec sleep 300",
             ctx: session.ctx,
@@ -560,16 +528,6 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
                 ["job-killed"],
                 "the first kill must emit one kill event",
             );
-            await waitFor(
-                "the first batched kill notification",
-                () => notificationsFor(session, jobId).length === 1,
-            );
-            assert.equal(
-                notificationsFor(session, jobId).length,
-                1,
-                "the first kill must notify once",
-            );
-
             const second = await killShell(killTool, jobId);
 
             assert.ok(second.includes(jobId), `the refusal must identify the shell: ${second}`);
@@ -609,10 +567,11 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
                 ["job-killed"],
                 "a repeated kill must not emit another event",
             );
-            assert.equal(
-                notificationsFor(session, jobId).length,
-                1,
-                "a repeated kill must not notify again",
+            await waitPastNotificationWindow();
+            assert.deepEqual(
+                notificationsFor(session, jobId),
+                [],
+                "neither the first nor the repeated agent kill may notify the agent",
             );
         } finally {
             terminalEvents.stop();

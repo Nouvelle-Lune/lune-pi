@@ -1011,6 +1011,19 @@ export function startBackgroundBashCommand(
     }));
 }
 
+/**
+ * How long a test waits to prove that no settled-shell notice is coming.
+ *
+ * The notifier batches terminal events behind a 300 ms debounce capped at a 1 s maximum delay, so a
+ * notice that is going to be sent has been sent once this window has passed.
+ */
+export const NOTIFICATION_QUIET_WINDOW_MS = 1_500;
+
+/** Wait past the notifier's batching window; use it before asserting that nothing was sent. */
+export function waitPastNotificationWindow(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, NOTIFICATION_QUIET_WINDOW_MS));
+}
+
 /** Default deadline for a background job to leave the `running` state. */
 export const JOB_SETTLE_TIMEOUT_MS = 15_000;
 

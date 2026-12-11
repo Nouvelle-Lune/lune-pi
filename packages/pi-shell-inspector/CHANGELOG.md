@@ -21,6 +21,8 @@
 
 - **Restored shells show their last known state.** Returning to a branch shows each listed shell with its newest record from the whole session, so a shell that finished on another branch shows as finished. A shell whose last record still says running, for example after a crash, now shows as killed instead of running with no process.
 
+- **Agent kills no longer repeat in a notice.** A shell the agent stops with `kill_background_shell` now sends no settled-shell notice, because the tool result already reports the kill. The notice usually arrived while the next model request ran, so a final reply cost one more request only to read it. Kills from the `/shell` kill key, session shutdown and `/tree` still notify the agent.
+
 ## [1.4.0] - 2026-11-28
 
 ### Changed
