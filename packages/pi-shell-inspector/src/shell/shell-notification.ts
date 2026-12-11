@@ -339,6 +339,12 @@ export function registerBackgroundShellNotifications(
             return;
         }
 
+        // `kill_background_shell` already answered the agent. A second notice would arrive after
+        // the next request had started, so a final reply would cost one more request to read it.
+        if (event.type === "job-killed" && event.byAgent) {
+            return;
+        }
+
         const job = manager.getJob(event.id);
 
         if (!job) {
