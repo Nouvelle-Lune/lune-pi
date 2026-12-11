@@ -214,8 +214,16 @@ Each row shows its source (`[pi]`, `[codex]`, `[claude]` or `[agy]`), age, proje
 Type after `@` to filter by source, title, project or id. Files whose name contains what you typed come before
 the sessions, so Tab still picks the file you typed. File matches are Pi's own.
 
-Type `@@` to list only sessions from all four tools together. It searches by source, title, project, id and
-the text of its messages, and shows up to 50 matches.
+Type `@@` to list only sessions from all four tools together, newest first. Type keywords after
+it to search the source, title, project and message text of every session in the index; up to
+50 matches show, best first (BM25). Separate keywords with spaces. Every keyword must match, and
+a keyword also matches the longer words it starts, so the list narrows as you type. A keyword
+that starts a session id puts that session first. Sessions with the keywords in their title,
+project or source come before sessions with them only in their messages, so `@@codex` lists
+Codex sessions first. A camel-case word is also found by its parts, and Chinese and Japanese
+text is matched by pairs of characters. A space continues the keywords while the list is open;
+after the list closes, Tab opens it again. A later word with a `/`, a quote or another `@` is
+not a keyword, so it completes as usual.
 
 ```text
 继续这个 @@recap
@@ -277,8 +285,9 @@ fits; with large session stores it can take a few seconds.
 An unreadable index is reported and rebuilt from the session files. Lookups use the list and
 reload it in the background when it is older than one minute, so a new session can take up to
 a minute to appear. A plain `@` never waits for the list. `@@` lists only sessions, so it waits
-for the first load, and your next keystroke ends that wait. Searching reuses the existing
-lower-case text cache.
+for the first load, and your next keystroke ends that wait. Before it searches a list for the
+first time, `@@` also indexes the words of the new and changed sessions in short slices, so
+typing does not stop. That word index is kept in memory only.
 Unchanged reference snapshots reuse `TranscriptCache`. A typed reference that is not in the
 list makes Core reload it before sending the prompt. Invalid or unsupported Codex and Claude
 Code files are silently excluded, and failed parses are cached until their files change.

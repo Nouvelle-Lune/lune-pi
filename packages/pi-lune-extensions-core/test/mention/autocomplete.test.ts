@@ -56,6 +56,8 @@ async function environment(
         providerPrefix?: string;
         current?: string;
         load?: boolean;
+        /** Completion triggers the wrapped provider declares, besides `@`. */
+        triggerCharacters?: string[];
     } = {},
 ) {
     const root = await mkdtemp(path.join(os.tmpdir(), "mention-autocomplete-"));
@@ -97,6 +99,7 @@ async function environment(
     };
     const applied = { lines: ["applied by the underlying provider"], cursorLine: 0, cursorCol: 7 };
     const provider: AutocompleteProvider = {
+        triggerCharacters: options.triggerCharacters,
         async getSuggestions(lines, cursorLine, cursorCol, request) {
             underlying.suggestionCalls.push([lines, cursorLine, cursorCol, request]);
             // The prefix pi's own provider would report for the text before the cursor.
@@ -403,6 +406,100 @@ test("@@query after other text replaces only the @@ token", async (t) => {
         cursorLine: 0,
         cursorCol: `foo ${mentionValue(session)} `.length,
     });
+    assert.equal(env.underlying.suggestionCalls.length, 0);
+});
+
+test("a space continues the @@ query: every keyword must match and the prefix covers them all", async (t) => {
+    const both: SessionSpec = { id: "both-sessions-01", name: "alpha plan", more: "bravo notes" };
+    const onlyFirst: SessionSpec = { id: "first-sessions-1", name: "alpha other" };
+    const env = await environment(t, { sessions: [both, onlyFirst], files: [] });
+    const text = "@@alpha bravo";
+
+    const result = (await env.suggest(text))!;
+    const applied = env.mention.applyCompletion(
+        [text],
+        0,
+        text.length,
+        result.items[0]!,
+        result.prefix,
+    );
+    const trailing = await env.suggest(`${text} `);
+
+    assert.deepEqual(values(result), [mentionValue(both)]);
+    assert.equal(result.prefix, text);
+    assert.deepEqual(applied.lines, [`${mentionValue(both)} `]);
+    // A trailing space keeps the query open and does not change the matches.
+    assert.deepEqual(values(trailing), [mentionValue(both)]);
+    assert.equal(trailing?.prefix, `${text} `);
+    assert.equal(env.underlying.suggestionCalls.length, 0);
+});
+
+test("@@ keywords after other text start the prefix at the @@", async (t) => {
+    const session: SessionSpec = { id: "alpha-session-1", name: "alpha beta" };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const text = "foo @@alp be";
+
+    const result = (await env.suggest(text))!;
+    const applied = env.mention.applyCompletion(
+        [text],
+        0,
+        text.length,
+        result.items[0]!,
+        result.prefix,
+    );
+
+    assert.equal(result.prefix, "@@alp be");
+    assert.deepEqual(applied.lines, [`foo ${mentionValue(session)} `]);
+});
+
+for (const [name, text] of [
+    ["a folder", "@@plan ./src/"],
+    ["another @ token", "@@plan @fi"],
+    ["a quote", '@@plan "my'],
+] as const) {
+    test(`a later @@ word with ${name} is left to the underlying provider`, async (t) => {
+        const env = await environment(t, {
+            sessions: [{ id: "plan-sessions-01", name: "plan src fi my" }],
+            files: [file("fi.ts")],
+        });
+
+        const result = await env.suggest(text);
+
+        assert.equal(env.underlying.suggestionCalls.length, 1);
+        assert.ok(!result?.prefix.startsWith(SESSION_TRIGGER));
+        assert.ok(!values(result)?.some((value) => value.startsWith("@@")));
+    });
+}
+
+test("the provider's trigger character ends the @@ keywords, and is a keyword without being one", async (t) => {
+    const session: SessionSpec = { id: "plan-sessions-01", name: "plan topic" };
+    const text = "@@plan #t";
+    const trigger = await environment(t, {
+        sessions: [session],
+        files: [],
+        triggerCharacters: ["#"],
+    });
+    const plain = await environment(t, { sessions: [session], files: [] });
+
+    const delegated = await trigger.suggest(text);
+    const searched = await plain.suggest(text);
+
+    assert.equal(trigger.underlying.suggestionCalls.length, 1);
+    assert.ok(!delegated?.prefix.startsWith(SESSION_TRIGGER));
+    // Without the trigger, `#t` is an ordinary keyword that starts `topic`.
+    assert.equal(plain.underlying.suggestionCalls.length, 0);
+    assert.deepEqual(values(searched), [mentionValue(session)]);
+    assert.equal(searched?.prefix, text);
+});
+
+test("the first @@ keyword may contain a slash and still searches sessions", async (t) => {
+    const session: SessionSpec = { id: "feat-sessions-01", name: "feat/xyz login" };
+    const env = await environment(t, { sessions: [session], files: [file("a.ts")] });
+
+    const result = await env.suggest("@@feat/x");
+
+    assert.deepEqual(values(result), [mentionValue(session)]);
+    assert.equal(result?.prefix, "@@feat/x");
     assert.equal(env.underlying.suggestionCalls.length, 0);
 });
 
