@@ -5,7 +5,7 @@
  * editor, and its private `shellDockSummary` decides what that line says for every combination of
  * job states: one running shell (command, elapsed seconds, refresh hint), one completed shell (its
  * runtime) or the per-status count list of a mixed job list. Every segment is requested in its own
- * status colour - accent while running, success when completed, error for failed and killed - and
+ * status colour - warning while running, success when completed, error for failed, and dim for killed - and
  * the ` · ` separators plus the `/shell to open` hint stay dim, so the dock never reads as one
  * uniformly coloured block. The tests drive a real `ShellManager`
  * through a fake UI that records every `setWidget` and `theme.fg` call, so they assert
@@ -365,8 +365,8 @@ describe("shell dock", () => {
             render();
 
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "muted" && call.text === "1 running"),
-                `the running segment must be muted, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "warning" && call.text === "1 running"),
+                `the running segment must use the warning colour, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
                 ui.fgCalls.some((call) => call.color === "success" && call.text === "1 completed"),
@@ -422,7 +422,7 @@ describe("shell dock", () => {
         });
 
         it("keeps the command and elapsed seconds of the single running shell uncoloured", () => {
-            // Contract: only the running count is muted; the command and elapsed seconds are plain
+            // Contract: only the running count uses warning; the command and elapsed seconds are plain
             // and the separators dim, so the summary is not one uniformly coloured block.
             addJob("job-1", "sleep 30");
             setJobTimes("job-1", 100);
@@ -431,8 +431,8 @@ describe("shell dock", () => {
 
             assert.deepEqual(
                 ui.fgCalls.filter((call) => call.color !== "dim"),
-                [{ color: "muted", text: "1 running shell" }],
-                "only the running count may be muted; command and elapsed time stay plain",
+                [{ color: "warning", text: "1 running shell" }],
+                "only the running count may use warning; command and elapsed time stay plain",
             );
             assert.deepEqual(
                 [

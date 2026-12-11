@@ -7,8 +7,8 @@
 - **Aligned `/shell` inspector and Dock styling.** The inspector frame now uses rounded `╭─╮` /
   `╰─╯` corners with `borderMuted` inner dividers, neutral `userMessageBg` selection rows with
   ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running
-  states render in `muted` and killed states in `dim` in the inspector and the standalone row; the
-  Dock status marker keeps its status colors.
+  states render in `warning` with `◐` and killed states in `dim` with `○` across the inspector and
+  standalone row, keeping active jobs visually distinct from killed ones and aligned with the Dock.
 - **Background shells as Core Theme rows.** `bash` in background mode, `background_shell` and
   `kill_background_shell` register Lune tool presenters, so the theme draws them as staged tool rows
   with job metadata and screen output behind `[+] more`. Foreground `bash` keeps Pi's own

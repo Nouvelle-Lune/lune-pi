@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
@@ -42,8 +43,12 @@ interface ListedRun {
 const reported = (status: "done" | "needs_input" | "blocked") =>
     turn({ report: { status, summary: "ok" } });
 
-/** Runs in a real manager, listed by an inspector over a plain theme. */
-function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boolean } = {}) {
+/** Runs in a real manager, listed by an inspector over a plain or custom theme. */
+function panel(
+    t: TestContext,
+    runs: ListedRun[],
+    options: { otherBranch?: boolean; theme?: Theme } = {},
+) {
     const agentDir = tempAgentDir(t);
     const session = parentSession(t, agentDir);
     const ids = runs.map((_, index) => `aaaa${String(index + 1).padStart(4, "0")}`);
@@ -91,7 +96,10 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
         session.sessionManager.appendCustomEntry(RUN_ENTRY_TYPE, data);
     });
 
-    const { ctx } = fakeCtx({ sessionManager: session.sessionManager, theme: fakeTheme() });
+    const { ctx } = fakeCtx({
+        sessionManager: session.sessionManager,
+        theme: options.theme ?? fakeTheme(),
+    });
     const manager = session.manager();
 
     const listed = [...manager.branchRuns(), ...manager.otherBranchRuns()];
@@ -123,12 +131,14 @@ function panel(t: TestContext, runs: ListedRun[], options: { otherBranch?: boole
 
     return {
         inspector,
+        manager,
         /** The list cells with their padding, so the right edge of each status is visible. */
         list: (width: number) =>
             panes(width)
                 .map((parts) => parts[1]!)
                 .filter((cell) => cell.trim() !== ""),
         heading: (width: number) => panes(width)[0]![2]!.trim(),
+        screen: (width: number) => inspector.render(width).join("\n"),
     };
 }
 
@@ -149,7 +159,7 @@ test("the narrowest list cuts only the title and shows every status whole at the
         "   ● abc… needs_input ",
         "   ● abcdefg… blocked ",
         "   ● abcdefgh… failed ",
-        "   ● abc… interrupted ",
+        "   ○ abc… interrupted ",
         "   ● abcdefghij… idle ",
     ];
 
@@ -228,7 +238,7 @@ test("the list shows the report only for an idle run with an ended turn", (t) =>
     const expected = [
         "› ◐ running running",
         "● failed failed",
-        "● stopped interrupted",
+        "○ stopped interrupted",
         "● silent done",
         "● fresh idle",
     ];
@@ -342,4 +352,57 @@ test("a custom agent's row clips the title and aligns the status exactly like an
     const actual = list(NARROW);
 
     assert.deepEqual(actual, expected);
+});
+
+test("each left-pane row colors its marker and status consistently, and dims only the marker when dimmed", (t) => {
+    const mark = (name: string, value: string) => `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+    const zeroWidthTaggedTheme = {
+        fg: (color: string, value: string) => mark(color, value),
+        bg: (_color: string, value: string) => value,
+        bold: (value: string) => value,
+        italic: (value: string) => value,
+        style: (value: string) => value,
+        colors: {},
+    } as unknown as Theme;
+
+    const fx = panel(
+        t,
+        [
+            { title: "else-done", elsewhere: true },
+            { title: "else-wait", elsewhere: true, turns: [reported("needs_input")] },
+            { title: "cur-run", running: true },
+            { title: "cur-done" },
+            { title: "cur-wait", turns: [reported("needs_input")] },
+            { title: "cur-block", turns: [reported("blocked")] },
+            { title: "cur-fail", turns: [turn({ state: "failed", error: "boom" })] },
+            { title: "cur-stop", turns: [turn({ state: "interrupted" })] },
+            { title: "arch-done" },
+        ],
+        { theme: zeroWidthTaggedTheme },
+    );
+    const archivedRun = fx.manager.branchRuns().find((run) => run.title === "arch-done")!;
+
+    fx.manager.archive([archivedRun], "user");
+    fx.manager.inspectorArchiveOpen = true;
+
+    const screen = fx.screen(WIDE).replace(/\x1b_([^\x07]*)\x07/g, "<$1>");
+
+    // Current-branch unarchived rows share one color on marker and status.
+    assert.match(
+        screen,
+        /<warning>◐<\/warning> <text>cur-run<\/text> +<warning>running<\/warning>/,
+    );
+    assert.match(screen, /<success>●<\/success> <text>cur-done<\/text> +<success>done<\/success>/);
+    assert.match(
+        screen,
+        /<accent>●<\/accent> <text>cur-wait<\/text> +<accent>needs_input<\/accent>/,
+    );
+    assert.match(screen, /<error>●<\/error> <text>cur-block<\/text> +<error>blocked<\/error>/);
+    assert.match(screen, /<error>●<\/error> <text>cur-fail<\/text> +<error>failed<\/error>/);
+    assert.match(screen, /<dim>○<\/dim> <text>cur-stop<\/text> +<dim>interrupted<\/dim>/);
+
+    // Dimmed rows (other branch or archived) dim the marker while preserving the status color.
+    assert.match(screen, /<dim>↪<\/dim> <muted>else-done<\/muted> +<success>done<\/success>/);
+    assert.match(screen, /<dim>↪<\/dim> <muted>else-wait<\/muted> +<accent>needs_input<\/accent>/);
+    assert.match(screen, /<dim>●<\/dim> <muted>arch-done<\/muted> +<success>done<\/success>/);
 });

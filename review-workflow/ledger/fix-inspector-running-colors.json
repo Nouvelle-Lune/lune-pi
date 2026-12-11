@@ -1,0 +1,83 @@
+{
+    "schemaVersion": 1,
+    "change": "fix-inspector-running-colors",
+    "createdAt": "2026-12-11T05:32:01.656Z",
+    "intent": "Use warning+◐ for running, dim+○ for killed/interrupted, and accent for needs_input in shell and subagent inspectors and standalone shell dock row",
+    "tier": "standard",
+    "tierReasons": [],
+    "roundCap": 2,
+    "minIndependentReviews": 1,
+    "baseRev": "e79725116a5449f8a491c173aaefeea132d5dd14",
+    "headRev": "e2aff706bd85ec75eaa34aecdb7750bdd6735926",
+    "files": [
+        "packages/pi-shell-inspector/CHANGELOG.md",
+        "packages/pi-shell-inspector/src/shell/inspector/frame.ts",
+        "packages/pi-shell-inspector/src/shell/inspector/job-format.ts",
+        "packages/pi-shell-inspector/src/shell/inspector/panes.ts",
+        "packages/pi-shell-inspector/src/shell/shell-dock.ts",
+        "packages/pi-shell-inspector/test/unit/shell-dock.test.ts",
+        "packages/pi-shell-inspector/test/unit/shell-inspector.test.ts",
+        "packages/pi-subagent/CHANGELOG.md",
+        "packages/pi-subagent/src/inspector/inspector.ts",
+        "packages/pi-subagent/src/notify/notification-box.ts",
+        "packages/pi-subagent/test/unit/inspector-heading.test.ts",
+        "packages/pi-subagent/test/unit/inspector-list.test.ts",
+        "packages/pi-subagent/test/unit/notification-box.test.ts"
+    ],
+    "state": "converged",
+    "rounds": [
+        {
+            "round": 1,
+            "at": "2026-12-11T05:32:01.766Z",
+            "scope": "full",
+            "base": "e79725116a5449f8a491c173aaefeea132d5dd14",
+            "head": "e2aff706bd85ec75eaa34aecdb7750bdd6735926",
+            "status": "ingested",
+            "findings": 2,
+            "newFindings": 2,
+            "duplicates": 0
+        },
+        {
+            "round": 2,
+            "at": "2026-12-11T05:40:28.965Z",
+            "scope": "diff-after-previous-round",
+            "base": "e2aff706bd85ec75eaa34aecdb7750bdd6735926",
+            "head": "14edff1f0edb86ed1182d352627c7610d368df7d",
+            "status": "ingested",
+            "findings": 0,
+            "newFindings": 0,
+            "duplicates": 0
+        }
+    ],
+    "findings": [
+        {
+            "id": "F1-1",
+            "key": "packages/pi-subagent/src/notify/notification-box.ts:409:incomplete-fix",
+            "round": 1,
+            "severity": "important",
+            "class": "incomplete-fix",
+            "file": "packages/pi-subagent/src/notify/notification-box.ts",
+            "line": 409,
+            "summary": "2 instances: reportColor(\"needs_input\") moved to accent here, yet lines 153 (run.question) and 280 (earlier.question) still pass \"warning\" (now running's color at line 376), contradicting CHANGELOG.md:20-21 and transcript.ts:531. Probe renders <warning:Question: Which?> under <accent:needs_input>; notification-box.test.ts:400,412 still asserts warning.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": null,
+            "resolvedAt": "2026-12-11T05:40:28.792Z"
+        },
+        {
+            "id": "F1-2",
+            "key": "packages/pi-subagent/src/inspector/inspector.ts:459:stale-doc",
+            "round": 1,
+            "severity": "important",
+            "class": "stale-doc",
+            "file": "packages/pi-subagent/src/inspector/inspector.ts",
+            "line": 459,
+            "summary": "2 instances make packages/pi-subagent/docs/reference.md:209 false (\"marker ... has the color of the run's state: ●, or ◐\"): lines 459,463 now color the marker by statusColor (reportColor for idle runs with a report, e.g. accent/error) instead of stateColor(run.state), and lines 950-952 now render interrupted runs with ○ instead of ●.",
+            "preExisting": false,
+            "status": "fixed",
+            "resolution": null,
+            "resolvedAt": "2026-12-11T05:40:28.863Z"
+        }
+    ],
+    "convergedAt": "2026-12-11T05:42:46.993Z"
+}

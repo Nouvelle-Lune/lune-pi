@@ -73,7 +73,9 @@ export function renderHeader(
     const shells = `${totalJobs} ${totalJobs === 1 ? "shell" : "shells"}`;
     const status = truncateToWidth(
         theme.fg("muted", shells) +
-            (runningJobs > 0 ? theme.fg("muted", ` · ${runningJobs} running`) : ""),
+            (runningJobs > 0
+                ? theme.fg("muted", " · ") + theme.fg("warning", `${runningJobs} running`)
+                : ""),
         Math.max(0, contentWidth - visibleWidth(title) - 1),
         "…",
     );
