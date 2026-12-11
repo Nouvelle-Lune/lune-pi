@@ -21,6 +21,13 @@
 
 ### Changed
 
+- **Withdraw prompt checks every user message.** The `withdraw_user_questions` guidelines now ask
+  the model to inspect each pending request before replying to a user message and withdraw only the
+  requests that message answers, cancels or invalidates, while keeping deferred requests and
+  unrelated chat. The pending and interrupted tool results describe a panel answer as a follow-up
+  instead of promising one unconditionally, and the `reason` field suggests recording the chat
+  answer.
+
 - **Aligned `/question` panel and answer styling.** The panel and preview box now use rounded
   `╭─╮` / `╰─╯` corners with `borderMuted` internal rules, neutral `userMessageBg` active tabs,
   body-text option and answer labels (reserving `accent` for the `›` cursor), and body-text/muted

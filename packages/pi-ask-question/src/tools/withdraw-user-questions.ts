@@ -39,8 +39,9 @@ export function withdrawUserQuestions(manager: QuestionManager) {
         promptSnippet: "Withdraw your own pending question when it no longer needs the user.",
 
         promptGuidelines: [
-            "Withdraw a pending question when a file, tool or test answered it, the user answered it in a chat message, or the plan changed so it no longer matters; to improve a question, withdraw it and ask again.",
-            "Never withdraw because the user is slow or to decide a user-owned question yourself; if you withdraw and use a default, say which and why.",
+            "Before replying to any user message, check each pending ask_user_questions request separately and withdraw only those the message answers, cancels, or invalidates.",
+            "Also withdraw a pending request when a file, tool, or test answers it or the plan changes; to improve a question, withdraw it before asking again.",
+            "Keep a pending request when the user is slow, defers the panel, or sends an unrelated message; never withdraw to decide a user-owned question yourself, and withdraw to use a default only when the user explicitly opts out, stating which default and why.",
         ],
         parameters: withdrawUserQuestionsSchema,
         // It closes the shared panel, so it runs alone like `ask_user_questions`.
@@ -164,6 +165,6 @@ const withdrawUserQuestionsSchema = Type.Object({
     reason: Type.String({
         minLength: 1,
         description:
-            "Short reason shown to the user, such as 'answered by the test run' or 'replaced by a clearer question'.",
+            "Short reason shown to the user, summarizing the chat answer when applicable, such as 'answered in chat: use SQLite', 'answered by the test run', or 'replaced by a clearer question'.",
     }),
 });
