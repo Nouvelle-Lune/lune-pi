@@ -522,8 +522,14 @@ export class CompactionController {
                 preserveFailureSignals,
             );
             const summaryRetry = configuration.summaryRetry ?? DEFAULT_SUMMARY_RETRY;
+            const isStillActive = (): boolean =>
+                !signal.aborted &&
+                generation === this.generation &&
+                ctx.sessionManager.getSessionId() === run.sessionId &&
+                ctx.sessionManager.getLeafId() === run.leafId;
             const retryCallbacks: RetryCallbacks = {
                 onRetryScheduled: (attempt, maxAttempts, _delayMs, errorMessage) => {
+                    if (!isStillActive()) return;
                     run.retryAttempt = attempt;
                     run.retryMaxAttempts = maxAttempts;
                     run.retryError = errorMessage;
@@ -535,6 +541,7 @@ export class CompactionController {
                     run.retryAttempt = undefined;
                     run.retryMaxAttempts = undefined;
                     run.retryError = undefined;
+                    if (!isStillActive()) return;
                     if (run.jev) this.publish(ctx, run);
                     else this.publish(ctx, undefined);
                 },

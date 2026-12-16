@@ -549,3 +549,44 @@ test("planSoftCompaction aborts promptly when given an already-aborted signal", 
         { name: "AbortError" },
     );
 });
+
+test("planSoftCompaction falls back to getContextUsage().contextWindow when virtual ctx.model reports 0", async () => {
+    const entries = [
+        projected("u1", user("start")),
+        projected("c1", assistantToolCall("r1", "read", { path: "big.ts" })),
+        projected("r1", toolResult("r1", "read", "X".repeat(20_000))),
+        projected("a-tail", assistantText("Z".repeat(100))),
+    ];
+    const { ctx } = buildTurnContext({
+        entries,
+        contextWindow: 10_000,
+        usageTokens: 9_000,
+    });
+    // Pi virtual models expose contextWindow: 0 on ctx.model while getContextUsage() holds the resolved window.
+    (ctx as { model: { contextWindow: number } }).model = {
+        ...ctx.model!,
+        contextWindow: 0,
+    };
+
+    const result = await planSoftCompaction(
+        turnEvent(entries),
+        ctx,
+        softOptions({
+            mode: "heuristic",
+            triggerRatio: 0.85,
+            maxPostMaskRatio: 0.5,
+            keepRecentTokens: 10,
+            minReclaimTokens: 100,
+        }),
+        policy(),
+        0,
+        new AbortController().signal,
+    );
+
+    assert.equal(result.applied, true, `unexpected skip reason: ${result.reason}`);
+    assert.deepEqual(
+        result.drafts.map((d) => d.targetId),
+        ["r1"],
+    );
+    assert.equal(result.record?.triggerTokens, 8_500);
+});

@@ -152,9 +152,12 @@ export async function planSoftCompaction(
         return { applied: false, reason: "circuit-breaker", drafts: [] };
 
     const usage = ctx.getContextUsage();
-    const contextWindow = ctx.model?.contextWindow ?? usage?.contextWindow ?? 0;
-    if (!Number.isFinite(contextWindow) || contextWindow <= 0)
-        return { applied: false, reason: "below-threshold", drafts: [] };
+    // Prefer the positive window resolved by getContextUsage(): Pi virtual models report 0 on ctx.model.
+    const positiveWindow = (value: number | undefined): number =>
+        typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+    const contextWindow =
+        positiveWindow(usage?.contextWindow) || positiveWindow(ctx.model?.contextWindow);
+    if (contextWindow <= 0) return { applied: false, reason: "below-threshold", drafts: [] };
 
     const triggerTokens = Math.floor(contextWindow * options.triggerRatio);
     const projectedTokens = event.context.contextEntries.reduce(

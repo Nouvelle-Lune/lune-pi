@@ -169,6 +169,11 @@ export function createCompactionPanel(getTools: ExtensionAPI["getAllTools"]) {
                 label: "Soft compaction (Tier 1)",
                 description:
                     "Threshold-gated observation masking via context_edit before full summarization. off disables it; heuristic masks stale large tool outputs at zero cost; jev keeps classifier-valued outputs verbatim.",
+                choices: [
+                    { value: "off", label: "off" },
+                    { value: "heuristic", label: "heuristic" },
+                    { value: "jev", label: "jev" },
+                ],
             }),
             field("softCompactionDropThreshold", {
                 label: "Soft compaction confidence",

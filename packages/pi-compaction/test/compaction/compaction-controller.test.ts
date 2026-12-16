@@ -832,3 +832,127 @@ test("controller.onTurnEnd skips when off/null and warns without partial edits o
     assert.equal(errHarness.notifications[0]!.type, "warning");
     assert.match(errHarness.notifications[0]!.text, /classifier down/);
 });
+
+test("controller: retiring session during summary retry backoff prevents onRetryFinished from republishing notice", async () => {
+    for (const jevEnabled of [true, false]) {
+        const widgets = recordWidgets();
+        const updates: (CompactionRunUpdate | undefined)[] = [];
+        const handlers = new Map<string, Array<(...args: never[]) => unknown>>();
+        const pi = {
+            on: (event: string, handler: (...args: never[]) => unknown) => {
+                handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+                return () => undefined;
+            },
+            registerEntryRenderer: () => undefined,
+            appendEntry: () => undefined,
+        } as unknown as ExtensionAPI;
+
+        let markScheduled!: () => void;
+        const retryScheduled = new Promise<void>((resolve) => {
+            markScheduled = resolve;
+        });
+
+        const notice = createReviewNotice(pi);
+        const controller = new CompactionController(
+            pi,
+            () =>
+                config({
+                    summaryRetry: {
+                        enabled: true,
+                        maxRetries: 2,
+                        baseDelayMs: 200,
+                        maxAgentDelayMs: 1_000,
+                    },
+                    jev: jevEnabled
+                        ? {
+                              enabled: true,
+                              model: { provider: "provider", id: "clf" },
+                              concurrency: 2,
+                              minResultChars: 0,
+                          }
+                        : { enabled: false },
+                }),
+            {
+                onRunChange: (update, listenerCtx) => {
+                    updates.push(update);
+                    notice(update, listenerCtx);
+                    if (update?.retryAttempt === 1) markScheduled();
+                },
+            },
+        );
+
+        const r1 = toolResult("r1", "read", "X".repeat(600));
+        const msgHistory = [user("inspect"), assistantToolCall("r1", "read", {}), r1];
+        const entries = [...msgHistory, user("keep")].map((message, index) => ({
+            sourceEntry: { id: `e${index}`, type: "message" },
+            messages: [message],
+        }));
+
+        const ctx = {
+            hasUI: true,
+            ui: { notify: () => undefined, setWidget: widgets.setWidget },
+            sessionManager: {
+                getSessionId: () => "session-1",
+                getLeafId: () => "leaf-1",
+                buildSessionProjection: () => ({
+                    entries,
+                    messages: entries.flatMap((e) => e.messages),
+                }),
+            },
+            modelRegistry: {
+                find: () => summaryModel("summary-A"),
+                getAvailableOfType: async () => [
+                    { id: "clf", provider: "provider", contextWindow: 64_000 },
+                ],
+                classify: async () => ({
+                    api: "generic-classifier",
+                    provider: "provider",
+                    model: "clf",
+                    timestamp: 0,
+                    stopReason: "stop",
+                    answers: { safeToDrop: { type: "bool", probability: 1 } },
+                }),
+                streamSimple: () => errorStream("error", "503 Service Unavailable"),
+            },
+        } as unknown as ExtensionContext;
+
+        const event = {
+            type: "session_before_compact",
+            preparation: {
+                firstKeptEntryId: "e3",
+                messagesToSummarize: msgHistory,
+                turnPrefixMessages: [],
+                isSplitTurn: false,
+                tokensBefore: 100,
+                fileOps: {
+                    read: new Set<string>(),
+                    edited: new Set<string>(),
+                    written: new Set<string>(),
+                },
+                settings: { enabled: true, reserveTokens: 4_096, keepRecentTokens: 100 },
+            },
+            branchEntries: [],
+            reason: "manual",
+            willRetry: false,
+            signal: new AbortController().signal,
+        } as unknown as SessionBeforeCompactEvent;
+
+        const pending = controller.beforeCompact(event, ctx);
+        await retryScheduled;
+        const beforeRetire = updates.length;
+        for (const handler of handlers.get("session_before_switch") ?? []) {
+            await (handler as (ev: unknown, c: ExtensionContext) => unknown)({}, ctx);
+        }
+        const result = await pending;
+        assert.equal(result.cancel, true);
+        assert.deepEqual(
+            updates.slice(beforeRetire),
+            [undefined],
+            `jev=${jevEnabled}: no spurious publish after retire`,
+        );
+        assert.equal(widgets.component(), undefined);
+        if (jevEnabled) {
+            assert.equal(widgets.calls.at(-1)?.content, undefined);
+        }
+    }
+});

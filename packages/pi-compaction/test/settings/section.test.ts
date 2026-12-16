@@ -94,6 +94,12 @@ test("section exposes shared model selectors and only user policy fields", async
             assert.ok(candidate.label.length > 0, `${newFieldId} label`);
             assert.ok((candidate.description ?? "").length > 0, `${newFieldId} description`);
         }
+        const softMode = field(section, "softCompactionMode");
+        assert.notEqual(softMode.editor, "text");
+        assert.deepEqual(
+            softMode.choices?.map((choice) => choice.value),
+            ["off", "heuristic", "jev"],
+        );
         assert.deepEqual(field(section, "summaryModel").choiceSource, summaryModelChoices);
         assert.deepEqual(field(section, "classifier").choiceSource, classifierChoices);
         assert.strictEqual(
