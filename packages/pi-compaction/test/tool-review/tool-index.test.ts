@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
-import { indexTools } from "../../src/tool-review/candidates.ts";
+import {
+    hasExecutionFailureSignal,
+    indexTools,
+    MAX_TOOL_RESULT_CHARS,
+} from "../../src/tool-review/candidates.ts";
 import { DEFAULT_COMPACTION_POLICY } from "../../src/options.ts";
 import { assistantText, assistantToolCall, policy, toolResult, user } from "../harness/fixtures.ts";
 
@@ -230,4 +234,116 @@ test("indexTools reports every nested reason that applies", () => {
             reasons: ["incomplete-nested-calls", "nested-tool-not-deletable", "nested-call-failed"],
         },
     ]);
+});
+
+test("hasExecutionFailureSignal protects execution tools with non-isError failure traces", () => {
+    const traces = [
+        "Command exited with code 1\nsome output",
+        "Process finished with exit code: 2",
+        "FAIL test/foo.test.ts\nAssertionError: expected 1 to equal 2",
+        "src/index.ts(10,5): error TS2345: Argument of type 'string' is not assignable",
+        'Traceback (most recent call last):\n  File "main.py", line 1',
+        "npm ERR! code ELIFECYCLE",
+    ];
+    for (const toolName of ["bash", "powershell", "background_shell", "codemode"]) {
+        for (const trace of traces) {
+            assert.equal(
+                hasExecutionFailureSignal(toolName, trace),
+                true,
+                `${toolName} should detect: ${trace}`,
+            );
+        }
+        assert.equal(
+            hasExecutionFailureSignal(toolName, "Command exited with code 0\nall tests passed"),
+            false,
+        );
+    }
+
+    for (const nonExec of ["read", "grep"]) {
+        for (const trace of traces) {
+            assert.equal(
+                hasExecutionFailureSignal(nonExec, trace),
+                false,
+                `${nonExec} must not false-trigger on: ${trace}`,
+            );
+        }
+    }
+});
+
+test("indexTools marks execution tool failure traces with failure-signal while allowing read/grep", () => {
+    const bashCall = assistantToolCall("b1", "bash", { command: "npm test" });
+    const bashResult = toolResult("b1", "bash", "FAIL test/a.test.ts\nCommand exited with code 1");
+    const readCall = assistantToolCall("r1", "read", { path: "test/a.test.ts" });
+    const readResult = toolResult(
+        "r1",
+        "read",
+        "FAIL\nAssertionError\nTraceback (most recent call last):",
+    );
+    const index = indexTools(
+        [bashCall, bashResult, readCall, readResult],
+        [],
+        projectionFrom(KEPT),
+        "keep",
+        DEFAULT_COMPACTION_POLICY,
+    );
+    assert.deepEqual(
+        index.pairs.map((pair) => pair.id),
+        ["r1"],
+    );
+    assert.deepEqual(index.protectedTools, [{ id: "b1", reasons: ["failure-signal"] }]);
+});
+
+test("indexTools evaluates minResultChars against pre-truncation rawLengths and defaults to 0", () => {
+    const shortCall = assistantToolCall("s1", "read", { path: "short.ts" });
+    const shortResult = toolResult("s1", "read", "x".repeat(499));
+    const exactCall = assistantToolCall("e1", "read", { path: "exact.ts" });
+    const exactResult = toolResult("e1", "read", "y".repeat(500));
+    const truncatedCall = assistantToolCall("t1", "read", { path: "long.ts" });
+    const truncatedResult = toolResult("t1", "read", "z".repeat(MAX_TOOL_RESULT_CHARS));
+
+    const defaultIndex = indexTools(
+        [shortCall, shortResult, exactCall, exactResult],
+        [],
+        projectionFrom(KEPT),
+        "keep",
+        policy(),
+    );
+    assert.deepEqual(
+        defaultIndex.pairs.map((pair) => pair.id),
+        ["s1", "e1"],
+    );
+
+    const filtered = indexTools(
+        [shortCall, shortResult, exactCall, exactResult, truncatedCall, truncatedResult],
+        [],
+        projectionFrom(KEPT),
+        "keep",
+        policy(),
+        {
+            minResultChars: 500,
+            rawLengths: new Map([[truncatedResult, 2_500]]),
+        },
+    );
+    assert.deepEqual(
+        filtered.pairs.map((pair) => pair.id),
+        ["e1", "t1"],
+    );
+    assert.deepEqual(filtered.protectedTools, [{ id: "s1", reasons: ["below-min-chars"] }]);
+
+    // Even when truncated to MAX_TOOL_RESULT_CHARS (2,000), rawLengths (2,500) clears minResultChars 2,200.
+    const rawChecked = indexTools(
+        [truncatedCall, truncatedResult],
+        [],
+        projectionFrom(KEPT),
+        "keep",
+        policy(),
+        {
+            minResultChars: 2_200,
+            rawLengths: new Map([[truncatedResult, 2_500]]),
+        },
+    );
+    assert.deepEqual(
+        rawChecked.pairs.map((pair) => pair.id),
+        ["t1"],
+    );
 });

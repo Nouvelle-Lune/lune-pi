@@ -1,14 +1,31 @@
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { clampThinkingLevel, contentText, lazyStream, type Usage } from "@earendil-works/pi-ai";
+import {
+    clampThinkingLevel,
+    contentText,
+    lazyStream,
+    type RetryCallbacks,
+    type Usage,
+} from "@earendil-works/pi-ai";
 import {
     compact,
+    type BoundaryResult,
     type ExtensionAPI,
     type ExtensionContext,
     type SessionBeforeCompactEvent,
     type SessionBeforeCompactResult,
+    type SessionEntry,
+    type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ModelReference } from "@lune_99/pi-lune-extensions-core/panel";
-import { validateOptions, type ConfigurationProvider } from "./options.ts";
+import {
+    ANTI_ELONGATION_INSTRUCTIONS,
+    DEFAULT_MIN_RESULT_CHARS,
+    DEFAULT_SOFT_COMPACTION_OPTIONS,
+    DEFAULT_SUMMARY_RETRY,
+    validateOptions,
+    type ConfigurationProvider,
+} from "./options.ts";
+import { planSoftCompaction, SOFT_COMPACTION_ENTRY_TYPE } from "./soft-compaction.ts";
 import { resolveClassifier } from "./tool-review/classification.ts";
 import {
     checkpointRecord,
@@ -18,6 +35,63 @@ import {
 } from "./tool-review/review.ts";
 
 export const COMPACTION_POLICY_VERSION = "lune-jev-v5";
+
+type CompactionPreparation = SessionBeforeCompactEvent["preparation"];
+
+export function mergePriorExtensionFileOps(
+    preparation: CompactionPreparation,
+    branchEntries: readonly SessionEntry[],
+    ctx: ExtensionContext,
+): CompactionPreparation {
+    const fileOps = {
+        read: new Set(preparation.fileOps.read),
+        written: new Set(preparation.fileOps.written),
+        edited: new Set(preparation.fileOps.edited),
+    };
+    const projected =
+        typeof ctx.sessionManager.buildSessionProjection === "function"
+            ? ctx.sessionManager
+                  .buildSessionProjection()
+                  .entries.find(
+                      (entry) =>
+                          entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+                  )?.sourceEntry
+            : undefined;
+    const entry =
+        projected?.type === "compaction"
+            ? projected
+            : branchEntries.findLast((item) => item.type === "compaction");
+    if (
+        entry &&
+        entry.type === "compaction" &&
+        entry.fromHook &&
+        entry.details &&
+        typeof entry.details === "object"
+    ) {
+        const details = entry.details as { readFiles?: unknown; modifiedFiles?: unknown };
+        if (Array.isArray(details.readFiles)) {
+            for (const file of details.readFiles) {
+                if (typeof file === "string" && file.trim()) fileOps.read.add(file);
+            }
+        }
+        if (Array.isArray(details.modifiedFiles)) {
+            for (const file of details.modifiedFiles) {
+                if (typeof file === "string" && file.trim()) fileOps.edited.add(file);
+            }
+        }
+    }
+    return { ...preparation, fileOps };
+}
+
+export function composeSummaryInstructions(
+    customInstructions: string | undefined,
+    preserveFailureSignals: boolean,
+): string | undefined {
+    const trimmed = customInstructions?.trim();
+    if (!preserveFailureSignals) return customInstructions;
+    if (trimmed) return `${trimmed}\n\n${ANTI_ELONGATION_INSTRUCTIONS}`;
+    return ANTI_ELONGATION_INSTRUCTIONS;
+}
 
 export type CompactionStage =
     | "preparing"
@@ -44,6 +118,10 @@ export interface CompactionRun {
     jev?: ToolReviewReport;
     summaryUsage?: Usage;
     summary?: string;
+    retryAttempt?: number;
+    retryMaxAttempts?: number;
+    retryError?: string;
+    retryAttempts?: number;
 }
 
 /** What a presentation layer sees of a reviewed run; the report is shared, not copied. */
@@ -58,6 +136,9 @@ export interface CompactionRunUpdate {
     readonly totalBatches: number;
     readonly jev?: Readonly<ToolReviewReport>;
     readonly error?: string;
+    readonly retryAttempt?: number;
+    readonly retryMaxAttempts?: number;
+    readonly retryError?: string;
 }
 
 /** Receives every visible change of a reviewed run, and `undefined` when its notice no longer applies. */
@@ -75,29 +156,46 @@ export function createSummaryStream(
     ctx: ExtensionContext,
     signal: AbortSignal,
     assertActive: () => void,
+    onAborted?: () => void,
 ): StreamFn {
     return (model, context, options) => {
         assertActive();
         signal.throwIfAborted();
         // Pi owns routing, authentication, output limits and error-event construction.
         // Validate each split-turn response before native compact can combine it with another summary.
-        return lazyStream(model, async () => {
-            const response = await ctx.modelRegistry
-                .streamSimple(model, context, { ...options, signal, maxRetries: 0 })
-                .result();
-            assertActive();
-            signal.throwIfAborted();
-            if (response.stopReason !== "stop")
-                throw new Error(
-                    `Summary ${response.stopReason}: ${response.errorMessage ?? "generation did not finish normally"}`,
-                );
-            if (!contentText(response.content).trim())
-                throw new Error("Summary returned empty text");
-            // Native compact rejects tool calls and writes the checkpoint through Pi's session lifecycle.
-            return (async function* () {
-                yield { type: "done" as const, reason: "stop" as const, message: response };
-            })();
-        });
+        return lazyStream(
+            model,
+            async () => {
+                const response = await ctx.modelRegistry
+                    .streamSimple(model, context, { ...options, signal, maxRetries: 0 })
+                    .result();
+                assertActive();
+                signal.throwIfAborted();
+                if (response.stopReason === "error" || response.stopReason === "aborted") {
+                    if (response.stopReason === "aborted") onAborted?.();
+                    const reason: "error" | "aborted" = response.stopReason;
+                    return (async function* () {
+                        yield {
+                            type: "error" as const,
+                            reason,
+                            error: response,
+                        };
+                    })();
+                }
+                if (response.stopReason !== "stop")
+                    throw new Error(
+                        `Summary ${response.stopReason}: ${response.errorMessage ?? "generation did not finish normally"}`,
+                    );
+                if (!contentText(response.content).trim())
+                    throw new Error("Summary returned empty text");
+                // Native compact rejects tool calls and writes the checkpoint through Pi's session lifecycle.
+                return (async function* () {
+                    yield { type: "done" as const, reason: "stop" as const, message: response };
+                })();
+            },
+            undefined,
+            signal,
+        );
     };
 }
 
@@ -106,6 +204,8 @@ export class CompactionController {
     private generation = 0;
     private sequence = 0;
     private active: AbortController | undefined;
+    private activeSoft: AbortController | undefined;
+    private consecutiveSoftPasses = 0;
     private run: CompactionRun | undefined;
     private readonly unregister: (() => void)[] = [];
     private readonly getConfiguration: ConfigurationProvider;
@@ -120,19 +220,24 @@ export class CompactionController {
         this.onRunChange = options.onRunChange;
         const retire = (ctx: ExtensionContext): void => {
             this.invalidate();
+            this.activeSoft?.abort();
+            this.consecutiveSoftPasses = 0;
             this.publish(ctx, undefined);
         };
         this.unregister.push(
+            pi.on("turn_end", (event, ctx) => this.onTurnEnd(event, ctx)),
             pi.on("session_before_compact", (event, ctx) => this.beforeCompact(event, ctx)),
             pi.on("session_start", (_event, ctx) => {
                 retire(ctx);
                 this.run = undefined;
+                this.consecutiveSoftPasses = 0;
             }),
             pi.on("session_shutdown", (_event, ctx) => retire(ctx)),
             pi.on("session_before_switch", (_event, ctx) => retire(ctx)),
             pi.on("session_before_fork", (_event, ctx) => retire(ctx)),
             pi.on("session_before_tree", (_event, ctx) => retire(ctx)),
             pi.on("session_compact", (event, ctx) => {
+                this.consecutiveSoftPasses = 0;
                 const run = this.awaitingCommit(ctx);
                 if (!run) return;
                 const details = event.compactionEntry.details as
@@ -188,6 +293,7 @@ export class CompactionController {
     private invalidate(): void {
         this.generation++;
         this.active?.abort(new DOMException("Compaction session was retired", "AbortError"));
+        this.activeSoft?.abort(new DOMException("Compaction session was retired", "AbortError"));
         if (this.run?.stage === "awaiting-commit") {
             this.run.stage = "cancelled";
             this.run.finishedAt = Date.now();
@@ -208,6 +314,11 @@ export class CompactionController {
             protectedTools: run.jev?.protectedTools.length ?? progress?.review?.protectedTools,
             completedBatches: run.completedBatches,
             totalBatches: run.totalBatches,
+            ...(run.retryAttempt === undefined ? {} : { retryAttempt: run.retryAttempt }),
+            ...(run.retryMaxAttempts === undefined
+                ? {}
+                : { retryMaxAttempts: run.retryMaxAttempts }),
+            ...(run.retryError === undefined ? {} : { retryError: run.retryError }),
             jev: run.jev,
             error: run.error?.message,
         };
@@ -231,10 +342,86 @@ export class CompactionController {
         }
     }
 
+    async onTurnEnd(
+        event: TurnEndEvent,
+        ctx: ExtensionContext,
+    ): Promise<BoundaryResult | undefined> {
+        if (
+            event.outcome !== "completed" ||
+            this.active ||
+            this.activeSoft ||
+            this.run?.stage === "awaiting-commit"
+        )
+            return undefined;
+        const generation = this.generation;
+        const sessionId = ctx.sessionManager.getSessionId();
+        const cancel = new AbortController();
+        this.activeSoft = cancel;
+        const signal = ctx.signal ? AbortSignal.any([ctx.signal, cancel.signal]) : cancel.signal;
+        try {
+            const configuration = structuredClone(await this.getConfiguration(ctx));
+            if (
+                configuration === null ||
+                signal.aborted ||
+                generation !== this.generation ||
+                ctx.sessionManager.getSessionId() !== sessionId
+            )
+                return undefined;
+            validateOptions(configuration);
+            const softOptions = configuration.softCompaction ?? DEFAULT_SOFT_COMPACTION_OPTIONS;
+            if (softOptions.mode === "off") return undefined;
+            const plan = await planSoftCompaction(
+                event,
+                ctx,
+                softOptions,
+                configuration.policy,
+                this.consecutiveSoftPasses,
+                signal,
+            );
+            if (!plan.applied || !plan.record || plan.drafts.length === 0) return undefined;
+            if (
+                signal.aborted ||
+                generation !== this.generation ||
+                ctx.sessionManager.getSessionId() !== sessionId
+            )
+                return undefined;
+            this.consecutiveSoftPasses = plan.record.passNumber;
+            return {
+                entries: [
+                    ...event.entries,
+                    ...plan.drafts,
+                    { type: "custom", customType: SOFT_COMPACTION_ENTRY_TYPE, data: plan.record },
+                ],
+            };
+        } catch (error) {
+            if (
+                signal.aborted ||
+                generation !== this.generation ||
+                (error instanceof Error && error.name === "AbortError")
+            )
+                return undefined;
+            console.error("[pi-compaction] Soft compaction failed", error);
+            if (ctx.hasUI) {
+                try {
+                    ctx.ui.notify(
+                        `Lune soft compaction skipped: ${error instanceof Error ? error.message : String(error)}`,
+                        "warning",
+                    );
+                } catch (notificationError) {
+                    console.error("[pi-compaction] Error notification failed", notificationError);
+                }
+            }
+            return undefined;
+        } finally {
+            if (this.activeSoft === cancel) this.activeSoft = undefined;
+        }
+    }
+
     async beforeCompact(
         event: SessionBeforeCompactEvent,
         ctx: ExtensionContext,
     ): Promise<SessionBeforeCompactResult> {
+        this.activeSoft?.abort();
         if (this.active || this.run?.stage === "awaiting-commit") {
             this.report(ctx, new Error("A Lune compaction operation is already active"));
             return { cancel: true };
@@ -254,7 +441,7 @@ export class CompactionController {
         };
         const previousRun = this.run;
         this.run = run;
-        let reviewing = false;
+        let progressShown = false;
         const signal = AbortSignal.any([event.signal, cancel.signal]);
         const assertActive = (): void => {
             signal.throwIfAborted();
@@ -293,9 +480,13 @@ export class CompactionController {
                 );
             const thinkingLevel = clampThinkingLevel(model, configuration.summaryThinkingLevel);
             // Native compact reads preparation without mutating it; only the review replaces these message arrays.
-            const preparation = { ...event.preparation };
+            const preparation = mergePriorExtensionFileOps(
+                { ...event.preparation },
+                event.branchEntries,
+                ctx,
+            );
             if (configuration.jev.enabled) {
-                reviewing = true;
+                progressShown = true;
                 this.publish(ctx, run);
                 const classifier = await resolveClassifier(configuration.jev.model, ctx, signal);
                 assertActive();
@@ -315,6 +506,7 @@ export class CompactionController {
                         run.totalBatches = update.totalBatches;
                         this.publish(ctx, run, { reviewModel, review: update });
                     },
+                    configuration.jev.minResultChars ?? DEFAULT_MIN_RESULT_CHARS,
                 );
                 assertActive();
                 preparation.messagesToSummarize = reviewed.messagesToSummarize;
@@ -324,6 +516,29 @@ export class CompactionController {
                 // A notice from an earlier review would describe a checkpoint this run replaces.
                 this.publish(ctx, undefined);
             }
+            const preserveFailureSignals = configuration.preserveFailureSignals ?? true;
+            const customInstructions = composeSummaryInstructions(
+                event.customInstructions,
+                preserveFailureSignals,
+            );
+            const summaryRetry = configuration.summaryRetry ?? DEFAULT_SUMMARY_RETRY;
+            const retryCallbacks: RetryCallbacks = {
+                onRetryScheduled: (attempt, maxAttempts, _delayMs, errorMessage) => {
+                    run.retryAttempt = attempt;
+                    run.retryMaxAttempts = maxAttempts;
+                    run.retryError = errorMessage;
+                    run.retryAttempts = (run.retryAttempts ?? 0) + 1;
+                    progressShown = true;
+                    this.publish(ctx, run);
+                },
+                onRetryFinished: () => {
+                    run.retryAttempt = undefined;
+                    run.retryMaxAttempts = undefined;
+                    run.retryError = undefined;
+                    if (run.jev) this.publish(ctx, run);
+                    else this.publish(ctx, undefined);
+                },
+            };
             assertActive();
             run.stage = "summarizing";
             if (run.jev) this.publish(ctx, run);
@@ -332,12 +547,20 @@ export class CompactionController {
                 model,
                 undefined,
                 undefined,
-                event.customInstructions,
+                customInstructions,
                 signal,
                 thinkingLevel,
-                createSummaryStream(ctx, signal, assertActive),
+                createSummaryStream(ctx, signal, assertActive, () => {
+                    // Pi's getSummarizationFailure ignores stopReason "aborted"; abort this run so
+                    // neither split-turn continuation nor checkpoint commit can proceed.
+                    cancel.abort(new DOMException("Summary generation was aborted", "AbortError"));
+                }),
+                undefined,
+                summaryRetry,
+                retryCallbacks,
             );
             assertActive();
+            if (!result.summary.trim()) throw new Error("Summary returned empty text");
             run.summaryUsage = result.usage;
             run.summary = result.summary;
             run.stage = "awaiting-commit";
@@ -353,7 +576,9 @@ export class CompactionController {
                             summaryModel: configuration.summaryModel,
                             summaryThinkingLevel: thinkingLevel,
                             reason: event.reason,
+                            preserveFailureSignals,
                             jev: run.jev ? checkpointRecord(run.jev) : { enabled: false },
+                            ...(run.retryAttempts ? { retryAttempts: run.retryAttempts } : {}),
                         },
                     },
                 },
@@ -369,7 +594,7 @@ export class CompactionController {
                 this.report(ctx, failure);
             }
             // A retired session already cleared its notice; its context must not draw a new one.
-            if (reviewing && generation === this.generation) this.publish(ctx, run);
+            if (progressShown && generation === this.generation) this.publish(ctx, run);
             return { cancel: true };
         } finally {
             if (this.active === cancel) this.active = undefined;

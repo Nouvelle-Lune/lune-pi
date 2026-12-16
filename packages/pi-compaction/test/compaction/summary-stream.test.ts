@@ -163,3 +163,53 @@ test("createSummaryStream rechecks the session guard after the provider result",
     assert.equal(result.stopReason, "error");
     assert.match(result.errorMessage ?? "", /session retired before checkpoint/);
 });
+
+test("createSummaryStream forwards provider error and aborted responses directly for retry classification", async () => {
+    for (const stopReason of ["error", "aborted"] as const) {
+        const expected: AssistantMessage = {
+            ...assistantMessage([], stopReason),
+            errorMessage: stopReason === "error" ? "503 Service Unavailable" : "Aborted by caller",
+        };
+        const stream = runSummary(
+            context(() => upstream(expected)),
+            new AbortController().signal,
+            () => undefined,
+        );
+        const events = [];
+        for await (const event of stream) events.push(event);
+        assert.equal(events.length, 1);
+        assert.equal(events[0]!.type, "error");
+        assert.equal((events[0] as { reason: string }).reason, stopReason);
+        assert.equal((events[0] as { error: AssistantMessage }).error, expected);
+        const result = await stream.result();
+        assert.equal(result, expected);
+    }
+});
+
+test("createSummaryStream rejects toolUse stopReason as non-retryable", async () => {
+    const toolUseMsg = assistantMessage(
+        [{ type: "toolCall", id: "tc1", name: "read", arguments: {} }],
+        "toolUse",
+    );
+    const result = await runSummary(
+        context(() => upstream(toolUseMsg)),
+        new AbortController().signal,
+        () => undefined,
+    ).result();
+    assert.equal(result.stopReason, "error");
+    assert.match(result.errorMessage ?? "", /Summary toolUse/);
+});
+
+test("createSummaryStream passes signal to lazyStream so aborting cancels stream iteration", async () => {
+    const controller = new AbortController();
+    const stream = runSummary(
+        context(() => {
+            controller.abort(new Error("user cancelled"));
+            return upstream(assistantMessage([{ type: "text", text: "unused" }]));
+        }),
+        controller.signal,
+        () => undefined,
+    );
+    const result = await stream.result();
+    assert.equal(result.stopReason, "aborted");
+});

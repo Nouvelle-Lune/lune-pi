@@ -15,12 +15,15 @@ import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { CompactionRunUpdate, CompactionStage } from "../../src/compaction-controller.ts";
 import type { ResultChunk } from "../../src/tool-review/candidates.ts";
 import type { ToolReviewReport } from "../../src/tool-review/review.ts";
+import type { SoftCompactionRecord } from "../../src/soft-compaction.ts";
+import { SOFT_COMPACTION_ENTRY_TYPE } from "../../src/soft-compaction.ts";
 import {
     REVIEW_ENTRY_TYPE,
     createReviewNotice,
     reviewEntryLines,
     reviewProgressLine,
     reviewProgressView,
+    softCompactionEntryLines,
     type ToolReviewRecord,
 } from "../../src/ui/review-notice.ts";
 import { plainTheme, recordWidgets } from "../harness/widget-ui.ts";
@@ -480,4 +483,123 @@ test("entry: a throwing mouse handler reports nothing instead of failing the fra
         assert.doesNotThrow(() => component.handleMouse?.(mouseEvent()));
         assert.equal(component.handleMouse?.(mouseEvent()), undefined);
     });
+});
+
+test("progress: retry status appears in the composer banner body during summarizing", () => {
+    const widgets = recordWidgets();
+    createReviewNotice(stubPi().pi)(
+        update("summarizing", {
+            retryAttempt: 2,
+            retryMaxAttempts: 3,
+            jev: report(),
+        }),
+        context(widgets),
+    );
+    const calls: unknown[] = [];
+
+    withGlobal(
+        COMPOSER_FRAME_SYMBOL,
+        {
+            version: 1,
+            active: true,
+            renderAboveBanner: (_width: number, _theme: Theme, options: unknown) => {
+                calls.push(options);
+                return ["<banner>"];
+            },
+        },
+        () => widgets.component()!.render(80),
+    );
+
+    assert.deepEqual(calls, [
+        {
+            glyph: "◐",
+            label: "TOOL REVIEW",
+            body: "summarizing · retrying 2/3 · −1 fragment · 120k → 30k",
+            stage: "thinking",
+            maxLines: 1,
+        },
+    ]);
+});
+
+test("soft compaction entry: uses Core Theme card when available and falls back when renderRecord throws", () => {
+    const { pi, renderers } = stubPi();
+    createReviewNotice(pi);
+    const renderer = renderers.get(SOFT_COMPACTION_ENTRY_TYPE)! as (
+        entry: { data: SoftCompactionRecord },
+        options: { expanded: boolean },
+        theme: Theme,
+    ) => Component;
+
+    const record: SoftCompactionRecord = {
+        version: 1,
+        mode: "jev",
+        model: "provider/jev-latest",
+        maskedCalls: 3,
+        keptCandidates: 2,
+        protectedCalls: 4,
+        tokensBefore: 170_000,
+        tokensAfter: 80_000,
+        reclaimedTokens: 90_000,
+        triggerTokens: 170_000,
+        passNumber: 1,
+    };
+    const theme = plainTheme();
+    const component = renderer({ data: record }, { expanded: false }, theme);
+    const calls: { record: unknown; options: unknown }[] = [];
+
+    const themedLines = withGlobal(
+        LUNE_THEME_RENDERER,
+        {
+            version: 1,
+            renderRecord: (luneRecord: unknown, options: unknown) => {
+                calls.push({ record: luneRecord, options });
+                return { render: (w: number) => [`<soft-card ${w}>`], invalidate() {} };
+            },
+        },
+        () => component.render(100),
+    );
+    assert.deepEqual(themedLines, ["<soft-card 100>"]);
+    assert.deepEqual(calls[0]!.options, { expanded: false, key: record });
+    assert.deepEqual(calls[0]!.record, {
+        title: "Soft compact",
+        stage: "thinking",
+        status: "done",
+        summary: "−3 calls · 170k → 80k tok",
+        detail: "jev · provider/jev-latest",
+        detailTone: "dim",
+        blocks: [
+            {
+                kind: "meta",
+                items: [
+                    { label: "mode", value: "jev · provider/jev-latest" },
+                    { label: "masked", value: "3" },
+                    { label: "kept", value: "2" },
+                    { label: "protected", value: "4" },
+                    { label: "pass", value: "1" },
+                ],
+            },
+            {
+                kind: "fields",
+                items: [
+                    { label: "size", value: "170k → 80k tok" },
+                    { label: "reclaimed", value: "−90k tok" },
+                ],
+            },
+        ],
+    });
+
+    const fallbackExpected = softCompactionEntryLines(record, 99, theme, false).map(
+        (line) => ` ${line}`,
+    );
+    const fallbackLines = withGlobal(
+        LUNE_THEME_RENDERER,
+        {
+            version: 1,
+            renderRecord: () => {
+                throw new Error("card exploded");
+            },
+        },
+        () => component.render(100),
+    );
+    assert.deepEqual(fallbackLines, fallbackExpected);
 });

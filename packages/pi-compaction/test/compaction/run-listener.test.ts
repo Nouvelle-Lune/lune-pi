@@ -71,6 +71,7 @@ function config(jevEnabled = true): CompactionOptions {
                   enabled: true,
                   model: { provider: "provider", id: "any-classifier" },
                   concurrency: 2,
+                  minResultChars: 0,
               }
             : { enabled: false },
     };

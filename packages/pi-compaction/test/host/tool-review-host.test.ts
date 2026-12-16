@@ -137,6 +137,7 @@ function jevOptions(): JevOptions {
         enabled: true,
         model: { provider: "registry-jev", id: "jev-latest" },
         concurrency: 2,
+        minResultChars: 0,
     };
 }
 
@@ -202,7 +203,8 @@ test(
             const result = await host.session.compact();
             assert.match(result.summary, /minimal host summary/);
             const requests = host.simulator.requests;
-            assert.equal(requests.length, 4);
+            // Each 4,900-char read result is capped at MAX_TOOL_RESULT_CHARS (2,000) -> 1 chunk each.
+            assert.equal(requests.length, 2);
             for (const request of requests) {
                 assert.match(request.url, /\/systemone$/u);
                 assert.equal(request.authorization, "Bearer fake-test-key");
@@ -226,7 +228,7 @@ test(
             assert.deepEqual(messages, original);
             const run = host.controller.getRun();
             assert.equal(run?.stage, "complete");
-            assert.equal(run?.jev?.requests, 4);
+            assert.equal(run?.jev?.requests, 2);
             assert.deepEqual(run?.jev?.removedCalls, ["r1", "r2"]);
             assert.equal(
                 run?.jev?.chunkDecisions.every((decision) => decision.action === "drop"),
@@ -667,7 +669,7 @@ test(
                 assert.deepEqual(report.removedCalls, ["r2"]);
                 assert.equal(report.budgetFallbacks.length, mode === "preflight" ? 1 : 0);
                 assert.equal(report.oversizedRequests, mode === "provider" ? 1 : 0);
-                assert.equal(host.registryJevCalls(), mode === "preflight" ? 2 : 3);
+                assert.equal(host.registryJevCalls(), mode === "preflight" ? 1 : 2);
                 assert.equal(summaryInput.includes("FAILED_REQUEST_BODY"), mode === "provider");
                 assert.equal(summaryInput.includes("content not classified"), mode === "preflight");
                 assert.ok(!summaryInput.includes("R2BODY"));
@@ -694,8 +696,17 @@ test(
     { timeout: 10000 },
     async () => {
         for (const partial of [false, true]) {
+            const messages = readHistory();
+            // Two text blocks within MAX_TOOL_RESULT_CHARS (2,000) produce 2 chunks so one can drop.
+            messages[3] = {
+                ...readResult("r1", "docs/one.md", "R1_BLOCK_A", 1_700_000_100_000),
+                content: [
+                    { type: "text", text: "R1_BLOCK_A ".padEnd(900, "a") },
+                    { type: "text", text: "R1_BLOCK_B ".padEnd(900, "b") },
+                ],
+            };
             const host = await startJevHost({
-                messages: readHistory(),
+                messages,
                 jev: jevOptions,
                 policy: JEV_POLICY,
             });
@@ -706,7 +717,7 @@ test(
                     pending.respond(
                         systemOneAnswers(
                             pending.request,
-                            partial && body.startsWith("R1BODY") && body.length === 4000 ? 1 : 0,
+                            partial && body.startsWith("R1_BLOCK_A") ? 1 : 0,
                         ),
                     );
                 });
