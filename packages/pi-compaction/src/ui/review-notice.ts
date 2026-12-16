@@ -6,6 +6,11 @@ import {
     type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import type { CompactionRunListener, CompactionRunUpdate } from "../compaction-controller.ts";
+import {
+    parseSoftCompactionRecord,
+    SOFT_COMPACTION_ENTRY_TYPE,
+    type SoftCompactionRecord,
+} from "../soft-compaction.ts";
 import type { ProtectedTool } from "../tool-review/candidates.ts";
 import { summarizeReview, type ToolReviewReport } from "../tool-review/review.ts";
 
@@ -110,7 +115,7 @@ export type ProtectedCategory = "recent" | "error" | "not-permitted" | "nested" 
 
 const PROTECTED_CATEGORIES: readonly (readonly [ProtectedCategory, readonly string[]])[] = [
     ["recent", ["retained-region"]],
-    ["error", ["error-result"]],
+    ["error", ["error-result", "failure-signal"]],
     ["not-permitted", ["tool-not-deletable"]],
     ["nested", ["incomplete-nested-calls", "nested-tool-not-deletable", "nested-call-failed"]],
     ["media", ["non-text-result"]],
@@ -227,6 +232,7 @@ export type ReviewProgressState = "preparing" | "reviewing" | "summarizing";
 
 export interface ReviewProgressView {
     readonly state: ReviewProgressState;
+    readonly retry?: { readonly attempt: number; readonly maxAttempts: number };
     /** Known once the review has indexed the summarized history. */
     readonly calls?: { readonly total: number; readonly reviewed: number };
     readonly batches?: { readonly completed: number; readonly total: number };
@@ -247,6 +253,9 @@ export function reviewProgressView(update: CompactionRunUpdate): ReviewProgressV
     if (!state) return undefined;
     return {
         state,
+        ...(update.retryAttempt !== undefined && update.retryMaxAttempts !== undefined
+            ? { retry: { attempt: update.retryAttempt, maxAttempts: update.retryMaxAttempts } }
+            : {}),
         ...(update.candidateTools === undefined || update.protectedTools === undefined
             ? {}
             : {
@@ -363,6 +372,11 @@ export function reviewProgressLine(view: ReviewProgressView, width: number, them
     const muted = (text: string): string => theme.fg("muted", text);
     const parts: Part[] = [];
     if (view.state !== "reviewing") parts.push({ text: muted(view.state), rank: 7 });
+    if (view.state === "summarizing" && view.retry)
+        parts.push({
+            text: muted(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`),
+            rank: 8,
+        });
     if (view.state === "summarizing" && view.result) parts.push(...resultParts(view.result));
     else if (view.calls)
         parts.push(
@@ -542,9 +556,143 @@ class ReviewEntryComponent implements Component {
 }
 
 /** The banner body: the current state, then the call review or the result it applied. */
+function softModeLabel(record: SoftCompactionRecord): string {
+    if (record.mode !== "jev") return "heuristic";
+    return record.model ? `jev · ${record.model}` : "jev";
+}
+
+export function softCompactionEntryLines(
+    record: SoftCompactionRecord,
+    width: number,
+    theme: Theme,
+    expanded: boolean,
+): string[] {
+    if (width < 1) return [];
+    const muted = (text: string): string => theme.fg("muted", text);
+    const separator = muted(" · ");
+    const marker = muted("◇");
+    const lead = [`${marker} ${theme.fg("text", "Soft compact")}`, marker];
+    const summary: Part[] = [
+        { text: `−${count(record.maskedCalls, "call")}`, rank: 9 },
+        { text: `${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`, rank: 6 },
+    ];
+    if (!expanded) return [fitRow({ leads: lead, parts: summary }, width, separator) ?? ""];
+    const details: Part[] = [
+        { text: muted(`${record.keptCandidates} kept`), rank: 4 },
+        { text: muted(`${record.protectedCalls} protected`), rank: 3 },
+        { text: muted(`pass ${record.passNumber}`), rank: 2 },
+        { text: muted(`−${size(record.reclaimedTokens)} tok`), rank: 5 },
+    ];
+    const head: Row = { leads: lead, parts: [{ text: muted(softModeLabel(record)), rank: 0 }] };
+    const rows: Row[] =
+        width < COMPACT_NOTICE_WIDTH
+            ? [{ leads: lead, parts: [...summary, ...details] }]
+            : width < FULL_NOTICE_WIDTH
+              ? [head, { leads: ["  "], parts: [...summary, ...details] }]
+              : [head, { leads: ["  "], parts: details }, { leads: ["  "], parts: summary }];
+    return rows.flatMap((row) => fitRow(row, width, separator) ?? []);
+}
+
+class SoftCompactionEntryComponent implements Component {
+    private readonly record: SoftCompactionRecord;
+    private readonly theme: Theme;
+    private readonly expanded: boolean;
+
+    private themed: { renderer: LuneThemeRenderer; component: Component } | undefined;
+
+    /** Renderer whose card already failed here; Pi redraws this entry on every frame. */
+    private brokenRenderer: LuneThemeRenderer | undefined;
+
+    constructor(record: SoftCompactionRecord, theme: Theme, expanded: boolean) {
+        this.record = record;
+        this.theme = theme;
+        this.expanded = expanded;
+    }
+
+    render(width: number): readonly string[] {
+        const renderer = luneThemeRenderer();
+
+        if (renderer?.renderRecord && renderer !== this.brokenRenderer) {
+            try {
+                if (this.themed?.renderer !== renderer) {
+                    this.themed = {
+                        renderer,
+                        component: renderer.renderRecord(
+                            this.luneRecord(),
+                            { expanded: this.expanded, key: this.record },
+                            this.theme,
+                        ),
+                    };
+                }
+
+                return this.themed.component.render(width);
+            } catch {
+                this.brokenRenderer = renderer;
+                this.themed = undefined;
+            }
+        }
+
+        this.themed = undefined;
+
+        return softCompactionEntryLines(
+            this.record,
+            width - ENTRY_PADDING.length,
+            this.theme,
+            this.expanded,
+        ).map((line) => ENTRY_PADDING + line);
+    }
+
+    invalidate(): void {
+        this.themed?.component.invalidate();
+    }
+
+    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+        try {
+            return this.themed?.component.handleMouse?.(event);
+        } catch {
+            return undefined;
+        }
+    }
+
+    private luneRecord(): LuneRecord {
+        const record = this.record;
+        const fields: LuneToolFieldItem[] = [
+            {
+                label: "size",
+                value: `${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`,
+            },
+            { label: "reclaimed", value: `−${size(record.reclaimedTokens)} tok` },
+        ];
+
+        return {
+            title: "Soft compact",
+            stage: "thinking",
+            status: "done",
+            summary: `−${count(record.maskedCalls, "call")} · ${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`,
+            detail: softModeLabel(record),
+            detailTone: "dim",
+            blocks: [
+                {
+                    kind: "meta",
+                    items: [
+                        { label: "mode", value: softModeLabel(record) },
+                        { label: "masked", value: `${record.maskedCalls}` },
+                        { label: "kept", value: `${record.keptCandidates}` },
+                        { label: "protected", value: `${record.protectedCalls}` },
+                        { label: "pass", value: `${record.passNumber}` },
+                    ],
+                },
+                { kind: "fields", items: fields },
+            ],
+        };
+    }
+}
+
 function progressBody(view: ReviewProgressView): string {
     const parts: string[] = [];
     if (view.state !== "reviewing") parts.push(view.state);
+    if (view.state === "summarizing" && view.retry)
+        parts.push(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`);
     if (view.state === "summarizing" && view.result) parts.push(resultSummary(view.result));
     else if (view.calls)
         parts.push(count(view.calls.total, "call"), `${view.calls.reviewed} in review`);
@@ -626,6 +774,13 @@ export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
     // Pi passes its live theme, so colors follow a theme switch when the entry is rebuilt.
     pi.registerEntryRenderer(REVIEW_ENTRY_TYPE, (entry, options, theme) => {
         return new ReviewEntryComponent(parseToolReviewRecord(entry.data), theme, options.expanded);
+    });
+    pi.registerEntryRenderer(SOFT_COMPACTION_ENTRY_TYPE, (entry, options, theme) => {
+        return new SoftCompactionEntryComponent(
+            parseSoftCompactionRecord(entry.data),
+            theme,
+            options.expanded,
+        );
     });
     let mounted: { component: ReviewProgressComponent; requestRender: () => void } | undefined;
     let shown = false;

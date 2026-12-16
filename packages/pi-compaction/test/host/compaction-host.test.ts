@@ -609,3 +609,62 @@ test("host: a real history plus turn-prefix split turn merges two summaries, pre
     assert.equal(second.usage?.input, 300);
     assert.equal(second.usage?.output, 30);
 });
+
+test("host: consecutive Lune compactions preserve cumulative readFiles and modifiedFiles and promote edited reads", async (t) => {
+    const history: AgentMessage[] = [
+        user("u1".padEnd(400, "x")),
+        assistantToolCall("r1", "read", { path: "src/promoted.ts" }),
+        toolResult("r1", "read", "promoted contents"),
+        assistantToolCall("r2", "read", { path: "src/read-only.ts" }),
+        toolResult("r2", "read", "readonly contents"),
+        assistantText("a1"),
+        user("u2".padEnd(400, "y")),
+        assistantText("a2"),
+    ];
+    const host = await startLifecycleHost({
+        configuration: () => config(),
+        history,
+    });
+    t.after(() => host.dispose());
+
+    host.summary.setResponses([
+        fauxAssistantMessage("## Goal\nfirst"),
+        fauxAssistantMessage("## Goal\nsecond"),
+        fauxAssistantMessage("## Goal\nthird"),
+    ]);
+
+    const first = await host.session.compact();
+    assert.deepEqual(first.details, {
+        readFiles: ["src/promoted.ts", "src/read-only.ts"],
+        modifiedFiles: [],
+        luneCompaction: (first.details as { luneCompaction: unknown }).luneCompaction,
+    });
+
+    host.sessionManager.appendMessage(user("u3".padEnd(400, "p")) as never);
+    host.sessionManager.appendMessage(
+        assistantToolCall("e1", "edit", { path: "src/promoted.ts" }) as never,
+    );
+    host.sessionManager.appendMessage(toolResult("e1", "edit", "edited") as never);
+    host.sessionManager.appendMessage(
+        assistantToolCall("r3", "read", { path: "src/second.ts" }) as never,
+    );
+    host.sessionManager.appendMessage(toolResult("r3", "read", "second contents") as never);
+    host.sessionManager.appendMessage(assistantText("a3") as never);
+    host.sessionManager.appendMessage(user("u4".padEnd(400, "q")) as never);
+    host.sessionManager.appendMessage(assistantText("a4") as never);
+
+    const second = await host.session.compact();
+    const secondDetails = second.details as { readFiles: string[]; modifiedFiles: string[] };
+    assert.deepEqual(secondDetails.readFiles, ["src/read-only.ts", "src/second.ts"]);
+    assert.deepEqual(secondDetails.modifiedFiles, ["src/promoted.ts"]);
+
+    host.sessionManager.appendMessage(user("u5".padEnd(400, "r")) as never);
+    host.sessionManager.appendMessage(assistantText("a5") as never);
+    host.sessionManager.appendMessage(user("u6".padEnd(400, "s")) as never);
+    host.sessionManager.appendMessage(assistantText("a6") as never);
+
+    const third = await host.session.compact();
+    const thirdDetails = third.details as { readFiles: string[]; modifiedFiles: string[] };
+    assert.deepEqual(thirdDetails.readFiles, ["src/read-only.ts", "src/second.ts"]);
+    assert.deepEqual(thirdDetails.modifiedFiles, ["src/promoted.ts"]);
+});

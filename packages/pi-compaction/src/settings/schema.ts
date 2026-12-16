@@ -4,7 +4,12 @@ import type { SettingsView, DeepReadonly } from "@lune_99/pi-lune-extensions-cor
 import {
     DEFAULT_CLASSIFIER_CONCURRENCY,
     DEFAULT_COMPACTION_POLICY,
+    DEFAULT_MIN_RESULT_CHARS,
+    DEFAULT_SOFT_COMPACTION_OPTIONS,
+    DEFAULT_SUMMARY_MAX_RETRIES,
+    DEFAULT_SUMMARY_RETRY,
     MAX_CLASSIFIER_CONCURRENCY,
+    MAX_SUMMARY_RETRIES,
     validateOptions,
     type CompactionOptions,
 } from "../options.ts";
@@ -51,6 +56,43 @@ export const compactionSchema = Type.Object(
                 additionalProperties: false,
             },
         ),
+        preserveFailureSignals: Type.Boolean({ default: true }),
+        summaryMaxRetries: Type.Integer({
+            minimum: 0,
+            maximum: MAX_SUMMARY_RETRIES,
+            default: DEFAULT_SUMMARY_MAX_RETRIES,
+        }),
+        jevMinResultChars: Type.Integer({
+            minimum: 0,
+            default: DEFAULT_MIN_RESULT_CHARS,
+        }),
+        softCompactionMode: Type.Enum(["off", "heuristic", "jev"] as const, {
+            type: "string",
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.mode,
+        }),
+        softCompactionDropThreshold: Type.Number({
+            minimum: 0,
+            maximum: 1,
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.dropThreshold,
+        }),
+        softCompactionMinChars: Type.Integer({
+            minimum: 0,
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.minChars,
+        }),
+        softCompactionTriggerRatio: Type.Number({
+            exclusiveMinimum: 0,
+            maximum: 1,
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.triggerRatio,
+        }),
+        softCompactionMaxPostRatio: Type.Number({
+            exclusiveMinimum: 0,
+            exclusiveMaximum: 1,
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.maxPostMaskRatio,
+        }),
+        softCompactionMaxConsecutivePasses: Type.Integer({
+            minimum: 1,
+            default: DEFAULT_SOFT_COMPACTION_OPTIONS.maxConsecutivePasses,
+        }),
     },
     { additionalProperties: false },
 );
@@ -71,13 +113,31 @@ export function resolveCompactionSettings(
             ? settings.summaryThinkingLevel
             : (session?.thinkingLevel ?? "off"),
         policy: { ...settings.policy, deletableTools: [...settings.policy.deletableTools] },
+        preserveFailureSignals: settings.preserveFailureSignals,
+        summaryRetry: {
+            ...DEFAULT_SUMMARY_RETRY,
+            enabled: settings.summaryMaxRetries > 0,
+            maxRetries: settings.summaryMaxRetries,
+        },
         jev: settings.jevEnabled
             ? {
                   enabled: true,
                   model: settings.classifier,
                   concurrency: settings.classifierConcurrency,
+                  minResultChars: settings.jevMinResultChars,
               }
             : { enabled: false },
+        softCompaction: {
+            ...DEFAULT_SOFT_COMPACTION_OPTIONS,
+            mode: settings.softCompactionMode,
+            triggerRatio: settings.softCompactionTriggerRatio,
+            maxPostMaskRatio: settings.softCompactionMaxPostRatio,
+            minChars: settings.softCompactionMinChars,
+            dropThreshold: settings.softCompactionDropThreshold,
+            maxConsecutivePasses: settings.softCompactionMaxConsecutivePasses,
+            classifier: settings.classifier,
+            concurrency: settings.classifierConcurrency,
+        },
     };
     validateOptions(options);
     return options;
