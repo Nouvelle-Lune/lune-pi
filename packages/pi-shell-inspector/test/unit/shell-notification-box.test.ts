@@ -348,6 +348,7 @@ interface ThemeActivity {
     title: string;
     summary?: string;
     stage?: "thinking" | "search" | "read" | "edit" | "run" | "agent";
+    told?: { verb: string; one: string; many?: string; named?: boolean };
     entries: {
         name: string;
         summary?: string;
@@ -486,6 +487,7 @@ describe("background shell notification box under Lune Core's theme", () => {
             title: "background shell",
             summary: undefined,
             stage: "run",
+            told: { verb: "Finished", one: "shell" },
             entries: [
                 {
                     name: "bash",
@@ -526,6 +528,7 @@ describe("background shell notification box under Lune Core's theme", () => {
             title: "background shells",
             summary: "2 jobs",
             stage: "run",
+            told: { verb: "Finished", one: "shell" },
             entries: [
                 {
                     name: "bash",

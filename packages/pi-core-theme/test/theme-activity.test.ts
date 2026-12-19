@@ -16,8 +16,12 @@ import {
     type LuneStage,
     type LuneThemeRenderer,
 } from "../src/protocol.ts";
-import { ActivityCard } from "../src/renderer/activity-card.ts";
-import { RESULT_INDENT, RESULT_LEAD } from "../src/renderer/cards.ts";
+import { ActivityCard, ActivityInteraction } from "../src/renderer/activity-card.ts";
+import { HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "../src/renderer/cards.ts";
+import { SPINE_GUTTER, spineRail, withSpineSlot, type SpineSlot } from "../src/renderer/spine.ts";
+import { ExpansionState } from "../src/ui/expansion.ts";
+import { HoverState } from "../src/ui/hover.ts";
+import { SHOW_MORE } from "../src/ui/style.ts";
 import { nestedArgs, nestedCalls, overallStatus } from "../src/renderer/tool/activity.ts";
 import { attentionCounts, callCounts } from "../src/renderer/tool/presentation.ts";
 import { stageText } from "../src/ui/style.ts";
@@ -551,4 +555,172 @@ test("a narrative activity keeps its framed rows and output once expanded", (t) 
 
     assert.ok(actual.some((row) => row.includes("line 2")));
     assert.ok(!actual.some((row) => row.startsWith(RESULT_LEAD)));
+});
+
+// A notice seats its card in the spine slot the transcript opens around its render.
+const slotOf = (theme: Theme, continued: boolean): SpineSlot => ({
+    lead: continued ? spineRail(theme) : " ".repeat(SPINE_GUTTER),
+    continued,
+    seated: false,
+});
+const seat = <T>(slot: SpineSlot, draw: () => T) => withSpineSlot(slot, draw);
+const TOLD = { verb: "Finished", one: "shell" } as const;
+
+test("a narrative collapsed activity seated on the spine is one ledger row led by its told verb", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity(
+        [
+            entry({ name: "bash", summary: "npm test" }),
+            entry({ name: "bash", summary: "npm run build" }),
+        ],
+        { told: TOLD },
+    );
+    const slot = slotOf(theme, true);
+
+    const actual = plain(seat(slot, () => card(theme, value, false).render(120)));
+
+    assert.equal(actual.length, 1);
+    assert.ok(actual[0]!.startsWith(plain([slot.lead])[0]!), "the row starts with the spine lead");
+    assert.ok(actual[0]!.includes(TOLD.verb), actual[0]);
+    assert.ok(actual[0]!.includes(`2 ${TOLD.one}s`), actual[0]);
+    assert.ok(actual[0]!.includes("npm test, npm run build"), actual[0]);
+    assert.equal(slot.seated, true);
+});
+
+test("a seated activity names each entry before its summary when told asks for it", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ name: "reviewer", summary: "check the diff" })], {
+        told: { ...TOLD, named: true },
+    });
+
+    const actual = plain(seat(slotOf(theme, true), () => card(theme, value, false).render(120)));
+
+    assert.ok(actual[0]!.includes("reviewer: check the diff"), actual[0]);
+});
+
+test("a seated activity without told leads its row with its title and counts nothing", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ summary: "one" }), entry({ summary: "two" })], {
+        title: "Reports",
+    });
+
+    const actual = plain(seat(slotOf(theme, true), () => card(theme, value, false).render(120)));
+
+    assert.equal(actual.length, 1);
+    assert.ok(actual[0]!.includes(value.title), actual[0]);
+    assert.doesNotMatch(actual[0]!, /\b2\b/);
+});
+
+test("a seated activity row stays within its width and keeps its [+] more hint", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ name: "bash", summary: "x".repeat(200) })], { told: TOLD });
+    const interaction = new ActivityInteraction(new HoverState(), new ExpansionState(), () => {});
+
+    const rendered = seat(slotOf(theme, true), () =>
+        new ActivityCard(value, false, theme, () => EXPAND, { key: {}, interaction }).render(60),
+    );
+
+    assert.equal(rendered.length, 1);
+    assert.ok(visibleWidth(rendered[0]!) <= 59, "one column stays free for Pi's scrollbar");
+    assert.ok(plain(rendered)[0]!.endsWith(SHOW_MORE));
+});
+
+test("an activity outside a spine slot, or outside narrative mode, keeps its heading card", (t) => {
+    const theme = cardFixture(t);
+    const value = activity([entry({ name: "bash", summary: "a" })], { told: TOLD });
+    setConfig({ ...config, mode: "narrative" });
+    const noSlot = plain(card(theme, value, false).render(120));
+    setConfig({ ...config, mode: "on" });
+    const slot = slotOf(theme, true);
+    const notNarrative = plain(seat(slot, () => card(theme, value, false).render(120)));
+
+    assert.match(noSlot[0]!, /^● Agents/);
+    assert.match(notNarrative[0]!, /Agents/);
+    assert.equal(slot.seated, false);
+});
+
+test("an open activity continuing a turn hangs its box from the rail, and one opening a stretch does not seat", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ name: "first", output: numbered(2) })], { told: TOLD });
+    const plainBox = plain(card(theme, value, true).render(120));
+    const continued = slotOf(theme, true);
+    const standalone = slotOf(theme, false);
+
+    const seated = seat(continued, () => card(theme, value, true).render(120));
+    const unseated = plain(seat(standalone, () => card(theme, value, true).render(120)));
+
+    // The box is the usual one drawn in the room the prefix leaves.
+    const narrower = plain(card(theme, value, true).render(120 - SPINE_GUTTER));
+    const prefix = visibleWidth(continued.lead);
+    assert.equal(prefix, SPINE_GUTTER);
+    assert.deepEqual(
+        plain(seated).map((row) => row.slice(prefix)),
+        narrower,
+    );
+    assert.ok(plain(seated)[0]!.startsWith(plain([continued.lead])[0]!));
+    assert.ok(seated.every((row) => visibleWidth(row) <= 120));
+    assert.equal(continued.seated, true);
+    assert.equal(standalone.seated, false, "an open card outside a turn draws as usual");
+    assert.deepEqual(unseated, plainBox);
+});
+
+test("a seated collapsed activity opens from its row's hint", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ name: "bash", summary: "a" })], { told: TOLD });
+    const interaction = new ActivityInteraction(new HoverState(), new ExpansionState(), () => {});
+    const seated = new ActivityCard(value, false, theme, () => EXPAND, { key: {}, interaction });
+    const row = plain(seat(slotOf(theme, true), () => seated.render(120)))[0]!;
+    const column = row.indexOf(SHOW_MORE);
+    assert.ok(column > 0, row);
+
+    const event = (x: number) =>
+        ({
+            type: "click",
+            button: "left",
+            x,
+            y: 0,
+            screenX: x,
+            screenY: 0,
+            width: 120,
+            height: 1,
+        }) as never;
+    const result = seated.handleMouse(event(column));
+
+    assert.deepEqual(result, { handled: true, render: true });
+    const open = plain(seat(slotOf(theme, true), () => seated.render(120)));
+    assert.ok(open.length > 1, "the card now draws its box");
+});
+
+test("clicking the hidden-output row of a seated open activity opens the full output", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const opened: string[] = [];
+    const interaction = new ActivityInteraction(new HoverState(), new ExpansionState(), (title) =>
+        opened.push(title),
+    );
+    const value = activity([entry({ name: "bash", output: numbered(20) })], { told: TOLD });
+    const seated = new ActivityCard(value, true, theme, () => EXPAND, { key: {}, interaction });
+    const rows = plain(seat(slotOf(theme, true), () => seated.render(120)));
+    const y = rows.findIndex((row) => row.includes(HIDDEN_OUTPUT));
+    assert.ok(y >= 0, rows.join("\n"));
+    const x = rows[y]!.indexOf(HIDDEN_OUTPUT);
+
+    seated.handleMouse({
+        type: "click",
+        button: "left",
+        x,
+        y,
+        screenX: x,
+        screenY: y,
+        width: 120,
+        height: rows.length,
+    } as never);
+
+    assert.equal(opened.length, 1);
 });

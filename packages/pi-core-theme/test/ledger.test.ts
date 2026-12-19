@@ -12,6 +12,7 @@ import {
     ledgerLine,
     ledgerRows,
     liveRow,
+    REPEAT_MARK,
     type LedgerCall,
 } from "../src/renderer/ledger.ts";
 
@@ -188,4 +189,43 @@ test("a ledger line colours its verb with the stage its calls share and leaves i
     const differing = verbColor(mixed);
     assert.ok(shared, "a shared stage colours the verb");
     assert.notEqual(shared, differing, "differing stages leave the verb ink");
+});
+
+test("a row summary folds a repeated call summary into one entry with its count", () => {
+    const [row] = ledgerRows([call("read", "a.mjs"), call("read", "b.mjs"), call("read", "a.mjs")]);
+    const actual = plain(ledgerLine(theme(), row!, 80));
+    assert.ok(actual.includes(`(a.mjs ${REPEAT_MARK}2, b.mjs)`), actual);
+});
+
+test("a row summary leaves calls with empty summaries out and folds the rest", () => {
+    const [row] = ledgerRows([call("read", "a.mjs"), call("read", ""), call("read", "a.mjs")]);
+    const actual = plain(ledgerLine(theme(), row!, 80));
+    assert.ok(actual.includes(`(a.mjs ${REPEAT_MARK}2)`), actual);
+});
+
+test("the generic phrase names each tool once with its count", () => {
+    const row = liveRow([
+        call("fetch", "", { status: "running" }),
+        call("query", "", { status: "running" }),
+        call("fetch", "", { status: "running" }),
+    ])!;
+    const actual = plain(ledgerLine(theme(), row, 100));
+    assert.ok(actual.includes(`(fetch ${REPEAT_MARK}2, query)`), actual);
+});
+
+test("a phrase without a noun never counts its calls, however many there are", () => {
+    const row = ledgerRows([call("read", "a.ts"), call("read", "b.ts")])[0]!;
+    const titled = {
+        ...row,
+        phrase: { done: "Title", live: "Title", one: "", many: "", bare: true },
+    };
+    const actual = plain(ledgerLine(theme(), titled, 80));
+    assert.equal(actual, "● Title (a.ts, b.ts)");
+});
+
+test("a bare phrase with a noun counts several calls and leaves a lone call uncounted", () => {
+    const [several] = ledgerRows([call("bash", "a"), call("bash", "b")]);
+    const [lone] = ledgerRows([call("bash", "a")]);
+    assert.ok(plain(ledgerLine(theme(), several!, 80)).includes(`2 ${several!.phrase.many}`));
+    assert.doesNotMatch(plain(ledgerLine(theme(), lone!, 80)), /\b1\b/);
 });

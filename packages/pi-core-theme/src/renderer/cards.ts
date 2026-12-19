@@ -58,10 +58,13 @@ import {
 } from "../ui/style.ts";
 import {
     changeCounts,
+    changeError,
     changeTitle,
+    changeUnderWay,
     fileEditVerb,
     isFileEdit,
     narrative,
+    phrase,
     writeCount,
 } from "./narrative.ts";
 import { SPINE_GUTTER, spineRail, spineStart } from "./spine.ts";
@@ -81,6 +84,8 @@ export interface ToolCardControls {
     openOutput(title: string, content: OutputContent): void;
     isGrouped(id: string): boolean;
     isTurnStart?(id: string): boolean;
+    /** Whether a narrative change goes on from the card before it, under that card's heading. */
+    continuesEdit?(id: string): boolean;
     spineRevision?(): number;
 }
 type CardState = {
@@ -465,6 +470,9 @@ class ToolCard implements Component {
         const open = context.expanded;
         const grouped = this.controls()?.isGrouped(context.toolCallId) ?? false;
         const turnStart = !grouped && (this.controls()?.isTurnStart?.(context.toolCallId) ?? false);
+        const follows =
+            this.narratedChange(grouped) &&
+            (this.controls()?.continuesEdit?.(context.toolCallId) ?? false);
         const presenter = lookupToolPresenter(this.name);
         // Nested presenters can change without a new tool result.
         const nestedPresenters =
@@ -480,6 +488,7 @@ class ToolCard implements Component {
             open,
             grouped,
             turnStart,
+            follows,
             this.controls()?.spineRevision?.(),
             this.hovered,
             [...this.hiddenActions.values()].find((target) => this.hover.has(target)),
@@ -523,7 +532,7 @@ class ToolCard implements Component {
         this.callList.reset();
         this.hiddenRows.clear();
         const frame = status === "running" || context.isPartial ? animationFrame() : undefined;
-        const lines = this.renderLines(width, open, grouped, turnStart, {
+        const lines = this.renderLines(width, open, grouped, turnStart, follows, {
             status,
             heading,
             expanded,
@@ -537,6 +546,7 @@ class ToolCard implements Component {
         open: boolean,
         grouped: boolean,
         turnStart: boolean,
+        follows: boolean,
         presentation: {
             status: CallStatus;
             heading?: LuneToolHeadingPresentation;
@@ -560,6 +570,11 @@ class ToolCard implements Component {
         const expanded = presentation.expanded;
         const current = state(context);
         if (this.slot === "call") {
+            // A change that goes on from the card before it shows only while it runs.
+            if (follows)
+                return current.result && !context.isPartial
+                    ? []
+                    : [this.followRow(width, open, changeUnderWay(theme, this.name))];
             const lines = [
                 this.heading(
                     width,
@@ -651,7 +666,7 @@ class ToolCard implements Component {
             this.bodyKey = bodyKey;
         }
         const rich = this.body;
-        if (this.narratedChange(grouped)) return this.changeRows(width, open, rich);
+        if (this.narratedChange(grouped)) return this.changeRows(width, open, rich, follows);
         const output = current.output ?? "";
         if (!open) {
             const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, safeWidth, ""));
@@ -898,20 +913,36 @@ class ToolCard implements Component {
         }
         return stats ? changeCounts(theme, stats.added, stats.removed) : "";
     }
-    /** The change under its heading: its summary and, once open, its diff preview. */
-    private changeRows(width: number, open: boolean, rich: Component | undefined): string[] {
+    /**
+     * The change under its heading: its summary and, once open, its diff preview. One that goes on
+     * from the card before it hangs its summary under that card's heading, with its own hint.
+     */
+    private changeRows(
+        width: number,
+        open: boolean,
+        rich: Component | undefined,
+        follows = false,
+    ): string[] {
         const theme = this.theme;
         const context = this.context;
         const rail = spineRail(theme);
         const safeWidth = Math.max(1, width - 1);
         const bodyWidth = Math.max(1, safeWidth - SPINE_GUTTER - visibleWidth(RESULT_INDENT));
+        // The row under the heading already says which file failed.
         const error = context.isError
-            ? singleLine((state(context).output ?? "").slice(0, 512))
+            ? changeError(
+                  singleLine((state(context).output ?? "").slice(0, 512)),
+                  context.args,
+                  context.cwd,
+              )
             : "";
         const told = context.isError ? theme.fg("error", error || "failed") : this.changeSummary();
-        const lines = told
-            ? [truncateToWidth(`${rail}${theme.fg("dim", RESULT_LEAD)}${told}`, safeWidth, "…")]
-            : [];
+        if (follows && context.isPartial) return [];
+        const lines = follows
+            ? [this.followRow(width, open, told || theme.fg("dim", phrase(this.name).done))]
+            : told
+              ? [truncateToWidth(`${rail}${theme.fg("dim", RESULT_LEAD)}${told}`, safeWidth, "…")]
+              : [];
         if (!open || context.isError || context.isPartial || !rich) return lines;
         const body = [...rich.render(bodyWidth)];
         const hidden = diffHiddenRow(rich, body);
@@ -936,6 +967,21 @@ class ToolCard implements Component {
             ...body.map((row) => truncateToWidth(`${rail}${RESULT_INDENT}${row}`, safeWidth, "")),
         );
         return lines;
+    }
+    /** A row hung under the heading of the change this one goes on from, with its own hint. */
+    private followRow(width: number, open: boolean, told: string): string {
+        const theme = this.theme;
+        const safeWidth = Math.max(1, width - 1);
+        const hint = open ? SHOW_LESS : SHOW_MORE;
+        const room = leadRoom(safeWidth, hint) - SPINE_GUTTER - visibleWidth(RESULT_LEAD);
+        const line = `${spineRail(theme)}${theme.fg("dim", RESULT_LEAD)}${truncateToWidth(
+            told,
+            Math.max(1, room),
+            "…",
+        )}`;
+        return open
+            ? openHint(theme, safeWidth, line, SHOW_LESS, "right")
+            : this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
     }
     private callDetail(call: NestedCall, open: boolean): string | undefined {
         if (open && call.error) return singleLine(call.error);

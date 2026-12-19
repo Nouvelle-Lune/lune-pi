@@ -27,6 +27,14 @@ export interface LuneActivity {
     summary?: string;
     /** The stage hue of the activity; without one the theme inherits it from uniform entries. */
     readonly stage?: LuneStage;
+    /** How a narrative transcript tells the activity as one row, such as `Heard from 2 subagents`. */
+    readonly told?: {
+        readonly verb: string;
+        readonly one: string;
+        readonly many?: string;
+        /** Names each entry before its summary. */
+        readonly named?: boolean;
+    };
     entries: readonly {
         name: string;
         summary?: string;

@@ -6,7 +6,10 @@ import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-
 import {
     digestClauses,
     changeCounts,
+    changeError,
     changeTitle,
+    changeUnderWay,
+    phrase,
     digestLine,
     fileEditVerb,
     firstSentence,
@@ -544,4 +547,61 @@ test("a first sentence ends at the first stop, drops markdown marks and falls ba
     assert.equal(firstSentence("Find the **timing**. Then fix it."), "Find the timing.");
     assert.equal(firstSentence("## Plan the change\nmore"), "Plan the change more");
     assert.equal(firstSentence("v1.2 stays whole"), "v1.2 stays whole");
+});
+
+test("a change error leaves out the edited file's path after a preposition, for the raw and the absolute path", () => {
+    const cwd = "/work/repo";
+    const args = { path: "src/a.ts" };
+    const raw = changeError("Could not find edits[2] in src/a.ts.", args, cwd);
+    const absolute = changeError("Could not find edits[2] in /work/repo/src/a.ts.", args, cwd);
+    assert.equal(raw, "Could not find edits[2].");
+    assert.equal(absolute, raw);
+});
+
+test("a change error leaves out a path that follows a colon", () => {
+    const actual = changeError("ENOENT: /work/repo/src/a.ts", { path: "src/a.ts" }, "/work/repo");
+    assert.equal(actual, "ENOENT");
+});
+
+test("a change error reads another mention of the path as the heading does", () => {
+    const actual = changeError(
+        "Could not find edits[0] in /work/repo/src/a.ts; /work/repo/src/a.ts changed on disk",
+        { path: "src/a.ts" },
+        "/work/repo",
+    );
+    assert.ok(!actual.includes("/work/repo"), actual);
+    assert.ok(actual.includes("src/a.ts changed on disk"), actual);
+});
+
+test("a change error without a path argument or a mention of the path is unchanged", () => {
+    const unrelated = "Could not find edits[1] in other.ts.";
+    assert.equal(changeError(unrelated, { path: "src/a.ts" }, "/work/repo"), unrelated);
+    assert.equal(changeError("boom in src/a.ts.", {}, "/work/repo"), "boom in src/a.ts.");
+});
+
+test("a change error takes the file_path argument as the path too", () => {
+    const actual = changeError("Failed in /work/repo/a.ts.", { file_path: "/work/repo/a.ts" });
+    assert.equal(actual, "Failed.");
+});
+
+test("a change error treats regex-special characters in the path literally", () => {
+    const path = "src/we(ird)+[a].*?^$|{x}\\b.ts";
+    const actual = changeError(`Could not find edits[0] in ${path}.`, { path });
+    assert.equal(actual, "Could not find edits[0].");
+    // A path that only matches as a pattern must not be cut away.
+    const lookalike = changeError("Could not find edits[0] in src/weeeird.ts.", {
+        path: "src/we.*d.ts",
+    });
+    assert.equal(lookalike, "Could not find edits[0] in src/weeeird.ts.");
+});
+
+test("a change error keeps a longer path that merely starts with the edited one", () => {
+    const actual = changeError("Failed in src/a.ts.bak.", { path: "src/a.ts" }, "/work/repo");
+    assert.ok(actual.includes("a.ts.bak"), actual);
+});
+
+test("a change under way tells its live verb with an ellipsis, dimmed", () => {
+    const actual = plain(changeUnderWay(theme(), "edit"));
+    assert.ok(actual.startsWith(phrase("edit").live), actual);
+    assert.ok(actual.endsWith("…"), actual);
 });
