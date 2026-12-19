@@ -7,6 +7,7 @@ import {
     Container,
     ScrollView,
     truncateToWidth,
+    visibleWidth,
     type Component,
     type TUI,
     type TuiMouseEvent,
@@ -15,13 +16,20 @@ import { config, configRevision } from "../config/config.ts";
 import { lookupToolPresenter, type LuneToolPresenter } from "../protocol.ts";
 import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
-import { animationFrame, callStatus } from "./tool/activity.ts";
-import { presentToolHeading, renderToolLine } from "./tool/presentation.ts";
-import { toolHref, toolSummary } from "./tool/summary.ts";
+import { animationFrame, callStatus, type CallStatus } from "./tool/activity.ts";
+import {
+    formatDuration,
+    labelClip,
+    presentToolHeading,
+    renderToolLine,
+} from "./tool/presentation.ts";
+import { fitSummary, toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
-import { branch, toolStage, uniformStage } from "../ui/style.ts";
+import { branch, SHOW_LESS, SHOW_MORE, statusMark, toolStage, uniformStage } from "../ui/style.ts";
+import { digestLine, isFileEdit, narrative } from "./narrative.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import { SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
@@ -67,9 +75,14 @@ const groupable = (value: Component) =>
     owned(value) &&
     tool(value).toolName !== "codemode" &&
     tool(value).toolName !== "multi_tool_use.parallel" &&
-    !Array.isArray(tool(value).args.tool_uses);
+    !Array.isArray(tool(value).args.tool_uses) &&
+    !(narrative() && isFileEdit(tool(value).toolName));
+// Compact and narrative transcripts summarize every tool round, even a single call.
+const groupsSingleCalls = () => config.mode === "compact" || narrative();
 const revision = (item: ToolInternals) =>
     (item.rendererState.luneCard as { revision?: number } | undefined)?.revision;
+const cardStart = (item: ToolInternals) =>
+    (item.rendererState.luneCard as { startedAt?: number } | undefined)?.startedAt;
 
 export function walkTranscript(
     root: TranscriptTui | Component | undefined,
@@ -146,6 +159,13 @@ export function installTranscriptGroups(
         clear: prototype.clear,
     };
     const previousGroups = new WeakMap<Component, ToolGroup>();
+    // A collapsed narrative round never renders its cards, so it times the call it waits on.
+    const started = new WeakMap<ToolInternals, number>();
+    const startedAt = (item: ToolInternals) => {
+        const at = cardStart(item) ?? started.get(item) ?? Date.now();
+        started.set(item, at);
+        return at;
+    };
     let active = true;
     let rebuilding = false;
     const forget = (component: Component) => {
@@ -173,7 +193,10 @@ export function installTranscriptGroups(
     class ToolGroup extends Container {
         private expanded = false;
         private lastHostExpansion = false;
+        /** A clicked narrative round lists its calls as rows; Pi's own toggle opens their cards. */
+        private listed = false;
         private readonly callList = new CallList();
+        private readonly digest = new Disclosure();
         private readonly childRows: {
             item: ToolInternals;
             row: number;
@@ -188,6 +211,7 @@ export function installTranscriptGroups(
             hover: boolean;
             hoverVersion: number;
             expanded: boolean;
+            listed: boolean;
             frame?: number;
             tools: Snapshot[];
             lines: string[];
@@ -202,7 +226,14 @@ export function installTranscriptGroups(
             this.cached = undefined;
             if (this.expanded && !tool(component).expanded) tool(component).setExpanded(true);
         }
+        private get open() {
+            return this.expanded || (this.listed && narrative());
+        }
         setExpanded(expanded: boolean) {
+            if (!expanded && this.listed) {
+                this.listed = false;
+                this.cached = undefined;
+            }
             if (
                 this.expanded === expanded &&
                 this.children.every((child) => tool(child).expanded === expanded)
@@ -214,8 +245,16 @@ export function installTranscriptGroups(
             for (const child of this.children)
                 if (tool(child).expanded !== expanded) tool(child).setExpanded(expanded);
         }
+        /** What a click opens: a narrative round lists its calls; other groups open their cards. */
+        reveal(open: boolean) {
+            if (open && narrative()) {
+                if (this.listed) return;
+                this.listed = true;
+                this.cached = undefined;
+            } else this.setExpanded(open);
+        }
         toggle() {
-            expansion.set(this, !this.expanded, (expanded) => this.setExpanded(expanded));
+            expansion.set(this, !this.open, (open) => this.reveal(open));
             getTui()?.requestRender();
         }
         changed() {
@@ -259,7 +298,7 @@ export function installTranscriptGroups(
                 });
                 if (handled?.handled) return { ...handled, handled: true as const, target };
             }
-            const hint = this.callList.contains(event);
+            const hint = this.callList.contains(event) || this.digest.contains(event);
             if (config.fullscreenMouse) {
                 if (event.type === "move")
                     return {
@@ -267,7 +306,7 @@ export function installTranscriptGroups(
                         render: hint ? hover.focus(this) : hover.blur(this),
                         target,
                     };
-                if (event.type === "click" && event.button === "left" && (this.expanded || hint)) {
+                if (event.type === "click" && event.button === "left" && (this.open || hint)) {
                     hover.clear();
                     this.toggle();
                     return { handled: true as const, render: true, target };
@@ -283,6 +322,8 @@ export function installTranscriptGroups(
             const configVersion = configRevision();
             const hovered = this.hovered;
             const continued = spine.role(this).continued;
+            const narrated = narrative();
+            const listed = narrated && this.listed;
             const cached = this.cached;
             if (
                 cached &&
@@ -295,6 +336,7 @@ export function installTranscriptGroups(
                 // every group in the transcript on each pointer move.
                 (!this.expanded || cached.hoverVersion === hover.version) &&
                 cached.expanded === this.expanded &&
+                cached.listed === listed &&
                 (cached.frame === undefined || cached.frame === animationFrame()) &&
                 cached.tools.length === this.children.length &&
                 cached.tools.every((snapshot, index) => {
@@ -342,56 +384,74 @@ export function installTranscriptGroups(
             const names = new Set(tools.map((item) => item.toolName));
             const label = names.size === 1 ? tools[0]!.toolName : "tools";
             this.callList.reset();
+            this.digest.reset();
             this.childRows.length = 0;
             const lead = continued ? spineRail(palette) : spineStart(palette);
             const rail = spineRail(palette);
             const safeWidth = Math.max(1, width - 1);
             const boxWidth = Math.max(1, width - SPINE_GUTTER);
             const inner = Math.max(1, boxWidth - 3);
-            const lines = [
-                this.expanded
-                    ? truncateToWidth(
-                          `${lead}${framedRow(
-                              palette,
-                              this.callList.renderHeader(
-                                  palette,
-                                  inner,
-                                  label,
-                                  statuses,
-                                  true,
-                                  false,
-                                  "",
-                                  undefined,
-                                  "right",
-                                  headerStage,
-                              ),
-                              boxWidth,
-                          )}`,
-                          width,
-                          "",
-                      )
-                    : this.callList.renderHeader(
-                          palette,
-                          safeWidth,
-                          label,
-                          statuses,
-                          false,
-                          hovered,
-                          lead,
-                          undefined,
-                          "right",
-                          headerStage,
-                      ),
-            ];
             const active = tools.findLastIndex(
                 (item, index) => item.executionStarted && statuses[index] === "running",
             );
             const current =
                 active >= 0 ? active : tools.findLastIndex((item) => item.executionStarted);
-            const start = this.callList.previewStart(tools.length, this.expanded, pending, current);
+            const lines = [
+                narrated
+                    ? this.digestHeader(
+                          width,
+                          { safeWidth, boxWidth, inner },
+                          lead,
+                          tools,
+                          presentations,
+                          active,
+                      )
+                    : this.expanded
+                      ? truncateToWidth(
+                            `${lead}${framedRow(
+                                palette,
+                                this.callList.renderHeader(
+                                    palette,
+                                    inner,
+                                    label,
+                                    statuses,
+                                    true,
+                                    false,
+                                    "",
+                                    undefined,
+                                    "right",
+                                    headerStage,
+                                ),
+                                boxWidth,
+                            )}`,
+                            width,
+                            "",
+                        )
+                      : this.callList.renderHeader(
+                            palette,
+                            safeWidth,
+                            label,
+                            statuses,
+                            false,
+                            hovered,
+                            lead,
+                            undefined,
+                            "right",
+                            headerStage,
+                        ),
+            ];
+            // A narrative round shows its calls only once opened: listed rows, or Pi's open cards.
+            const everyCall = this.expanded || listed;
+            const start = narrated
+                ? 0
+                : this.callList.previewStart(tools.length, this.expanded, pending, current);
             const shown = tools.slice(
                 start,
-                start + this.callList.previewCount(tools.length, this.expanded),
+                narrated
+                    ? everyCall
+                        ? tools.length
+                        : 0
+                    : start + this.callList.previewCount(tools.length, this.expanded),
             );
             for (const [index, item] of shown.entries()) {
                 const fork = branch(palette, index === shown.length - 1);
@@ -461,17 +521,18 @@ export function installTranscriptGroups(
                     ),
                 );
             }
-            lines.push(
-                ...this.callList.renderOverflow(
-                    palette,
-                    safeWidth,
-                    lines.length,
-                    tools.length,
-                    this.expanded,
-                    hovered,
-                    `${rail}  `,
-                ),
-            );
+            if (!narrated)
+                lines.push(
+                    ...this.callList.renderOverflow(
+                        palette,
+                        safeWidth,
+                        lines.length,
+                        tools.length,
+                        this.expanded,
+                        hovered,
+                        `${rail}  `,
+                    ),
+                );
             this.cached = {
                 width,
                 colors,
@@ -480,6 +541,7 @@ export function installTranscriptGroups(
                 hover: hovered,
                 hoverVersion: hover.version,
                 expanded: this.expanded,
+                listed,
                 frame: pending ? animationFrame() : undefined,
                 tools: tools.map((item, index) => ({
                     item,
@@ -493,6 +555,75 @@ export function installTranscriptGroups(
                 lines,
             };
             return lines;
+        }
+        /**
+         * One digest row for the round. While a call runs, the moon leads, the round names that
+         * call, and its elapsed time stands in for the hint.
+         */
+        private digestHeader(
+            width: number,
+            frame: { safeWidth: number; boxWidth: number; inner: number },
+            lead: string,
+            tools: readonly ToolInternals[],
+            presentations: readonly {
+                heading?: { summary?: string };
+                status: CallStatus;
+            }[],
+            active: number,
+        ): string {
+            const palette = context.ui.theme;
+            const { safeWidth } = frame;
+            const statuses = presentations.map(({ status }) => status);
+            const live = active >= 0 ? active : statuses.lastIndexOf("running");
+            const waitingOn = tools[live];
+            const summary = waitingOn
+                ? (presentations[live]!.heading?.summary ??
+                  toolSummary(waitingOn.toolName, waitingOn.args, context.cwd))
+                : undefined;
+            const mark = live >= 0 ? `${statusMark("running", palette)} ` : "";
+            const calls = tools.map((item, index) => ({
+                name: item.toolName,
+                status: statuses[index]!,
+            }));
+            const current = summary && fitSummary(summary, safeWidth, labelClip());
+            // Each layout gives the line the room its hint leaves, so the line sheds its own parts.
+            const text = (room: number) =>
+                `${mark}${digestLine(palette, calls, current, room - visibleWidth(mark))}`;
+            if (this.expanded) {
+                const { boxWidth, inner } = frame;
+                return truncateToWidth(
+                    `${lead}${framedRow(
+                        palette,
+                        openHint(
+                            palette,
+                            inner,
+                            text(leadRoom(inner, SHOW_LESS)),
+                            SHOW_LESS,
+                            "right",
+                        ),
+                        boxWidth,
+                    )}`,
+                    width,
+                    "",
+                );
+            }
+            const indent = `${lead}  `;
+            const row = (hint: string) =>
+                `${indent}${text(leadRoom(safeWidth, hint) - visibleWidth(indent))}`;
+            if (this.listed)
+                return openHint(palette, safeWidth, row(SHOW_LESS), SHOW_LESS, "right");
+            const elapsed =
+                active >= 0 ? formatDuration(Date.now() - startedAt(tools[active]!)) : "";
+            const hint = elapsed || SHOW_MORE;
+            return this.digest.render(
+                palette,
+                safeWidth,
+                0,
+                this.hovered,
+                row(hint),
+                hint,
+                "right",
+            );
         }
     }
     const isToolGroup = (component: Component) => component instanceof ToolGroup;
@@ -539,7 +670,7 @@ export function installTranscriptGroups(
         const children: Component[] = [];
         let run: Component[] = [];
         const flush = () => {
-            if (run.length < 2 && config.mode !== "compact") children.push(...run);
+            if (run.length < 2 && !groupsSingleCalls()) children.push(...run);
             else if (run.length) {
                 const group = previousGroups.get(run[0]!) ?? new ToolGroup();
                 previousGroups.set(run[0]!, group);
@@ -582,7 +713,7 @@ export function installTranscriptGroups(
         return {
             target: group ?? component,
             apply(expanded: boolean) {
-                if (group) group.setExpanded(expanded);
+                if (group) group.reveal(expanded);
                 else if (component.expanded !== expanded) component.setExpanded(expanded);
             },
         };
@@ -620,7 +751,7 @@ export function installTranscriptGroups(
                     this.children.pop();
                     previous.addTool(component);
                 } else if (previous && groupable(previous)) groupChildren(this);
-                else if (config.mode === "compact") groupChildren(this);
+                else if (groupsSingleCalls()) groupChildren(this);
             }
             syncSpine(this);
             reopen(tool(component));

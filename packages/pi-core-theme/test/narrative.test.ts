@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import {
+    digestClauses,
+    digestLine,
+    formatSeconds,
+    isFileEdit,
+    thoughtHeading,
+    type DigestCall,
+} from "../src/renderer/narrative.ts";
+import { leadRoom } from "../src/ui/disclosure.ts";
+import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
+import { Value } from "typebox/value";
+import { themeSchema } from "../src/settings.ts";
+import { createThemePanel } from "../src/panel.ts";
+import { enableBoldStyling } from "./harness/theme.ts";
+
+function theme() {
+    initTheme("dark");
+    return getThemeByName("dark")!;
+}
+const plain = (text: string) => stripTerminalSequences(text);
+const done = (...names: string[]): DigestCall[] => names.map((name) => ({ name, status: "done" }));
+
+test("a digest counts settled calls by kind in past tense and keeps first-seen order", () => {
+    const actual = plain(
+        digestClauses(theme(), done("read", "bash", "read", "ls", "read", "grep", "web_search")),
+    );
+    assert.equal(
+        actual,
+        "Read 3 files, ran 1 command, listed 1 directory, searched 1 pattern, searched 1 web query",
+    );
+});
+
+test("a digest uses singular and plural nouns by count", () => {
+    const one = plain(digestClauses(theme(), done("read")));
+    const many = plain(digestClauses(theme(), done("read", "read")));
+    assert.equal(one, "Read 1 file");
+    assert.equal(many, "Read 2 files");
+});
+
+test("a digest maps kinds by base tool name and falls back to tools", () => {
+    const actual = plain(
+        digestClauses(
+            theme(),
+            done(
+                "fs.read",
+                "find",
+                "powershell",
+                "background_shell",
+                "brave_web_search",
+                "mystery",
+            ),
+        ),
+    );
+    assert.equal(
+        actual,
+        "Read 1 file, searched 1 pattern, ran 2 commands, searched 1 web query, called 1 tool",
+    );
+});
+
+test("a digest names running calls in the progressive tense apart from settled ones", () => {
+    const actual = plain(
+        digestClauses(theme(), [
+            { name: "read", status: "done" },
+            { name: "bash", status: "running" },
+            { name: "bash", status: "done" },
+        ]),
+    );
+    assert.equal(actual, "Read 1 file, running 1 command, ran 1 command");
+    const lone = plain(digestClauses(theme(), [{ name: "bash", status: "running" }]));
+    assert.equal(lone, "Running 1 command");
+});
+
+test("digest counts are bold", (t) => {
+    const instance = theme();
+    enableBoldStyling(t, instance);
+    const actual = digestClauses(instance, done("read", "read", "read"));
+    assert.match(actual, /\x1b\[1m(?:\x1b\[[\d;]*m)*3/);
+});
+
+test("attention counts trail the digest after a separator and running calls are not counted", () => {
+    const line = plain(
+        digestLine(theme(), [
+            { name: "read", status: "done" },
+            { name: "bash", status: "failed" },
+            { name: "bash", status: "waiting" },
+            { name: "grep", status: "cancelled" },
+            { name: "ls", status: "running" },
+        ]),
+    );
+    assert.equal(
+        line,
+        [
+            "Read 1 file, ran 2 commands, searched 1 pattern, listing 1 directory",
+            "1 waiting",
+            "1 failed",
+            "1 cancelled",
+        ].join(SEPARATOR),
+    );
+    assert.doesNotMatch(line, /\d+ running/);
+});
+
+test("a digest with only settled successes has no attention tail", () => {
+    const line = plain(digestLine(theme(), done("read", "bash")));
+    assert.equal(line, "Read 1 file, ran 1 command");
+});
+
+test("a digest line names the call it waits on after the clauses", () => {
+    const line = plain(digestLine(theme(), [{ name: "bash", status: "running" }], "npm test", 80));
+    assert.equal(line, `Running 1 command${SEPARATOR}npm test`);
+});
+
+test("a narrow digest drops the waiting-on summary first and then truncates the clauses", () => {
+    const calls: DigestCall[] = [
+        { name: "read", status: "done" },
+        { name: "bash", status: "running" },
+    ];
+    const clauses = plain(digestClauses(theme(), calls));
+    const wide = plain(digestLine(theme(), calls, "npm test", visibleWidth(clauses) + 4));
+    assert.equal(wide, clauses, "Without room for the summary the clauses stand alone");
+    assert.doesNotMatch(wide, /…/);
+    const narrow = plain(digestLine(theme(), calls, "npm test", 12));
+    assert.ok(visibleWidth(narrow) <= 12);
+    assert.match(narrow, /…$/);
+    assert.doesNotMatch(narrow, /npm/);
+});
+
+test("a waiting-on summary is dropped rather than shown as a lone ellipsis", () => {
+    const calls: DigestCall[] = [{ name: "bash", status: "running" }];
+    const clauses = plain(digestClauses(theme(), calls));
+    const separator = plain(SEPARATOR);
+    // One cell of spare room could only hold the ellipsis.
+    const width = visibleWidth(clauses) + visibleWidth(separator) + 1;
+    const actual = plain(digestLine(theme(), calls, "npm test", width));
+    assert.equal(actual, clauses);
+});
+
+test("attention counts survive when the width truncates the clauses", () => {
+    const calls: DigestCall[] = [
+        ...done("read", "read", "bash", "ls", "grep"),
+        { name: "bash", status: "failed" },
+    ];
+    for (const width of [40, 24, 16]) {
+        const line = plain(digestLine(theme(), calls, "npm test", width));
+        assert.ok(visibleWidth(line) <= width, `fits ${width}: ${line}`);
+        assert.match(line, /1 failed$/, `keeps the failure at ${width}`);
+        assert.doesNotMatch(line, /npm test/);
+    }
+});
+
+test("a width too small for the clauses leaves exactly the attention text", () => {
+    const calls: DigestCall[] = [
+        ...done("read", "read", "bash"),
+        { name: "bash", status: "failed" },
+    ];
+    const attention = plain(digestLine(theme(), [{ name: "bash", status: "failed" }]));
+    const clauses = plain(digestClauses(theme(), calls));
+    const separator = plain(SEPARATOR);
+    // Leaves room for the attention text but not for the separator plus a readable clause.
+    const width = visibleWidth("1 failed") + 1;
+    assert.ok(width < visibleWidth(clauses));
+    const actual = plain(digestLine(theme(), calls, "npm test", width));
+    assert.equal(actual, "1 failed");
+    assert.ok(!actual.startsWith(separator.trim()), "No leading separator");
+    assert.doesNotMatch(actual, /…/);
+    assert.match(attention, /^.*1 failed$/);
+});
+
+test("only exact edit and write calls count as file edits", () => {
+    assert.equal(isFileEdit("edit"), true);
+    assert.equal(isFileEdit("write"), true);
+    assert.equal(isFileEdit("read"), false);
+    assert.equal(isFileEdit("fs.edit"), false);
+    assert.equal(isFileEdit("multi_edit"), false);
+});
+
+test("a settled thought reads as past narration with its duration in seconds", () => {
+    const heading = plain(thoughtHeading(theme(), 4200));
+    assert.equal(heading, `${THINKING_MARK} Thought for ${formatSeconds(4200)}`);
+    assert.match(heading, /Thought for 4\.2s$/);
+    const untimed = plain(thoughtHeading(theme()));
+    assert.equal(untimed, `${THINKING_MARK} Thought`);
+});
+
+test("seconds are formatted with one decimal", () => {
+    assert.equal(formatSeconds(0), "0.0s");
+    assert.equal(formatSeconds(12400), "12.4s");
+});
+
+test("a right-aligned hint leaves the lead the rest of the row", () => {
+    const hint = "[+] more";
+    const room = leadRoom(40, hint);
+    assert.ok(room > 0 && room < 40 - visibleWidth(hint), "A gap separates lead and hint");
+    assert.equal(leadRoom(3, hint), 0, "A row narrower than its hint leaves no room");
+});
+
+test("the mode setting accepts narrative and rejects unknown values", () => {
+    const defaults = Value.Default(themeSchema, {}) as Record<string, unknown>;
+    assert.equal(Value.Check(themeSchema, { ...defaults, mode: "narrative" }), true);
+    assert.equal(Value.Check(themeSchema, { ...defaults, mode: "dense" }), false);
+});
+
+test("the settings panel offers narrative as a mode choice with a preview", () => {
+    const panel = createThemePanel({} as never);
+    const mode = panel.fields.find((entry) => entry.path === "mode") as
+        | {
+              choices: { value: string }[];
+              preview: (input: unknown) => { render(w: number): string[] };
+          }
+        | undefined;
+    assert.ok(mode, "mode field exists");
+    assert.deepEqual(
+        mode.choices.map((choice) => choice.value),
+        ["on", "compact", "narrative", "off"],
+    );
+    const rows = mode
+        .preview({ value: "narrative", values: {}, scope: "global", theme: theme() })
+        .render(100)
+        .map(plain);
+    assert.ok(rows.some((row) => /Thought for/.test(row)));
+    assert.ok(rows.some((row) => /Read 2 files, ran 1 command/.test(row)));
+});
