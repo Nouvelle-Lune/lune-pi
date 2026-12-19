@@ -268,6 +268,27 @@ test("with Core Theme the notification and every run use the agent stage hue", (
     );
 });
 
+test("with Core Theme the notification tells itself as a named row, one subagent per run", () => {
+    const calls: LuneActivity[] = [];
+
+    globals[RENDERER_KEY] = {
+        version: 1,
+        renderActivity: (activity: LuneActivity) => {
+            calls.push(activity);
+
+            return { render: () => ["themed"], invalidate() {} };
+        },
+    };
+
+    const { content, details } = message([notice("r1"), notice("r2")]);
+
+    renderRunNotificationBox({ content, details }, options(), fakeTheme())!.render(50);
+
+    const actual = calls[0]!.told;
+    const expected = { verb: "Heard from", one: "subagent", named: true };
+    assert.deepEqual(actual, expected);
+});
+
 test("with Core Theme the detail is the task status, or idle for a cut-short turn, not the session state", () => {
     const calls: LuneActivity[] = [];
 

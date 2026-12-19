@@ -10,13 +10,18 @@ All notable changes are documented here using
 - **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The tool
   calls between two pieces of prose show as ledger rows on the spine, such as
   `● Read 3 files (greet.ts, app.ts, …)` or `● Ran (npm test)`. The verb takes its stage color and
-  the mark shows the outcome. Neighbouring calls of one kind share a row, and a running row shows
-  the elapsed time. A stretch of more than four rows keeps its first two and its last, and folds
-  the rest into `… 9 more actions (…) …` with `[+] more`. Calls inside `codemode` and parallel
-  tool uses show as rows of their own, even when their arguments were cut short. Edit and write
-  calls get their own heading, `● Update(path)` or `● Write(path)`, with
-  `⎿ Added 2 lines, removed 1 line` or `⎿ Wrote 85 lines to path` under it. Opening one shows its
-  diff. A background-shell card shows only its job line. Each turn has one
+  the mark shows the outcome. Neighbouring calls of one kind share a row, a name repeated in it
+  reads once with a count, such as `(app.ts ×2)`, and a running row shows the elapsed time. A
+  stretch of more than four rows keeps its first two and its last, and folds the rest into
+  `… 9 more actions (…) …` with `[+] more`. Calls inside `codemode` and parallel tool uses show
+  as rows of their own, even when their arguments were cut short. Edit and write calls get their
+  own heading, `● Update(path)` or `● Write(path)`, with `⎿ Added 2 lines, removed 1 line` or
+  `⎿ Wrote 85 lines to path` under it, and no blank rows around them. Edits in a row to the same
+  file share one heading, with one `⎿` row each. Opening one shows its diff. A failed edit's
+  error leaves out the file path the heading already names. Notices from Lune extensions, such
+  as a finished background shell or a subagent's reply, show as one row on the spine, such as
+  `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A
+  background-shell card shows only its job line. Each turn has one
   `✻ Thought for 12.4s (first sentence)` heading for all of its thinking. Opening it shows every
   thought, and the time is their total. While the turn runs, the heading reads in the present
   tense, such as `✶ Pondering… for 3.2s`. It draws verbs at random each turn from Claude Code's

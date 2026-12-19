@@ -52,6 +52,8 @@ interface LuneThemeRenderer {
             summary?: string;
             /** Stage hue for the heading; every settled job here is a run. */
             stage?: LuneStage;
+            /** How a narrative transcript tells the batch as one row, such as `Finished 2 shells`. */
+            told?: { verb: string; one: string; many?: string; named?: boolean };
             entries: readonly {
                 name: string;
                 summary?: string;
@@ -223,6 +225,7 @@ class BackgroundShellNotificationBox implements Component {
             summary: total === 1 ? undefined : `${total} jobs`,
             // Every job in the batch is a run, so the heading inherits that one stage hue.
             stage: "run",
+            told: { verb: "Finished", one: "shell" },
             entries: this.jobs.map((job) => ({
                 name: "bash",
                 summary: collapseShellCommand(job.command),

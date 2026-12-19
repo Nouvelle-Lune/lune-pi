@@ -41,6 +41,8 @@ export interface LedgerRow {
 export const FOLD_HEAD = 2;
 /** A stretch with more rows than this folds its middle into one row. */
 export const FOLD_LIMIT = 4;
+/** Marks how many times a repeated name came in a summary, such as `a.ts ×2`. */
+export const REPEAT_MARK = "×";
 
 const ELLIPSIS = "…";
 /** The narrowest room worth a parenthesized summary; anything less only shows `(…)`. */
@@ -100,12 +102,16 @@ export function foldRows(rows: readonly LedgerRow[]): {
 
 const noun = (kind: Phrase, count: number) => (count === 1 ? kind.one : kind.many);
 
-/** Different tools told by the generic phrase name themselves, such as `fetch ×2, query`. */
-function toolNames(calls: readonly LedgerCall[]): string {
+/** Names in the order they came, a repeated one told once with its count, such as `a.ts ×2, b.ts`. */
+function tally(names: readonly string[]): string {
     const counts = new Map<string, number>();
-    for (const call of calls) counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
-    return [...counts].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name)).join(", ");
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return [...counts]
+        .map(([name, count]) => (count > 1 ? `${name} ${REPEAT_MARK}${count}` : name))
+        .join(", ");
 }
+/** Different tools told by the generic phrase name themselves, such as `fetch ×2, query`. */
+const toolNames = (calls: readonly LedgerCall[]) => tally(calls.map((call) => call.name));
 
 /** Each call's summary keeps to the Label clip setting, as it does on a card. */
 const clipped = (summary: string) => fitSummary(summary, Number.POSITIVE_INFINITY, labelClip());
@@ -116,10 +122,7 @@ function rowSummary(row: LedgerRow): string {
         const only = calls.length === 1 ? calls[0]! : undefined;
         return only?.summary ? `${only.name}: ${clipped(only.summary)}` : toolNames(calls);
     }
-    return calls
-        .map((call) => clipped(call.summary))
-        .filter(Boolean)
-        .join(", ");
+    return tally(calls.map((call) => clipped(call.summary)).filter(Boolean));
 }
 
 /** Outcome metadata on the right: the owner's report, the live call's time, or what failed. */
@@ -160,8 +163,9 @@ export function ledgerLine(theme: Theme, row: LedgerRow, width: number): string 
     );
     const verbText = live ? kind.live : kind.done;
     const verb = theme.bold(stage ? stageText(theme, stage, verbText) : inkText(theme, verbText));
+    // A phrase without a noun never counts, so a title read as the verb stands alone.
     const count =
-        kind.bare && calls.length === 1
+        kind.bare && (calls.length === 1 || !kind.many)
             ? ""
             : ` ${theme.bold(inkText(theme, String(calls.length)))} ${theme.fg(
                   "text",

@@ -1,5 +1,6 @@
 import {
     AssistantMessageComponent,
+    CustomMessageComponent,
     ToolExecutionComponent,
     type ExtensionContext,
     type ToolRenderers,
@@ -8,6 +9,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     Container,
     ScrollView,
+    Spacer,
     truncateToWidth,
     visibleWidth,
     type Component,
@@ -54,7 +56,16 @@ import {
     type LedgerCall,
 } from "./ledger.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
-import { carryLead, SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
+import {
+    carryLead,
+    SPINE_GUTTER,
+    SpineConnector,
+    SpineTracker,
+    spineRail,
+    spineStart,
+    withSpineSlot,
+    type SpineSlot,
+} from "./spine.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
@@ -831,28 +842,104 @@ export function installTranscriptGroups(
     };
     // Pi's self-rendered ToolExecutionComponent hardcodes a leading `""` spacer row instead of
     // rendering `children[0]`; bridge that blank line with the vertical rail inside a continuing turn.
+    // A narrative card sits on its turn's spine like a ledger row, so it drops that row instead.
     const toolPrototype = ToolExecutionComponent.prototype;
     const originalToolRender = toolPrototype.render;
+    const originalToolMouse = toolPrototype.handleMouse;
+    const lifted = new WeakSet<Component>();
     const bridgedToolRender = function (
         this: ToolExecutionComponent,
         width: number,
     ): readonly string[] {
         const lines = originalToolRender.call(this, width);
-        if (
+        const bridges =
             active &&
             owned(this) &&
             !membership.has(this) &&
             spine.role(this).continued &&
             lines.length > 1 &&
-            lines[0] === ""
-        ) {
+            lines[0] === "";
+        if (bridges && narrative()) {
+            lifted.add(this);
+            return lines.slice(1);
+        }
+        lifted.delete(this);
+        if (bridges) {
             const bridged = [...lines];
             bridged[0] = truncateToWidth(spineRail(context.ui.theme), width, "");
             return bridged;
         }
         return lines;
     };
+    // Pi reads a row as one below where a lifted card drew it.
+    const liftedToolMouse = function (this: ToolExecutionComponent, event: TuiMouseEvent) {
+        return originalToolMouse.call(
+            this,
+            lifted.has(this) ? { ...event, y: event.y + 1 } : event,
+        );
+    };
     toolPrototype.render = bridgedToolRender;
+    toolPrototype.handleMouse = liftedToolMouse;
+    /** The siblings around a component, as the turns were last followed. */
+    const siblingsOf = (component: Component) => {
+        const place = spine.place(component);
+        if (!place) return undefined;
+        const siblings = place.parent.children;
+        const at = siblings[place.index] === component ? place.index : siblings.indexOf(component);
+        return at < 0 ? undefined : { siblings, at };
+    };
+    /** The file a change writes, as its heading names it, once its path has streamed. */
+    const changeTarget = (item: ToolInternals) =>
+        typeof (item.args.path ?? item.args.file_path) === "string"
+            ? toolSummary(item.toolName, item.args, context.cwd)
+            : "";
+    /** A narrative change's own card, told on the spine rather than in a round. */
+    const changeCard = (component: Component | undefined) =>
+        !!component &&
+        narrative() &&
+        owned(component) &&
+        !membership.has(component) &&
+        isFileEdit(tool(component).toolName);
+    // A notice a narrative transcript tells on its spine sits inside its turn, so the row Pi leaves
+    // above every custom message would break the rail. Pi renders that row from `children[0]`.
+    const noticePrototype = CustomMessageComponent.prototype as unknown as Container;
+    const ownNoticeRender = Object.hasOwn(noticePrototype, "render")
+        ? noticePrototype.render
+        : undefined;
+    const baseNoticeRender = ownNoticeRender ?? Object.getPrototypeOf(noticePrototype).render;
+    const seats = new WeakSet<Component>();
+    const seatNotice = (notice: Container, width: number): string[] => {
+        if (notice.children[0] instanceof Spacer) {
+            // A blank row like Pi's spacer, until the notice seats itself inside a turn.
+            const gap = new SpineConnector(
+                () => context.ui.theme,
+                () => "blank",
+            );
+            gap.collapse = () =>
+                active && narrative() && seats.has(notice) && spine.role(notice).continued;
+            notice.children[0] = gap;
+        }
+        const continued = spine.role(notice).continued;
+        const draw = () => {
+            const slot: SpineSlot = {
+                lead: continued ? spineRail(context.ui.theme) : " ",
+                continued,
+                seated: false,
+            };
+            const lines: string[] = withSpineSlot(slot, () => baseNoticeRender.call(notice, width));
+            return { slot, lines };
+        };
+        const first = draw();
+        if (first.slot.seated === seats.has(notice)) return first.lines;
+        if (first.slot.seated) seats.add(notice);
+        else seats.delete(notice);
+        return draw().lines;
+    };
+    const seatedNoticeRender = function (this: Container, width: number): string[] {
+        if (!active || !narrative()) return baseNoticeRender.call(this, width);
+        return seatNotice(this, width);
+    };
+    noticePrototype.render = seatedNoticeRender;
     const syncSpine = (parent: Container) => {
         if (
             parent instanceof ToolGroup ||
@@ -1001,10 +1088,33 @@ export function installTranscriptGroups(
             for (const group of groups) if (group.tells(component)) return true;
             return false;
         },
-        /** Whether a narrative round comes right after this message. */
+        /** Whether a narrative round, or a change card on the spine, comes right after this message. */
         leadsRound(component: Component) {
             const group = leading.get(component);
-            return !!group && groups.has(group);
+            if (group && groups.has(group)) return true;
+            const place = siblingsOf(component);
+            return !!place && changeCard(place.siblings[place.at + 1]);
+        },
+        /**
+         * Whether a narrative change goes on with the one before it, the same call to the same
+         * file past only messages a round runs through, so it hangs under that card's heading.
+         */
+        continuesEdit(id: string) {
+            const component = indexed.get(id);
+            if (!component || !changeCard(component)) return false;
+            const place = siblingsOf(component);
+            if (!place) return false;
+            let at = place.at - 1;
+            while (at >= 0 && crossable(place.siblings[at]!)) at--;
+            const previous = place.siblings[at];
+            if (!previous || !changeCard(previous)) return false;
+            const before = tool(previous);
+            const target = changeTarget(component);
+            return (
+                !!target &&
+                before.toolName === component.toolName &&
+                changeTarget(before) === target
+            );
         },
         isGrouped(id: string) {
             const component = indexed.get(id);
@@ -1044,6 +1154,12 @@ export function installTranscriptGroups(
             ungroup();
             if (toolPrototype.render === bridgedToolRender)
                 toolPrototype.render = originalToolRender;
+            if (toolPrototype.handleMouse === liftedToolMouse)
+                toolPrototype.handleMouse = originalToolMouse;
+            if (noticePrototype.render === seatedNoticeRender) {
+                if (ownNoticeRender) noticePrototype.render = ownNoticeRender;
+                else delete (noticePrototype as { render?: unknown }).render;
+            }
             if (prototype.addChild === installed.addChild) prototype.addChild = original.addChild;
             if (prototype.removeChild === installed.removeChild)
                 prototype.removeChild = original.removeChild;

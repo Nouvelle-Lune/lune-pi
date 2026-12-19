@@ -128,11 +128,28 @@ export interface LuneActivityEntry {
     fullOutputPath?: string;
 }
 
+/**
+ * How a narrative transcript tells an activity as one ledger row on its spine, such as
+ * `Finished 2 shells (npm test, npm run build)`.
+ */
+export interface LuneActivityTold {
+    /** The verb that leads the row, such as `Finished`. */
+    readonly verb: string;
+    /** The noun counted after the verb, such as `shell`. */
+    readonly one: string;
+    /** The noun for several entries; `one` with an `s` otherwise. */
+    readonly many?: string;
+    /** Names each entry before its summary, such as `reviewer: check the diff`. */
+    readonly named?: boolean;
+}
+
 export interface LuneActivity {
     title: string;
     readonly stage?: LuneStage;
     /** Leads the heading's attention counts, such as a total. */
     summary?: string;
+    /** Without it a narrative transcript leads the row with the title. */
+    readonly told?: LuneActivityTold;
     entries: readonly LuneActivityEntry[];
 }
 

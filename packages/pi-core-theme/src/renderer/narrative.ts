@@ -1,3 +1,4 @@
+import { posix, win32 } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -13,7 +14,7 @@ import {
 } from "../ui/style.ts";
 import type { CallStatus } from "./tool/activity.ts";
 import { attentionCounts } from "./tool/presentation.ts";
-import { fitSummary, singleLine } from "./tool/summary.ts";
+import { fitSummary, singleLine, toolSummary } from "./tool/summary.ts";
 
 const ELLIPSIS = "…";
 
@@ -147,6 +148,34 @@ export function phrase(name: string, background = false): Phrase {
     const base = baseName(name);
     if (background && COMMANDS === PHRASES.get(base)) return BACKGROUND;
     return PHRASES.get(base) ?? CALLS;
+}
+
+/** A change still under way, such as `Updating…`, hung under the card it goes on from. */
+export function changeUnderWay(theme: Theme, name: string): string {
+    return theme.fg("dim", `${phrase(name).live}${ELLIPSIS}`);
+}
+
+const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+/** A path inside a sentence, as a word ends there or the sentence goes on after it. */
+const pathAt = (path: string) => `${path.replace(REGEX_SPECIAL, "\\$&")}(?=[.,;:]?(?:\\s|$))`;
+/**
+ * A change's error without the path its heading already names, so Pi's `Could not find edits[2]
+ * in /abs/a.ts.` reads `Could not find edits[2].`; any other mention of it reads as the heading does.
+ */
+export function changeError(error: string, args: Record<string, unknown>, cwd?: string): string {
+    const raw = singleLine(args.path ?? args.file_path);
+    if (!raw) return error;
+    const api = posix.isAbsolute(raw) ? posix : win32.isAbsolute(raw) ? win32 : undefined;
+    const absolute = api ? raw : cwd ? posix.resolve(cwd, raw) : raw;
+    const shown = toolSummary("edit", { path: raw }, cwd);
+    let told = error;
+    for (const path of [...new Set([absolute, raw])].sort((a, b) => b.length - a.length)) {
+        told = told
+            .replace(new RegExp(`\\s+(?:in|to|of|at)\\s+${pathAt(path)}`, "g"), "")
+            .replace(new RegExp(`:\\s*${pathAt(path)}`, "g"), "")
+            .replaceAll(path, shown);
+    }
+    return told;
 }
 
 export interface DigestCall {

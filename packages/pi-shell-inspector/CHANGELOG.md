@@ -13,7 +13,9 @@
   `kill_background_shell` register Lune tool presenters, so the theme draws them as staged tool rows
   with job metadata and screen output behind `[+] more`. Foreground `bash` keeps Pi's own
   `$ <command>` row, labels are stripped of terminal control sequences, and a failed background call
-  keeps the theme's red error summary. Without the theme nothing changes.
+  keeps the theme's red error summary. Without the theme nothing changes. In the theme's
+  `narrative` tool display, a settled-shell notice shows as one row on the turn, such as
+  `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens it.
 
 ### Fixed
 

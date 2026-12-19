@@ -2,13 +2,14 @@ import { readFile } from "node:fs/promises";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
     truncateToWidth,
+    visibleWidth,
     wrapTextWithAnsi,
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
 import type { LuneActivity, LuneActivityEntry } from "../protocol.ts";
-import { Disclosure, openHint } from "../ui/disclosure.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
@@ -16,6 +17,7 @@ import {
     branch,
     hoverText,
     meta,
+    SHOW_MORE,
     stageText,
     statusMark,
     toolStage,
@@ -24,9 +26,11 @@ import {
 } from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { framedRow, HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "./cards.ts";
-import { narrative } from "./narrative.ts";
+import { isLive, ledgerLine, type LedgerRow } from "./ledger.ts";
+import { narrative, type Phrase } from "./narrative.ts";
+import { SPINE_GUTTER, spineRail, spineSlot, type SpineSlot } from "./spine.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
-import { attentionCounts, renderToolLine } from "./tool/presentation.ts";
+import { attentionCounts, formatDuration, renderToolLine } from "./tool/presentation.ts";
 
 // Bodies start under the entry name, past the tree branch and status mark.
 const BODY_INDENT = "    ";
@@ -89,6 +93,8 @@ export class ActivityCard implements Component {
         { target: object; title: string; content: OutputContent }
     >();
     private rendered: { key: unknown[]; lines: string[] } | undefined;
+    /** Columns the open card sits right of, while it hangs from the spine rail. */
+    private indent = 0;
 
     /** Without a surface key the card has no click targets and follows Pi's expand toggle alone. */
     constructor(
@@ -118,6 +124,11 @@ export class ActivityCard implements Component {
     }
     render(width: number): string[] {
         const running = this.activity.entries.some((entry) => entry.status === "running");
+        // A narrative transcript seats the card on its spine: collapsed as one ledger row, open as
+        // its box hung from the rail inside a turn.
+        const slot = narrative() ? spineSlot() : undefined;
+        const seat = slot && (!this.state.expanded || slot.continued) ? slot : undefined;
+        if (seat) seat.seated = true;
         const key = [
             width,
             this.theme.colors,
@@ -126,16 +137,68 @@ export class ActivityCard implements Component {
             this.state.expanded,
             this.hovered,
             this.hoveredOutput,
+            seat?.lead,
         ];
         const previous = this.rendered?.key;
         if (previous?.every((value, index) => value === key[index])) return this.rendered!.lines;
-        const lines = this.lines(width);
+        this.indent = seat && this.state.expanded ? SPINE_GUTTER : 0;
+        const lines = seat ? this.seated(width, seat) : this.lines(width);
         this.rendered = { key, lines };
         return lines;
     }
-    handleMouse(event: TuiMouseEvent) {
+    /** The card on the spine: one ledger row while collapsed, the open box beside the rail. */
+    private seated(width: number, slot: SpineSlot): string[] {
+        if (this.state.expanded) {
+            const rail = spineRail(this.theme);
+            return this.lines(Math.max(1, width - SPINE_GUTTER)).map(
+                (line, index) => `${index === 0 ? slot.lead : rail}${line}`,
+            );
+        }
+        const theme = this.theme;
+        const safeWidth = Math.max(1, width - 1);
+        const { entries, told, title } = this.activity;
+        const phrase: Phrase = told
+            ? {
+                  done: told.verb,
+                  live: told.verb,
+                  one: told.one,
+                  many: told.many ?? `${told.one}s`,
+              }
+            : { done: title, live: title, one: "", many: "", bare: true };
+        const row: LedgerRow = {
+            phrase,
+            live: entries.some((entry) => isLive(entry.status)),
+            calls: entries.map((entry) => ({
+                name: entry.name,
+                status: entry.status,
+                summary:
+                    told?.named && entry.summary
+                        ? `${entry.name}: ${entry.summary}`
+                        : (entry.summary ?? ""),
+                stage: validStage(entry.stage) ?? validStage(this.activity.stage),
+                detail:
+                    entries.length === 1
+                        ? meta(theme, [entry.detail, formatDuration(entry.durationMs)]) || undefined
+                        : undefined,
+            })),
+        };
+        this.header.reset();
+        this.hints.length = 0;
+        this.outputRows.clear();
+        const room = leadRoom(safeWidth, SHOW_MORE) - visibleWidth(slot.lead);
+        const line = `${slot.lead}${ledgerLine(theme, row, Math.max(1, room))}`;
+        return [
+            this.interaction
+                ? this.header.render(theme, safeWidth, 0, this.hovered, line, undefined, "right")
+                : truncateToWidth(line, safeWidth, ""),
+        ];
+    }
+    handleMouse(pointer: TuiMouseEvent) {
         const interaction = this.interaction;
         if (!interaction || !config.fullscreenMouse) return undefined;
+        const event = this.indent
+            ? { ...pointer, x: pointer.x - this.indent, width: pointer.width - this.indent }
+            : pointer;
         const { hover } = interaction;
         const expanded = this.state.expanded;
         const output = this.outputRows.get(event.y);

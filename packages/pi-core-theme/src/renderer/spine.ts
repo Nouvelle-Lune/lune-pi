@@ -1,5 +1,6 @@
 import {
     AssistantMessageComponent,
+    CustomMessageComponent,
     ToolExecutionComponent,
     UserMessageComponent,
     type Theme,
@@ -139,6 +140,37 @@ export class SpineProse implements Component {
     }
 }
 
+/**
+ * Where a notice that arrives between transcript rows sits on the spine. The transcript opens a
+ * slot around the notice's render; a surface that tells itself as one spine row takes it.
+ */
+export interface SpineSlot {
+    /** What the row starts with: the rail inside a turn, a blank gutter outside one. */
+    readonly lead: string;
+    /** True when the notice arrives while a turn is still open. */
+    readonly continued: boolean;
+    /** Set by the surface that took the slot, so the notice drops Pi's gap above it. */
+    seated: boolean;
+}
+
+let currentSlot: SpineSlot | undefined;
+
+/** Renders inside a spine slot, which surfaces read through `spineSlot()`. */
+export function withSpineSlot<T>(slot: SpineSlot, render: () => T): T {
+    const previous = currentSlot;
+    currentSlot = slot;
+    try {
+        return render();
+    } finally {
+        currentSlot = previous;
+    }
+}
+
+/** The slot of the notice rendering now, if any. */
+export function spineSlot(): SpineSlot | undefined {
+    return currentSlot;
+}
+
 export interface SpineRole {
     /** True when an earlier thinking block or tool call in the same turn already opened the spine. */
     readonly continued: boolean;
@@ -192,7 +224,7 @@ export class SpineTracker {
         return this.leads.get(component);
     }
 
-    /** Where an assistant message sat in its container when the turns were last followed. */
+    /** Where a component sat in its container when the turns were last followed. */
     place(component: Component): { parent: Container; index: number } | undefined {
         return this.places.get(component);
     }
@@ -200,14 +232,14 @@ export class SpineTracker {
     /**
      * Follows narrative turns through a container. A turn runs through its messages and tool
      * calls, `inRound` telling those already grouped, and ends with the message that closes it or
-     * at anything else.
+     * at anything else. A notice arriving mid-turn stays inside it, so the turn keeps one heading.
      */
     follow(parent: Container, inRound: (component: Component) => boolean): void {
         let lead: ThoughtLead | undefined;
         parent.children.forEach((child, index) => {
+            this.places.set(child, { parent, index });
             if (child instanceof AssistantMessageComponent) {
                 this.leads.set(child, lead);
-                this.places.set(child, { parent, index });
                 const message = (child as unknown as { lastMessage?: AssistantMessage })
                     .lastMessage;
                 if (message)
@@ -215,6 +247,7 @@ export class SpineTracker {
             } else if (
                 !(child instanceof Spacer) &&
                 !(child instanceof ToolExecutionComponent) &&
+                !(child instanceof CustomMessageComponent) &&
                 !inRound(child)
             )
                 lead = undefined;
@@ -228,18 +261,24 @@ export class SpineTracker {
     ): boolean {
         this.follow(parent, (child) => isToolGroup(child) || inRound(child));
         let inTurn = false;
+        // Whether the last turn row still waits on more: a notice arriving now sits inside it.
+        let open = false;
         let changed = false;
+        const assign = (child: Component, continued: boolean) => {
+            const previous = this.roles.get(child);
+            if (!previous || previous.continued !== continued) {
+                this.roles.set(child, { continued });
+                changed = true;
+            }
+        };
         for (const child of parent.children) {
             if (child instanceof UserMessageComponent) {
                 inTurn = false;
+                open = false;
                 continue;
             }
             if (child instanceof AssistantMessageComponent) {
-                const previous = this.roles.get(child);
-                if (!previous || previous.continued !== inTurn) {
-                    this.roles.set(child, { continued: inTurn });
-                    changed = true;
-                }
+                assign(child, inTurn);
                 const internal = child as unknown as {
                     lastMessage?: AssistantMessage;
                     hasToolCalls?: boolean;
@@ -258,19 +297,24 @@ export class SpineTracker {
                     ) ?? false;
                 if (hasThinking || hasTools) inTurn = true;
                 else if (hasText && !hasTools) inTurn = false;
+                open = message ? !closesTurn(message) : hasTools;
                 continue;
             }
             if (child instanceof ToolExecutionComponent || isToolGroup(child)) {
-                const previous = this.roles.get(child);
-                if (!previous || previous.continued !== inTurn) {
-                    this.roles.set(child, { continued: inTurn });
-                    changed = true;
-                }
+                assign(child, inTurn);
                 inTurn = true;
+                open = true;
+                continue;
+            }
+            if (child instanceof CustomMessageComponent) {
+                assign(child, open);
+                // A notice after the turn closed starts the next stretch on its own.
+                if (!open) inTurn = false;
                 continue;
             }
             if (child.constructor?.name?.includes("Summary")) {
                 inTurn = false;
+                open = false;
             }
         }
         if (changed) this.version++;

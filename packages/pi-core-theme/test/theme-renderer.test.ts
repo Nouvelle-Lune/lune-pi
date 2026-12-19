@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import {
     AssistantMessageComponent,
+    CustomMessageComponent,
     getMarkdownTheme,
     type Theme,
     initTheme,
@@ -58,6 +59,7 @@ import {
 } from "../src/ui/style.ts";
 import { framedRow, RESULT_LEAD } from "../src/renderer/cards.ts";
 import { FOLD_HEAD, FOLD_LIMIT } from "../src/renderer/ledger.ts";
+import { phrase } from "../src/renderer/narrative.ts";
 import {
     SPINE_GUTTER,
     SpineProse,
@@ -4527,3 +4529,282 @@ for (const mode of ["on", "compact"] as const) {
         assert.equal(thoughtRows(runtime).length, 0);
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Notices on the narrative spine
+// ---------------------------------------------------------------------------------------------
+const noticeMessage = (customType = "notice") =>
+    ({
+        role: "custom",
+        customType,
+        content: "notice text",
+        display: true,
+        timestamp: 1,
+    }) as ConstructorParameters<typeof CustomMessageComponent>[0];
+const assistantOf = (content: TurnBlock[], stopReason = "toolUse") =>
+    new AssistantMessageComponent(turnMessage(content, stopReason), true, getMarkdownTheme());
+const callingContent = (): TurnBlock[] => [
+    { type: "thinking", thinking: "plan" },
+    toolCallBlock("call-x", "echo x"),
+];
+
+test("a notice that arrives while the turn is open continues the turn, and one after it closed does not", (t) => {
+    fixture(t, "narrative");
+    const tracker = new SpineTracker();
+    const container = new Container();
+    const open = new CustomMessageComponent(noticeMessage());
+    const closed = new CustomMessageComponent(noticeMessage());
+    const afterUser = new CustomMessageComponent(noticeMessage());
+    container.children = [
+        assistantOf(callingContent()),
+        open,
+        assistantOf([{ type: "text", text: "done" }], "stop"),
+        closed,
+        new UserMessageComponent("next", getMarkdownTheme()),
+        afterUser,
+    ];
+    tracker.sync(container, () => false);
+    assert.equal(tracker.role(open).continued, true);
+    assert.equal(tracker.role(closed).continued, false);
+    assert.equal(tracker.role(afterUser).continued, false);
+});
+
+test("a notice after a tool card that is still in the turn continues it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const tracker = new SpineTracker();
+    const container = new Container();
+    const card = runtime.add("read", { path: "a.ts" }, undefined, false);
+    runtime.chat.removeChild(card);
+    const notice = new CustomMessageComponent(noticeMessage());
+    container.children = [card, notice];
+    tracker.sync(container, () => false);
+    assert.equal(tracker.role(notice).continued, true);
+});
+
+test("a notice between two messages of a turn leaves the turn's lead in place", (t) => {
+    fixture(t, "narrative");
+    const calling = () => assistantOf(callingContent());
+    const withNotice = new SpineTracker();
+    const firstA = calling();
+    const secondA = calling();
+    const containerA = new Container();
+    containerA.children = [firstA, new CustomMessageComponent(noticeMessage()), secondA];
+    withNotice.follow(containerA, () => false);
+    // Anything else between the messages ends the turn's lead.
+    const withText = new SpineTracker();
+    const firstB = calling();
+    const secondB = calling();
+    const containerB = new Container();
+    containerB.children = [firstB, new Text("other", 0, 0), secondB];
+    withText.follow(containerB, () => false);
+    // A message's lead is the one its turn carried in, so the second message names the first.
+    assert.equal(withNotice.lead(secondA)?.assistant, firstA);
+    assert.equal(withText.lead(secondB), undefined);
+});
+
+test("following a container records where every child sits, not only assistant messages", (t) => {
+    fixture(t, "narrative");
+    const tracker = new SpineTracker();
+    const container = new Container();
+    const notice = new CustomMessageComponent(noticeMessage());
+    const other = new Text("other", 0, 0);
+    container.children = [assistantOf(callingContent()), notice, other];
+    tracker.follow(container, () => false);
+    assert.deepEqual(tracker.place(notice), { parent: container, index: 1 });
+    assert.deepEqual(tracker.place(other), { parent: container, index: 2 });
+});
+
+const editCallBlock = (id: string, path: string): TurnBlock => ({
+    type: "toolCall",
+    id,
+    name: "edit",
+    arguments: { path },
+});
+const published = () =>
+    (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as LuneThemeRenderer;
+const TOLD = { verb: "Finished", one: "shell" } as const;
+/** A custom message whose renderer draws the activity as Core Theme's own card, as a Lune notice does. */
+const addNotice = (runtime: TurnFixture, entries: string[] = ["npm test"]) => {
+    const activity = {
+        title: "notice",
+        told: TOLD,
+        entries: entries.map((summary) => ({ name: "bash", status: "done" as const, summary })),
+    };
+    const message = noticeMessage();
+    const component = new CustomMessageComponent(message, (_message, options) =>
+        published().renderActivity(
+            activity,
+            { expanded: options.expanded, key: message },
+            runtime.theme,
+        ),
+    );
+    runtime.chat.addChild(component);
+    return component;
+};
+/** An assistant message calling an edit, then the card Pi mounts for that call. */
+const addEditTurn = (runtime: TurnFixture, clock: ReturnType<typeof turnClock>, path: string) => {
+    const message = turnMessage([
+        { type: "thinking", thinking: "plan" },
+        editCallBlock(`edit-${turnStamp}`, path),
+    ]);
+    addAssistant(runtime, message);
+    settleThinking(runtime, clock, message, 500);
+};
+
+test("a notice told on the spine continues its turn as one ledger row with no gap above it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const before = chatRows(runtime).length;
+    addNotice(runtime);
+    const rows = chatRows(runtime);
+    const added = rows.slice(before);
+    assert.equal(added.length, 1, rows.join("\n"));
+    assert.ok(added[0]!.includes(TOLD.verb), added[0]);
+    assert.ok(added[0]!.startsWith(plainRail(runtime)), added[0]);
+});
+
+test("a notice after the turn closed keeps a blank gap above it and sits on a blank gutter", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    const before = chatRows(runtime).length;
+    addNotice(runtime);
+    const added = chatRows(runtime).slice(before);
+    assert.equal(added.length, 2, added.join("\n"));
+    assert.equal(added[0]!.trim(), "");
+    assert.ok(added[1]!.includes(TOLD.verb), added[1]);
+    assert.ok(!added[1]!.startsWith(plainRail(runtime)), added[1]);
+});
+
+test("a notice outside narrative mode keeps Pi's leading gap and its heading card", (t) => {
+    const runtime = fixture(t, "on");
+    const notice = addNotice(runtime);
+    const rows = lines(notice);
+    assert.equal(rows[0]!.trim(), "");
+    assert.match(rows[1]!, /notice/);
+});
+
+test("disposing the host restores the notice render and the tool mouse handler it patched", (t) => {
+    const toolMouse = ToolExecutionComponent.prototype.handleMouse;
+    const toolRender = ToolExecutionComponent.prototype.render;
+    const noticeRender = CustomMessageComponent.prototype.render;
+    const ownedBefore = Object.hasOwn(CustomMessageComponent.prototype, "render");
+    const runtime = fixture(t, "narrative");
+    assert.notEqual(CustomMessageComponent.prototype.render, noticeRender, "mount patches it");
+    assert.notEqual(ToolExecutionComponent.prototype.handleMouse, toolMouse);
+
+    runtime.mounted.dispose();
+
+    assert.equal(CustomMessageComponent.prototype.render, noticeRender);
+    assert.equal(Object.hasOwn(CustomMessageComponent.prototype, "render"), ownedBefore);
+    assert.equal(ToolExecutionComponent.prototype.handleMouse, toolMouse);
+    assert.equal(ToolExecutionComponent.prototype.render, toolRender);
+});
+
+test("a narrative edit card continuing a turn drops its leading blank row and still takes clicks", (t) => {
+    const runtime = fixture(t, "narrative");
+    setConfig({ ...config, editDiffCollapsedLines: PREVIEW });
+    const clock = turnClock(t);
+    addEditTurn(runtime, clock, "src/a.ts");
+    const card = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
+
+    const rows = lines(card);
+    assert.match(rows[0]!, /Update\(src\/a\.ts\)/, "the heading is the first row");
+    clickLabel(card, SHOW_MORE);
+    assert.match(lines(card)[0]!, LESS, "the click reached the heading's row");
+});
+
+test("a narrative edit card outside a turn keeps Pi's leading blank row", (t) => {
+    const runtime = fixture(t, "narrative");
+    const alone = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
+    assert.equal(lines(alone)[0]!.trim(), "");
+});
+
+test("a narrative edit card leads a round, so one rail row separates it from the prose before it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const message = turnMessage([
+        { type: "thinking", thinking: "plan" },
+        { type: "text", text: "Starting now." },
+        editCallBlock("edit-1", "src/a.ts"),
+    ]);
+    addAssistant(runtime, message);
+    settleThinking(runtime, clock, message, 1000);
+    runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const rows = chatRows(runtime);
+    const prose = rows.findIndex((row) => row.includes("Starting now."));
+    const heading = rows.findIndex((row) => row.includes("Update(src/a.ts)"));
+    assert.ok(prose >= 0 && heading > prose, rows.join("\n"));
+    assert.equal(heading - prose, 2, rows.join("\n"));
+    assert.ok(rows[prose + 1]!.trim().length <= 2, rows.join("\n"));
+});
+
+const nonBlank = (component: Component) => lines(component).filter((row) => row.trim() !== "");
+
+test("a narrative edit of the file the card before it changed hangs one follow row instead of a new heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const second = runtime.add("edit", { path: "src/a.ts" }, editResult(5, 0), false);
+    assert.match(nonBlank(first)[0]!, /Update\(src\/a\.ts\)/);
+    const rows = nonBlank(second);
+    assert.equal(rows.length, 1, rows.join("\n"));
+    assert.doesNotMatch(rows[0]!, /Update\(/);
+    assert.ok(rows[0]!.includes(`${RESULT_LEAD}Added 5 lines`), rows[0]);
+    assert.match(rows[0]!, MORE);
+});
+
+test("an edit following a card that changed another file, or with another tool, keeps its own heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const otherFile = runtime.add("edit", { path: "src/b.ts" }, editResult(2, 1), false);
+    const write = runtime.add(
+        "write",
+        { path: "src/b.ts", content: "x" },
+        { content: [{ type: "text", text: "ok" }], details: undefined },
+        false,
+    );
+    assert.match(nonBlank(otherFile)[0]!, /Update\(src\/b\.ts\)/);
+    assert.match(nonBlank(write)[0]!, /Write\(src\/b\.ts\)/);
+});
+
+test("an edit of the same file past a message that speaks keeps its own heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    addAssistant(runtime, turnMessage([{ type: "text", text: "Now the rest." }], "stop"));
+    const second = runtime.add("edit", { path: "src/a.ts" }, editResult(5, 0), false);
+    assert.match(nonBlank(second)[0]!, /Update\(src\/a\.ts\)/);
+});
+
+test("a narrative edit that continues an earlier one shows only a live row while it runs", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const second = runtime.add(
+        "edit",
+        { path: "src/a.ts" },
+        { content: [], details: undefined },
+        false,
+        true,
+    );
+    const rows = nonBlank(second);
+    assert.equal(rows.length, 1, rows.join("\n"));
+    assert.ok(rows[0]!.includes(phrase("edit").live), rows[0]);
+    assert.doesNotMatch(rows[0]!, /Update\(/);
+});
+
+test("a failed narrative edit tells its error without the path its heading names", (t) => {
+    const runtime = fixture(t, "narrative");
+    const card = runtime.add("edit", { path: "src/a.ts" }, editResult(1, 1), false);
+    card.updateResult({
+        content: [{ type: "text", text: "Could not find edits[2] in src/a.ts." }],
+        isError: true,
+        details: undefined,
+    });
+    const rows = nonBlank(card);
+    assert.match(rows[0]!, /Update\(src\/a\.ts\)/);
+    assert.ok(rows[1]!.includes("Could not find edits[2]"), rows[1]);
+    assert.ok(!rows[1]!.includes("src/a.ts"), rows[1]);
+});
+
+const plainRail = (runtime: TurnFixture) => stripVTControlCharacters(spineRail(runtime.theme));
