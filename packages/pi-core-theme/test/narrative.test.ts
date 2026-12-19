@@ -5,12 +5,17 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import {
     digestClauses,
+    changeCounts,
+    changeTitle,
     digestLine,
+    fileEditVerb,
+    firstSentence,
     formatSeconds,
     isFileEdit,
     stopNotice,
     thoughtHeading,
     wordless,
+    writeCount,
     type DigestCall,
 } from "../src/renderer/narrative.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -18,6 +23,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import { carryLead } from "../src/renderer/spine.ts";
 import { runExtent } from "../src/renderer/thinking-content.ts";
 import { leadRoom } from "../src/ui/disclosure.ts";
+import { RESULT_LEAD } from "../src/renderer/cards.ts";
 import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
 import { Value } from "typebox/value";
 import { themeSchema } from "../src/settings.ts";
@@ -64,7 +70,7 @@ test("a digest maps kinds by base tool name and falls back to tools", () => {
     );
     assert.equal(
         actual,
-        "Read 1 file, searched 1 pattern, ran 2 commands, searched 1 web query, called 1 tool",
+        "Read 1 file, searched 1 pattern, ran 1 command, checked 1 shell, searched 1 web query, called 1 tool",
     );
 });
 
@@ -227,8 +233,16 @@ test("the settings panel offers narrative as a mode choice with a preview", () =
         .preview({ value: "narrative", values: {}, scope: "global", theme: theme() })
         .render(100)
         .map(plain);
-    assert.ok(rows.some((row) => /Thought for/.test(row)));
-    assert.ok(rows.some((row) => /Read 2 files, ran 1 command/.test(row)));
+    const thought = rows.findIndex((row) => /Thought for/.test(row));
+    const read = rows.findIndex((row) => /● Read 2 files \(.+\)/.test(row));
+    const ran = rows.findIndex((row) => /● Ran \(.+\)/.test(row));
+    const update = rows.findIndex((row) => /● Update\(.+\)/.test(row));
+    assert.ok(thought >= 0 && read >= 0 && ran >= 0 && update >= 0, rows.join("\n"));
+    assert.ok(
+        thought < read && read < ran && ran < update,
+        "Thought, ledger rows, then the change",
+    );
+    assert.ok(rows[update + 1]!.includes(`${RESULT_LEAD}Added 1 line, removed 1 line`));
 });
 
 type Block = AssistantMessage["content"][number];
@@ -283,4 +297,52 @@ test("a turn lead is the first run with a thought, skipping empty runs and honou
     assert.equal(carryLead(assistant, message([thinking(""), call]), undefined), undefined);
     const lead = { assistant: other, start: 5 };
     assert.equal(carryLead(assistant, body, lead), lead, "an existing lead is returned unchanged");
+});
+
+test("a file edit's verb names its change and other tools keep their name", () => {
+    assert.equal(fileEditVerb("edit"), "Update");
+    assert.equal(fileEditVerb("write"), "Write");
+    assert.equal(fileEditVerb("read"), "read");
+});
+
+test("a change heading reads Verb(path) after its status mark and the path gives way to the width", () => {
+    const change = {
+        status: "done",
+        verb: "Update",
+        stage: "edit",
+        path: "src/deep/a.ts",
+    } as const;
+    assert.match(plain(changeTitle(theme(), change, 80)), /^● Update\(src\/deep\/a\.ts\)$/);
+    const narrow = plain(changeTitle(theme(), change, 20));
+    assert.ok(visibleWidth(narrow) <= 20, narrow);
+    assert.match(narrow, /^● Update\(.*\)$/);
+});
+
+test("change counts name added and removed lines, singular or plural, and omit a zero part", () => {
+    assert.equal(plain(changeCounts(theme(), 3, 1)), "Added 3 lines, removed 1 line");
+    assert.equal(plain(changeCounts(theme(), 1, 2)), "Added 1 line, removed 2 lines");
+    assert.equal(plain(changeCounts(theme(), 2, 0)), "Added 2 lines");
+    assert.equal(plain(changeCounts(theme(), 0, 5)), "Removed 5 lines");
+    assert.equal(changeCounts(theme(), 0, 0), "");
+});
+
+test("a write count names the lines written and the path", () => {
+    assert.equal(plain(writeCount(theme(), 9, "src/a.ts")), "Wrote 9 lines to src/a.ts");
+    assert.equal(plain(writeCount(theme(), 1, "a.ts")), "Wrote 1 line to a.ts");
+});
+
+test("a thought heading names its subject and drops it when the width leaves no room", () => {
+    const named = plain(thoughtHeading(theme(), 4200, "Find the timing"));
+    assert.equal(named, `${THINKING_MARK} Thought for 4.2s (Find the timing)`);
+    const bare = `${THINKING_MARK} Thought for 4.2s`;
+    assert.equal(
+        plain(thoughtHeading(theme(), 4200, "Find the timing", visibleWidth(bare) + 2)),
+        bare,
+    );
+});
+
+test("a first sentence ends at the first stop, drops markdown marks and falls back to the line", () => {
+    assert.equal(firstSentence("Find the **timing**. Then fix it."), "Find the timing.");
+    assert.equal(firstSentence("## Plan the change\nmore"), "Plan the change more");
+    assert.equal(firstSentence("v1.2 stays whole"), "v1.2 stays whole");
 });

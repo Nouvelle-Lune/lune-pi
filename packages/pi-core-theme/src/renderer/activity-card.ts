@@ -23,7 +23,8 @@ import {
     validStage,
 } from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
+import { framedRow, HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "./cards.ts";
+import { narrative } from "./narrative.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
 import { attentionCounts, renderToolLine } from "./tool/presentation.ts";
 
@@ -182,6 +183,8 @@ export class ActivityCard implements Component {
         const lead = `${statusMark(overallStatus(statuses), theme)} ${theme.bold(styledTitle)}`;
         const counts = meta(theme, [summary, ...attentionCounts(theme, statuses)]);
         const heading = counts ? `${lead}  ${counts}` : lead;
+        // A narrative transcript hangs a collapsed card's entries under its heading, without output.
+        const told = narrative() && !expanded;
         const frame = (row: string) =>
             expanded
                 ? framedRow(theme, row, width)
@@ -210,6 +213,28 @@ export class ActivityCard implements Component {
                     )
                   : truncateToWidth(heading, safeWidth, "…"),
         ];
+        if (told) {
+            const entryWidth = Math.max(1, safeWidth - RESULT_INDENT.length);
+            for (const [index, entry] of entries.entries())
+                lines.push(
+                    truncateToWidth(
+                        `${index === 0 ? theme.fg("dim", RESULT_LEAD) : RESULT_INDENT}${renderToolLine(
+                            theme,
+                            entryWidth,
+                            {
+                                ...entry,
+                                stage: entryStages[index],
+                                bold: false,
+                                summary: entry.summary ?? "",
+                            },
+                            "",
+                        )}`,
+                        safeWidth,
+                        "",
+                    ),
+                );
+            return lines;
+        }
         for (const [index, entry] of entries.entries()) {
             lines.push(
                 frame(

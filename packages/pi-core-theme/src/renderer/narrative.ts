@@ -1,19 +1,75 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
-import { inkText, meta, SEPARATOR, stageText, THINKING_MARK } from "../ui/style.ts";
+import {
+    inkText,
+    meta,
+    SEPARATOR,
+    stageText,
+    statusMark,
+    THINKING_MARK,
+    type Stage,
+} from "../ui/style.ts";
 import type { CallStatus } from "./tool/activity.ts";
 import { attentionCounts } from "./tool/presentation.ts";
+import { fitSummary, singleLine } from "./tool/summary.ts";
 
 const ELLIPSIS = "…";
 
 /** Narrative mode tells each tool round as one digest line between the assistant's prose. */
 export const narrative = () => config.mode === "narrative";
 
-/** Edits keep their own card in a narrative transcript, so a change is never folded away. */
-const FILE_EDITS = new Set(["edit", "write"]);
+/**
+ * Edits keep their own card in a narrative transcript, so a change is never folded away. Each
+ * card heads with its verb, such as `Update(src/a.ts)`.
+ */
+const FILE_EDITS = new Map([
+    ["edit", "Update"],
+    ["write", "Write"],
+]);
 export const isFileEdit = (name: string) => FILE_EDITS.has(name);
+export const fileEditVerb = (name: string) => FILE_EDITS.get(name) ?? name;
+
+/** A change's heading, such as `● Update(src/a.ts)`; the path gives way within `width`. */
+export function changeTitle(
+    theme: Theme,
+    change: { status: CallStatus; verb: string; stage: Stage; path: string; href?: string },
+    width: number,
+): string {
+    const head = `${statusMark(change.status, theme)} ${theme.bold(
+        stageText(theme, change.stage, change.verb),
+    )}`;
+    const path = fitSummary(change.path, width - visibleWidth(head) - visibleWidth("()"), 0);
+    return `${head}${theme.fg("muted", "(")}${theme.fg(
+        "text",
+        change.href ? hyperlink(path, change.href) : path,
+    )}${theme.fg("muted", ")")}`;
+}
+const lineCount = (theme: Theme, count: number) =>
+    `${theme.bold(inkText(theme, String(count)))} ${theme.fg("text", count === 1 ? "line" : "lines")}`;
+/** What an edit changed, such as `Added 3 lines, removed 1 line`; empty when nothing did. */
+export function changeCounts(theme: Theme, added: number, removed: number): string {
+    return (
+        [
+            ["Added", "added", added],
+            ["Removed", "removed", removed],
+        ] as const
+    )
+        .filter(([, , count]) => count > 0)
+        .map(
+            ([first, later, count], index) =>
+                `${theme.fg("text", index === 0 ? first : later)} ${lineCount(theme, count)}`,
+        )
+        .join(theme.fg("text", ", "));
+}
+/** What a write did, such as `Wrote 9 lines to src/a.ts`. */
+export function writeCount(theme: Theme, written: number, path: string, href?: string): string {
+    return `${theme.fg("text", "Wrote")} ${lineCount(theme, written)} ${theme.fg(
+        "text",
+        "to",
+    )} ${theme.fg("accent", href ? hyperlink(path, href) : path)}`;
+}
 
 /** Pi prints a notice under a reply cut off by its length, or stopped or failed before any call. */
 export function stopNotice(message: AssistantMessage): boolean {
@@ -32,34 +88,66 @@ export function wordless(message: AssistantMessage | undefined): boolean {
 }
 
 /** A kind of call as a digest names it: its verb in both tenses and its noun in both numbers. */
-interface Phrase {
+export interface Phrase {
     readonly done: string;
     readonly live: string;
     readonly one: string;
     readonly many: string;
+    /** A lone call drops its count, so one command reads `Ran (npm test)`. */
+    readonly bare?: boolean;
 }
-const CALLS: Phrase = { done: "Called", live: "Calling", one: "tool", many: "tools" };
-const COMMANDS: Phrase = { done: "Ran", live: "Running", one: "command", many: "commands" };
-const PATTERNS: Phrase = { done: "Searched", live: "Searching", one: "pattern", many: "patterns" };
-const QUERIES: Phrase = {
-    done: "Searched",
-    live: "Searching",
-    one: "web query",
-    many: "web queries",
-};
+const words = (done: string, live: string, one: string, many = `${one}s`): Phrase => ({
+    done,
+    live,
+    one,
+    many,
+});
+export const CALLS: Phrase = words("Called", "Calling", "tool");
+const COMMANDS: Phrase = { ...words("Ran", "Running", "command"), bare: true };
+const PATTERNS = words("Searched", "Searching", "pattern");
+const QUERIES = words("Searched", "Searching", "web query", "web queries");
+const AGENTS = (done: string, live: string) => words(done, live, "agent");
+const SHELLS = (done: string, live: string) => words(done, live, "shell");
+const QUESTIONS = (done: string, live: string) => words(done, live, "question");
+const NOTES = (done: string, live: string) => words(done, live, "memory note");
+/** A bash call that leaves its command running starts a shell rather than running a command. */
+const BACKGROUND = SHELLS("Started", "Starting");
 // Keyed by base name, so namespaced calls such as `fs.read` read the same as built-in tools.
 const PHRASES = new Map<string, Phrase>([
-    ["read", { done: "Read", live: "Reading", one: "file", many: "files" }],
+    ["read", words("Read", "Reading", "file")],
+    // A narrative edit keeps its own card; these name the edits a script such as codemode ran.
+    ["edit", words("Updated", "Updating", "file")],
+    ["write", words("Wrote", "Writing", "file")],
+    ["codemode", words("Ran", "Running", "script")],
     ["grep", PATTERNS],
     ["find", PATTERNS],
-    ["ls", { done: "Listed", live: "Listing", one: "directory", many: "directories" }],
+    ["ls", words("Listed", "Listing", "directory", "directories")],
     ["web_search", QUERIES],
     ["brave_web_search", QUERIES],
+    ["tool_search", words("Searched", "Searching", "tool query", "tool queries")],
     ["bash", COMMANDS],
     ["powershell", COMMANDS],
-    ["background_shell", COMMANDS],
+    ["background_shell", SHELLS("Checked", "Checking")],
+    ["kill_background_shell", SHELLS("Stopped", "Stopping")],
+    ["subagent_start", AGENTS("Started", "Starting")],
+    ["subagent_send", AGENTS("Messaged", "Messaging")],
+    ["subagent_status", AGENTS("Checked", "Checking")],
+    ["subagent_stop", AGENTS("Stopped", "Stopping")],
+    ["subagent_archive", AGENTS("Archived", "Archiving")],
+    ["ask_user_questions", QUESTIONS("Asked", "Asking")],
+    ["withdraw_user_questions", QUESTIONS("Withdrew", "Withdrawing")],
+    ["note_write", NOTES("Saved", "Saving")],
+    ["note_update", NOTES("Updated", "Updating")],
+    ["note_retract", NOTES("Retracted", "Retracting")],
+    ["memory_location", words("Located", "Locating", "memory folder")],
 ]);
-const phrase = (name: string) => PHRASES.get(name.slice(name.lastIndexOf(".") + 1)) ?? CALLS;
+export const baseName = (name: string) => name.slice(name.lastIndexOf(".") + 1);
+/** The phrase that names a call; `background` marks a shell call that keeps its command running. */
+export function phrase(name: string, background = false): Phrase {
+    const base = baseName(name);
+    if (background && COMMANDS === PHRASES.get(base)) return BACKGROUND;
+    return PHRASES.get(base) ?? CALLS;
+}
 
 export interface DigestCall {
     name: string;
@@ -128,12 +216,32 @@ export function digestLine(
     return `${story}${waiting}${tail}`;
 }
 
-/** A settled thought reads as past narration, such as `✻ Thought for 12.4s`. */
-export function thoughtHeading(theme: Theme, elapsedMs?: number): string {
-    const heading = `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thought")}`;
-    return elapsedMs
-        ? `${heading} ${theme.fg("muted", `for ${formatSeconds(elapsedMs)}`)}`
+/**
+ * A settled thought reads as past narration, such as `✻ Thought for 12.4s (Find the timing)`.
+ * What it was about gives way first when the row has no room for it.
+ */
+export function thoughtHeading(
+    theme: Theme,
+    elapsedMs?: number,
+    about?: string,
+    width = Number.POSITIVE_INFINITY,
+): string {
+    const mark = `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thought")}`;
+    const heading = elapsedMs
+        ? `${mark} ${theme.fg("muted", `for ${formatSeconds(elapsedMs)}`)}`
+        : mark;
+    const room = width - visibleWidth(heading) - visibleWidth(" ()");
+    const subject = about ? fitSummary(about, room, 0) : "";
+    return subject && subject !== ELLIPSIS
+        ? `${heading} ${theme.fg("muted", `(${subject})`)}`
         : heading;
+}
+
+/** A thought's first sentence, or the title its provider gave it, on one line. */
+export function firstSentence(text: string): string {
+    const line = singleLine(text.replace(/\*\*|__|`|^#+\s*/gm, ""));
+    const end = /[.!?。！？](?=\s|$)/.exec(line);
+    return end ? line.slice(0, end.index + 1) : line;
 }
 
 export function formatSeconds(milliseconds: number): string {

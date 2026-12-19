@@ -10,7 +10,10 @@ import type { Config } from "./config/config.ts";
 import { CallList } from "./ui/call-list.ts";
 import { Disclosure } from "./ui/disclosure.ts";
 import { renderToolLine } from "./renderer/tool/presentation.ts";
-import { digestLine, thoughtHeading } from "./renderer/narrative.ts";
+import { changeCounts, changeTitle, thoughtHeading } from "./renderer/narrative.ts";
+import { ledgerLine, ledgerRows } from "./renderer/ledger.ts";
+import { leadRoom } from "./ui/disclosure.ts";
+import { RESULT_LEAD } from "./renderer/cards.ts";
 import { SHOW_MORE } from "./ui/style.ts";
 
 const sampleDiff =
@@ -49,14 +52,14 @@ export function createThemePanel(header: HeaderOptions) {
             field("mode", {
                 label: "Style · Tool display",
                 description:
-                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells each round as one line between the replies and keeps edits open; off restores native Pi rendering. Requires Core theme to be enabled.",
+                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells each round as ledger rows between the replies, with each change under its own heading; off restores native Pi rendering. Requires Core theme to be enabled.",
                 choices: [
                     { value: "on", label: "on", description: "Lune cards and rich diffs" },
                     { value: "compact", label: "compact", description: "Collapsed tool rounds" },
                     {
                         value: "narrative",
                         label: "narrative",
-                        description: "One line per tool round",
+                        description: "Ledger rows and change summaries",
                     },
                     { value: "off", label: "off", description: "Native Pi tools" },
                 ],
@@ -77,28 +80,40 @@ export function createThemePanel(header: HeaderOptions) {
                               ]
                             : value === "narrative"
                               ? [
-                                    truncateToWidth(` ${thoughtHeading(theme, 4200)}`, width, ""),
                                     new Disclosure().render(
                                         theme,
                                         width,
-                                        1,
+                                        0,
                                         false,
-                                        `   ${digestLine(theme, [
-                                            { name: "read", status: "done" },
-                                            { name: "read", status: "done" },
-                                            { name: "bash", status: "done" },
-                                        ])}`,
+                                        ` ${thoughtHeading(theme, 4200, "Find the greeting", leadRoom(width, SHOW_MORE) - 1)}`,
+                                        SHOW_MORE,
+                                        "right",
+                                    ),
+                                    ...ledgerRows([
+                                        { name: "read", status: "done", summary: "src/greet.ts" },
+                                        { name: "read", status: "done", summary: "src/app.ts" },
+                                        { name: "bash", status: "done", summary: "npm test" },
+                                    ]).map((row) => ` ${ledgerLine(theme, row, width - 1)}`),
+                                    new Disclosure().render(
+                                        theme,
+                                        width,
+                                        3,
+                                        false,
+                                        ` ${changeTitle(
+                                            theme,
+                                            {
+                                                status: "done",
+                                                verb: "Update",
+                                                stage: "edit",
+                                                path: "src/greet.ts",
+                                            },
+                                            leadRoom(width, SHOW_MORE) - 1,
+                                        )}`,
                                         SHOW_MORE,
                                         "right",
                                     ),
                                     truncateToWidth(
-                                        ` ${renderToolLine(theme, width, {
-                                            name: "edit",
-                                            summary: "src/greet.ts",
-                                            status: "done",
-                                            durationMs: 12,
-                                            detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
-                                        })}`,
+                                        ` ${theme.fg("dim", RESULT_LEAD)}${changeCounts(theme, 1, 1)}`,
                                         width,
                                         "",
                                     ),
