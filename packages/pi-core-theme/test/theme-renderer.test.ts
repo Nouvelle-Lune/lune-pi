@@ -3988,3 +3988,264 @@ for (const mode of ["on", "compact"] as const) {
         assert.doesNotMatch(text, /Thought for/);
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Narrative turns: one Thought heading and one digest across a turn's wordless messages
+// ---------------------------------------------------------------------------------------------
+type TurnFixture = ReturnType<typeof fixture>;
+type TurnBlock = AssistantMessage["content"][number];
+const THOUGHT_ROWS = /Thought\b/;
+const turnClock = (t: TestContext) => {
+    let now = 1_000_000;
+    t.mock.method(Date, "now", () => now);
+    return { advance: (ms: number) => void (now += ms) };
+};
+let turnStamp = 9_000;
+const toolCallBlock = (id: string, command: string): TurnBlock => ({
+    type: "toolCall",
+    id,
+    name: "bash",
+    arguments: { command },
+});
+const turnMessage = (content: TurnBlock[], stopReason = "toolUse") =>
+    ({
+        role: "assistant",
+        content,
+        stopReason,
+        timestamp: turnStamp++,
+    }) as unknown as AssistantMessage;
+const addAssistant = (runtime: TurnFixture, message: AssistantMessage) => {
+    const assistant = new AssistantMessageComponent(message, true, getMarkdownTheme());
+    runtime.chat.addChild(assistant);
+    return assistant;
+};
+/** Streams each thinking block of a message and settles it, as Pi does, taking `elapsed` ms per block. */
+const settleThinking = (
+    runtime: TurnFixture,
+    clock: ReturnType<typeof turnClock>,
+    message: AssistantMessage,
+    elapsed: number,
+) => {
+    message.content.forEach((block, contentIndex) => {
+        if (block.type !== "thinking") return;
+        runtime.emit("message_update", {
+            message,
+            assistantMessageEvent: { type: "thinking_start", contentIndex },
+        });
+        clock.advance(elapsed);
+        runtime.emit("message_update", {
+            message,
+            assistantMessageEvent: { type: "thinking_end", contentIndex },
+        });
+    });
+    runtime.emit("message_end", { message });
+};
+interface Step {
+    thought: string;
+    command: string;
+    /** Milliseconds the thinking took; undefined adds the message without thinking events. */
+    elapsed?: number;
+    prose?: string;
+}
+/** Adds a message that thinks, optionally speaks, calls bash once, and then its tool execution. */
+const addStep = (runtime: TurnFixture, clock: ReturnType<typeof turnClock>, step: Step) => {
+    const id = `call-${turnStamp}`;
+    const content: TurnBlock[] = [{ type: "thinking", thinking: step.thought }];
+    if (step.prose) content.push({ type: "text", text: step.prose });
+    content.push(toolCallBlock(id, step.command));
+    const message = turnMessage(content);
+    const assistant = addAssistant(runtime, message);
+    if (step.elapsed !== undefined) settleThinking(runtime, clock, message, step.elapsed);
+    const card = runtime.add("bash", { command: step.command }, undefined, false);
+    return { assistant, card, message };
+};
+const chatRows = (runtime: TurnFixture) => lines(runtime.chat);
+const thoughtRows = (runtime: TurnFixture) =>
+    chatRows(runtime).filter((row) => THOUGHT_ROWS.test(row));
+const digestRows = (runtime: TurnFixture) =>
+    chatRows(runtime).filter((row) => /\b(?:Ran|Running) \d+ commands?/.test(row));
+
+test("narrative shows one Thought heading and one digest for a turn of wordless thinking messages", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    for (const name of ["one", "two", "three"])
+        addStep(runtime, clock, {
+            thought: `plan ${name}`,
+            command: `echo ${name}`,
+            elapsed: 1000,
+        });
+    const actualThoughts = thoughtRows(runtime);
+    const actualDigests = digestRows(runtime);
+    assert.equal(actualThoughts.length, 1, chatRows(runtime).join("\n"));
+    assert.equal(actualDigests.length, 1, chatRows(runtime).join("\n"));
+    assert.match(actualDigests[0]!, /Ran 3 commands/);
+});
+
+test("narrative starts a new digest after a message with prose but adds no Thought heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan one", command: "echo one", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "plan two", command: "echo two", elapsed: 1000 });
+    addStep(runtime, clock, {
+        thought: "plan three",
+        command: "echo three",
+        elapsed: 1000,
+        prose: "Halfway there.",
+    });
+    addStep(runtime, clock, { thought: "plan four", command: "echo four", elapsed: 1000 });
+    const rows = chatRows(runtime);
+    const actualDigests = digestRows(runtime);
+    assert.equal(thoughtRows(runtime).length, 1, rows.join("\n"));
+    assert.equal(actualDigests.length, 2, rows.join("\n"));
+    assert.match(actualDigests[0]!, /Ran 2 commands/);
+    assert.match(actualDigests[1]!, /Ran 2 commands/);
+    const prose = rows.findIndex((row) => row.includes("Halfway there."));
+    const digestAt = rows.lastIndexOf(actualDigests[1]!);
+    assert.ok(prose >= 0 && prose < digestAt, "the second digest comes after the prose");
+});
+
+test("narrative opens the single heading to every settled thought of the turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const first = addStep(runtime, clock, { thought: "alpha idea", command: "a", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "beta idea", command: "b", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "gamma idea", command: "c", elapsed: 1000 });
+    const collapsed = output(first.assistant);
+    assert.doesNotMatch(collapsed, /beta idea|gamma idea/);
+    clickLabel(first.assistant, SHOW_MORE);
+    const opened = output(first.assistant);
+    const order = ["alpha idea", "beta idea", "gamma idea"].map((text) => opened.indexOf(text));
+    assert.ok(
+        order.every((index) => index >= 0),
+        opened,
+    );
+    assert.deepEqual(
+        order,
+        [...order].sort((a, b) => a - b),
+        "runs appear in turn order",
+    );
+});
+
+test("narrative sums the thinking time of every run in the turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const first = addStep(runtime, clock, { thought: "one", command: "a", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "two", command: "b", elapsed: 2500 });
+    const actual = output(first.assistant);
+    assert.match(actual, /Thought for 3\.5s/);
+});
+
+test("narrative leaves the duration out when any run of the turn has no timing", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const first = addStep(runtime, clock, { thought: "one", command: "a", elapsed: 1000 });
+    // A restored session adds messages without thinking events, so this run has no timing.
+    addStep(runtime, clock, { thought: "two", command: "b" });
+    const actual = output(first.assistant);
+    assert.match(actual, new RegExp(`${THINKING_MARK} Thought +\\[\\+\\] more`));
+    assert.doesNotMatch(actual, /Thought for/);
+    assert.equal(thoughtRows(runtime).length, 1);
+});
+
+test("narrative renders a later streaming thought in place and folds it once it settles", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
+    const later = turnMessage([
+        { type: "thinking", thinking: "second plan" },
+        toolCallBlock("call-live", "b"),
+    ]);
+    const assistant = addAssistant(runtime, later);
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    const heading = (rows: string[]) => rows.filter((row) => /Thought\b|Thinking\b/.test(row));
+    assert.equal(heading(lines(assistant)).length, 1, "the live run speaks with its own heading");
+    assert.equal(heading(chatRows(runtime)).length, 2, "owner heading plus the live heading");
+    clock.advance(1500);
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
+    });
+    runtime.emit("message_end", { message: later });
+    runtime.add("bash", { command: "b" }, undefined, false);
+    assert.equal(heading(lines(assistant)).length, 0, "the settled run folds");
+    assert.equal(heading(chatRows(runtime)).length, 1, "only the owner's heading remains");
+});
+
+test("narrative gives a turn after a user message its own Thought heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "first turn", command: "a", elapsed: 1000 });
+    runtime.chat.addChild(new UserMessageComponent("next question", getMarkdownTheme()));
+    addStep(runtime, clock, { thought: "second turn", command: "b", elapsed: 1000 });
+    assert.equal(thoughtRows(runtime).length, 2, chatRows(runtime).join("\n"));
+});
+
+test("narrative closes a turn on an assistant message that calls no tool and heads the next turn anew", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "first turn", command: "a", elapsed: 1000 });
+    const closing = turnMessage(
+        [
+            { type: "thinking", thinking: "wrapping up" },
+            { type: "text", text: "All done." },
+        ],
+        "stop",
+    );
+    addAssistant(runtime, closing);
+    settleThinking(runtime, clock, closing, 500);
+    addStep(runtime, clock, { thought: "second turn", command: "b", elapsed: 1000 });
+    // The closing message still belongs to the first turn, so only the next turn adds a heading.
+    const rows = chatRows(runtime);
+    assert.equal(thoughtRows(runtime).length, 2, rows.join("\n"));
+    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.5s/, "the first turn sums its runs");
+});
+
+test("narrative leaves no extra row where a later thought folded", (t) => {
+    const clock = turnClock(t);
+    // The same turn, whose later message thinks nothing, is the row-for-row reference.
+    const reference = fixture(t, "narrative");
+    addStep(reference, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    addStep(reference, clock, { thought: "", command: "b", elapsed: 1000 });
+    const expected = chatRows(reference);
+    reference.mounted.dispose();
+
+    const folded = fixture(t, "narrative");
+    addStep(folded, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    addStep(folded, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+    const actual = chatRows(folded);
+    assert.equal(actual.length, expected.length, actual.join("\n"));
+    assert.deepEqual(
+        actual.map((row) => row.replace(/Thought for [\d.]+s/, "Thought")),
+        expected.map((row) => row.replace(/Thought for [\d.]+s/, "Thought")),
+    );
+});
+
+test("narrative joins calls added after a wordless message to the previous digest on both paths", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "plan three", command: "c", elapsed: 1000 });
+    const live = chatRows(runtime);
+    assert.equal(digestRows(runtime).length, 1, "incremental addChild path");
+    assert.match(digestRows(runtime)[0]!, /Ran 3 commands/);
+    runtime.emit("session_tree", {});
+    const regrouped = chatRows(runtime);
+    assert.deepEqual(regrouped, live, "regrouping yields the same rows");
+    assert.equal(digestRows(runtime).length, 1);
+});
+
+for (const mode of ["on", "compact"] as const) {
+    test(`${mode} keeps one Thinking heading per message across a multi-message turn`, (t) => {
+        const runtime = fixture(t, mode);
+        const clock = turnClock(t);
+        for (const name of ["one", "two", "three"])
+            addStep(runtime, clock, { thought: `plan ${name}`, command: name, elapsed: 1000 });
+        const actual = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
+        assert.equal(actual.length, 3, chatRows(runtime).join("\n"));
+        assert.equal(thoughtRows(runtime).length, 0);
+    });
+}

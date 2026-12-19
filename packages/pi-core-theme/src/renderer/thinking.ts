@@ -16,6 +16,7 @@ import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { SEPARATOR, SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
 import {
+    carryLead,
     SPINE_GUTTER,
     SpineConnector,
     SpineProse,
@@ -24,7 +25,7 @@ import {
     spineRail,
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
-import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
+import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 import { formatSeconds, narrative, thoughtHeading } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
@@ -40,6 +41,11 @@ interface AssistantInternals extends Component {
 }
 interface ThinkingState {
     expanded: boolean;
+}
+/** One settled thought of a narrative turn, in whichever message of the turn it came. */
+interface TurnRun {
+    readonly message: AssistantMessage;
+    readonly start: number;
 }
 
 /** Thinking run assembly and plain-text preview, with Lune lifecycle and native prose. */
@@ -78,6 +84,47 @@ export function installThinking(
     const key = (timestamp: number, index: number) => `${timestamp}:${index}`;
     const equal = (previous: readonly unknown[] | undefined, next: readonly unknown[]) =>
         previous?.length === next.length && previous.every((value, index) => value === next[index]);
+    const thinkingNow = (message: AssistantMessage, start: number, end: number) =>
+        active?.timestamp === message.timestamp && active.index >= start && active.index <= end;
+    /** The settled thoughts a narrative heading stands for: its own and each later one in its turn. */
+    const turnOf = (owner: AssistantInternals, start: number) => {
+        const runs: TurnRun[] = [];
+        const collect = (assistant: AssistantInternals, from: number) => {
+            const message = assistant.lastMessage;
+            if (!message) return;
+            for (let index = from; index < message.content.length; index++) {
+                if (message.content[index]!.type !== "thinking") continue;
+                const { end, thought } = runExtent(message, index);
+                // A live run speaks where it is until it settles.
+                if (thought && !thinkingNow(message, index, end))
+                    runs.push({ message, start: index });
+                index = end;
+            }
+        };
+        collect(owner, start);
+        const place = spine.place(owner);
+        if (!place) return runs;
+        const siblings = place.parent.children;
+        const at = siblings[place.index] === owner ? place.index : siblings.indexOf(owner);
+        for (let index = at + 1; at >= 0 && index < siblings.length; index++) {
+            const sibling = siblings[index]!;
+            if (!(sibling instanceof AssistantMessageComponent)) continue;
+            const lead = spine.lead(sibling);
+            if (lead?.assistant !== owner || lead.start !== start) break;
+            collect(sibling as unknown as AssistantInternals, 0);
+        }
+        return runs;
+    };
+    /** Thinking time across a turn's settled runs, kept only when every one of them was timed. */
+    const thoughtFor = (runs: readonly TurnRun[]) => {
+        let total = 0;
+        for (const run of runs) {
+            const spent = durations.get(key(run.message.timestamp, run.start));
+            if (spent === undefined) return undefined;
+            total += spent;
+        }
+        return total;
+    };
 
     class ThinkingCard implements Component {
         private text = "";
@@ -127,6 +174,16 @@ export function installThinking(
             this.rendered = undefined;
             this.layout = undefined;
         }
+        /** A settled narrative thought after its turn's first one speaks through that heading. */
+        get folded() {
+            const message = this.assistant.lastMessage;
+            return (
+                narrative() &&
+                !!message &&
+                !this.running &&
+                !!carryLead(this.assistant, message, spine.lead(this.assistant), this.start)
+            );
+        }
         private get running() {
             return (
                 active?.timestamp === this.timestamp &&
@@ -135,6 +192,8 @@ export function installThinking(
             );
         }
         render(width: number) {
+            const narrated = narrative();
+            if (narrated && this.folded) return [];
             const theme = context.ui.theme;
             const open = this.state.expanded;
             const hovered = hover.has(this.state);
@@ -143,15 +202,28 @@ export function installThinking(
             const safeWidth = Math.max(1, width - 1);
             const boxWidth = Math.max(1, width - SPINE_GUTTER);
             const inner = open ? Math.max(1, boxWidth - 3) : Math.max(1, safeWidth - SPINE_GUTTER);
+            // A narrative heading tells its whole turn: each settled thought and their summed time.
+            const runs = narrated ? turnOf(this.assistant, this.start) : [];
+            const told = runs.length > 1;
             const running = this.running;
-            const elapsedDone = durations.get(key(this.timestamp, this.start));
+            const elapsedDone = told
+                ? thoughtFor(runs)
+                : durations.get(key(this.timestamp, this.start));
+            const thought = told || !!this.text.trim();
+            const story =
+                told && open
+                    ? runs
+                          .map((run) => thinkingRun(run.message, run.start, -1).text)
+                          .filter(Boolean)
+                          .join("\n\n")
+                    : undefined;
             const layoutKey = [
                 width,
                 open,
                 hovered,
                 theme.colors,
                 configRevision(),
-                open ? this.bodyRevision : this.previewRevision,
+                open ? (story ?? this.bodyRevision) : this.previewRevision,
             ];
             const cacheKey = [
                 ...layoutKey,
@@ -159,11 +231,12 @@ export function installThinking(
                 this.title,
                 running ? thinkingFrame() : undefined,
                 elapsedDone,
+                thought,
             ];
             if (equal(this.rendered?.key, cacheKey)) return this.rendered!.lines;
             const rail = spineRail(theme);
             if (!equal(this.layout?.key, layoutKey)) {
-                let source = open ? this.text : this.preview;
+                let source = open ? (story ?? this.text) : this.preview;
                 if (!open) {
                     // Wrapping only a trailing window keeps incomplete Markdown from hiding streamed content.
                     const budget = Math.max(2000, inner * (config.previewLines + 2));
@@ -212,14 +285,14 @@ export function installThinking(
                 ? truncateToWidth(
                       `${lead}${framedRow(
                           theme,
-                          this.text.trim() ? openHint(theme, inner, row, SHOW_LESS, "right") : row,
+                          thought ? openHint(theme, inner, row, SHOW_LESS, "right") : row,
                           boxWidth,
                           hovered,
                       )}`,
                       width,
                       "",
                   )
-                : this.text.trim()
+                : thought
                   ? this.disclosure.render(
                         theme,
                         safeWidth,
@@ -387,6 +460,9 @@ export function installThinking(
                 card = new ThinkingCard(this, run, isFirstRun);
                 byStart.set(run.start, card);
             }
+            const shown = card;
+            const before = parts.at(-1);
+            if (before instanceof SpineConnector) before.collapse = () => shown.folded;
             parts.push(card);
             const rest = message.content.slice(index + 1);
             const hasMoreThinking = rest.some(

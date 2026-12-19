@@ -1,8 +1,10 @@
 import {
+    AssistantMessageComponent,
     ToolExecutionComponent,
     type ExtensionContext,
     type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     Container,
     ScrollView,
@@ -29,9 +31,9 @@ import {
 import { fitSummary, toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
 import { branch, SHOW_LESS, SHOW_MORE, statusMark, toolStage, uniformStage } from "../ui/style.ts";
-import { digestLine, isFileEdit, narrative } from "./narrative.ts";
+import { digestLine, isFileEdit, narrative, wordless } from "./narrative.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
-import { SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
+import { carryLead, SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -627,6 +629,20 @@ export function installTranscriptGroups(
         }
     }
     const isToolGroup = (component: Component) => component instanceof ToolGroup;
+    const inRound = (component: Component) => isToolGroup(component) || groupable(component);
+    /**
+     * A narrative round runs on through a message that only thinks and calls tools, so one digest
+     * tells the stretch; a message whose thought heads the turn keeps its calls after it.
+     */
+    const crossable = (component: Component) => {
+        if (!narrative() || !(component instanceof AssistantMessageComponent)) return false;
+        const message = (component as unknown as { lastMessage?: AssistantMessage }).lastMessage;
+        if (!wordless(message)) return false;
+        return (
+            !message ||
+            carryLead(component, message, spine.lead(component))?.assistant !== component
+        );
+    };
     // Pi's self-rendered ToolExecutionComponent hardcodes a leading `""` spacer row instead of
     // rendering `children[0]`; bridge that blank line with the vertical rail inside a continuing turn.
     const toolPrototype = ToolExecutionComponent.prototype;
@@ -658,7 +674,7 @@ export function installTranscriptGroups(
             parent instanceof ScrollView
         )
             return;
-        spine.sync(parent, isToolGroup);
+        spine.sync(parent, isToolGroup, groupable);
     };
     const groupChildren = (parent: Container) => {
         if (
@@ -667,8 +683,12 @@ export function installTranscriptGroups(
             parent instanceof ScrollView
         )
             return;
+        // Stretches are read off the calls before they are grouped, as they will be once grouped.
+        if (narrative()) spine.follow(parent, inRound);
         const children: Component[] = [];
         let run: Component[] = [];
+        // Messages a round runs through follow its group, which tells their calls.
+        let crossed: Component[] = [];
         const flush = () => {
             if (run.length < 2 && !groupsSingleCalls()) children.push(...run);
             else if (run.length) {
@@ -680,13 +700,16 @@ export function installTranscriptGroups(
                 groups.add(group);
                 children.push(group);
             }
+            children.push(...crossed);
             run = [];
+            crossed = [];
         };
         for (const child of parent.children) {
             if (groupable(child)) {
                 indexed.set(tool(child).toolCallId, tool(child));
                 run.push(child);
-            } else {
+            } else if (run.length && crossable(child)) crossed.push(child);
+            else {
                 flush();
                 children.push(child);
             }
@@ -746,7 +769,9 @@ export function installTranscriptGroups(
             }
             indexed.set(tool(component).toolCallId, tool(component));
             if (groupable(component)) {
-                const previous = this.children.at(-2);
+                let back = this.children.length - 2;
+                while (back >= 0 && crossable(this.children[back]!)) back--;
+                const previous = this.children[back];
                 if (previous instanceof ToolGroup) {
                     this.children.pop();
                     previous.addTool(component);
