@@ -21,17 +21,36 @@ import { CallList } from "../ui/call-list.ts";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
-import { animationFrame, callStatus, type CallStatus } from "./tool/activity.ts";
 import {
-    formatDuration,
-    labelClip,
-    presentToolHeading,
-    renderToolLine,
-} from "./tool/presentation.ts";
+    animationFrame,
+    callStatus,
+    nestedArgs,
+    nestedCalls,
+    nestedSummary,
+    ToolActivity,
+    type CallStatus,
+} from "./tool/activity.ts";
+import { labelClip, presentToolHeading, renderToolLine } from "./tool/presentation.ts";
 import { fitSummary, toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffSummary } from "./tool/diff/index.ts";
-import { branch, SHOW_LESS, SHOW_MORE, statusMark, toolStage, uniformStage } from "../ui/style.ts";
+import {
+    branch,
+    SHOW_LESS,
+    statusMark,
+    SHOW_MORE,
+    toolStage,
+    uniformStage,
+    type Stage,
+} from "../ui/style.ts";
 import { digestLine, isFileEdit, narrative, wordless } from "./narrative.ts";
+import {
+    FOLD_LIMIT,
+    foldLine,
+    foldRows,
+    ledgerLine,
+    ledgerRows,
+    type LedgerCall,
+} from "./ledger.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import { carryLead, SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
 
@@ -73,13 +92,18 @@ const owned = (value: Component) =>
     isTool(value) &&
     !!tool(value).toolDefinition &&
     NATIVE_RENDERERS in tool(value).toolDefinition!;
+/** A call that runs other calls; a narrative ledger tells its calls as rows of their own. */
+const composite = (item: ToolInternals) =>
+    item.toolName === "codemode" ||
+    item.toolName === "multi_tool_use.parallel" ||
+    Array.isArray(item.args.tool_uses);
 const groupable = (value: Component) =>
-    owned(value) &&
-    tool(value).toolName !== "codemode" &&
-    tool(value).toolName !== "multi_tool_use.parallel" &&
-    !Array.isArray(tool(value).args.tool_uses) &&
-    !(narrative() && isFileEdit(tool(value).toolName));
+    owned(value) && (narrative() ? !isFileEdit(tool(value).toolName) : !composite(tool(value)));
 // Compact and narrative transcripts summarize every tool round, even a single call.
+/** A call that leaves its command running, whether it asked to or its result says so. */
+const inBackground = (args: Record<string, unknown> | undefined, details: unknown) =>
+    args?.mode === "background" ||
+    (details as { background?: unknown } | undefined)?.background === true;
 const groupsSingleCalls = () => config.mode === "compact" || narrative();
 const revision = (item: ToolInternals) =>
     (item.rendererState.luneCard as { revision?: number } | undefined)?.revision;
@@ -150,6 +174,7 @@ export function installTranscriptGroups(
     hover: HoverState,
     expansion: ExpansionState,
     spine: SpineTracker = new SpineTracker(),
+    activity: ToolActivity = new ToolActivity(),
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -189,7 +214,15 @@ export function installTranscriptGroups(
         expanded: boolean;
         partial: boolean;
         revision: number | undefined;
+        /** The nested calls' version, which a ledger reads without rendering the card. */
+        nested: number;
         presenter: LuneToolPresenter | undefined;
+    };
+    type Presentation = {
+        presenter: LuneToolPresenter | undefined;
+        heading?: { summary?: string; detail?: string };
+        stage: Stage | undefined;
+        status: CallStatus;
     };
     // These groups replace adjacent tool slots, leaving assistant prose and native navigation untouched.
     class ToolGroup extends Container {
@@ -350,6 +383,7 @@ export function installTranscriptGroups(
                         snapshot.expanded === item.expanded &&
                         snapshot.partial === item.isPartial &&
                         snapshot.revision === revision(item) &&
+                        snapshot.nested === activity.version(item.toolCallId) &&
                         snapshot.presenter === lookupToolPresenter(item.toolName)
                     );
                 })
@@ -398,63 +432,70 @@ export function installTranscriptGroups(
             );
             const current =
                 active >= 0 ? active : tools.findLastIndex((item) => item.executionStarted);
-            const lines = [
-                narrated
-                    ? this.digestHeader(
-                          width,
-                          { safeWidth, boxWidth, inner },
-                          lead,
-                          tools,
-                          presentations,
-                          active,
-                      )
-                    : this.expanded
-                      ? truncateToWidth(
-                            `${lead}${framedRow(
-                                palette,
-                                this.callList.renderHeader(
-                                    palette,
-                                    inner,
-                                    label,
-                                    statuses,
-                                    true,
-                                    false,
-                                    "",
-                                    undefined,
-                                    "right",
-                                    headerStage,
+            // A narrative round tells its calls as ledger rows until Pi's own toggle opens them.
+            const ledger = narrated && !this.expanded;
+            const lines = ledger
+                ? this.ledger(width, lead, tools, presentations)
+                : [
+                      narrated
+                          ? truncateToWidth(
+                                this.digestHeader(
+                                    lead,
+                                    { boxWidth, inner },
+                                    tools,
+                                    presentations,
+                                    active,
                                 ),
-                                boxWidth,
-                            )}`,
-                            width,
-                            "",
-                        )
-                      : this.callList.renderHeader(
-                            palette,
-                            safeWidth,
-                            label,
-                            statuses,
-                            false,
-                            hovered,
-                            lead,
-                            undefined,
-                            "right",
-                            headerStage,
-                        ),
-            ];
-            // A narrative round shows its calls only once opened: listed rows, or Pi's open cards.
-            const everyCall = this.expanded || listed;
-            const start = narrated
-                ? 0
-                : this.callList.previewStart(tools.length, this.expanded, pending, current);
-            const shown = tools.slice(
-                start,
-                narrated
-                    ? everyCall
-                        ? tools.length
-                        : 0
-                    : start + this.callList.previewCount(tools.length, this.expanded),
-            );
+                                width,
+                                "",
+                            )
+                          : this.expanded
+                            ? truncateToWidth(
+                                  `${lead}${framedRow(
+                                      palette,
+                                      this.callList.renderHeader(
+                                          palette,
+                                          inner,
+                                          label,
+                                          statuses,
+                                          true,
+                                          false,
+                                          "",
+                                          undefined,
+                                          "right",
+                                          headerStage,
+                                      ),
+                                      boxWidth,
+                                  )}`,
+                                  width,
+                                  "",
+                              )
+                            : this.callList.renderHeader(
+                                  palette,
+                                  safeWidth,
+                                  label,
+                                  statuses,
+                                  false,
+                                  hovered,
+                                  lead,
+                                  undefined,
+                                  "right",
+                                  headerStage,
+                              ),
+                  ];
+            // An open narrative round shows every card; the ledger already told the rest.
+            const start =
+                ledger || narrated
+                    ? 0
+                    : this.callList.previewStart(tools.length, this.expanded, pending, current);
+            const shown = ledger
+                ? []
+                : tools.slice(
+                      start,
+                      narrated
+                          ? tools.length
+                          : start + this.callList.previewCount(tools.length, this.expanded),
+                  );
             for (const [index, item] of shown.entries()) {
                 const fork = branch(palette, index === shown.length - 1);
                 if (this.expanded) {
@@ -523,7 +564,7 @@ export function installTranscriptGroups(
                     ),
                 );
             }
-            if (!narrated)
+            if (!ledger && !narrated)
                 lines.push(
                     ...this.callList.renderOverflow(
                         palette,
@@ -552,6 +593,7 @@ export function installTranscriptGroups(
                     expanded: item.expanded,
                     partial: item.isPartial,
                     revision: revision(item),
+                    nested: activity.version(item.toolCallId),
                     presenter: presentations[index]?.presenter,
                 })),
                 lines,
@@ -559,22 +601,18 @@ export function installTranscriptGroups(
             return lines;
         }
         /**
-         * One digest row for the round. While a call runs, the moon leads, the round names that
-         * call, and its elapsed time stands in for the hint.
+         * The framed digest row an open narrative round leads with. While a call runs, the moon
+         * leads and the round names that call.
          */
         private digestHeader(
-            width: number,
-            frame: { safeWidth: number; boxWidth: number; inner: number },
             lead: string,
+            frame: { boxWidth: number; inner: number },
             tools: readonly ToolInternals[],
-            presentations: readonly {
-                heading?: { summary?: string };
-                status: CallStatus;
-            }[],
+            presentations: readonly Presentation[],
             active: number,
         ): string {
             const palette = context.ui.theme;
-            const { safeWidth } = frame;
+            const { boxWidth, inner } = frame;
             const statuses = presentations.map(({ status }) => status);
             const live = active >= 0 ? active : statuses.lastIndexOf("running");
             const waitingOn = tools[live];
@@ -587,45 +625,105 @@ export function installTranscriptGroups(
                 name: item.toolName,
                 status: statuses[index]!,
             }));
-            const current = summary && fitSummary(summary, safeWidth, labelClip());
-            // Each layout gives the line the room its hint leaves, so the line sheds its own parts.
-            const text = (room: number) =>
-                `${mark}${digestLine(palette, calls, current, room - visibleWidth(mark))}`;
-            if (this.expanded) {
-                const { boxWidth, inner } = frame;
-                return truncateToWidth(
-                    `${lead}${framedRow(
-                        palette,
-                        openHint(
-                            palette,
-                            inner,
-                            text(leadRoom(inner, SHOW_LESS)),
-                            SHOW_LESS,
-                            "right",
-                        ),
-                        boxWidth,
-                    )}`,
-                    width,
-                    "",
-                );
-            }
-            const indent = `${lead}  `;
-            const row = (hint: string) =>
-                `${indent}${text(leadRoom(safeWidth, hint) - visibleWidth(indent))}`;
-            if (this.listed)
-                return openHint(palette, safeWidth, row(SHOW_LESS), SHOW_LESS, "right");
-            const elapsed =
-                active >= 0 ? formatDuration(Date.now() - startedAt(tools[active]!)) : "";
-            const hint = elapsed || SHOW_MORE;
-            return this.digest.render(
+            const current = summary && fitSummary(summary, inner, labelClip());
+            const room = leadRoom(inner, SHOW_LESS) - visibleWidth(mark);
+            return `${lead}${framedRow(
                 palette,
-                safeWidth,
-                0,
-                this.hovered,
-                row(hint),
-                hint,
-                "right",
+                openHint(
+                    palette,
+                    inner,
+                    `${mark}${digestLine(palette, calls, current, room)}`,
+                    SHOW_LESS,
+                    "right",
+                ),
+                boxWidth,
+            )}`;
+        }
+        /**
+         * The round as ledger rows on the spine, such as `● Read 3 files (a, b, c)`. A long round
+         * folds its middle rows behind `[+] more`; a listed round shows every row.
+         */
+        private ledger(
+            width: number,
+            lead: string,
+            tools: readonly ToolInternals[],
+            presentations: readonly Presentation[],
+        ): string[] {
+            const palette = context.ui.theme;
+            const rail = spineRail(palette);
+            const safeWidth = Math.max(1, width - 1);
+            const rowWidth = Math.max(1, safeWidth - SPINE_GUTTER);
+            const calls = tools.flatMap((item, index): LedgerCall[] => {
+                const { heading, stage, status } = presentations[index]!;
+                const nested = this.nested(item);
+                if (nested.length > 0) return nested;
+                return [
+                    {
+                        name: item.toolName,
+                        status,
+                        summary:
+                            heading?.summary ?? toolSummary(item.toolName, item.args, context.cwd),
+                        stage,
+                        detail: heading?.detail || undefined,
+                        background: inBackground(item.args, item.result?.details),
+                        elapsedMs:
+                            status === "running" && item.executionStarted
+                                ? Date.now() - startedAt(item)
+                                : undefined,
+                    },
+                ];
+            });
+            const rows = ledgerRows(calls);
+            const { head, hidden, tail } = this.listed
+                ? { head: rows, hidden: [], tail: [] }
+                : foldRows(rows);
+            const gutter = (index: number) => (index === 0 ? lead : rail);
+            const lines = head.map(
+                (row, index) => `${gutter(index)}${ledgerLine(palette, row, rowWidth)}`,
             );
+            if (this.listed && rows.length > FOLD_LIMIT)
+                lines[0] = openHint(
+                    palette,
+                    safeWidth,
+                    `${lead}${ledgerLine(palette, head[0]!, leadRoom(safeWidth, SHOW_LESS) - SPINE_GUTTER)}`,
+                    SHOW_LESS,
+                    "right",
+                );
+            if (hidden.length > 0)
+                lines.push(
+                    this.digest.render(
+                        palette,
+                        safeWidth,
+                        lines.length,
+                        this.hovered,
+                        `${rail}${foldLine(palette, hidden, leadRoom(safeWidth, SHOW_MORE) - SPINE_GUTTER)}`,
+                        SHOW_MORE,
+                        "right",
+                    ),
+                );
+            lines.push(...tail.map((row) => `${rail}${ledgerLine(palette, row, rowWidth)}`));
+            return lines.map((line) => truncateToWidth(line, width, ""));
+        }
+        /** The calls a composite such as codemode ran, each told as a call of its own. */
+        private nested(item: ToolInternals): LedgerCall[] {
+            const partial = !item.result || item.isPartial;
+            const calls = nestedCalls(
+                item.args,
+                item.result?.details,
+                activity.children(item.toolCallId),
+                partial,
+                !!item.result?.isError,
+            );
+            return calls.map((call) => ({
+                name: call.name,
+                status: call.status,
+                summary: nestedSummary(call, context.cwd),
+                background: inBackground(nestedArgs(call), call.result?.details),
+                elapsedMs:
+                    call.status === "running" && call.startedAt !== undefined
+                        ? Date.now() - call.startedAt
+                        : undefined,
+            }));
         }
     }
     const isToolGroup = (component: Component) => component instanceof ToolGroup;

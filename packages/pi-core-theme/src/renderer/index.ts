@@ -151,7 +151,14 @@ export function createThemeRendererHost(
                 if (!disposed) tui?.requestRender();
             };
             const spine = new SpineTracker();
-            const groups = installTranscriptGroups(current, () => tui, hover, expansion, spine);
+            const groups = installTranscriptGroups(
+                current,
+                () => tui,
+                hover,
+                expansion,
+                spine,
+                activity,
+            );
             const thinking = installThinking(current, () => tui, hover, expansion, spine);
             const userMessages = installUserMessages(current, () => tui);
             controls = {

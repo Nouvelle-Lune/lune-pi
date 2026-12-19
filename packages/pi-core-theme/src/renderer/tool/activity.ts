@@ -15,6 +15,8 @@ export interface NestedCall {
     args: unknown;
     status: CallStatus;
     durationMs?: number;
+    /** When a live call began, so a running call can show how long it has run. */
+    startedAt?: number;
     error?: string;
     result?: ToolResult;
 }
@@ -177,13 +179,45 @@ export function nestedCalls(
     });
 }
 
+// One `"key": value` field; a string value may run to the end of a clipped text.
+const FIELD = /\s*"((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)(")?|([^,"}]*))\s*,?/y;
+const decoded = (text: string) => {
+    try {
+        return JSON.parse(`"${text}"`) as string;
+    } catch {
+        return text;
+    }
+};
+/**
+ * Codemode clips each call's arguments, so their JSON can end mid-value. The fields before the
+ * clip still name the call, the clipped one up to where it stops.
+ */
+function clippedArgs(text: string): Record<string, unknown> | undefined {
+    if (!text.trimStart().startsWith("{")) return undefined;
+    const args: Record<string, unknown> = {};
+    FIELD.lastIndex = text.indexOf("{") + 1;
+    for (let match = FIELD.exec(text); match?.[0]; match = FIELD.exec(text)) {
+        const [, key, string, closed, other] = match;
+        if (string !== undefined) {
+            // A clip inside an escape leaves a lone backslash.
+            args[decoded(key!)] = decoded(closed ? string : string.replace(/\\$/, ""));
+            if (!closed) break;
+        } else
+            try {
+                args[decoded(key!)] = JSON.parse(other!.trim());
+            } catch {
+                break;
+            }
+    }
+    return Object.keys(args).length > 0 ? args : undefined;
+}
 export function nestedArgs(call: NestedCall): Record<string, unknown> | undefined {
     let args = call.args;
     if (typeof args === "string") {
         try {
             args = JSON.parse(args);
         } catch {
-            return undefined;
+            return clippedArgs(args as string);
         }
     }
     return args && typeof args === "object" && !Array.isArray(args)

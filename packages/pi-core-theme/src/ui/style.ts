@@ -15,11 +15,15 @@ export const SEPARATOR = " · ";
 // Index labels name a section or surface; identifiers such as tool names never pass through them.
 export const LABEL_SEPARATOR = " / ";
 // Disclosure shows its real state: [+] opens a collapsed surface, [-] closes an open one.
-export const SHOW_MORE = "[+] more";
-export const SHOW_LESS = "[-] less";
+export const OPEN_MARK = "[+]";
+export const CLOSE_MARK = "[-]";
+export const SHOW_MORE = `${OPEN_MARK} more`;
+export const SHOW_LESS = `${CLOSE_MARK} less`;
 export const BRANCH = "├";
 export const LAST_BRANCH = "└";
 export const THINKING_MARK = "✻";
+/** Hangs a call's result under its row, as in `⎿  Added 3 lines`. */
+export const RESULT_MARK = "⎿";
 // A running call waxes through the moon; settled calls are full or new moons.
 const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
 

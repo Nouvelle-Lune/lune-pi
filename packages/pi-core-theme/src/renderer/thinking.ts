@@ -8,7 +8,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import { Disclosure, openHint } from "../ui/disclosure.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
@@ -26,7 +26,7 @@ import {
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
-import { formatSeconds, narrative, thoughtHeading } from "./narrative.ts";
+import { firstSentence, formatSeconds, narrative, thoughtHeading } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -269,9 +269,18 @@ export function installThinking(
             const heading = running
                 ? this.animation.render(theme, Date.now())
                 : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`;
+            // The subject gives way to the hint; a thought without text has no hint to make room for.
+            const headingRoom = open
+                ? leadRoom(inner, SHOW_LESS)
+                : leadRoom(safeWidth, thought ? SHOW_MORE : "") - SPINE_GUTTER;
             const row =
                 !running && narrative()
-                    ? thoughtHeading(theme, elapsed)
+                    ? thoughtHeading(
+                          theme,
+                          elapsed,
+                          this.title || firstSentence(this.text),
+                          headingRoom,
+                      )
                     : [
                           heading,
                           this.title ? theme.fg("thinkingText", this.title) : "",

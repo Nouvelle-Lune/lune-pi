@@ -13,7 +13,7 @@ import {
     type LuneToolHeadingPresentation,
     type LuneToolPresenterContext,
 } from "../protocol.ts";
-import { Disclosure, openHint } from "../ui/disclosure.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
@@ -22,6 +22,9 @@ import {
     diffHiddenRow,
     fullToolOutput,
     renderRichToolResult,
+    countWriteDiffStats,
+    normalizeCollapsedHintLine,
+    richDiffStats,
     richDiffSummary,
     type WriteExecutionMetadataStore,
 } from "./tool/diff/index.ts";
@@ -43,7 +46,9 @@ import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import {
     branch,
     hoverText,
+    OPEN_MARK,
     paintRow,
+    RESULT_MARK,
     SHOW_LESS,
     SHOW_MORE,
     sectionLabel,
@@ -51,6 +56,14 @@ import {
     toolStage,
     uniformStage,
 } from "../ui/style.ts";
+import {
+    changeCounts,
+    changeTitle,
+    fileEditVerb,
+    isFileEdit,
+    narrative,
+    writeCount,
+} from "./narrative.ts";
 import { SPINE_GUTTER, spineRail, spineStart } from "./spine.ts";
 
 export const NATIVE_RENDERERS = Symbol.for("pi.lune.core.theme.native-renderers");
@@ -118,6 +131,9 @@ function spineFramedRow(
 const NESTED_INDENT = "    ";
 export const HIDDEN_OUTPUT = "[+] more output · open full output";
 const HIDDEN_DIFF = "[+] more diff · open full diff";
+// A narrative change hangs its summary under the heading; its diff lines up with the summary.
+export const RESULT_LEAD = `  ${RESULT_MARK}  `;
+export const RESULT_INDENT = " ".repeat(visibleWidth(RESULT_LEAD));
 const sameKeys = (left: readonly unknown[] | undefined, right: readonly unknown[]) =>
     left?.length === right.length && left.every((value, index) => value === right[index]);
 const MAX_CARD_TEXT_CHARACTERS = 64_000;
@@ -554,6 +570,8 @@ class ToolCard implements Component {
                     presentation.heading,
                 ),
             ];
+            // A narrative change shows its diff under the result; its input would repeat it.
+            if (this.narratedChange(grouped)) return lines;
             if (open) {
                 if (!expanded) lines.push(...this.input(width, grouped));
                 // Pi mounts both slots as soon as any result arrives, including a partial result.
@@ -623,7 +641,8 @@ class ToolCard implements Component {
             this.body = renderRichToolResult(
                 this.name,
                 this.result,
-                { expanded: open, isPartial: context.isPartial },
+                // A narrative change opens to its bounded preview; the full diff opens on its own.
+                { expanded: open && !this.narratedChange(grouped), isPartial: context.isPartial },
                 theme,
                 context,
                 this.metadata,
@@ -632,6 +651,7 @@ class ToolCard implements Component {
             this.bodyKey = bodyKey;
         }
         const rich = this.body;
+        if (this.narratedChange(grouped)) return this.changeRows(width, open, rich);
         const output = current.output ?? "";
         if (!open) {
             const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, safeWidth, ""));
@@ -789,6 +809,8 @@ class ToolCard implements Component {
                       headerStage,
                   );
         }
+        if (this.narratedChange(grouped))
+            return this.changeHeading(width, open, status, lead, presentation);
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? 2 + visibleWidth(hint) : 0;
         const contentWidth = grouped ? Math.max(1, width) : open ? inner : safeWidth;
@@ -825,6 +847,95 @@ class ToolCard implements Component {
                   );
         if (!hint) return truncateToWidth(line, safeWidth, "");
         return this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
+    }
+    /** A narrative edit or write reads as `● Update(path)`, its change hanging under it. */
+    private narratedChange(grouped: boolean): boolean {
+        return !grouped && !this.composite && narrative() && isFileEdit(this.name);
+    }
+    private changeHeading(
+        width: number,
+        open: boolean,
+        status: CallStatus,
+        lead: string,
+        presentation?: LuneToolHeadingPresentation,
+    ): string {
+        const theme = this.theme;
+        const { args, cwd } = this.context;
+        const safeWidth = Math.max(1, width - 1);
+        const hint = open ? SHOW_LESS : SHOW_MORE;
+        const summary = presentation?.summary;
+        const line = `${lead}${changeTitle(
+            theme,
+            {
+                status,
+                verb: fileEditVerb(this.name),
+                stage: presentation?.stage ?? "edit",
+                path: summary ?? toolSummary(this.name, args, cwd),
+                href: summary === undefined ? toolHref(this.name, args, cwd) : undefined,
+            },
+            leadRoom(safeWidth, hint) - SPINE_GUTTER,
+        )}`;
+        return open
+            ? openHint(theme, safeWidth, line, SHOW_LESS, "right")
+            : this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
+    }
+    /** What the change did, such as `Added 3 lines, removed 1 line` or `Wrote 9 lines to a.ts`. */
+    private changeSummary(): string {
+        const theme = this.theme;
+        const { args, cwd } = this.context;
+        const result = state(this.context).result ?? this.result;
+        const stats = richDiffStats(this.name, args, result?.details);
+        if (this.name === "write" && (stats?.created ?? !stats)) {
+            const content = typeof args.content === "string" ? args.content : undefined;
+            const written =
+                stats?.added ?? countWriteDiffStats(content, undefined, false)?.added ?? 0;
+            return writeCount(
+                theme,
+                written,
+                toolSummary(this.name, args, cwd),
+                toolHref(this.name, args, cwd),
+            );
+        }
+        return stats ? changeCounts(theme, stats.added, stats.removed) : "";
+    }
+    /** The change under its heading: its summary and, once open, its diff preview. */
+    private changeRows(width: number, open: boolean, rich: Component | undefined): string[] {
+        const theme = this.theme;
+        const context = this.context;
+        const rail = spineRail(theme);
+        const safeWidth = Math.max(1, width - 1);
+        const bodyWidth = Math.max(1, safeWidth - SPINE_GUTTER - visibleWidth(RESULT_INDENT));
+        const error = context.isError
+            ? singleLine((state(context).output ?? "").slice(0, 512))
+            : "";
+        const told = context.isError ? theme.fg("error", error || "failed") : this.changeSummary();
+        const lines = told
+            ? [truncateToWidth(`${rail}${theme.fg("dim", RESULT_LEAD)}${told}`, safeWidth, "…")]
+            : [];
+        if (!open || context.isError || context.isPartial || !rich) return lines;
+        const body = [...rich.render(bodyWidth)];
+        const hidden = diffHiddenRow(rich, body);
+        // The preview's own count, such as `… 31 more diff lines`, becomes `[+] 31 more diff lines`.
+        const hint = normalizeCollapsedHintLine(body[hidden])?.replace(/^…\s*/, "");
+        if (hidden >= 0)
+            body[hidden] = this.hiddenLine(
+                "diff",
+                bodyWidth,
+                lines.length + hidden,
+                hint ? `${OPEN_MARK} ${hint}` : HIDDEN_DIFF,
+                () =>
+                    fullToolOutput(
+                        this.name,
+                        context.args,
+                        this.result!,
+                        this.metadata,
+                        context.toolCallId,
+                    ),
+            );
+        lines.push(
+            ...body.map((row) => truncateToWidth(`${rail}${RESULT_INDENT}${row}`, safeWidth, "")),
+        );
+        return lines;
     }
     private callDetail(call: NestedCall, open: boolean): string | undefined {
         if (open && call.error) return singleLine(call.error);

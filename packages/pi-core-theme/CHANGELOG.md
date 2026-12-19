@@ -8,15 +8,19 @@ All notable changes are documented here using
 ### Added
 
 - **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The tool
-  calls between two pieces of prose show as one line, such as
-  `Read 3 files, listed 1 directory, ran 1 command`, followed by any failed, waiting or cancelled
-  counts. This holds even when the model makes many steps without writing anything. Click
-  `[+] more` to list every call on one row each. A running round shows the call it is waiting on
-  and the elapsed time. Edit and write calls keep their own card and diff. Each turn has one
-  `✻ Thought for 12.4s` heading for all of its thinking. Opening it shows every thought, and the
-  time is their total. Thinking that is still streaming shows where it happens until it ends.
-  Reopened sessions show `✻ Thought` without a time, since Pi does not save it. Pi's tool-output
-  toggle still opens every card.
+  calls between two pieces of prose show as ledger rows on the spine, such as
+  `● Read 3 files (greet.ts, app.ts, …)` or `● Ran (npm test)`. The verb takes its stage color and
+  the mark shows the outcome. Neighbouring calls of one kind share a row, and a running row shows
+  the elapsed time. A stretch of more than four rows keeps its first two and its last, and folds
+  the rest into `… 9 more actions (…) …` with `[+] more`. Calls inside `codemode` and parallel
+  tool uses show as rows of their own, even when their arguments were cut short. Edit and write
+  calls get their own heading, `● Update(path)` or `● Write(path)`, with
+  `⎿ Added 2 lines, removed 1 line` or `⎿ Wrote 85 lines to path` under it. Opening one shows its
+  diff. A background-shell card shows only its job line. Each turn has one
+  `✻ Thought for 12.4s (first sentence)` heading for all of its thinking. Opening it shows every
+  thought, and the time is their total. Thinking that is still streaming shows where it happens
+  until it ends. Reopened sessions show `✻ Thought` without a time, since Pi does not save it.
+  Pi's tool-output toggle still opens every card.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
   and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is

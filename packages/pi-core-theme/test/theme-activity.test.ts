@@ -17,7 +17,8 @@ import {
     type LuneThemeRenderer,
 } from "../src/protocol.ts";
 import { ActivityCard } from "../src/renderer/activity-card.ts";
-import { nestedCalls, overallStatus } from "../src/renderer/tool/activity.ts";
+import { RESULT_INDENT, RESULT_LEAD } from "../src/renderer/cards.ts";
+import { nestedArgs, nestedCalls, overallStatus } from "../src/renderer/tool/activity.ts";
 import { attentionCounts, callCounts } from "../src/renderer/tool/presentation.ts";
 import { stageText } from "../src/ui/style.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
@@ -505,4 +506,49 @@ test("expanded activity output uses body text color", (t) => {
     const theme = cardFixture(t, 2);
     const rendered = card(theme, activity([entry({ output: "expanded-line" })]), true).render(80);
     assert.ok(rendered.some((row) => row.includes(theme.fg("text", "expanded-line"))));
+});
+
+test("clipped nested arguments keep the fields before the clip and plain text yields none", () => {
+    const call = (args: unknown) => ({ name: "bash", args, status: "done" as const });
+    const clippedCommand = nestedArgs(call(`{"command":"python3 - <<'PY'\\nprint(1)\\nprint(2...`));
+    assert.equal(typeof clippedCommand?.command, "string");
+    assert.ok((clippedCommand!.command as string).startsWith("python3"));
+    assert.deepEqual(nestedArgs(call('{"path":"a","limit":null,"offset":nul...')), {
+        path: "a",
+        limit: null,
+    });
+    assert.equal(nestedArgs(call("not json")), undefined);
+    assert.deepEqual(nestedArgs(call('{"path":"a"}')), { path: "a" });
+    assert.deepEqual(nestedArgs(call({ path: "a" })), { path: "a" });
+});
+
+test("a narrative collapsed activity hangs each entry on one result line without output", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([
+        entry({ name: "first", summary: "alpha", output: numbered(5) }),
+        entry({ name: "second", status: "failed", detail: "exit 1", output: numbered(5) }),
+    ]);
+
+    const actual = plain(card(theme, value, false).render(120));
+
+    assert.equal(actual.length, 3, "Heading plus one line per entry");
+    assert.match(actual[0]!, /^● Agents/);
+    assert.ok(actual[1]!.startsWith(`${RESULT_LEAD}`), actual[1]);
+    assert.match(actual[1]!, /first\s+alpha/);
+    assert.ok(actual[2]!.startsWith(RESULT_INDENT), actual[2]);
+    assert.ok(!actual[2]!.startsWith(RESULT_LEAD));
+    assert.match(actual[2]!, /second.*exit 1/);
+    assert.doesNotMatch(actual.join("\n"), /line \d|\[\+\]|ctrl\+o/);
+});
+
+test("a narrative activity keeps its framed rows and output once expanded", (t) => {
+    const theme = cardFixture(t);
+    setConfig({ ...config, mode: "narrative" });
+    const value = activity([entry({ name: "first", output: numbered(2) })]);
+
+    const actual = plain(card(theme, value, true).render(120));
+
+    assert.ok(actual.some((row) => row.includes("line 2")));
+    assert.ok(!actual.some((row) => row.startsWith(RESULT_LEAD)));
 });

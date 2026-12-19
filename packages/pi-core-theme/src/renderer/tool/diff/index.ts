@@ -28,13 +28,13 @@ function cachedStats(details: object, inputs: unknown[], count: () => DiffStats)
     return stats;
 }
 
-export function richDiffSummary(
-    theme: Theme,
+/** What an edit or write changed: line counts, and whether the write created its file. */
+export function richDiffStats(
     name: string,
     args: Record<string, unknown>,
     details: unknown,
-): string {
-    if (!details || typeof details !== "object") return "";
+): (DiffStats & { created: boolean }) | undefined {
+    if (!details || typeof details !== "object") return undefined;
     const metadata =
         "luneThemeWrite" in details
             ? (details.luneThemeWrite as WriteExecutionMeta | undefined)
@@ -57,11 +57,19 @@ export function richDiffSummary(
                         ),
                 )
               : undefined;
+    return stats && { ...stats, created: !!metadata && !metadata.fileExistedBeforeWrite };
+}
+
+export function richDiffSummary(
+    theme: Theme,
+    name: string,
+    args: Record<string, unknown>,
+    details: unknown,
+): string {
+    const stats = richDiffStats(name, args, details);
     if (!stats) return "";
     const counts = `${theme.fg("toolDiffAdded", `+${stats.added}`)} ${theme.fg("toolDiffRemoved", `-${stats.removed}`)}`;
-    return metadata && !metadata.fileExistedBeforeWrite
-        ? `${theme.fg("dim", "new file ·")} ${counts}`
-        : counts;
+    return stats.created ? `${theme.fg("dim", "new file ·")} ${counts}` : counts;
 }
 
 type ToolResult = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
@@ -177,3 +185,5 @@ export {
 } from "../../../config/config.ts";
 export type { DisplayConfigInput } from "./diff-renderer.ts";
 export { WriteExecutionMetadataStore } from "./write-execution.ts";
+export { countWriteDiffStats } from "./diff-write-render.ts";
+export { normalizeCollapsedHintLine } from "./diff-component.ts";
