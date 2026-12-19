@@ -7,13 +7,16 @@ All notable changes are documented here using
 
 ### Added
 
-- **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. Each tool
-  round shows as one line between the replies, such as
+- **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The tool
+  calls between two pieces of prose show as one line, such as
   `Read 3 files, listed 1 directory, ran 1 command`, followed by any failed, waiting or cancelled
-  counts. Click `[+] more` to list every call on one row each. A running round shows the call it
-  is waiting on and the elapsed time. Edit and write calls keep their own card and diff. A
-  settled thought shows only its `✻ Thought for 12.4s` heading. Pi's tool-output toggle still
-  opens every card.
+  counts. This holds even when the model makes many steps without writing anything. Click
+  `[+] more` to list every call on one row each. A running round shows the call it is waiting on
+  and the elapsed time. Edit and write calls keep their own card and diff. Each turn has one
+  `✻ Thought for 12.4s` heading for all of its thinking. Opening it shows every thought, and the
+  time is their total. Thinking that is still streaming shows where it happens until it ends.
+  Reopened sessions show `✻ Thought` without a time, since Pi does not save it. Pi's tool-output
+  toggle still opens every card.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
   and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is

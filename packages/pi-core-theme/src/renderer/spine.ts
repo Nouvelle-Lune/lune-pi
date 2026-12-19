@@ -7,10 +7,13 @@ import {
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     Container,
+    Spacer,
     truncateToWidth,
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
+import { stopNotice } from "./narrative.ts";
+import { runExtent } from "./thinking-content.ts";
 
 /** Three columns: leading space, rail or moon glyph, trailing space (` ◐ `, ` │ `, ` ╰─`, `   `). */
 export const SPINE_GUTTER = 3;
@@ -38,6 +41,8 @@ export type SpineConnectorKind = "blank" | "rail" | "end";
 export class SpineConnector implements Component {
     private readonly getTheme: () => Theme;
     private readonly kind: () => SpineConnectorKind;
+    /** Set when the part after the connector may render nothing, so no row is left behind. */
+    collapse?: () => boolean;
 
     constructor(getTheme: () => Theme, kind: () => SpineConnectorKind) {
         this.getTheme = getTheme;
@@ -47,7 +52,7 @@ export class SpineConnector implements Component {
     invalidate(): void {}
 
     render(width: number): string[] {
-        if (width <= 0) return [];
+        if (width <= 0 || this.collapse?.()) return [];
         const current = this.kind();
         if (current === "blank") return [""];
         const theme = this.getTheme();
@@ -139,9 +144,39 @@ export interface SpineRole {
     readonly continued: boolean;
 }
 
+/** The thinking run heading a narrative turn: the turn's first thought, which tells the rest. */
+export interface ThoughtLead {
+    readonly assistant: Component;
+    readonly start: number;
+}
+
+/** Carries a turn's lead through an assistant message up to block `until`, taking its first thought. */
+export function carryLead(
+    assistant: Component,
+    message: AssistantMessage,
+    lead: ThoughtLead | undefined,
+    until = message.content.length,
+): ThoughtLead | undefined {
+    if (lead) return lead;
+    for (let index = 0; index < Math.min(until, message.content.length); index++) {
+        if (message.content[index]!.type !== "thinking") continue;
+        const run = runExtent(message, index);
+        if (run.thought) return { assistant, start: index };
+        index = run.end;
+    }
+    return undefined;
+}
+
+/** Whether a message closes its turn: it calls no tool, or Pi notes why it stopped. */
+function closesTurn(message: AssistantMessage): boolean {
+    return stopNotice(message) || !message.content.some((block) => block.type === "toolCall");
+}
+
 /** Tracks opening vs continuation spine roles across a transcript container's children. */
 export class SpineTracker {
     private readonly roles = new WeakMap<Component, SpineRole>();
+    private readonly leads = new WeakMap<Component, ThoughtLead | undefined>();
+    private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
     private version = 0;
 
     get revision(): number {
@@ -152,7 +187,46 @@ export class SpineTracker {
         return this.roles.get(component) ?? { continued: false };
     }
 
-    sync(parent: Container, isToolGroup: (component: Component) => boolean): boolean {
+    /** The run heading the narrative turn an assistant message sits in, if one came before it. */
+    lead(component: Component): ThoughtLead | undefined {
+        return this.leads.get(component);
+    }
+
+    /** Where an assistant message sat in its container when the turns were last followed. */
+    place(component: Component): { parent: Container; index: number } | undefined {
+        return this.places.get(component);
+    }
+
+    /**
+     * Follows narrative turns through a container. A turn runs through its messages and tool
+     * calls, `inRound` telling those already grouped, and ends with the message that closes it or
+     * at anything else.
+     */
+    follow(parent: Container, inRound: (component: Component) => boolean): void {
+        let lead: ThoughtLead | undefined;
+        parent.children.forEach((child, index) => {
+            if (child instanceof AssistantMessageComponent) {
+                this.leads.set(child, lead);
+                this.places.set(child, { parent, index });
+                const message = (child as unknown as { lastMessage?: AssistantMessage })
+                    .lastMessage;
+                if (message)
+                    lead = closesTurn(message) ? undefined : carryLead(child, message, lead);
+            } else if (
+                !(child instanceof Spacer) &&
+                !(child instanceof ToolExecutionComponent) &&
+                !inRound(child)
+            )
+                lead = undefined;
+        });
+    }
+
+    sync(
+        parent: Container,
+        isToolGroup: (component: Component) => boolean,
+        inRound: (component: Component) => boolean = () => false,
+    ): boolean {
+        this.follow(parent, (child) => isToolGroup(child) || inRound(child));
         let inTurn = false;
         let changed = false;
         for (const child of parent.children) {

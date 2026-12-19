@@ -51,6 +51,21 @@ export interface ThinkingRun {
     end: number;
 }
 
+/** Where a thinking run ends and whether it holds a thought, without assembling its text. */
+export function runExtent(
+    message: AssistantMessage,
+    start: number,
+): { end: number; thought: boolean } {
+    let thought = false;
+    let index = start;
+    for (; index < message.content.length; index++) {
+        const block = message.content[index]!;
+        if (block.type !== "thinking") break;
+        thought ||= !!block.thinking.trim();
+    }
+    return { end: index - 1, thought };
+}
+
 export function thinkingRun(
     message: AssistantMessage,
     start: number,

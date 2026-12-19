@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
@@ -13,6 +14,22 @@ export const narrative = () => config.mode === "narrative";
 /** Edits keep their own card in a narrative transcript, so a change is never folded away. */
 const FILE_EDITS = new Set(["edit", "write"]);
 export const isFileEdit = (name: string) => FILE_EDITS.has(name);
+
+/** Pi prints a notice under a reply cut off by its length, or stopped or failed before any call. */
+export function stopNotice(message: AssistantMessage): boolean {
+    if (message.stopReason === "length") return true;
+    if (message.content.some((block) => block.type === "toolCall")) return false;
+    return message.stopReason === "aborted" || message.stopReason === "error";
+}
+
+/** A message that only thinks and calls tools says nothing, so a narrative stretch runs on through it. */
+export function wordless(message: AssistantMessage | undefined): boolean {
+    if (!message) return true;
+    return (
+        !stopNotice(message) &&
+        !message.content.some((block) => block.type === "text" && !!block.text.trim())
+    );
+}
 
 /** A kind of call as a digest names it: its verb in both tenses and its noun in both numbers. */
 interface Phrase {

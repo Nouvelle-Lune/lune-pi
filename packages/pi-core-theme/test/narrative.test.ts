@@ -8,9 +8,15 @@ import {
     digestLine,
     formatSeconds,
     isFileEdit,
+    stopNotice,
     thoughtHeading,
+    wordless,
     type DigestCall,
 } from "../src/renderer/narrative.ts";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { Component } from "@earendil-works/pi-tui";
+import { carryLead } from "../src/renderer/spine.ts";
+import { runExtent } from "../src/renderer/thinking-content.ts";
 import { leadRoom } from "../src/ui/disclosure.ts";
 import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
 import { Value } from "typebox/value";
@@ -223,4 +229,58 @@ test("the settings panel offers narrative as a mode choice with a preview", () =
         .map(plain);
     assert.ok(rows.some((row) => /Thought for/.test(row)));
     assert.ok(rows.some((row) => /Read 2 files, ran 1 command/.test(row)));
+});
+
+type Block = AssistantMessage["content"][number];
+const thinking = (text: string): Block => ({ type: "thinking", thinking: text });
+const text = (value: string): Block => ({ type: "text", text: value });
+const call: Block = { type: "toolCall", id: "c1", name: "bash", arguments: {} };
+const message = (content: Block[], stopReason = "stop") =>
+    ({ role: "assistant", content, stopReason, timestamp: 1 }) as unknown as AssistantMessage;
+
+test("a stop notice is due for a length stop, and for an abort or error only without a tool call", () => {
+    assert.equal(stopNotice(message([call], "length")), true);
+    assert.equal(stopNotice(message([text("hi")], "length")), true);
+    assert.equal(stopNotice(message([text("hi")], "aborted")), true);
+    assert.equal(stopNotice(message([], "error")), true);
+    assert.equal(stopNotice(message([call], "aborted")), false);
+    assert.equal(stopNotice(message([call], "error")), false);
+    assert.equal(stopNotice(message([text("hi")], "stop")), false);
+    assert.equal(stopNotice(message([call], "toolUse")), false);
+});
+
+test("a message is wordless without non-empty text or a stop notice, and a missing message is wordless", () => {
+    assert.equal(wordless(undefined), true);
+    assert.equal(wordless(message([thinking("plan"), call], "toolUse")), true);
+    assert.equal(wordless(message([text("  \n\t "), call], "toolUse")), true);
+    assert.equal(wordless(message([thinking("plan"), text("hello"), call], "toolUse")), false);
+    assert.equal(wordless(message([call], "length")), false);
+    assert.equal(wordless(message([thinking("plan")], "aborted")), false);
+    assert.equal(wordless(message([call], "aborted")), true);
+});
+
+test("a thinking run extends over consecutive thinking blocks and reports whether any holds a thought", () => {
+    const run = message([
+        thinking(""),
+        thinking("idea"),
+        thinking("  "),
+        text("x"),
+        thinking("later"),
+    ]);
+    assert.deepEqual(runExtent(run, 0), { end: 2, thought: true });
+    assert.deepEqual(runExtent(run, 4), { end: 4, thought: true });
+    const blank = message([thinking(" \n"), thinking(""), call]);
+    assert.deepEqual(runExtent(blank, 0), { end: 1, thought: false });
+});
+
+test("a turn lead is the first run with a thought, skipping empty runs and honouring the bound", () => {
+    const assistant = {} as Component;
+    const other = {} as Component;
+    const body = message([thinking(" "), text("x"), thinking("a"), thinking("b"), call]);
+    assert.deepEqual(carryLead(assistant, body, undefined), { assistant, start: 2 });
+    assert.equal(carryLead(assistant, body, undefined, 2), undefined, "the bound excludes block 2");
+    assert.deepEqual(carryLead(assistant, body, undefined, 3), { assistant, start: 2 });
+    assert.equal(carryLead(assistant, message([thinking(""), call]), undefined), undefined);
+    const lead = { assistant: other, start: 5 };
+    assert.equal(carryLead(assistant, body, lead), lead, "an existing lead is returned unchanged");
 });
