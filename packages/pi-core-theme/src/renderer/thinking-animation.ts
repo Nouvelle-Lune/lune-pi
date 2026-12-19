@@ -1,11 +1,13 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { foregroundAnsi, mixColors } from "@earendil-works/pi-tui";
+import { STAGES, stageColor } from "../ui/style.ts";
 
 // Every frame re-renders the whole transcript, so long sessions pay this rate in CPU while thinking.
 export const THINKING_FPS = 30;
 export const THINKING_FRAME_MS = 1000 / THINKING_FPS;
 export const thinkingFrame = () => Math.floor(Date.now() / THINKING_FRAME_MS);
 const stars = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const STAR_MS = 120;
 const LAST_COLOR_STEP = 63;
 
 // Only the thinking heading animates; cached body rows never participate in these color frames.
@@ -31,7 +33,7 @@ export class ThinkingAnimation {
     }
     render(theme: Theme, now: number): string {
         const phase = now / 900;
-        const star = stars[Math.floor(now / 120) % stars.length]!;
+        const star = stars[Math.floor(now / STAR_MS) % stars.length]!;
         const mark = this.color(theme, (Math.sin(phase * Math.PI * 2) + 1) / 2) + star;
         const title = [..."Thinking"]
             .map(
@@ -40,5 +42,96 @@ export class ThinkingAnimation {
             )
             .join("");
         return `${mark}\x1b[39m ${title}\x1b[39m`;
+    }
+}
+
+/** What a narrative turn under way says it is doing; the heading moves to the next every few seconds. */
+export const TURN_VERBS = [
+    "Thinking",
+    "Pondering",
+    "Moongazing",
+    "Untangling",
+    "Daydreaming",
+    "Connecting dots",
+    "Stargazing",
+    "Brewing ideas",
+    "Mulling",
+    "Following threads",
+    "Noodling",
+    "Weighing options",
+] as const;
+/** A verb holds the heading this long; the next one then resolves letter by letter. */
+const VERB_MS = 3200;
+const RESOLVE_MS = 520;
+/** Letters still to resolve scramble through the stars at this pace, each at its own offset. */
+const SCRAMBLE_MS = 60;
+const SCRAMBLE_STRIDE = 7;
+/** The outgoing verb still stands this many letters past the scramble. */
+const SCRAMBLE_BAND = 2;
+/** The wave passes through every stage colour once in this long. */
+const WAVE_MS = 2400;
+/** Each stage colour blends into the next over this many steps. */
+const WAVE_STEPS = 16;
+/** How far each letter trails the one before it, and the star leads the word, as shares of the wave. */
+const WAVE_SPREAD = 0.085;
+const STAR_LEAD = 0.35;
+
+/**
+ * The heading of a narrative turn under way: a star and a verb that changes every few seconds,
+ * worn in every stage colour as a travelling wave.
+ */
+export class TurnAnimation {
+    private colors?: Theme["colors"];
+    private name?: string;
+    private wave: string[] = [];
+    private scramble = "";
+    private refresh(theme: Theme) {
+        if (this.colors === theme.colors && this.name === theme.name) return;
+        const mode = theme.getColorMode();
+        const stops = STAGES.map((stage) => stageColor(theme, stage));
+        this.wave = stops.flatMap((stop, index) => {
+            const next = stops[(index + 1) % stops.length]!;
+            // Each stop keeps its own color, so an indexed palette color stays the terminal's own.
+            return Array.from({ length: WAVE_STEPS }, (_, step) =>
+                foregroundAnsi(step ? mixColors(stop, next, step / WAVE_STEPS, "srgb") : stop, mode),
+            );
+        });
+        this.scramble = foregroundAnsi(theme.colors.dim, mode);
+        this.colors = theme.colors;
+        this.name = theme.name;
+    }
+    /** The wave's color at `position`, counted in whole passes. */
+    private color(position: number): string {
+        const step = Math.floor((position - Math.floor(position)) * this.wave.length);
+        return this.wave[step % this.wave.length]!;
+    }
+    /** `turnMs` is how long the turn has run, which picks the verb and paces its change. */
+    render(theme: Theme, now: number, turnMs: number): string {
+        this.refresh(theme);
+        const wave = now / WAVE_MS;
+        const star = stars[Math.floor(now / STAR_MS) % stars.length]!;
+        const elapsed = Math.max(0, turnMs);
+        const count = Math.floor(elapsed / VERB_MS);
+        const word = [...TURN_VERBS[count % TURN_VERBS.length]!];
+        const before = [...TURN_VERBS[(count + TURN_VERBS.length - 1) % TURN_VERBS.length]!];
+        const resolved = count ? Math.min(1, (elapsed - count * VERB_MS) / RESOLVE_MS) : 1;
+        const length = resolved < 1 ? Math.max(word.length, before.length) : word.length;
+        const front = resolved * length;
+        const tick = Math.floor(now / SCRAMBLE_MS);
+        let text = "";
+        for (let index = 0; index < length; index++) {
+            const settled = index < front;
+            const standing = !settled && index > front + SCRAMBLE_BAND && index < before.length;
+            const char = settled
+                ? word[index]
+                : standing
+                  ? before[index]
+                  : stars[(index * SCRAMBLE_STRIDE + tick) % stars.length];
+            if (!char) continue;
+            const color =
+                settled || standing ? this.color(wave - index * WAVE_SPREAD) : this.scramble;
+            text += color + char;
+        }
+        return `${theme.bold(`${this.color(wave + STAR_LEAD)}${star}\x1b[39m`)} ${text}\x1b[39m`;
     }
 }

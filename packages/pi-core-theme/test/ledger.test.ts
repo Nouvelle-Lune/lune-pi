@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { CALLS } from "../src/renderer/narrative.ts";
 import {
     FOLD_HEAD,
     FOLD_LIMIT,
@@ -10,6 +11,7 @@ import {
     foldRows,
     ledgerLine,
     ledgerRows,
+    liveRow,
     type LedgerCall,
 } from "../src/renderer/ledger.ts";
 
@@ -139,4 +141,51 @@ test("a running row shows its elapsed time and a call's own detail takes the out
     assert.match(plain(ledgerLine(theme(), running!, 50)), /Running \(sleep 1\) +1\.5s$/);
     const [detailed] = ledgerRows([call("read", "a.ts", { detail: "12 lines" })]);
     assert.match(plain(ledgerLine(theme(), detailed!, 50)), /Read 1 file \(a\.ts\) +12 lines$/);
+});
+
+test("a live row of no calls is nothing", () => {
+    assert.equal(liveRow([]), undefined);
+});
+
+test("a live row of calls of one kind takes that kind's phrase and is live", () => {
+    const calls = [
+        call("bash", "a", { status: "running" }),
+        call("bash", "b", { status: "running" }),
+    ];
+    const row = liveRow(calls)!;
+    assert.equal(row.live, true);
+    assert.equal(row.phrase, ledgerRows([calls[0]!])[0]!.phrase);
+    assert.equal(row.calls.length, 2);
+});
+
+test("a live row of calls of different kinds takes the generic calls phrase", () => {
+    const calls = [
+        call("bash", "a", { status: "running" }),
+        call("read", "b", { status: "running" }),
+    ];
+    const row = liveRow(calls)!;
+    assert.equal(row.live, true);
+    assert.equal(row.phrase, CALLS);
+    assert.equal(row.calls.length, 2);
+});
+
+test("a ledger line colours its verb with the stage its calls share and leaves it ink otherwise", () => {
+    const foreground = (text: string) => text.match(/\x1b\[[\d;]*38;[\d;]+m/)?.[0];
+    const verbColor = (row: ReturnType<typeof liveRow>) => {
+        const line = ledgerLine(theme(), row!, 120);
+        const verb = row!.phrase.live;
+        return foreground(line.slice(Math.max(0, line.indexOf(verb) - 40), line.indexOf(verb)));
+    };
+    const sameStage = liveRow([
+        call("bash", "a", { status: "running" }),
+        call("bash", "b", { status: "running" }),
+    ]);
+    const mixed = liveRow([
+        call("bash", "a", { status: "running" }),
+        call("read", "b", { status: "running" }),
+    ]);
+    const shared = verbColor(sameStage);
+    const differing = verbColor(mixed);
+    assert.ok(shared, "a shared stage colours the verb");
+    assert.notEqual(shared, differing, "differing stages leave the verb ink");
 });

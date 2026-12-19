@@ -1,6 +1,14 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { inkText, meta, stageText, statusMark, toolStage, type Stage } from "../ui/style.ts";
+import {
+    inkText,
+    meta,
+    stageText,
+    statusMark,
+    toolStage,
+    uniformStage,
+    type Stage,
+} from "../ui/style.ts";
 import { CALLS, phrase, type Phrase } from "./narrative.ts";
 import { overallStatus, type CallStatus } from "./tool/activity.ts";
 import { attentionCounts, formatDuration, labelClip } from "./tool/presentation.ts";
@@ -39,7 +47,8 @@ const ELLIPSIS = "…";
 const MIN_SUMMARY = 6;
 const GAP = "  ";
 
-const isLive = (status: CallStatus) => status === "running" || status === "waiting";
+/** A call that has not settled: it runs or waits on someone. */
+export const isLive = (status: CallStatus) => status === "running" || status === "waiting";
 const callPhrase = (call: LedgerCall) => phrase(call.name, call.background);
 
 /**
@@ -63,6 +72,16 @@ export function ledgerRows(calls: readonly LedgerCall[]): LedgerRow[] {
         else rows.push({ phrase: kind, live, calls: [call] });
     }
     return rows;
+}
+
+/**
+ * What a stretch is doing now, as one row: its live calls under their shared phrase, or as calls
+ * when their kinds differ. One row stays while calls come and go, so the transcript holds still.
+ */
+export function liveRow(calls: readonly LedgerCall[]): LedgerRow | undefined {
+    if (!calls.length) return undefined;
+    const [kind, ...others] = new Set(calls.map(callPhrase));
+    return { phrase: others.length ? CALLS : kind!, live: true, calls: [...calls] };
 }
 
 /** A long stretch keeps its first rows and its last; the rows between fold into one. */
@@ -134,9 +153,11 @@ function rowMeta(theme: Theme, row: LedgerRow): string {
 export function ledgerLine(theme: Theme, row: LedgerRow, width: number): string {
     const { calls, live } = row;
     const kind = row.phrase;
-    const first = calls[0]!;
     const status = overallStatus(calls.map((call) => call.status));
-    const stage = first.stage ?? (first.background ? "run" : toolStage(first.name));
+    // The verb takes the stage its calls share; calls of different stages stay ink.
+    const stage = uniformStage(
+        calls.map((call) => call.stage ?? (call.background ? "run" : toolStage(call.name))),
+    );
     const verbText = live ? kind.live : kind.done;
     const verb = theme.bold(stage ? stageText(theme, stage, verbText) : inkText(theme, verbText));
     const count =

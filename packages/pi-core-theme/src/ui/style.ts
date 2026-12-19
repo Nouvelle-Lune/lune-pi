@@ -54,7 +54,7 @@ export function statusMark(status: CallStatus, theme: Theme): string {
 
 /** A stage names the kind of action, never its outcome. */
 export type Stage = LuneStage;
-const STAGES: readonly Stage[] = ["thinking", "search", "read", "edit", "run", "agent"];
+export const STAGES: readonly Stage[] = ["thinking", "search", "read", "edit", "run", "agent"];
 // Palettes without stage vars borrow the nearest semantic role, so stages stay apart in any theme.
 const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
     thinking: "warning",

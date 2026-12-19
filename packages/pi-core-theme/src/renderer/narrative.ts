@@ -217,7 +217,8 @@ export function digestLine(
 }
 
 /**
- * A settled thought reads as past narration, such as `✻ Thought for 12.4s (Find the timing)`.
+ * A settled thought reads as past narration, such as `✻ Thought for 12.4s (Find the timing)`. A
+ * turn still under way passes `live`, its animated mark and verb, to read `✶ Pondering for 3.2s`.
  * What it was about gives way first when the row has no room for it.
  */
 export function thoughtHeading(
@@ -225,8 +226,10 @@ export function thoughtHeading(
     elapsedMs?: number,
     about?: string,
     width = Number.POSITIVE_INFINITY,
+    live?: string,
 ): string {
-    const mark = `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thought")}`;
+    const mark =
+        live ?? `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thought")}`;
     const heading = elapsedMs
         ? `${mark} ${theme.fg("muted", `for ${formatSeconds(elapsedMs)}`)}`
         : mark;
@@ -237,6 +240,25 @@ export function thoughtHeading(
         : heading;
 }
 
+/**
+ * A live thought reads `✶ Thinking · Find the timing · 3.2s`, where `heading` is its animated
+ * mark and word; it names its subject and time once it has them.
+ */
+export function liveThought(
+    theme: Theme,
+    heading: string,
+    title?: string,
+    elapsedMs?: number,
+): string {
+    return [
+        heading,
+        title ? theme.fg("thinkingText", title) : "",
+        elapsedMs ? theme.fg("dim", formatSeconds(elapsedMs)) : "",
+    ]
+        .filter(Boolean)
+        .join(theme.fg("dim", SEPARATOR));
+}
+
 /** A thought's first sentence, or the title its provider gave it, on one line. */
 export function firstSentence(text: string): string {
     const line = singleLine(text.replace(/\*\*|__|`|^#+\s*/gm, ""));
@@ -244,6 +266,16 @@ export function firstSentence(text: string): string {
     return end ? line.slice(0, end.index + 1) : line;
 }
 
+const SECOND_MS = 1000;
+const TENTHS = 10;
+const MINUTE_S = 60;
+const HOUR_M = 60;
+/** A time as `12.4s` under a minute, then `6m 44s`, then `1h 12m`. */
 export function formatSeconds(milliseconds: number): string {
-    return `${(milliseconds / 1000).toFixed(1)}s`;
+    const tenths = Math.round(milliseconds / (SECOND_MS / TENTHS));
+    if (tenths < MINUTE_S * TENTHS) return `${(tenths / TENTHS).toFixed(1)}s`;
+    const seconds = Math.floor(tenths / TENTHS);
+    const minutes = Math.floor(seconds / MINUTE_S);
+    if (minutes < HOUR_M) return `${minutes}m ${seconds % MINUTE_S}s`;
+    return `${Math.floor(minutes / HOUR_M)}h ${minutes % HOUR_M}m`;
 }
