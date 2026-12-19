@@ -18,8 +18,13 @@ All notable changes are documented here using
   `⎿ Added 2 lines, removed 1 line` or `⎿ Wrote 85 lines to path` under it. Opening one shows its
   diff. A background-shell card shows only its job line. Each turn has one
   `✻ Thought for 12.4s (first sentence)` heading for all of its thinking. Opening it shows every
-  thought, and the time is their total. Thinking that is still streaming shows where it happens
-  until it ends. Reopened sessions show `✻ Thought` without a time, since Pi does not save it.
+  thought, and the time is their total. While the turn runs, the heading reads in the present
+  tense, such as `✶ Pondering for 3.2s`. Every few seconds the word decodes, letter by letter,
+  into the next one, such as `Moongazing` or `Connecting dots`, and a wave of the stage colors
+  moves through it. When the turn ends, the heading settles to `Thought for`. Times past a minute
+  read `6m 44s`. Thinking that is still streaming shows as the last row, so rows above it do not
+  move. Prose followed by more tool calls gets the same blank spine row as tool calls followed
+  by prose. Reopened sessions show `✻ Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators

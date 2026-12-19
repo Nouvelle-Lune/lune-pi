@@ -151,6 +151,8 @@ export function createThemeRendererHost(
                 if (!disposed) tui?.requestRender();
             };
             const spine = new SpineTracker();
+            // Pi still counts the agent busy a moment after agent_end, so the turn is followed here.
+            let turnStart: number | undefined;
             const groups = installTranscriptGroups(
                 current,
                 () => tui,
@@ -158,8 +160,17 @@ export function createThemeRendererHost(
                 expansion,
                 spine,
                 activity,
+                { running: () => turnStart !== undefined, thought: () => thinking.live() },
             );
-            const thinking = installThinking(current, () => tui, hover, expansion, spine);
+            const thinking = installThinking(
+                current,
+                () => tui,
+                hover,
+                expansion,
+                spine,
+                { tellsThought: groups.tellsThought, leadsRound: groups.leadsRound },
+                () => turnStart,
+            );
             const userMessages = installUserMessages(current, () => tui);
             controls = {
                 activity,
@@ -181,7 +192,7 @@ export function createThemeRendererHost(
             const syncAnimation = (repaintNow = false) => {
                 const interval = disposed
                     ? 0
-                    : thinking.active
+                    : thinking.active || thinking.heading
                       ? THINKING_FRAME_MS
                       : executing.size
                         ? animationInterval()
@@ -194,7 +205,7 @@ export function createThemeRendererHost(
                     lastThinkingFrame = -1;
                     if (interval) {
                         timer = setInterval(() => {
-                            if (!thinking.active) return repaint();
+                            if (interval !== THINKING_FRAME_MS) return repaint();
                             const frame = thinkingFrame();
                             if (lastThinkingFrame === frame) return;
                             lastThinkingFrame = frame;
@@ -303,11 +314,18 @@ export function createThemeRendererHost(
                 }),
             );
             subscriptions.push(
+                pi.on("agent_start", () => {
+                    turnStart = Date.now();
+                    syncAnimation(true);
+                }),
+            );
+            subscriptions.push(
                 pi.on("agent_end", () => {
+                    turnStart = undefined;
                     thinking.finish();
                     activity.finish();
                     executing.clear();
-                    syncAnimation();
+                    syncAnimation(true);
                 }),
             );
             subscriptions.push(pi.on("session_tree", refresh));

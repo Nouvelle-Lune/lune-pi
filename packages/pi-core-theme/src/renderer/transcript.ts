@@ -42,17 +42,20 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { digestLine, isFileEdit, narrative, wordless } from "./narrative.ts";
+import { digestLine, isFileEdit, liveThought, narrative, wordless } from "./narrative.ts";
 import {
     FOLD_LIMIT,
     foldLine,
     foldRows,
+    isLive,
     ledgerLine,
     ledgerRows,
+    liveRow,
     type LedgerCall,
 } from "./ledger.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import { carryLead, SPINE_GUTTER, SpineTracker, spineRail, spineStart } from "./spine.ts";
+import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -109,6 +112,21 @@ const revision = (item: ToolInternals) =>
     (item.rendererState.luneCard as { revision?: number } | undefined)?.revision;
 const cardStart = (item: ToolInternals) =>
     (item.rendererState.luneCard as { startedAt?: number } | undefined)?.startedAt;
+/** A call still under way: its arguments stream, it runs, or it waits on someone. */
+const inFlight = (item: ToolInternals) => !item.result || item.isPartial;
+
+/** The thought streaming now, as a round that tells it reads it. */
+export interface LiveThought {
+    readonly since: number;
+    readonly title?: string;
+}
+/** What a narrative round reads off the turn it sits in. */
+export interface TurnState {
+    /** Whether the agent is working through a turn. */
+    running(): boolean;
+    thought(): LiveThought | undefined;
+}
+const IDLE: TurnState = { running: () => false, thought: () => undefined };
 
 export function walkTranscript(
     root: TranscriptTui | Component | undefined,
@@ -175,6 +193,7 @@ export function installTranscriptGroups(
     expansion: ExpansionState,
     spine: SpineTracker = new SpineTracker(),
     activity: ToolActivity = new ToolActivity(),
+    turn: TurnState = IDLE,
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -186,6 +205,8 @@ export function installTranscriptGroups(
         clear: prototype.clear,
     };
     const previousGroups = new WeakMap<Component, ToolGroup>();
+    /** The round each message comes right before, as the calls were last grouped. */
+    const leading = new WeakMap<Component, ToolGroup>();
     // A collapsed narrative round never renders its cards, so it times the call it waits on.
     const started = new WeakMap<ToolInternals, number>();
     const startedAt = (item: ToolInternals) => {
@@ -193,6 +214,7 @@ export function installTranscriptGroups(
         started.set(item, at);
         return at;
     };
+    const animation = new ThinkingAnimation();
     let active = true;
     let rebuilding = false;
     const forget = (component: Component) => {
@@ -226,6 +248,8 @@ export function installTranscriptGroups(
     };
     // These groups replace adjacent tool slots, leaving assistant prose and native navigation untouched.
     class ToolGroup extends Container {
+        /** The container the group sits in, which tells whether later messages ran on from it. */
+        host?: Container;
         private expanded = false;
         private lastHostExpansion = false;
         /** A clicked narrative round lists its calls as rows; Pi's own toggle opens their cards. */
@@ -248,6 +272,7 @@ export function installTranscriptGroups(
             expanded: boolean;
             listed: boolean;
             frame?: number;
+            thought?: string;
             tools: Snapshot[];
             lines: string[];
         };
@@ -359,6 +384,10 @@ export function installTranscriptGroups(
             const continued = spine.role(this).continued;
             const narrated = narrative();
             const listed = narrated && this.listed;
+            const thinking = this.thinking(this.children.map(tool));
+            const thought = thinking
+                ? `${thinkingFrame()}\0${thinking.thought?.title ?? ""}`
+                : undefined;
             const cached = this.cached;
             if (
                 cached &&
@@ -373,6 +402,7 @@ export function installTranscriptGroups(
                 cached.expanded === this.expanded &&
                 cached.listed === listed &&
                 (cached.frame === undefined || cached.frame === animationFrame()) &&
+                cached.thought === thought &&
                 cached.tools.length === this.children.length &&
                 cached.tools.every((snapshot, index) => {
                     const item = tool(this.children[index]!);
@@ -435,7 +465,7 @@ export function installTranscriptGroups(
             // A narrative round tells its calls as ledger rows until Pi's own toggle opens them.
             const ledger = narrated && !this.expanded;
             const lines = ledger
-                ? this.ledger(width, lead, tools, presentations)
+                ? this.ledger(width, lead, tools, presentations, thinking)
                 : [
                       narrated
                           ? truncateToWidth(
@@ -586,6 +616,7 @@ export function installTranscriptGroups(
                 expanded: this.expanded,
                 listed,
                 frame: pending ? animationFrame() : undefined,
+                thought,
                 tools: tools.map((item, index) => ({
                     item,
                     args: item.args,
@@ -648,32 +679,41 @@ export function installTranscriptGroups(
             lead: string,
             tools: readonly ToolInternals[],
             presentations: readonly Presentation[],
+            thinking: { thought?: LiveThought } | undefined,
         ): string[] {
             const palette = context.ui.theme;
             const rail = spineRail(palette);
             const safeWidth = Math.max(1, width - 1);
             const rowWidth = Math.max(1, safeWidth - SPINE_GUTTER);
-            const calls = tools.flatMap((item, index): LedgerCall[] => {
+            const calls = tools.flatMap((item, index) => {
                 const { heading, stage, status } = presentations[index]!;
-                const nested = this.nested(item);
-                if (nested.length > 0) return nested;
-                return [
-                    {
-                        name: item.toolName,
-                        status,
-                        summary:
-                            heading?.summary ?? toolSummary(item.toolName, item.args, context.cwd),
-                        stage,
-                        detail: heading?.detail || undefined,
-                        background: inBackground(item.args, item.result?.details),
-                        elapsedMs:
-                            status === "running" && item.executionStarted
-                                ? Date.now() - startedAt(item)
-                                : undefined,
-                    },
-                ];
+                const flying = inFlight(item);
+                const own: LedgerCall = {
+                    name: item.toolName,
+                    status,
+                    summary: heading?.summary ?? toolSummary(item.toolName, item.args, context.cwd),
+                    stage,
+                    detail: heading?.detail || undefined,
+                    background: inBackground(item.args, item.result?.details),
+                    elapsedMs:
+                        status === "running" && item.executionStarted
+                            ? Date.now() - startedAt(item)
+                            : undefined,
+                };
+                const nested = this.nested(item).map((call) => ({
+                    call,
+                    live: flying && isLive(call.status),
+                }));
+                if (!nested.length) return [{ call: own, live: flying }];
+                // A script between the calls it makes is still what runs.
+                return flying && !nested.some(({ live }) => live)
+                    ? [...nested, { call: own, live: true }]
+                    : nested;
             });
-            const rows = ledgerRows(calls);
+            // Settled calls only add rows, and a stretch's one live row stays while calls and
+            // thoughts take turns in it, so a streaming turn never shrinks under the reader.
+            const rows = ledgerRows(calls.filter(({ live }) => !live).map(({ call }) => call));
+            const now = liveRow(calls.filter(({ live }) => live).map(({ call }) => call));
             const { head, hidden, tail } = this.listed
                 ? { head: rows, hidden: [], tail: [] }
                 : foldRows(rows);
@@ -702,7 +742,55 @@ export function installTranscriptGroups(
                     ),
                 );
             lines.push(...tail.map((row) => `${rail}${ledgerLine(palette, row, rowWidth)}`));
+            const thought = thinking?.thought;
+            const live = now
+                ? ledgerLine(palette, now, rowWidth)
+                : thinking &&
+                  truncateToWidth(
+                      liveThought(
+                          palette,
+                          animation.render(palette, Date.now()),
+                          thought?.title,
+                          thought && Date.now() - thought.since,
+                      ),
+                      rowWidth,
+                      "",
+                  );
+            if (live) lines.push(`${lines.length ? rail : lead}${live}`);
             return lines.map((line) => truncateToWidth(line, width, ""));
+        }
+        /**
+         * While the round is its turn's newest stretch and no call of it is under way, its last
+         * row tells the turn thinking, so the row a settled call leaves waits for the next call.
+         */
+        private thinking(tools: readonly ToolInternals[]): { thought?: LiveThought } | undefined {
+            if (!this.telling(tools)) return undefined;
+            const thought = turn.thought();
+            if (!thought && !turn.running()) return undefined;
+            return this.runsOn() ? { thought } : undefined;
+        }
+        /** A round tells the turn's thinking only as ledger rows, with none of its calls under way. */
+        private telling(tools: readonly ToolInternals[]) {
+            return narrative() && !this.expanded && !tools.some(inFlight);
+        }
+        /**
+         * Whether everything after the round is a message it runs through, and, given one, whether
+         * that message is among them.
+         */
+        private runsOn(message?: Component): boolean {
+            const siblings = this.host?.children ?? [];
+            let found = !message;
+            for (let index = siblings.length - 1; index >= 0; index--) {
+                const sibling = siblings[index]!;
+                if (sibling === this) return found;
+                if (!crossable(sibling)) return false;
+                if (sibling === message) found = true;
+            }
+            return false;
+        }
+        /** Whether the round tells this message's live thought as its last row. */
+        tells(message: Component) {
+            return this.telling(this.children.map(tool)) && this.runsOn(message);
         }
         /** The calls a composite such as codemode ran, each told as a call of its own. */
         private nested(item: ToolInternals): LedgerCall[] {
@@ -795,7 +883,10 @@ export function installTranscriptGroups(
                 original.clear.call(group);
                 group.inheritExpansion(run.map(tool));
                 for (const child of run) group.addTool(child);
+                group.host = parent;
                 groups.add(group);
+                const before = children.at(-1);
+                if (before) leading.set(before, group);
                 children.push(group);
             }
             children.push(...crossed);
@@ -904,6 +995,17 @@ export function installTranscriptGroups(
     prototype.removeChild = installed.removeChild;
     prototype.clear = installed.clear;
     return {
+        /** Whether a narrative round above tells this message's live thought as its last row. */
+        tellsThought(component: Component) {
+            if (!crossable(component)) return false;
+            for (const group of groups) if (group.tells(component)) return true;
+            return false;
+        },
+        /** Whether a narrative round comes right after this message. */
+        leadsRound(component: Component) {
+            const group = leading.get(component);
+            return !!group && groups.has(group);
+        },
         isGrouped(id: string) {
             const component = indexed.get(id);
             return !!component && membership.has(component);

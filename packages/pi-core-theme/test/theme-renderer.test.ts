@@ -80,6 +80,7 @@ import { LUNE_THEME_RENDERER, type LuneThemeRenderer } from "../src/protocol.ts"
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
+import { TURN_VERBS } from "../src/renderer/thinking-animation.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
 
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
@@ -4213,6 +4214,11 @@ const addStep = (runtime: TurnFixture, clock: ReturnType<typeof turnClock>, step
     const card = runtime.add("bash", { command: step.command }, undefined, false);
     return { assistant, card, message };
 };
+/** The agent begins a turn now; messages added after it are stamped no earlier than its start. */
+const startTurn = (runtime: TurnFixture) => {
+    runtime.emit("agent_start", {});
+    turnStamp = Math.max(turnStamp, Date.now());
+};
 const chatRows = (runtime: TurnFixture) => lines(runtime.chat);
 const thoughtRows = (runtime: TurnFixture) =>
     chatRows(runtime).filter((row) => THOUGHT_ROWS.test(row));
@@ -4301,7 +4307,7 @@ test("narrative leaves the duration out when any run of the turn has no timing",
     assert.equal(thoughtRows(runtime).length, 1);
 });
 
-test("narrative renders a later streaming thought in place and folds it once it settles", (t) => {
+test("narrative tells a later streaming thought as its round's last row and folds it once it settles", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
@@ -4314,9 +4320,18 @@ test("narrative renders a later streaming thought in place and folds it once it 
         message: later,
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
-    const heading = (rows: string[]) => rows.filter((row) => /Thought\b|Thinking\b/.test(row));
-    assert.equal(heading(lines(assistant)).length, 1, "the live run speaks with its own heading");
-    assert.equal(heading(chatRows(runtime)).length, 2, "owner heading plus the live heading");
+    clock.advance(200);
+    const streaming = chatRows(runtime);
+    assert.equal(thoughtRows(runtime).length, 1, "the owner keeps the only Thought heading");
+    assert.doesNotMatch(lines(assistant).join("\n"), /Thought\b|Thinking\b/);
+    const live = streaming.filter((row) => /Thinking\b/.test(row));
+    assert.equal(live.length, 1, streaming.join("\n"));
+    assert.match(live[0]!, /0\.2s/);
+    assert.ok(
+        streaming.findLastIndex((row) => /● (?:Ran|Running)\b/.test(row)) <
+            streaming.indexOf(live[0]!),
+        "the live row ends the round",
+    );
     clock.advance(1500);
     runtime.emit("message_update", {
         message: later,
@@ -4324,8 +4339,104 @@ test("narrative renders a later streaming thought in place and folds it once it 
     });
     runtime.emit("message_end", { message: later });
     runtime.add("bash", { command: "b" }, undefined, false);
-    assert.equal(heading(lines(assistant)).length, 0, "the settled run folds");
-    assert.equal(heading(chatRows(runtime)).length, 1, "only the owner's heading remains");
+    const settled = chatRows(runtime);
+    assert.equal(lines(assistant).filter((row) => /Thought\b|Thinking\b/.test(row)).length, 0);
+    assert.equal(thoughtRows(runtime).length, 1, "only the owner's heading remains");
+    assert.equal(settled.filter((row) => /Thinking\b/.test(row)).length, 0, "the live row is gone");
+});
+
+test("narrative keeps a Thinking row at the end of a running turn's round until the turn ends", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    // The round's own row, as against the turn heading above it, is the one after the digest.
+    const afterDigest = (rows: string[]) =>
+        rows.slice(rows.findIndex((row) => /● (?:Ran|Running)\b/.test(row)) + 1);
+    const waiting = afterDigest(chatRows(runtime));
+    assert.equal(waiting.length, 1, chatRows(runtime).join("\n"));
+    assert.match(waiting[0]!, /Thinking\b/);
+    runtime.emit("agent_end", {});
+    assert.deepEqual(afterDigest(chatRows(runtime)), [], chatRows(runtime).join("\n"));
+});
+
+test("narrative leaves one rail row between prose and the round its calls start", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, {
+        thought: "plan",
+        command: "a",
+        elapsed: 1000,
+        prose: "Starting now.",
+    });
+    const rows = chatRows(runtime);
+    const prose = rows.findIndex((row) => row.includes("Starting now."));
+    const digest = rows.findIndex((row) => /● (?:Ran|Running)\b/.test(row));
+    assert.ok(prose >= 0 && digest > prose, rows.join("\n"));
+    assert.equal(digest - prose, 2, rows.join("\n"));
+    assert.equal(rows[prose + 1]!.trim().length <= 2, true, rows.join("\n"));
+});
+
+test("on mode keeps its single native row between prose and its tool calls", (t) => {
+    const runtime = fixture(t, "on");
+    const clock = turnClock(t);
+    addStep(runtime, clock, {
+        thought: "plan",
+        command: "a",
+        elapsed: 1000,
+        prose: "Starting now.",
+    });
+    const rows = chatRows(runtime);
+    const prose = rows.findIndex((row) => row.includes("Starting now."));
+    const call = rows.findIndex((row) => /● bash\b/.test(row));
+    assert.ok(prose >= 0 && call > prose, rows.join("\n"));
+    assert.equal(call - prose, 2, "the narrative gap adds nothing here");
+});
+
+test("narrative heading speaks in the present tense while the turn runs and settles at its end", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const running = thoughtRows(runtime);
+    assert.equal(running.length, 0, "the word Thought is absent while the turn runs");
+    const heading = lines(first.assistant).find((row) => row.includes(TURN_VERBS[0]));
+    assert.ok(heading, lines(first.assistant).join("\n"));
+    assert.match(heading!, new RegExp(`${TURN_VERBS[0]} for 1\\.0s`));
+    runtime.emit("agent_end", {});
+    const settled = thoughtRows(runtime);
+    assert.equal(settled.length, 1);
+    assert.match(settled[0]!, /Thought for 1\.0s/);
+});
+
+test("narrative live heading moves on to another verb as the turn runs on and keeps counting thinking time only", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    // Well past one verb period plus its resolve time, with no thinking in between.
+    clock.advance(10_000);
+    const row = lines(first.assistant).find((text) => /for 1\.0s/.test(text));
+    assert.ok(row, lines(first.assistant).join("\n"));
+    const verbs = TURN_VERBS.filter((verb) => verb !== TURN_VERBS[0]);
+    assert.ok(
+        verbs.some((verb) => row!.includes(verb)),
+        row,
+    );
+    runtime.emit("agent_end", {});
+    assert.match(
+        thoughtRows(runtime)[0]!,
+        /Thought for 1\.0s/,
+        "the time does not jump at the end",
+    );
+});
+
+test("narrative headings stay Thought when the session never started an agent turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    assert.equal(thoughtRows(runtime).length, 1);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
 });
 
 test("narrative gives a turn after a user message its own Thought heading", (t) => {

@@ -11,10 +11,10 @@ import { config, configRevision } from "../config/config.ts";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
-import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import { ThinkingAnimation, thinkingFrame, TurnAnimation } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR, SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
+import { SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
 import {
     carryLead,
     SPINE_GUTTER,
@@ -23,10 +23,11 @@ import {
     SpineTracker,
     spineMoon,
     spineRail,
+    type ThoughtLead,
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
-import { firstSentence, formatSeconds, narrative, thoughtHeading } from "./narrative.ts";
+import { firstSentence, liveThought, narrative, thoughtHeading } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -48,6 +49,15 @@ interface TurnRun {
     readonly start: number;
 }
 
+/** How a message stands to the narrative rounds around it. */
+export interface Rounds {
+    /** Whether a round above tells the message's live thought as its last row. */
+    tellsThought(assistant: Component): boolean;
+    /** Whether a round comes right after the message. */
+    leadsRound(assistant: Component): boolean;
+}
+const NO_ROUNDS: Rounds = { tellsThought: () => false, leadsRound: () => false };
+
 /** Thinking run assembly and plain-text preview, with Lune lifecycle and native prose. */
 export function installThinking(
     context: ExtensionContext,
@@ -55,6 +65,9 @@ export function installThinking(
     hover: HoverState,
     expansion: ExpansionState,
     spine: SpineTracker = new SpineTracker(),
+    rounds: Rounds = NO_ROUNDS,
+    /** When the agent's turn under way began, while the agent works through it. */
+    turn: () => number | undefined = () => undefined,
 ) {
     const prototype = AssistantMessageComponent.prototype as unknown as AssistantInternals;
     const original = prototype.updateContent;
@@ -79,6 +92,9 @@ export function installThinking(
           }
         | undefined;
     const assistants = new Map<number, WeakRef<AssistantInternals>>();
+    /** The newest message, which sits in the turn under way while the agent works. */
+    let newest: WeakRef<AssistantInternals> | undefined;
+    const aurora = new TurnAnimation();
     let installed = true;
     const repaint = () => getTui()?.requestRender();
     const key = (timestamp: number, index: number) => `${timestamp}:${index}`;
@@ -114,6 +130,14 @@ export function installThinking(
             collect(sibling as unknown as AssistantInternals, 0);
         }
         return runs;
+    };
+    /** The thought heading the narrative turn the agent is working through now. */
+    const openLead = (): ThoughtLead | undefined => {
+        const since = turn();
+        const assistant = newest?.deref();
+        const message = assistant?.lastMessage;
+        if (since === undefined || !assistant || !message || message.timestamp < since) return;
+        return carryLead(assistant, message, spine.lead(assistant));
     };
     /** Thinking time across a turn's settled runs, kept only when every one of them was timed. */
     const thoughtFor = (runs: readonly TurnRun[]) => {
@@ -174,15 +198,28 @@ export function installThinking(
             this.rendered = undefined;
             this.layout = undefined;
         }
-        /** A settled narrative thought after its turn's first one speaks through that heading. */
+        /**
+         * A settled narrative thought after its turn's first one speaks through that heading; a
+         * live one after a round is told as that round's last row.
+         */
         get folded() {
             const message = this.assistant.lastMessage;
-            return (
-                narrative() &&
-                !!message &&
-                !this.running &&
-                !!carryLead(this.assistant, message, spine.lead(this.assistant), this.start)
-            );
+            if (!narrative() || !message) return false;
+            if (this.running) return rounds.tellsThought(this.assistant);
+            return !!carryLead(this.assistant, message, spine.lead(this.assistant), this.start);
+        }
+        /** Whether the thought heads the narrative turn the agent is still working through. */
+        private get leading() {
+            const message = this.assistant.lastMessage;
+            if (!message || carryLead(this.assistant, message, spine.lead(this.assistant), this.start))
+                return false;
+            if (this.running) return true;
+            const open = openLead();
+            return open?.assistant === this.assistant && open.start === this.start;
+        }
+        /** What the thought is about, once its title has streamed. */
+        get subject() {
+            return this.title;
         }
         private get running() {
             return (
@@ -206,6 +243,8 @@ export function installThinking(
             const runs = narrated ? turnOf(this.assistant, this.start) : [];
             const told = runs.length > 1;
             const running = this.running;
+            // A heading tells its turn in the present tense until the turn ends.
+            const live = narrated && this.leading;
             const elapsedDone = told
                 ? thoughtFor(runs)
                 : durations.get(key(this.timestamp, this.start));
@@ -229,7 +268,7 @@ export function installThinking(
                 ...layoutKey,
                 opening,
                 this.title,
-                running ? thinkingFrame() : undefined,
+                running || live ? thinkingFrame() : undefined,
                 elapsedDone,
                 thought,
             ];
@@ -265,29 +304,39 @@ export function installThinking(
                 });
                 this.layout = { key: layoutKey, lines: rows };
             }
-            const elapsed = running ? Date.now() - active!.since : elapsedDone;
-            const heading = running
-                ? this.animation.render(theme, Date.now())
-                : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`;
+            const now = Date.now();
+            // A live heading counts its turn's thinking so far, the thought under way included.
+            const settled = live ? thoughtFor(runs) : undefined;
+            const elapsed = live
+                ? settled === undefined
+                    ? undefined
+                    : settled + (active ? now - active.since : 0)
+                : running
+                  ? now - active!.since
+                  : elapsedDone;
             // The subject gives way to the hint; a thought without text has no hint to make room for.
             const headingRoom = open
                 ? leadRoom(inner, SHOW_LESS)
                 : leadRoom(safeWidth, thought ? SHOW_MORE : "") - SPINE_GUTTER;
-            const row =
-                !running && narrative()
-                    ? thoughtHeading(
-                          theme,
-                          elapsed,
-                          this.title || firstSentence(this.text),
-                          headingRoom,
-                      )
-                    : [
-                          heading,
-                          this.title ? theme.fg("thinkingText", this.title) : "",
-                          elapsed ? theme.fg("dim", formatSeconds(elapsed)) : "",
-                      ]
-                          .filter(Boolean)
-                          .join(theme.fg("dim", SEPARATOR));
+            const about = this.title || firstSentence(this.text);
+            const row = live
+                ? thoughtHeading(
+                      theme,
+                      elapsed,
+                      about,
+                      headingRoom,
+                      aurora.render(theme, now, now - (turn() ?? active?.since ?? now)),
+                  )
+                : !running && narrated
+                  ? thoughtHeading(theme, elapsed, about, headingRoom)
+                  : liveThought(
+                        theme,
+                        running
+                            ? this.animation.render(theme, now)
+                            : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`,
+                        this.title,
+                        elapsed,
+                    );
             const lead = opening ? spineMoon(theme) : rail;
             this.disclosure.reset();
             const top = open
@@ -397,6 +446,9 @@ export function installThinking(
         this.lastMessage = message;
         this.hasToolCalls = hasToolCalls;
         assistants.set(message.timestamp, new WeakRef(this));
+        const last = newest?.deref();
+        if (last !== this && (last?.lastMessage?.timestamp ?? -Infinity) <= message.timestamp)
+            newest = new WeakRef(this);
         const activeIndex = active?.timestamp === message.timestamp ? active.index : -1;
         const hasThinking =
             message.content.some(
@@ -486,6 +538,15 @@ export function installThinking(
                 );
             }
         }
+        // Prose leaves a rail row before the round after it, as a round does before prose.
+        const lastProse = parts.findLastIndex((part) => part instanceof SpineProse);
+        if (hasToolCalls && !skeleton!.tail.length && lastProse >= 0) {
+            const after = parts.slice(lastProse).filter((part) => part instanceof ThinkingCard);
+            const gap = new SpineConnector(themeOf, () => "rail");
+            gap.collapse = () =>
+                !narrative() || !rounds.leadsRound(this) || after.some((card) => !card.folded);
+            parts.push(gap);
+        }
         for (const component of skeleton!.tail) parts.push(new Spacer(1), component);
         this.contentContainer.children = parts;
         hostVisibility.set(this, this.hideThinkingBlock);
@@ -519,6 +580,17 @@ export function installThinking(
     return {
         get active() {
             return !!active;
+        },
+        /** Whether a narrative heading tells the turn under way, so it animates until the turn ends. */
+        get heading() {
+            return narrative() && !!openLead();
+        },
+        /** The thought under way: when it began and, once streamed, what it is about. */
+        live() {
+            if (!active) return undefined;
+            const assistant = assistants.get(active.timestamp)?.deref();
+            const card = assistant && cards.get(assistant)?.get(active.start);
+            return { since: active.since, title: card?.subject };
         },
         start(message: AssistantMessage, index: number) {
             let start = index;

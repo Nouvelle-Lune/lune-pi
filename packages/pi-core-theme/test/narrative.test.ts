@@ -24,6 +24,7 @@ import { carryLead } from "../src/renderer/spine.ts";
 import { runExtent } from "../src/renderer/thinking-content.ts";
 import { leadRoom } from "../src/ui/disclosure.ts";
 import { RESULT_LEAD } from "../src/renderer/cards.ts";
+import { TURN_VERBS, TurnAnimation } from "../src/renderer/thinking-animation.ts";
 import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
 import { Value } from "typebox/value";
 import { themeSchema } from "../src/settings.ts";
@@ -201,6 +202,70 @@ test("a settled thought reads as past narration with its duration in seconds", (
 test("seconds are formatted with one decimal", () => {
     assert.equal(formatSeconds(0), "0.0s");
     assert.equal(formatSeconds(12400), "12.4s");
+});
+
+test("a time reads in minutes once its tenths round to a full minute and in hours past sixty minutes", () => {
+    assert.equal(formatSeconds(59_940), "59.9s");
+    assert.equal(formatSeconds(59_960), "1m 0s");
+    assert.equal(formatSeconds(404_400), "6m 44s");
+    assert.equal(formatSeconds(3_600_000), "1h 0m");
+    assert.equal(formatSeconds(4_320_000), "1h 12m");
+});
+
+test("a live mark replaces the Thought mark and keeps the time and subject", () => {
+    const live = `${THINKING_MARK} Pondering`;
+    const actual = plain(thoughtHeading(theme(), 3200, "Find the timing", Infinity, live));
+    assert.equal(actual, `${live} for ${formatSeconds(3200)} (Find the timing)`);
+    assert.doesNotMatch(actual, /Thought/);
+});
+
+/** Foreground colours a string sets, in order of appearance. */
+const foregrounds = (text: string) => new Set(text.match(/\x1b\[38;[\d;]+m/g) ?? []);
+const STAR_GLYPHS = /[·✢✳✶✻✽]/;
+const VERB_PERIOD_MS = 3200;
+
+test("a turn heading reads a star and the verb its elapsed time picks", () => {
+    const animation = new TurnAnimation();
+    TURN_VERBS.forEach((verb, index) => {
+        // Half a period past each verb's start is long after it has resolved.
+        const actual = plain(
+            animation.render(theme(), 0, index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2),
+        );
+        assert.equal(actual.slice(2), verb);
+        assert.match(actual[0]!, STAR_GLYPHS);
+        assert.equal(actual[1], " ");
+    });
+});
+
+test("a turn heading starts over on the first verb after the last one", () => {
+    const animation = new TurnAnimation();
+    const elapsed = TURN_VERBS.length * VERB_PERIOD_MS + VERB_PERIOD_MS / 2;
+    assert.equal(plain(animation.render(theme(), 0, elapsed)).slice(2), TURN_VERBS[0]);
+});
+
+test("a turn heading counts a negative elapsed time as none", () => {
+    const animation = new TurnAnimation();
+    assert.equal(
+        plain(animation.render(theme(), 0, -5000)),
+        plain(animation.render(theme(), 0, 0)),
+    );
+    assert.equal(plain(animation.render(theme(), 0, -5000)).slice(2), TURN_VERBS[0]);
+});
+
+test("a turn heading scrambles through stars while the next verb resolves", () => {
+    const animation = new TurnAnimation();
+    // Just after the first change, almost none of the new verb has resolved.
+    const actual = plain(animation.render(theme(), 0, VERB_PERIOD_MS + 20)).slice(2);
+    const expectedLength = Math.max(TURN_VERBS[0].length, TURN_VERBS[1].length);
+    assert.equal([...actual].length, expectedLength);
+    assert.match(actual, STAR_GLYPHS);
+    assert.notEqual(actual, TURN_VERBS[1]);
+});
+
+test("a turn heading wears more than one stage colour across its letters", () => {
+    const animation = new TurnAnimation();
+    const actual = foregrounds(animation.render(theme(), 0, VERB_PERIOD_MS / 2));
+    assert.ok(actual.size > 1, `${actual.size} colours`);
 });
 
 test("a right-aligned hint leaves the lead the rest of the row", () => {
