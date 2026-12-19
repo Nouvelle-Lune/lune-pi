@@ -10,6 +10,8 @@ import type { Config } from "./config/config.ts";
 import { CallList } from "./ui/call-list.ts";
 import { Disclosure } from "./ui/disclosure.ts";
 import { renderToolLine } from "./renderer/tool/presentation.ts";
+import { digestLine, thoughtHeading } from "./renderer/narrative.ts";
+import { SHOW_MORE } from "./ui/style.ts";
 
 const sampleDiff =
     "  1 export function greet(name: string) {\n- 2   return 'Hi ' + name;\n+ 2   return `Hello, ${name}!`;\n  3 }";
@@ -47,10 +49,15 @@ export function createThemePanel(header: HeaderOptions) {
             field("mode", {
                 label: "Style · Tool display",
                 description:
-                    "On shows individual cards and groups; compact summarizes tool rounds; off restores native Pi rendering. Requires Core theme to be enabled.",
+                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells each round as one line between the replies and keeps edits open; off restores native Pi rendering. Requires Core theme to be enabled.",
                 choices: [
                     { value: "on", label: "on", description: "Lune cards and rich diffs" },
                     { value: "compact", label: "compact", description: "Collapsed tool rounds" },
+                    {
+                        value: "narrative",
+                        label: "narrative",
+                        description: "One line per tool round",
+                    },
                     { value: "off", label: "off", description: "Native Pi tools" },
                 ],
                 preview: ({ value, theme }) => ({
@@ -68,36 +75,23 @@ export function createThemePanel(header: HeaderOptions) {
                                       " ",
                                   ),
                               ]
-                            : value === "off"
+                            : value === "narrative"
                               ? [
-                                    theme.bg(
-                                        "toolSuccessBg",
-                                        theme.fg("toolTitle", "read src/greet.ts"),
-                                    ),
-                                    theme.fg(
-                                        "toolOutput",
-                                        "export function greet(name: string) { … }",
-                                    ),
-                                ].map((line) => truncateToWidth(line, width, ""))
-                              : [
-                                    new Disclosure().render(
-                                        theme,
-                                        width,
-                                        0,
-                                        false,
-                                        ` ${renderToolLine(theme, width, {
-                                            name: "read",
-                                            summary: "src/greet.ts",
-                                            status: "done",
-                                            durationMs: 8,
-                                            detail: "12 lines",
-                                        })}`,
-                                    ),
+                                    truncateToWidth(` ${thoughtHeading(theme, 4200)}`, width, ""),
                                     new Disclosure().render(
                                         theme,
                                         width,
                                         1,
                                         false,
+                                        `   ${digestLine(theme, [
+                                            { name: "read", status: "done" },
+                                            { name: "read", status: "done" },
+                                            { name: "bash", status: "done" },
+                                        ])}`,
+                                        SHOW_MORE,
+                                        "right",
+                                    ),
+                                    truncateToWidth(
                                         ` ${renderToolLine(theme, width, {
                                             name: "edit",
                                             summary: "src/greet.ts",
@@ -105,21 +99,62 @@ export function createThemePanel(header: HeaderOptions) {
                                             durationMs: 12,
                                             detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
                                         })}`,
-                                    ),
-                                    new Disclosure().render(
-                                        theme,
                                         width,
-                                        2,
-                                        false,
-                                        ` ${renderToolLine(theme, width, {
-                                            name: "bash",
-                                            summary: "npm test",
-                                            status: "done",
-                                            durationMs: 842,
-                                            detail: "24 lines",
-                                        })}`,
+                                        "",
                                     ),
-                                ],
+                                ]
+                              : value === "off"
+                                ? [
+                                      theme.bg(
+                                          "toolSuccessBg",
+                                          theme.fg("toolTitle", "read src/greet.ts"),
+                                      ),
+                                      theme.fg(
+                                          "toolOutput",
+                                          "export function greet(name: string) { … }",
+                                      ),
+                                  ].map((line) => truncateToWidth(line, width, ""))
+                                : [
+                                      new Disclosure().render(
+                                          theme,
+                                          width,
+                                          0,
+                                          false,
+                                          ` ${renderToolLine(theme, width, {
+                                              name: "read",
+                                              summary: "src/greet.ts",
+                                              status: "done",
+                                              durationMs: 8,
+                                              detail: "12 lines",
+                                          })}`,
+                                      ),
+                                      new Disclosure().render(
+                                          theme,
+                                          width,
+                                          1,
+                                          false,
+                                          ` ${renderToolLine(theme, width, {
+                                              name: "edit",
+                                              summary: "src/greet.ts",
+                                              status: "done",
+                                              durationMs: 12,
+                                              detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
+                                          })}`,
+                                      ),
+                                      new Disclosure().render(
+                                          theme,
+                                          width,
+                                          2,
+                                          false,
+                                          ` ${renderToolLine(theme, width, {
+                                              name: "bash",
+                                              summary: "npm test",
+                                              status: "done",
+                                              durationMs: 842,
+                                              detail: "24 lines",
+                                          })}`,
+                                      ),
+                                  ],
                 }),
             }),
             field("palette", {

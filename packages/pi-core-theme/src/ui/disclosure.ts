@@ -52,6 +52,11 @@ function layout(width: number, lead: string, text: string, align: DisclosureAlig
     return { head, joiner, padding: "", label };
 }
 
+/** The width a right-aligned hint leaves its lead, so a lead can shed its least needed parts first. */
+export function leadRoom(width: number, text: string): number {
+    return Math.max(0, width - visibleWidth(text) - visibleWidth(RIGHT_GAP));
+}
+
 function paint(theme: Theme, row: HintRow, hovered: boolean) {
     const hint = hovered ? hoverText(theme, row.label) : theme.fg("dim", row.label);
     const joiner = row.joiner ? theme.fg("dim", row.joiner) : "";

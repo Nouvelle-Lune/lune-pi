@@ -14,7 +14,7 @@ import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR, SHOW_LESS, SHOW_MORE } from "../ui/style.ts";
+import { SEPARATOR, SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
 import {
     SPINE_GUTTER,
     SpineConnector,
@@ -25,6 +25,7 @@ import {
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
+import { formatSeconds, narrative, thoughtHeading } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -37,7 +38,6 @@ interface AssistantInternals extends Component {
     contentContainer: { children: Component[] };
     updateContent(message: AssistantMessage, streaming?: boolean): void;
 }
-const THINKING_MARK = "✻";
 interface ThinkingState {
     expanded: boolean;
 }
@@ -178,9 +178,10 @@ export function installThinking(
                 const body = source
                     ? wrapTextWithAnsi(sanitizeToolResultText(source).replace(/\t/g, "   "), inner)
                     : [];
+                // A narrative thought folds to its heading; prose carries the story.
                 const shown = open
                     ? body
-                    : config.previewLines > 0
+                    : config.previewLines > 0 && !narrative()
                       ? body.slice(-config.previewLines)
                       : [];
                 const rows = shown.map((line) => {
@@ -195,13 +196,16 @@ export function installThinking(
             const heading = running
                 ? this.animation.render(theme, Date.now())
                 : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`;
-            const row = [
-                heading,
-                this.title ? theme.fg("thinkingText", this.title) : "",
-                elapsed ? theme.fg("dim", `${(elapsed / 1000).toFixed(1)}s`) : "",
-            ]
-                .filter(Boolean)
-                .join(theme.fg("dim", SEPARATOR));
+            const row =
+                !running && narrative()
+                    ? thoughtHeading(theme, elapsed)
+                    : [
+                          heading,
+                          this.title ? theme.fg("thinkingText", this.title) : "",
+                          elapsed ? theme.fg("dim", formatSeconds(elapsed)) : "",
+                      ]
+                          .filter(Boolean)
+                          .join(theme.fg("dim", SEPARATOR));
             const lead = opening ? spineMoon(theme) : rail;
             this.disclosure.reset();
             const top = open

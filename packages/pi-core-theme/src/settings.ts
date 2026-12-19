@@ -16,7 +16,7 @@ const integer = (initial: number, minimum: number, maximum: number) =>
     Type.Integer({ default: initial, minimum, maximum });
 
 const properties = {
-    mode: choice(["on", "compact", "off"] as const, "on"),
+    mode: choice(["on", "compact", "narrative", "off"] as const, "on"),
     palette: choice(["inherit", ...paletteNames] as const, "inherit"),
     paletteBackground: Type.Boolean({ default: false }),
     excludeRenderers: Type.Array(Type.String({ minLength: 1 }), { default: [], uniqueItems: true }),

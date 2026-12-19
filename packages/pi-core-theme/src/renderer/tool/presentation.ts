@@ -75,6 +75,10 @@ export function formatDuration(milliseconds: number | undefined): string {
           : `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 }
 
+/** A summary's width cap when the Label clip setting is left at 0. */
+const DEFAULT_LABEL_CLIP = 80;
+export const labelClip = () => config.toolLabelClip || DEFAULT_LABEL_CLIP;
+
 // Cards and call trees share one row: mark, name, summary, then outcome metadata beside the command.
 export function renderToolLine(
     theme: Theme,
@@ -101,7 +105,7 @@ export function renderToolLine(
     const gapWidth = align === "right" ? 2 : visibleWidth(SEPARATOR);
     const tailWidth = tail ? gapWidth + visibleWidth(tail) : 0;
     const room = Math.max(0, width - visibleWidth(title) - tailWidth - 2);
-    const summary = fitSummary(call.summary, room, config.toolLabelClip || 80);
+    const summary = fitSummary(call.summary, room, labelClip());
     const text = theme.fg("muted", summary);
     const head = summary ? `${title}  ${call.href ? hyperlink(text, call.href) : text}` : title;
     if (!tail) return head;

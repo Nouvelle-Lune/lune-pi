@@ -19,6 +19,7 @@ export const SHOW_MORE = "[+] more";
 export const SHOW_LESS = "[-] less";
 export const BRANCH = "├";
 export const LAST_BRANCH = "└";
+export const THINKING_MARK = "✻";
 // A running call waxes through the moon; settled calls are full or new moons.
 const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
 
