@@ -49,11 +49,16 @@ Dock attaches directly below the editor as the lower half of one continuous roun
 duplicate horizontal rules appear between the input box and the dock. `compact`, `minimal`, `classic`
 and standalone sessions without Core Theme keep their existing frames unchanged.
 
-Speed is the provider-reported output tokens divided by Pi's measured response duration, including
-the wait for the first token, not a pure decoding benchmark. Both output tokens and duration must be
-positive and finite. Pi does not provide a reliable cross-provider live token count; partial usage,
-text length, stream chunks, tool usage and tool execution time are not used. A response without valid
-measurements does not erase the previous value or invent a zero. The measurement resets on detachment,
+Speed is decode speed: the provider-reported output tokens after the first one, divided by the time
+from the first streamed content (text, thinking or tool call) to the end of Pi's measured response
+duration. The wait for the first token (request, queueing and prompt processing) is excluded.
+Reasoning tokens the provider reports but never streams were generated during that wait, so they are
+excluded as well. Abnormal measurements are dropped: responses that end in an error or are aborted,
+responses not seen from their start or without streamed content, decode windows shorter than 100 ms
+(a response delivered in one burst), and responses without a token after the first. Pi does not
+provide a reliable cross-provider live token count; partial usage, text length, stream chunks, tool
+usage and tool execution time are not used. A dropped measurement does not erase the previous value
+or invent a zero. The measurement resets on detachment,
 reload, session replacement or tree navigation, and is hidden for a different model. Narrow terminals
 drop the entire speed segment before truncating the model; no part of its number or unit is clipped.
 The model visibility switch also controls speed, and `classic` leaves Pi's footer unchanged.

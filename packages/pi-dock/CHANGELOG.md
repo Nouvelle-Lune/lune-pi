@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Token speed measures decoding only.** `tok/s` now counts the output tokens after the first one
+  over the time from the first streamed content to the end of the response, so the wait for the
+  first token no longer lowers it. Reasoning a provider never streams is left out with that wait.
+  Responses that end in an error or are aborted, responses without streamed content, and decode
+  windows under 100 ms no longer produce a rate; the last measured value stays instead.
 - **Unified Lunar Console deck with Core Theme.** When Lune Core Theme's rounded composer frame is
   active and Dock uses the `ruled` or `boxed` style, Dock attaches directly below the editor as one
   continuous rounded frame (`├...┤`, `│...│`, `╰...╯`) with workspace and compact usage telemetry

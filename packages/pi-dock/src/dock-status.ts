@@ -47,6 +47,47 @@ export interface DockTokenSpeed {
 
 export type DockMessageEvent = MessageStartEvent | MessageUpdateEvent | MessageEndEvent;
 
+type DockAssistantMessage = Extract<DockMessageEvent["message"], { role: "assistant" }>;
+
+/** Responses that end this way carry partial or missing usage, so they never produce a rate. */
+const EXCEPTIONAL_STOP_REASONS: ReadonlySet<DockAssistantMessage["stopReason"]> = new Set([
+    "error",
+    "aborted",
+]);
+
+/**
+ * A shorter decode window sits within stream chunking jitter: a response delivered in one burst
+ * would read as thousands of tokens per second.
+ */
+const MIN_DECODE_WINDOW_MS = 100;
+
+/** The first token closes the wait for it, so only the tokens after it fall inside the window. */
+const TOKENS_BEFORE_DECODE_WINDOW = 1;
+
+/**
+ * Decode speed: tokens generated after the first one over the time from the first token to the
+ * end of the response, so the request, queueing and prompt processing before it do not count.
+ */
+function decodeRate(
+    message: DockAssistantMessage,
+    firstTokenAt: number | undefined,
+): number | undefined {
+    if (firstTokenAt === undefined || EXCEPTIONAL_STOP_REASONS.has(message.stopReason))
+        return undefined;
+    const { durationMs, timestamp, usage } = message;
+    if (durationMs === undefined) return undefined;
+    // Pi times the response from its request timestamp, so this is where the response ended.
+    const windowMs = timestamp + durationMs - firstTokenAt;
+    if (!Number.isFinite(windowMs) || windowMs < MIN_DECODE_WINDOW_MS) return undefined;
+    // Reasoning that never streamed was generated before the first visible token, outside the window.
+    const hiddenReasoning = message.content.some((block) => block.type === "thinking")
+        ? 0
+        : (usage.reasoning ?? 0);
+    const decoded = usage.output - hiddenReasoning - TOKENS_BEFORE_DECODE_WINDOW;
+    if (!Number.isFinite(decoded) || decoded <= 0) return undefined;
+    return (decoded / windowMs) * 1000;
+}
+
 /** Everything the info rows display, so rendering never touches Pi. */
 export interface DockStatus {
     cwd: string;
@@ -159,6 +200,7 @@ export class DockStatusSource {
     private usage: { key: string; value: DockUsage } | undefined;
     private autoCompact: { ctx: ExtensionContext; value: boolean } | undefined;
     private readonly readAutoCompact: (ctx: ExtensionContext) => boolean;
+    private readonly now: () => number;
     private response:
         | {
               ui: ExtensionContext["ui"];
@@ -167,6 +209,10 @@ export class DockStatusSource {
               provider: string | undefined;
               model: string | undefined;
               speed: DockTokenSpeed;
+              /** Only a response seen from its start shows when its first token arrived. */
+              observedStart: boolean;
+              /** Wall-clock time of the first content event, on the clock of the request timestamp. */
+              firstTokenAt: number | undefined;
           }
         | undefined;
 
@@ -181,18 +227,15 @@ export class DockStatusSource {
             previous.sessionId === sessionId &&
             previous.requestTimestamp === message.timestamp;
         const generating = event.type !== "message_end";
-        const { output } = message.usage;
-        const duration = message.durationMs;
-        // Partial usage is not a provider-neutral live token counter; only final SDK timing is measured.
-        const rate =
-            !generating &&
-            Number.isFinite(output) &&
-            output > 0 &&
-            duration !== undefined &&
-            Number.isFinite(duration) &&
-            duration > 0
-                ? (output / duration) * 1000
-                : undefined;
+        const observedStart =
+            event.type === "message_start" || (continuing && previous.observedStart);
+        // Every update carries streamed content, so the first one marks the first token.
+        const firstTokenAt = continuing
+            ? (previous.firstTokenAt ??
+              (event.type === "message_update" && observedStart ? this.now() : undefined))
+            : undefined;
+        // Partial usage is not a provider-neutral live token counter; only the finished response is measured.
+        const rate = generating ? undefined : decodeRate(message, firstTokenAt);
         // Virtual selections route to physical message models; keep the selection that began this response.
         const provider = continuing ? previous.provider : ctx.model?.provider;
         const model = continuing ? previous.model : ctx.model?.id;
@@ -217,6 +260,8 @@ export class DockStatusSource {
                           : undefined,
                 generating,
             },
+            observedStart,
+            firstTokenAt,
         };
         return true;
     }
@@ -237,8 +282,13 @@ export class DockStatusSource {
             : { tokensPerSecond: undefined, generating: false };
     }
 
-    constructor(readCompaction: (ctx: ExtensionContext) => boolean = readAutoCompact) {
+    /** `now` must share the clock of Pi's request timestamps, which is `Date.now`. */
+    constructor(
+        readCompaction: (ctx: ExtensionContext) => boolean = readAutoCompact,
+        now: () => number = Date.now,
+    ) {
         this.readAutoCompact = readCompaction;
+        this.now = now;
     }
 
     collect(ctx: ExtensionContext, footerData: ReadonlyFooterDataProvider): DockStatus {

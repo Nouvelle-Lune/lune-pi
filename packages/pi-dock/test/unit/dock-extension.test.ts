@@ -56,6 +56,18 @@ interface StartOptions {
 }
 
 /** Loads the extension against a faked `pi`, real Core settings and an isolated agent directory. */
+/**
+ * The dock reads Date.now when its status source is built, so this must run before loadExtension.
+ * Pi stamps requests with the same clock.
+ */
+function mockClock(t: TestContext): (ms: number) => void {
+    let now = 0;
+    t.mock.method(Date, "now", () => now);
+    return (ms) => {
+        now = ms;
+    };
+}
+
 async function loadExtension(t: TestContext, options: StartOptions = {}) {
     const fixture = await createAgentFixture(t);
     if (options.global) await fixture.writeScope("global", options.global);
@@ -329,6 +341,21 @@ describe("dock extension live settings", () => {
     });
 });
 
+/** One streamed response of 501 tokens over 2000 ms, which the dock shows as 250 tok/s. */
+async function streamMeasuredResponse(
+    f: Awaited<ReturnType<typeof loadExtension>>,
+    at: (ms: number) => void,
+): Promise<void> {
+    const message = assistantMessage(createUsage({ output: 501 }), {
+        timestamp: 1000,
+        durationMs: 2000,
+    });
+    at(1000);
+    await f.emit("message_start", { message });
+    await f.emit("message_update", { message });
+    await f.emit("message_end", { message });
+}
+
 describe("dock extension session events", () => {
     it("drops dock focus before a tree navigation", async (t) => {
         const f = await loadExtension(t);
@@ -357,10 +384,12 @@ describe("dock extension session events", () => {
     });
 
     it("shows the measured token speed only after the response ends", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
         const request = { timestamp: 1000 };
 
+        at(1000);
         await f.emit("message_start", { message: assistantMessage(createUsage(), request) });
         const generating = f.render(120)[1]!;
         await f.emit("message_update", {
@@ -368,7 +397,7 @@ describe("dock extension session events", () => {
         });
         const streaming = f.render(120)[1]!;
         await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), {
+            message: assistantMessage(createUsage({ output: 501 }), {
                 ...request,
                 durationMs: 2000,
             }),
@@ -383,11 +412,10 @@ describe("dock extension session events", () => {
     });
 
     it("resets the token speed after a completed tree navigation", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
-        await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), { durationMs: 2000 }),
-        });
+        await streamMeasuredResponse(f, at);
         assert.match(f.render(120)[1]!, /250\.0 tok\/s/);
 
         await f.emit("session_tree");
@@ -396,11 +424,10 @@ describe("dock extension session events", () => {
     });
 
     it("resets the token speed when the session starts again", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
-        await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), { durationMs: 2000 }),
-        });
+        await streamMeasuredResponse(f, at);
         assert.match(f.render(120)[1]!, /250\.0 tok\/s/);
 
         await f.start();
