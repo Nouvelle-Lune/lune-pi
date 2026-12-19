@@ -45,21 +45,226 @@ export class ThinkingAnimation {
     }
 }
 
-/** What a narrative turn under way says it is doing; the heading moves to the next every few seconds. */
+/** What a narrative turn under way says it is doing; each turn draws from this list at random. */
 export const TURN_VERBS = [
-    "Thinking",
-    "Pondering",
-    "Moongazing",
-    "Untangling",
-    "Daydreaming",
-    "Connecting dots",
-    "Stargazing",
+    "Accomplishing",
+    "Actioning",
+    "Actualizing",
+    "Architecting",
+    "Baking",
+    "Beaming",
+    "Beboppin'",
+    "Befuddling",
+    "Billowing",
+    "Blanching",
+    "Bloviating",
+    "Boogieing",
+    "Boondoggling",
+    "Booping",
+    "Bootstrapping",
+    "Brewing",
     "Brewing ideas",
-    "Mulling",
+    "Bunning",
+    "Burrowing",
+    "Calculating",
+    "Canoodling",
+    "Caramelizing",
+    "Cascading",
+    "Catapulting",
+    "Cerebrating",
+    "Channeling",
+    "Channelling",
+    "Choreographing",
+    "Churning",
+    "Clauding",
+    "Coalescing",
+    "Cogitating",
+    "Combobulating",
+    "Composing",
+    "Computing",
+    "Concocting",
+    "Connecting dots",
+    "Considering",
+    "Contemplating",
+    "Cooking",
+    "Crafting",
+    "Creating",
+    "Crunching",
+    "Crystallizing",
+    "Cultivating",
+    "Daydreaming",
+    "Deciphering",
+    "Deliberating",
+    "Determining",
+    "Dilly-dallying",
+    "Discombobulating",
+    "Doing",
+    "Doodling",
+    "Drizzling",
+    "Ebbing",
+    "Effecting",
+    "Elucidating",
+    "Embellishing",
+    "Enchanting",
+    "Envisioning",
+    "Fermenting",
+    "Fiddle-faddling",
+    "Finagling",
+    "Flambéing",
+    "Flibbertigibbeting",
+    "Flowing",
+    "Flummoxing",
+    "Fluttering",
     "Following threads",
+    "Forging",
+    "Forming",
+    "Frolicking",
+    "Frosting",
+    "Gallivanting",
+    "Galloping",
+    "Garnishing",
+    "Generating",
+    "Germinating",
+    "Gesticulating",
+    "Gitifying",
+    "Grooving",
+    "Gusting",
+    "Harmonizing",
+    "Hashing",
+    "Hatching",
+    "Herding",
+    "Honking",
+    "Hullaballooing",
+    "Hyperspacing",
+    "Ideating",
+    "Imagining",
+    "Improvising",
+    "Incubating",
+    "Inferring",
+    "Infusing",
+    "Ionizing",
+    "Jitterbugging",
+    "Julienning",
+    "Kneading",
+    "Leavening",
+    "Levitating",
+    "Lollygagging",
+    "Manifesting",
+    "Marinating",
+    "Meandering",
+    "Metamorphosing",
+    "Misting",
+    "Moongazing",
+    "Moonwalking",
+    "Moseying",
+    "Mulling",
+    "Musing",
+    "Mustering",
+    "Nebulizing",
+    "Nesting",
+    "Newspapering",
     "Noodling",
+    "Nucleating",
+    "Orbiting",
+    "Orchestrating",
+    "Osmosing",
+    "Perambulating",
+    "Percolating",
+    "Perusing",
+    "Philosophising",
+    "Photosynthesizing",
+    "Pollinating",
+    "Pondering",
+    "Pontificating",
+    "Pouncing",
+    "Precipitating",
+    "Prestidigitating",
+    "Processing",
+    "Proofing",
+    "Propagating",
+    "Puttering",
+    "Puzzling",
+    "Quantumizing",
+    "Razzle-dazzling",
+    "Razzmatazzing",
+    "Recombobulating",
+    "Reticulating",
+    "Roosting",
+    "Ruminating",
+    "Sautéing",
+    "Scampering",
+    "Schlepping",
+    "Scurrying",
+    "Seasoning",
+    "Shenaniganing",
+    "Shimmying",
+    "Simmering",
+    "Skedaddling",
+    "Sketching",
+    "Slithering",
+    "Smooshing",
+    "Sock-hopping",
+    "Spelunking",
+    "Spinning",
+    "Sprouting",
+    "Stargazing",
+    "Stewing",
+    "Sublimating",
+    "Swirling",
+    "Swooping",
+    "Symbioting",
+    "Synthesizing",
+    "Tempering",
+    "Thinking",
+    "Thundering",
+    "Tinkering",
+    "Tomfoolering",
+    "Topsy-turvying",
+    "Transfiguring",
+    "Transmuting",
+    "Twisting",
+    "Undulating",
+    "Unfurling",
+    "Unravelling",
+    "Untangling",
+    "Vibing",
+    "Waddling",
+    "Wandering",
+    "Warping",
     "Weighing options",
+    "Whatchamacalliting",
+    "Whirlpooling",
+    "Whirring",
+    "Whisking",
+    "Wibbling",
+    "Working",
+    "Wrangling",
+    "Zesting",
+    "Zigzagging",
 ] as const;
+
+let seedCounter = 0;
+
+/** A small deterministic 32-bit generator (Mulberry32); a seed makes a draw sequence repeatable. */
+export class TurnRandom {
+    private state: number;
+    constructor(seed = (Date.now() + Math.imul(seedCounter++, 0x9e3779b9)) >>> 0) {
+        this.state = seed >>> 0;
+    }
+    /** A fraction in [0, 1). */
+    next(): number {
+        this.state = (this.state + 0x6d2b79f5) | 0;
+        let value = this.state;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    }
+    /** An integer in [0, limit). */
+    below(limit: number): number {
+        return Math.floor(this.next() * limit);
+    }
+}
+
 /** A verb holds the heading this long; the next one then resolves letter by letter. */
 const VERB_MS = 3200;
 const RESOLVE_MS = 520;
@@ -75,16 +280,25 @@ const WAVE_STEPS = 16;
 /** How far each letter trails the one before it, and the star leads the word, as shares of the wave. */
 const WAVE_SPREAD = 0.085;
 const STAR_LEAD = 0.35;
+const ELLIPSIS = "…";
 
 /**
- * The heading of a narrative turn under way: a star and a verb that changes every few seconds,
- * worn in every stage colour as a travelling wave.
+ * The heading of a narrative turn under way: a star and a verb ending in an ellipsis, drawn in
+ * random order each turn, worn in every stage colour as a travelling wave.
  */
 export class TurnAnimation {
     private colors?: Theme["colors"];
     private name?: string;
     private wave: string[] = [];
     private scramble = "";
+    private readonly random: TurnRandom;
+    private deck: string[] = [];
+    private picked: string[] = [];
+    private lastElapsed = 0;
+    private started = false;
+    constructor(seed?: number) {
+        this.random = new TurnRandom(seed);
+    }
     private refresh(theme: Theme) {
         if (this.colors === theme.colors && this.name === theme.name) return;
         const mode = theme.getColorMode();
@@ -93,7 +307,10 @@ export class TurnAnimation {
             const next = stops[(index + 1) % stops.length]!;
             // Each stop keeps its own color, so an indexed palette color stays the terminal's own.
             return Array.from({ length: WAVE_STEPS }, (_, step) =>
-                foregroundAnsi(step ? mixColors(stop, next, step / WAVE_STEPS, "srgb") : stop, mode),
+                foregroundAnsi(
+                    step ? mixColors(stop, next, step / WAVE_STEPS, "srgb") : stop,
+                    mode,
+                ),
             );
         });
         this.scramble = foregroundAnsi(theme.colors.dim, mode);
@@ -105,15 +322,43 @@ export class TurnAnimation {
         const step = Math.floor((position - Math.floor(position)) * this.wave.length);
         return this.wave[step % this.wave.length]!;
     }
+    private shuffle() {
+        const deck = [...TURN_VERBS];
+        for (let index = deck.length - 1; index > 0; index--) {
+            const swap = this.random.below(index + 1);
+            [deck[index], deck[swap]] = [deck[swap]!, deck[index]!];
+        }
+        this.deck = deck;
+    }
+    private draw(): string {
+        if (!this.deck.length) this.shuffle();
+        let index = this.deck.length - 1;
+        if (this.deck[index] === this.picked.at(-1) && index > 0) index--;
+        const [verb] = this.deck.splice(index, 1);
+        this.picked.push(verb!);
+        return verb!;
+    }
+    private verbAt(count: number): string {
+        while (this.picked.length <= count) this.draw();
+        return this.picked[count]!;
+    }
     /** `turnMs` is how long the turn has run, which picks the verb and paces its change. */
     render(theme: Theme, now: number, turnMs: number): string {
         this.refresh(theme);
         const wave = now / WAVE_MS;
         const star = stars[Math.floor(now / STAR_MS) % stars.length]!;
         const elapsed = Math.max(0, turnMs);
+        if (!this.started || elapsed < this.lastElapsed) {
+            this.started = true;
+            this.deck = [];
+            this.picked = [];
+        }
+        this.lastElapsed = elapsed;
         const count = Math.floor(elapsed / VERB_MS);
-        const word = [...TURN_VERBS[count % TURN_VERBS.length]!];
-        const before = [...TURN_VERBS[(count + TURN_VERBS.length - 1) % TURN_VERBS.length]!];
+        const verb = this.verbAt(count);
+        const previous = count ? this.verbAt(count - 1) : verb;
+        const word = [...verb, ELLIPSIS];
+        const before = [...previous, ELLIPSIS];
         const resolved = count ? Math.min(1, (elapsed - count * VERB_MS) / RESOLVE_MS) : 1;
         const length = resolved < 1 ? Math.max(word.length, before.length) : word.length;
         const front = resolved * length;
@@ -132,6 +377,6 @@ export class TurnAnimation {
                 settled || standing ? this.color(wave - index * WAVE_SPREAD) : this.scramble;
             text += color + char;
         }
-        return `${theme.bold(`${this.color(wave + STAR_LEAD)}${star}\x1b[39m`)} ${text}\x1b[39m`;
+        return `${theme.bold(`${this.color(wave + STAR_LEAD)}${star}[39m`)} ${text}[39m`;
     }
 }
