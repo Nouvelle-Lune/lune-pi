@@ -24,7 +24,7 @@ import { carryLead } from "../src/renderer/spine.ts";
 import { runExtent } from "../src/renderer/thinking-content.ts";
 import { leadRoom } from "../src/ui/disclosure.ts";
 import { RESULT_LEAD } from "../src/renderer/cards.ts";
-import { TURN_VERBS, TurnAnimation } from "../src/renderer/thinking-animation.ts";
+import { TURN_VERBS, TurnAnimation, TurnRandom } from "../src/renderer/thinking-animation.ts";
 import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
 import { Value } from "typebox/value";
 import { themeSchema } from "../src/settings.ts";
@@ -223,48 +223,182 @@ test("a live mark replaces the Thought mark and keeps the time and subject", () 
 const foregrounds = (text: string) => new Set(text.match(/\x1b\[38;[\d;]+m/g) ?? []);
 const STAR_GLYPHS = /[·✢✳✶✻✽]/;
 const VERB_PERIOD_MS = 3200;
+const TURN_VERB_SET = new Set<string>(TURN_VERBS);
+const settledVerb = (
+    animation: TurnAnimation,
+    instance: ReturnType<typeof theme>,
+    turnMs: number,
+) => {
+    const word = plain(animation.render(instance, 0, turnMs)).slice(2);
+    assert.equal([...word].at(-1), "…", word);
+    return word.slice(0, -1);
+};
 
-test("a turn heading reads a star and the verb its elapsed time picks", () => {
-    const animation = new TurnAnimation();
-    TURN_VERBS.forEach((verb, index) => {
+test("a turn heading reads a star and a verb from TURN_VERBS ending in an ellipsis", () => {
+    const instance = theme();
+    const animation = new TurnAnimation(7);
+    TURN_VERBS.forEach((_, index) => {
         // Half a period past each verb's start is long after it has resolved.
         const actual = plain(
-            animation.render(theme(), 0, index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2),
+            animation.render(instance, 0, index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2),
         );
-        assert.equal(actual.slice(2), verb);
         assert.match(actual[0]!, STAR_GLYPHS);
         assert.equal(actual[1], " ");
+        const word = actual.slice(2);
+        assert.equal([...word].at(-1), "…", actual);
+        assert.ok(TURN_VERB_SET.has(word.slice(0, -1)), actual);
     });
 });
 
-test("a turn heading starts over on the first verb after the last one", () => {
-    const animation = new TurnAnimation();
-    const elapsed = TURN_VERBS.length * VERB_PERIOD_MS + VERB_PERIOD_MS / 2;
-    assert.equal(plain(animation.render(theme(), 0, elapsed)).slice(2), TURN_VERBS[0]);
+test("a turn heading draws every verb once per shuffled bag and never repeats back to back", () => {
+    const instance = theme();
+    const animation = new TurnAnimation(12345);
+    const actual = Array.from({ length: TURN_VERBS.length * 2 }, (_, index) =>
+        settledVerb(animation, instance, index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2),
+    );
+    const expected = [...TURN_VERBS].sort();
+    assert.deepEqual(actual.slice(0, TURN_VERBS.length).sort(), expected);
+    assert.deepEqual(actual.slice(TURN_VERBS.length).sort(), expected);
+    for (let index = 1; index < actual.length; index++) {
+        assert.notEqual(actual[index], actual[index - 1], `repeats at ${index}`);
+    }
+});
+
+test("a seeded turn heading repeats the same draw sequence", () => {
+    const instance = theme();
+    const draw = (seed: number) => {
+        const animation = new TurnAnimation(seed);
+        return Array.from({ length: TURN_VERBS.length + 5 }, (_, index) =>
+            settledVerb(animation, instance, index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2),
+        );
+    };
+    const expected = draw(2024);
+    const actual = draw(2024);
+    assert.deepEqual(actual, expected);
+});
+
+test("turn randomness is deterministic and stays in its bounds", () => {
+    const first = new TurnRandom(0x12345678);
+    const second = new TurnRandom(0x12345678);
+    const expected = Array.from({ length: 64 }, () => first.next());
+    const actual = Array.from({ length: 64 }, () => second.next());
+    assert.deepEqual(actual, expected);
+    assert.ok(
+        actual.every((value) => value >= 0 && value < 1),
+        JSON.stringify(actual),
+    );
+    const belowFirst = new TurnRandom(42);
+    const belowSecond = new TurnRandom(42);
+    for (let index = 0; index < 64; index++) {
+        const value = belowFirst.below(17);
+        assert.equal(value, belowSecond.below(17));
+        assert.ok(Number.isInteger(value) && value >= 0 && value < 17, String(value));
+    }
 });
 
 test("a turn heading counts a negative elapsed time as none", () => {
-    const animation = new TurnAnimation();
-    assert.equal(
-        plain(animation.render(theme(), 0, -5000)),
-        plain(animation.render(theme(), 0, 0)),
-    );
-    assert.equal(plain(animation.render(theme(), 0, -5000)).slice(2), TURN_VERBS[0]);
+    const instance = theme();
+    const animation = new TurnAnimation(11);
+    const negative = plain(animation.render(instance, 0, -5000));
+    const zero = plain(animation.render(instance, 0, 0));
+    assert.equal(negative, zero);
+    const word = negative.slice(2);
+    assert.equal([...word].at(-1), "…", negative);
+    assert.ok(TURN_VERB_SET.has(word.slice(0, -1)), negative);
+    assert.equal(plain(animation.render(instance, 0, -5000)), zero);
 });
 
-test("a turn heading scrambles through stars while the next verb resolves", () => {
-    const animation = new TurnAnimation();
+test("a turn heading scrambles every character including the trailing ellipsis while the next verb resolves", () => {
+    const instance = theme();
+    let seed = 1;
+    let firstWord = "";
+    let secondWord = "";
+    for (; seed < 100; seed++) {
+        const probe = new TurnAnimation(seed);
+        const first = plain(probe.render(instance, 0, 0)).slice(2);
+        const second = plain(probe.render(instance, 0, VERB_PERIOD_MS + VERB_PERIOD_MS / 2)).slice(
+            2,
+        );
+        if ([...second].length > [...first].length) {
+            firstWord = first;
+            secondWord = second;
+            break;
+        }
+    }
+    assert.ok(seed < 100, "finds a seed whose second verb is longer than its first");
+    assert.equal([...firstWord].at(-1), "…");
+    assert.equal([...secondWord].at(-1), "…");
+
+    const animation = new TurnAnimation(seed);
+    assert.equal(plain(animation.render(instance, 0, 0)).slice(2), firstWord);
     // Just after the first change, almost none of the new verb has resolved.
-    const actual = plain(animation.render(theme(), 0, VERB_PERIOD_MS + 20)).slice(2);
-    const expectedLength = Math.max(TURN_VERBS[0].length, TURN_VERBS[1].length);
-    assert.equal([...actual].length, expectedLength);
-    assert.match(actual, STAR_GLYPHS);
-    assert.notEqual(actual, TURN_VERBS[1]);
+    const scrambling = plain(animation.render(instance, 0, VERB_PERIOD_MS + 20)).slice(2);
+    const settled = plain(animation.render(instance, 0, VERB_PERIOD_MS + VERB_PERIOD_MS / 2)).slice(
+        2,
+    );
+    assert.equal(settled, secondWord);
+    const expectedLength = Math.max([...firstWord].length, [...secondWord].length);
+    assert.equal([...scrambling].length, expectedLength);
+    const final = [...scrambling].at(-1)!;
+    assert.match(final, STAR_GLYPHS, "the ellipsis cell is still scrambling");
+    assert.notEqual(scrambling, secondWord);
+});
+
+test("a turn heading starts a new shuffled bag on a turn reset", () => {
+    const instance = theme();
+    let seed = 1;
+    let opening = "";
+    let resetOpening = "";
+    for (; seed <= 100; seed++) {
+        const probe = new TurnAnimation(seed);
+        const first = settledVerb(probe, instance, 0);
+        settledVerb(probe, instance, VERB_PERIOD_MS + VERB_PERIOD_MS / 2);
+        const fresh = settledVerb(probe, instance, 0);
+        if (fresh !== first) {
+            opening = first;
+            resetOpening = fresh;
+            break;
+        }
+    }
+    assert.ok(seed <= 100, "finds a seed whose reset draws a different first verb");
+    assert.notEqual(resetOpening, opening);
+
+    const animation = new TurnAnimation(seed);
+    assert.equal(settledVerb(animation, instance, 0), opening);
+    const later = VERB_PERIOD_MS + VERB_PERIOD_MS / 2;
+    const before = settledVerb(animation, instance, later);
+    assert.equal(settledVerb(animation, instance, later), before, "equal elapsed keeps the turn");
+    const afterReset = Array.from({ length: TURN_VERBS.length }, (_, index) =>
+        settledVerb(
+            animation,
+            instance,
+            index === 0 ? 0 : index * VERB_PERIOD_MS + VERB_PERIOD_MS / 2,
+        ),
+    );
+    assert.equal(afterReset[0], resetOpening);
+    assert.deepEqual([...afterReset].sort(), [...TURN_VERBS].sort());
+});
+
+test("a negative elapsed time clamps to zero when a turn resets", () => {
+    const instance = theme();
+    const reset = (turnMs: number) => {
+        const animation = new TurnAnimation(77);
+        settledVerb(animation, instance, 0);
+        settledVerb(animation, instance, VERB_PERIOD_MS + VERB_PERIOD_MS / 2);
+        return plain(animation.render(instance, 0, turnMs));
+    };
+    const actual = reset(-5000);
+    const expected = reset(0);
+    assert.equal(actual, expected);
+    const word = actual.slice(2);
+    assert.equal([...word].at(-1), "…", actual);
+    assert.ok(TURN_VERB_SET.has(word.slice(0, -1)), actual);
 });
 
 test("a turn heading wears more than one stage colour across its letters", () => {
-    const animation = new TurnAnimation();
-    const actual = foregrounds(animation.render(theme(), 0, VERB_PERIOD_MS / 2));
+    const instance = theme();
+    const animation = new TurnAnimation(5);
+    const actual = foregrounds(animation.render(instance, 0, VERB_PERIOD_MS / 2));
     assert.ok(actual.size > 1, `${actual.size} colours`);
 });
 

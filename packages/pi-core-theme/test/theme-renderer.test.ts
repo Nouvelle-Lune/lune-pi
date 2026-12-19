@@ -4150,6 +4150,16 @@ for (const mode of ["on", "compact"] as const) {
 type TurnFixture = ReturnType<typeof fixture>;
 type TurnBlock = AssistantMessage["content"][number];
 const THOUGHT_ROWS = /Thought\b/;
+const liveHeadingVerb = (row: string) => {
+    const match = row.match(/[·✢✳✶✻✽] (.+)… for 1\.0s/);
+    assert.ok(match, row);
+    const verb = match![1]!;
+    assert.ok(
+        TURN_VERBS.some((candidate) => candidate === verb),
+        row,
+    );
+    return verb;
+};
 const turnClock = (t: TestContext) => {
     let now = 1_000_000;
     t.mock.method(Date, "now", () => now);
@@ -4400,9 +4410,10 @@ test("narrative heading speaks in the present tense while the turn runs and sett
     const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
     const running = thoughtRows(runtime);
     assert.equal(running.length, 0, "the word Thought is absent while the turn runs");
-    const heading = lines(first.assistant).find((row) => row.includes(TURN_VERBS[0]));
-    assert.ok(heading, lines(first.assistant).join("\n"));
-    assert.match(heading!, new RegExp(`${TURN_VERBS[0]} for 1\\.0s`));
+    const rows = lines(first.assistant);
+    const heading = rows.find((row) => /… for 1\.0s/.test(row));
+    assert.ok(heading, rows.join("\n"));
+    liveHeadingVerb(heading!);
     runtime.emit("agent_end", {});
     const settled = thoughtRows(runtime);
     assert.equal(settled.length, 1);
@@ -4414,15 +4425,17 @@ test("narrative live heading moves on to another verb as the turn runs on and ke
     const clock = turnClock(t);
     startTurn(runtime);
     const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const beforeRows = lines(first.assistant);
+    const beforeHeading = beforeRows.find((row) => /… for 1\.0s/.test(row));
+    assert.ok(beforeHeading, beforeRows.join("\n"));
+    const before = liveHeadingVerb(beforeHeading!);
     // Well past one verb period plus its resolve time, with no thinking in between.
     clock.advance(10_000);
-    const row = lines(first.assistant).find((text) => /for 1\.0s/.test(text));
-    assert.ok(row, lines(first.assistant).join("\n"));
-    const verbs = TURN_VERBS.filter((verb) => verb !== TURN_VERBS[0]);
-    assert.ok(
-        verbs.some((verb) => row!.includes(verb)),
-        row,
-    );
+    const rows = lines(first.assistant);
+    const row = rows.find((text) => /… for 1\.0s/.test(text));
+    assert.ok(row, rows.join("\n"));
+    const after = liveHeadingVerb(row!);
+    assert.notEqual(after, before);
     runtime.emit("agent_end", {});
     assert.match(
         thoughtRows(runtime)[0]!,
