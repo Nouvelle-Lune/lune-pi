@@ -6,6 +6,7 @@ import {
     type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import type { CompactionRunListener, CompactionRunUpdate } from "../compaction-controller.ts";
+import { errorMessage, notifyOrLog } from "../reporting.ts";
 import {
     parseSoftCompactionRecord,
     SOFT_COMPACTION_ENTRY_TYPE,
@@ -372,7 +373,7 @@ export function reviewProgressLine(view: ReviewProgressView, width: number, them
     const muted = (text: string): string => theme.fg("muted", text);
     const parts: Part[] = [];
     if (view.state !== "reviewing") parts.push({ text: muted(view.state), rank: 7 });
-    if (view.state === "summarizing" && view.retry)
+    if ((view.state === "reviewing" || view.state === "summarizing") && view.retry)
         parts.push({
             text: muted(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`),
             rank: 8,
@@ -691,7 +692,7 @@ class SoftCompactionEntryComponent implements Component {
 function progressBody(view: ReviewProgressView): string {
     const parts: string[] = [];
     if (view.state !== "reviewing") parts.push(view.state);
-    if (view.state === "summarizing" && view.retry)
+    if ((view.state === "reviewing" || view.state === "summarizing") && view.retry)
         parts.push(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`);
     if (view.state === "summarizing" && view.result) parts.push(resultSummary(view.result));
     else if (view.calls)
@@ -813,18 +814,28 @@ export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
                     view,
                     () => theme,
                     (error) => {
-                        console.error("[pi-compaction] Review progress failed to render", error);
-                        // Pi is mid-render; replacing a widget now would edit the tree it is drawing.
+                        // Pi is mid-render; mutating widgets or writing to stderr now corrupts the frame.
                         queueMicrotask(() => {
                             if (mounted?.component !== component) return;
+                            let clearError: unknown;
                             try {
                                 ctx.ui.setWidget(REVIEW_NOTICE_WIDGET, undefined);
-                            } catch (clearError) {
-                                console.error(
-                                    "[pi-compaction] Review progress cleanup failed",
-                                    clearError,
-                                );
+                            } catch (cleanupError) {
+                                clearError = cleanupError;
+                            } finally {
+                                shown = false;
+                                mounted = undefined;
                             }
+                            const detail = clearError
+                                ? `${errorMessage(error)}; cleanup failed: ${errorMessage(clearError)}`
+                                : errorMessage(error);
+                            notifyOrLog(
+                                ctx,
+                                `Lune compaction review progress failed to render: ${detail}`,
+                                "error",
+                                "[pi-compaction] Review progress failed to render",
+                                clearError ? [error, clearError] : error,
+                            );
                         });
                     },
                     () => {
@@ -838,7 +849,7 @@ export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
         );
     };
     return (update, ctx) => {
-        if (!ctx.hasUI) return;
+        if (!ctx?.hasUI) return;
         showProgress(update && reviewProgressView(update), ctx);
         if (update?.stage === "complete" && update.jev) {
             // Appending inside session_compact puts the entry right after the checkpoint, before

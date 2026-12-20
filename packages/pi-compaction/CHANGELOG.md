@@ -48,6 +48,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   carries forward `readFiles` and `modifiedFiles` from prior `fromHook: true` checkpoints into
   `preparation.fileOps`, preventing `<read-files>` and `<modified-files>` from resetting on
   consecutive Lune compactions.
+- **TUI-safe retry and error reporting.** Routed classifier transport retries and compaction error
+  or warning notices through Pi's review progress widget and `ctx.ui.notify` when a UI is active,
+  falling back to `console.warn`/`console.error` only in headless sessions or when `notify` fails.
+  This stops raw `stderr` writes from overwriting the live prompt and border during interactive TUI
+  runs.
 
 ## [0.2.0] - 2026-11-28
 

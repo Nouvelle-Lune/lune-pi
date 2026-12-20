@@ -652,6 +652,7 @@ function softTurnHarness(options: {
     contextWindow?: number;
     usageTokens?: number;
     hasUI?: boolean;
+    notify?: (text: string, type?: string) => void;
 }) {
     const handlers = new Map<string, Array<(...args: never[]) => unknown>>();
     const pi = {
@@ -664,7 +665,11 @@ function softTurnHarness(options: {
     const branchEntries: SessionEntry[] = [];
     const ctx = {
         hasUI: options.hasUI ?? true,
-        ui: { notify: (text: string, type?: string) => notifications.push({ text, type }) },
+        ui: {
+            notify:
+                options.notify ??
+                ((text: string, type?: string) => notifications.push({ text, type })),
+        },
         model: {
             provider: "lune-summary",
             id: "summary-A",
@@ -792,7 +797,8 @@ test("controller.onTurnEnd applies Tier-1 edits, respects circuit breaker, and r
 });
 
 test("controller.onTurnEnd skips when off/null and warns without partial edits on classifier failure", async (t) => {
-    const logged = t.mock.method(console, "error", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
     const offHarness = softTurnHarness({ configuration: () => config() });
     assert.equal(
         await offHarness.emit("turn_end", softTurnEvent("completed"), offHarness.ctx),
@@ -827,10 +833,121 @@ test("controller.onTurnEnd skips when off/null and warns without partial edits o
     });
     const result = await errHarness.emit("turn_end", softTurnEvent("completed"), errHarness.ctx);
     assert.equal(result, undefined);
-    assert.equal(logged.mock.callCount(), 1);
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
     assert.equal(errHarness.notifications.length, 1);
     assert.equal(errHarness.notifications[0]!.type, "warning");
     assert.match(errHarness.notifications[0]!.text, /classifier down/);
+});
+
+test("controller.onTurnEnd falls back to console.warn on failure when UI is absent or notify throws", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const softJevConfig = (): CompactionOptions =>
+        config({
+            softCompaction: {
+                mode: "jev",
+                triggerRatio: 0.85,
+                maxPostMaskRatio: 0.5,
+                minChars: 1_500,
+                dropThreshold: 0.6,
+                keepRecentTokens: 10,
+                minReclaimTokens: 100,
+                maxConsecutivePasses: 2,
+                classifier: null,
+                concurrency: 2,
+            },
+        });
+
+    for (const scenario of [
+        { name: "headless", hasUI: false },
+        {
+            name: "broken notify",
+            hasUI: true,
+            notify: () => {
+                throw new Error("notify sink retired");
+            },
+        },
+    ]) {
+        error.mock.resetCalls();
+        warn.mock.resetCalls();
+        const errHarness = softTurnHarness({
+            hasUI: scenario.hasUI,
+            notify: scenario.notify,
+            configuration: softJevConfig,
+            classify: async () => {
+                throw new Error("classifier down");
+            },
+        });
+        const result = await errHarness.emit(
+            "turn_end",
+            softTurnEvent("completed"),
+            errHarness.ctx,
+        );
+        assert.equal(result, undefined, scenario.name);
+        assert.equal(warn.mock.callCount(), 1, scenario.name);
+        assert.equal(error.mock.callCount(), 0, scenario.name);
+    }
+});
+
+test("controller.onTurnEnd suppresses console.warn on soft compaction classifier retry when UI is active and logs when headless", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const softJevConfig = (): CompactionOptions =>
+        config({
+            softCompaction: {
+                mode: "jev",
+                triggerRatio: 0.85,
+                maxPostMaskRatio: 0.9,
+                minChars: 1_500,
+                dropThreshold: 0.6,
+                keepRecentTokens: 10,
+                minReclaimTokens: 100,
+                maxConsecutivePasses: 2,
+                classifier: null,
+                concurrency: 2,
+            },
+        });
+
+    for (const hasUI of [true, false]) {
+        error.mock.resetCalls();
+        warn.mock.resetCalls();
+        let attempts = 0;
+        const harness = softTurnHarness({
+            hasUI,
+            configuration: softJevConfig,
+            classify: async () => {
+                attempts++;
+                if (attempts === 1) {
+                    throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+                }
+                return {
+                    api: "generic-classifier",
+                    provider: "provider",
+                    model: "clf",
+                    timestamp: 0,
+                    stopReason: "stop",
+                    answers: { safeToDrop: { type: "bool", probability: 1 } },
+                };
+            },
+        });
+
+        const result = (await harness.emit("turn_end", softTurnEvent("completed"), harness.ctx)) as
+            | { entries: unknown[] }
+            | undefined;
+        assert.ok(result, `hasUI=${hasUI} must succeed after transient retry`);
+        assert.equal(attempts, 2);
+        assert.equal(error.mock.callCount(), 0);
+        if (hasUI) {
+            assert.equal(warn.mock.callCount(), 0);
+        } else {
+            assert.equal(warn.mock.callCount(), 1);
+            assert.match(
+                String(warn.mock.calls[0]!.arguments[0]),
+                /Classifier transport retry 1\/2 in 500ms: read ECONNRESET/,
+            );
+        }
+    }
 });
 
 test("controller: retiring session during summary retry backoff prevents onRetryFinished from republishing notice", async () => {
@@ -955,4 +1072,204 @@ test("controller: retiring session during summary retry backoff prevents onRetry
             assert.equal(widgets.calls.at(-1)?.content, undefined);
         }
     }
+});
+
+test("controller: classifier retries during beforeCompact update retry state and clear on finish, warning only when headless", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
+
+    for (const hasUI of [true, false]) {
+        warn.mock.resetCalls();
+        error.mock.resetCalls();
+        let attempts = 0;
+        const updates: (CompactionRunUpdate | undefined)[] = [];
+        const runSnapshotsDuringRetry: {
+            retryAttempt?: number;
+            retryMaxAttempts?: number;
+            retryError?: string;
+        }[] = [];
+        const pi = {
+            on: () => () => undefined,
+        } as unknown as ExtensionAPI;
+
+        const controller = new CompactionController(
+            pi,
+            () =>
+                config({
+                    jev: {
+                        enabled: true,
+                        model: { provider: "provider", id: "clf" },
+                        concurrency: 2,
+                        minResultChars: 0,
+                    },
+                }),
+            {
+                onRunChange: (update) => {
+                    updates.push(update);
+                    if (update?.retryAttempt !== undefined) {
+                        const snapshot = controller.getRun();
+                        runSnapshotsDuringRetry.push({
+                            retryAttempt: snapshot?.retryAttempt,
+                            retryMaxAttempts: snapshot?.retryMaxAttempts,
+                            retryError: snapshot?.retryError,
+                        });
+                    }
+                },
+            },
+        );
+
+        const r1 = toolResult("r1", "read", "X".repeat(600));
+        const msgHistory = [user("inspect"), assistantToolCall("r1", "read", {}), r1];
+        const entries = [...msgHistory, user("keep")].map((message, index) => ({
+            sourceEntry: { id: `e${index}`, type: "message" },
+            messages: [message],
+        }));
+
+        const ctx = {
+            hasUI,
+            ui: { notify: () => undefined },
+            sessionManager: {
+                getSessionId: () => "session-1",
+                getLeafId: () => "leaf-1",
+                buildSessionProjection: () => ({
+                    entries,
+                    messages: entries.flatMap((e) => e.messages),
+                }),
+            },
+            modelRegistry: {
+                find: () => summaryModel("summary-A"),
+                getAvailableOfType: async () => [
+                    { id: "clf", provider: "provider", contextWindow: 64_000 },
+                ],
+                classify: async () => {
+                    attempts++;
+                    if (attempts === 1) {
+                        throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+                    }
+                    return {
+                        api: "generic-classifier",
+                        provider: "provider",
+                        model: "clf",
+                        timestamp: 0,
+                        stopReason: "stop",
+                        answers: { safeToDrop: { type: "bool", probability: 1 } },
+                    };
+                },
+                streamSimple: () => resolvedStream(summaryResponse("## Goal\nrecovered")),
+            },
+        } as unknown as ExtensionContext;
+
+        const event = {
+            type: "session_before_compact",
+            preparation: {
+                firstKeptEntryId: "e3",
+                messagesToSummarize: msgHistory,
+                turnPrefixMessages: [],
+                isSplitTurn: false,
+                tokensBefore: 100,
+                fileOps: {
+                    read: new Set<string>(),
+                    edited: new Set<string>(),
+                    written: new Set<string>(),
+                },
+                settings: { enabled: true, reserveTokens: 4_096, keepRecentTokens: 100 },
+            },
+            branchEntries: [],
+            reason: "manual",
+            willRetry: false,
+            signal: new AbortController().signal,
+        } as unknown as SessionBeforeCompactEvent;
+
+        const result = await controller.beforeCompact(event, ctx);
+        assert.ok(result.compaction, `hasUI=${hasUI}`);
+        assert.equal(attempts, 2);
+        assert.deepEqual(runSnapshotsDuringRetry, [
+            { retryAttempt: 1, retryMaxAttempts: 2, retryError: "read ECONNRESET" },
+        ]);
+
+        const retryUpdateIndex = updates.findIndex(
+            (u) => u?.stage === "chunks" && u.retryAttempt === 1,
+        );
+        assert.ok(retryUpdateIndex >= 0, `hasUI=${hasUI} must publish retry update`);
+        const clearedUpdate = updates[retryUpdateIndex + 1];
+        assert.equal(clearedUpdate?.stage, "chunks");
+        assert.equal(clearedUpdate?.retryAttempt, undefined);
+        assert.equal(clearedUpdate?.retryMaxAttempts, undefined);
+        assert.equal(clearedUpdate?.retryError, undefined);
+
+        const finalRun = controller.getRun();
+        assert.equal(finalRun?.retryAttempt, undefined);
+        assert.equal(finalRun?.retryMaxAttempts, undefined);
+        assert.equal(finalRun?.retryError, undefined);
+
+        assert.equal(error.mock.callCount(), 0);
+        if (hasUI) {
+            assert.equal(warn.mock.callCount(), 0);
+        } else {
+            assert.equal(warn.mock.callCount(), 1);
+            assert.match(
+                String(warn.mock.calls[0]!.arguments[0]),
+                /Classifier transport retry 1\/2 in 500ms: read ECONNRESET/,
+            );
+        }
+    }
+});
+
+test("controller: compaction failure reports via ui.notify without console output when UI is active, and falls back to console.error when headless or notify throws", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+
+    const runFailure = async (options: {
+        hasUI: boolean;
+        notify?: (text: string, type?: string) => void;
+    }) => {
+        const notifications: { text: string; type?: string }[] = [];
+        const pi = { on: () => () => undefined } as unknown as ExtensionAPI;
+        const controller = new CompactionController(pi, () => config());
+        const ctx = {
+            hasUI: options.hasUI,
+            ui: {
+                notify:
+                    options.notify ??
+                    ((text: string, type?: string) => notifications.push({ text, type })),
+            },
+            sessionManager: { getSessionId: () => "session-1", getLeafId: () => "leaf-1" },
+            modelRegistry: { find: () => undefined },
+        } as unknown as ExtensionContext;
+
+        const result = await controller.beforeCompact(
+            singleEvent(new AbortController().signal),
+            ctx,
+        );
+        assert.equal(result.cancel, true);
+        return notifications;
+    };
+
+    // Active UI: reports via ui.notify without console.error/warn.
+    const activeNotifications = await runFailure({ hasUI: true });
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(activeNotifications.length, 1);
+    assert.equal(activeNotifications[0]!.type, "error");
+    assert.match(activeNotifications[0]!.text, /is not registered/);
+
+    // Headless: falls back to console.error.
+    error.mock.resetCalls();
+    warn.mock.resetCalls();
+    const headlessNotifications = await runFailure({ hasUI: false });
+    assert.deepEqual(headlessNotifications, []);
+    assert.equal(error.mock.callCount(), 1);
+    assert.equal(warn.mock.callCount(), 0);
+
+    // Broken UI sink: notify throws -> falls back to console.error.
+    error.mock.resetCalls();
+    warn.mock.resetCalls();
+    await runFailure({
+        hasUI: true,
+        notify: () => {
+            throw new Error("notify sink retired");
+        },
+    });
+    assert.equal(error.mock.callCount(), 1);
+    assert.equal(warn.mock.callCount(), 0);
 });

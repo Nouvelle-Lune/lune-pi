@@ -26,6 +26,7 @@ import {
     type ConfigurationProvider,
 } from "./options.ts";
 import { planSoftCompaction, SOFT_COMPACTION_ENTRY_TYPE } from "./soft-compaction.ts";
+import { errorMessage, formatClassifierRetryMessage, notifyOrLog } from "./reporting.ts";
 import { resolveClassifier } from "./tool-review/classification.ts";
 import {
     checkpointRecord,
@@ -326,20 +327,25 @@ export class CompactionController {
             this.onRunChange(update, ctx);
         } catch (listenerError) {
             // Presentation must never fail or retry a compaction.
-            console.warn("[pi-compaction] Run listener failed", listenerError);
+            notifyOrLog(
+                ctx,
+                `Lune compaction notice failed: ${errorMessage(listenerError)}`,
+                "warning",
+                "[pi-compaction] Run listener failed",
+                listenerError,
+            );
         }
     }
 
     private report(ctx: ExtensionContext, error: Error): void {
         // Error reporting must not turn a cancel result into a swallowed hook exception.
-        console.error("[pi-compaction]", error);
-        if (ctx.hasUI) {
-            try {
-                ctx.ui.notify(`Lune compaction failed: ${error.message}`, "error");
-            } catch (notificationError) {
-                console.error("[pi-compaction] Error notification failed", notificationError);
-            }
-        }
+        notifyOrLog(
+            ctx,
+            `Lune compaction failed: ${error.message}`,
+            "error",
+            "[pi-compaction]",
+            error,
+        );
     }
 
     async onTurnEnd(
@@ -400,17 +406,13 @@ export class CompactionController {
                 (error instanceof Error && error.name === "AbortError")
             )
                 return undefined;
-            console.error("[pi-compaction] Soft compaction failed", error);
-            if (ctx.hasUI) {
-                try {
-                    ctx.ui.notify(
-                        `Lune soft compaction skipped: ${error instanceof Error ? error.message : String(error)}`,
-                        "warning",
-                    );
-                } catch (notificationError) {
-                    console.error("[pi-compaction] Error notification failed", notificationError);
-                }
-            }
+            notifyOrLog(
+                ctx,
+                `Lune soft compaction skipped: ${errorMessage(error)}`,
+                "warning",
+                "[pi-compaction] Soft compaction failed",
+                error,
+            );
             return undefined;
         } finally {
             if (this.activeSoft === cancel) this.activeSoft = undefined;
@@ -456,6 +458,11 @@ export class CompactionController {
                 signal.throwIfAborted();
             }
         };
+        const isStillActive = (): boolean =>
+            !signal.aborted &&
+            generation === this.generation &&
+            ctx.sessionManager.getSessionId() === run.sessionId &&
+            ctx.sessionManager.getLeafId() === run.leafId;
         try {
             assertActive();
             // Freeze resolved configuration before any request so a split turn cannot mix settings.
@@ -492,6 +499,7 @@ export class CompactionController {
                 assertActive();
                 const reviewModel = `${classifier.provider}/${classifier.id}`;
                 this.publish(ctx, run, { reviewModel });
+                let latestReview: ToolReviewProgress | undefined;
                 const reviewed = await reviewToolHistory(
                     event,
                     ctx,
@@ -501,14 +509,44 @@ export class CompactionController {
                     signal,
                     (update) => {
                         assertActive();
+                        latestReview = update;
                         run.stage = update.stage;
                         run.completedBatches = update.completedBatches;
                         run.totalBatches = update.totalBatches;
                         this.publish(ctx, run, { reviewModel, review: update });
                     },
                     configuration.jev.minResultChars ?? DEFAULT_MIN_RESULT_CHARS,
+                    {
+                        onRetryScheduled: (attempt, maxAttempts, delayMs, message) => {
+                            if (!isStillActive()) return;
+                            run.retryAttempt = attempt;
+                            run.retryMaxAttempts = maxAttempts;
+                            run.retryError = message;
+                            if (!ctx.hasUI) {
+                                console.warn(
+                                    formatClassifierRetryMessage(
+                                        attempt,
+                                        maxAttempts,
+                                        delayMs,
+                                        message,
+                                    ),
+                                );
+                            }
+                            this.publish(ctx, run, { reviewModel, review: latestReview });
+                        },
+                        onRetryFinished: () => {
+                            run.retryAttempt = undefined;
+                            run.retryMaxAttempts = undefined;
+                            run.retryError = undefined;
+                            if (!isStillActive()) return;
+                            this.publish(ctx, run, { reviewModel, review: latestReview });
+                        },
+                    },
                 );
                 assertActive();
+                run.retryAttempt = undefined;
+                run.retryMaxAttempts = undefined;
+                run.retryError = undefined;
                 preparation.messagesToSummarize = reviewed.messagesToSummarize;
                 preparation.turnPrefixMessages = reviewed.turnPrefixMessages;
                 run.jev = reviewed.report;
@@ -522,11 +560,6 @@ export class CompactionController {
                 preserveFailureSignals,
             );
             const summaryRetry = configuration.summaryRetry ?? DEFAULT_SUMMARY_RETRY;
-            const isStillActive = (): boolean =>
-                !signal.aborted &&
-                generation === this.generation &&
-                ctx.sessionManager.getSessionId() === run.sessionId &&
-                ctx.sessionManager.getLeafId() === run.leafId;
             const retryCallbacks: RetryCallbacks = {
                 onRetryScheduled: (attempt, maxAttempts, _delayMs, errorMessage) => {
                     if (!isStillActive()) return;

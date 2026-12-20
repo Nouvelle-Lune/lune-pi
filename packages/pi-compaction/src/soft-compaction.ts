@@ -13,6 +13,7 @@ import {
     type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { CompactionPolicy, SoftCompactionMode, SoftCompactionOptions } from "./options.ts";
+import { formatClassifierRetryMessage } from "./reporting.ts";
 import { hasExecutionFailureSignal } from "./tool-review/candidates.ts";
 import {
     isClassifierOverflow,
@@ -380,6 +381,15 @@ export async function planSoftCompaction(
             options.concurrency,
             signal,
             () => undefined,
+            ctx.hasUI
+                ? undefined
+                : {
+                      onRetryScheduled: (attempt, maxAttempts, delayMs, message) => {
+                          console.warn(
+                              formatClassifierRetryMessage(attempt, maxAttempts, delayMs, message),
+                          );
+                      },
+                  },
         );
         signal.throwIfAborted();
 
