@@ -47,6 +47,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { installShellInspector } from "../src/index.ts";
+import type { ShellInspectorSettings } from "../src/settings.ts";
 import type { ShellJob, ShellManager } from "../src/shell/shell-manager.ts";
 
 /** Tool definition the extension registers; the parameter schema stays opaque for the harness. */
@@ -621,7 +622,9 @@ export type PiEventName =
     | "session_before_tree"
     | "session_tree"
     | "agent_start"
-    | "session_shutdown";
+    | "session_shutdown"
+    | "tool_execution_start"
+    | "tool_execution_end";
 
 /** Handler shape accepted by `pi.on`; the extension's handlers take `(event, ctx)`. */
 export type PiEventHandler = (event: unknown, ctx: ExtensionContext, ...rest: unknown[]) => unknown;
@@ -640,6 +643,8 @@ export interface FakePiHost {
     readonly manager: ShellManager;
     readonly registeredTools: readonly BashToolDefinition[];
     readonly registeredCommands: readonly RegisteredCommand[];
+    /** Shortcuts the extension registered with `pi.registerShortcut`, in call order. */
+    readonly registeredShortcuts: readonly RegisteredShortcut[];
     /** Message renderers the extension registered, in call order. */
     readonly registeredMessageRenderers: readonly RegisteredMessageRenderer[];
     /** Custom messages the extension sent to the session, in call order. */
@@ -654,6 +659,13 @@ export interface FakePiHost {
     ): Promise<void>;
     /** Currently registered handlers for an event, in registration order. */
     handlers(event: PiEventName): readonly PiEventHandler[];
+}
+
+/** A shortcut the extension registered with `pi.registerShortcut`. */
+export interface RegisteredShortcut {
+    key: string;
+    description: string | undefined;
+    handler: (ctx: ExtensionContext) => Promise<void> | void;
 }
 
 /** A custom command the extension registered with `pi.registerCommand`. */
@@ -676,6 +688,8 @@ export interface RegisteredMessageRenderer {
 
 /** Options for {@link registerExtension}. */
 export interface RegisterExtensionOptions {
+    /** Forwarded to `installShellInspector`; the schema defaults when omitted. */
+    settings?: ShellInspectorSettings;
     /**
      * Replaces the host's `pi.sendMessage`, e.g. to model a stale/invalidated extension API.
      *
@@ -711,6 +725,7 @@ export function registerExtension(
     const previousCwd = process.cwd();
     const registeredTools: BashToolDefinition[] = [];
     const registeredCommands: RegisteredCommand[] = [];
+    const registeredShortcuts: RegisteredShortcut[] = [];
     const registeredMessageRenderers: RegisteredMessageRenderer[] = [];
     const sendMessageCalls: SendMessageCall[] = [];
     const appendEntryCalls: AppendEntryCall[] = [];
@@ -720,6 +735,9 @@ export function registerExtension(
     const api = {
         registerTool: (tool: BashToolDefinition) => {
             registeredTools.push(tool);
+        },
+        registerShortcut: (key: string, shortcut: Omit<RegisteredShortcut, "key">) => {
+            registeredShortcuts.push({ key, ...shortcut });
         },
         registerCommand: (name: string, options: Omit<RegisteredCommand, "name">) => {
             registeredCommands.push({
@@ -763,7 +781,7 @@ export function registerExtension(
     let manager: ShellManager;
     process.chdir(cwd);
     try {
-        manager = installShellInspector(api);
+        manager = installShellInspector(api, options.settings);
     } finally {
         process.chdir(previousCwd);
     }
@@ -772,6 +790,7 @@ export function registerExtension(
         manager,
         registeredTools,
         registeredCommands,
+        registeredShortcuts,
         registeredMessageRenderers,
         sendMessageCalls,
         appendEntryCalls,

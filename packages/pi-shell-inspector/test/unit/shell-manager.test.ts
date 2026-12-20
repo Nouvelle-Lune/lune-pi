@@ -19,6 +19,8 @@ import { afterEach, describe, it } from "node:test";
 
 import { DEFAULT_MAX_LINES, truncateTail } from "@earendil-works/pi-coding-agent";
 
+import { appendRetainedOutput, emptyJobOutput } from "../../src/shell/job-output.ts";
+import { readJobScreen } from "../harness.ts";
 import {
     ShellManager,
     type ShellJob,
@@ -183,6 +185,50 @@ describe("ShellManager", () => {
                 1,
                 "the job must already be stored when listeners run",
             );
+        });
+    });
+
+    describe("startJob adopting a process that already runs", () => {
+        it("keeps the given start time and the output printed so far, and its screen replays it", async () => {
+            const manager = new ShellManager();
+            const output = emptyJobOutput();
+            appendRetainedOutput(output, "first line\nsecond line\n");
+            const startedAt = Date.now() - 60_000;
+
+            manager.startJob({
+                id: "adopted",
+                command: "make",
+                cwd: "/work",
+                controller: new AbortController(),
+                startedAt,
+                output,
+            });
+
+            const job = manager.getJob("adopted");
+            assert.ok(job);
+            assert.equal(job.startedAt, startedAt);
+            assert.equal(job.output, output, "the job must own the given output object");
+            const screen = (await readJobScreen(manager, "adopted")).join("\n");
+            assert.ok(screen.includes("first line"));
+            assert.ok(screen.includes("second line"));
+        });
+
+        it("appends later chunks after the adopted output", async () => {
+            const manager = new ShellManager();
+            const output = emptyJobOutput();
+            appendRetainedOutput(output, "early\n");
+            manager.startJob({
+                id: "adopted",
+                command: "make",
+                cwd: "/work",
+                controller: new AbortController(),
+                output,
+            });
+
+            manager.appendOutput("adopted", "late\n");
+
+            const actual = manager.getJobOutput("adopted");
+            assert.equal(actual, "early\nlate\n");
         });
     });
 

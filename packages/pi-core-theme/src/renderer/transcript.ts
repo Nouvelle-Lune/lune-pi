@@ -445,6 +445,7 @@ export function installTranscriptGroups(
                 const isError = !!item.result?.isError;
                 const heading = presentToolHeading(palette, presenter, {
                     toolName: item.toolName,
+                    toolCallId: item.toolCallId,
                     args: item.args,
                     cwd: context.cwd,
                     isPartial,

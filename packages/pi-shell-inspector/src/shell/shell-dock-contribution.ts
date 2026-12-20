@@ -7,7 +7,8 @@ import {
 } from "@lune_99/pi-lune-extensions-core/dock";
 import { DockAlerts } from "./dock-alert.ts";
 import { fitRanked, type RankedPart } from "./dock-line.ts";
-import { ShellDock } from "./shell-dock.ts";
+import type { ForegroundRuns } from "./foreground-runs.ts";
+import { moveToBackgroundHint, ShellDock } from "./shell-dock.ts";
 import { collapseShellCommand } from "./shell-command.ts";
 import { openShellInspector } from "./shell-inspector.ts";
 import type { ShellManager, ShellManagerEvent } from "./shell-manager.ts";
@@ -15,9 +16,11 @@ import type { ShellManager, ShellManagerEvent } from "./shell-manager.ts";
 export const SHELL_CONTRIBUTION_ID = "shell-inspector";
 
 /**
- * Ranks of the line's parts: a narrow cell drops the lowest first, so failures stay longest and
- * the runtime goes before the command it belongs to.
+ * Ranks of the line's parts: a narrow cell drops the lowest first, so the move hint of a running
+ * foreground command stays longest, then failures, and the runtime goes before the command it
+ * belongs to.
  */
+const MOVE_HINT_RANK = 6;
 const FAILED_RANK = 5;
 const RUNNING_RANK = 4;
 const COMPLETED_RANK = 3;
@@ -35,15 +38,18 @@ export class ShellDockContribution {
     private ctx: ExtensionContext | undefined;
     private timer: ReturnType<typeof setInterval> | undefined;
     private readonly manager: ShellManager;
+    private readonly runs: ForegroundRuns | undefined;
     private readonly dock: DockHandle;
 
-    constructor(manager: ShellManager) {
+    /** Without `runs` the item shows the background shells only. */
+    constructor(manager: ShellManager, runs?: ForegroundRuns) {
         this.manager = manager;
+        this.runs = runs;
         this.dock = createDockContribution({
             id: SHELL_CONTRIBUTION_ID,
             getSnapshot: (ctx) => this.getSnapshot(ctx),
             activate: (ctx) => this.open(ctx),
-            standalone: new ShellDock(manager),
+            standalone: new ShellDock(manager, runs),
         });
     }
 
@@ -69,6 +75,11 @@ export class ShellDockContribution {
         // Output chunks affect the independent command/runtime row, not the shared summary.
         this.dock.refresh({ summaryChanged: event.type !== "output-updated" });
         this.syncTimer();
+    }
+
+    /** A foreground command started, ended, moved, or became long enough to offer the move. */
+    onForegroundRunsChanged(): void {
+        this.dock.refresh({ summaryChanged: true });
     }
 
     render(): void {
@@ -121,6 +132,9 @@ export class ShellDockContribution {
             failed.length > 0
                 ? { text: muted(`${failed.length} failed/killed`), rank: FAILED_RANK }
                 : undefined,
+            this.runs && this.runs.listLong().length > 0
+                ? { text: moveToBackgroundHint(theme, this.runs.moveKey), rank: MOVE_HINT_RANK }
+                : undefined,
         ].filter((part) => part !== undefined);
         const latest = jobs[jobs.length - 1];
         const details: RankedPart[] = latest
@@ -162,7 +176,7 @@ export class ShellDockContribution {
             .getAllJobsList()
             .filter((job) => job.status === "failed" || job.status === "killed")
             .map((job) => job.id);
-        await openShellInspector(ctx, this.manager);
+        await openShellInspector(ctx, this.manager, this.runs);
         if (generation !== this.generation) return;
         for (const id of seen) this.alerts.acknowledge(id);
         this.render();

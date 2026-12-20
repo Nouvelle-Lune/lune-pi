@@ -37,6 +37,24 @@ const KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[
     ],
 ];
 
+/** The hints while a foreground command is selected: it can only move, not scroll, kill or clear. */
+const FOREGROUND_KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[] = [
+    [
+        ["↑↓/jk", "shell"],
+        ["b", "background"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "shell"],
+        ["b", "background"],
+        ["Esc", "close"],
+    ],
+    [
+        ["b", "background"],
+        ["Esc", "close"],
+    ],
+];
+
 function border(theme: Theme, text: string): string {
     return theme.fg("border", text);
 }
@@ -61,6 +79,7 @@ export function renderHeader(
     width: number,
     totalJobs: number,
     runningJobs: number,
+    foregroundRuns = 0,
 ): string {
     // Everything goes through cell(), so every budget is the pane width minus its two padding columns.
     const contentWidth = width - 2;
@@ -75,6 +94,9 @@ export function renderHeader(
         theme.fg("muted", shells) +
             (runningJobs > 0
                 ? theme.fg("muted", " · ") + theme.fg("warning", `${runningJobs} running`)
+                : "") +
+            (foregroundRuns > 0
+                ? theme.fg("muted", " · ") + theme.fg("accent", `${foregroundRuns} foreground`)
                 : ""),
         Math.max(0, contentWidth - visibleWidth(title) - 1),
         "…",
@@ -88,16 +110,22 @@ export function renderHeader(
     );
 }
 
-export function renderFooter(theme: Theme, width: number, notice: Notice | undefined): string {
+export function renderFooter(
+    theme: Theme,
+    width: number,
+    notice: Notice | undefined,
+    foregroundSelected = false,
+): string {
     if (notice) {
         return cell(theme.fg(notice.color, notice.text), width);
     }
 
     // cell() spends one padding column on each side, so the hints get what is left.
     const budget = Math.max(0, width - 2);
+    const tiers = foregroundSelected ? FOREGROUND_KEY_HINTS : KEY_HINTS;
     const hints =
-        KEY_HINTS.find((hint) => visibleWidth(hintLine(theme, hint)) <= budget) ??
-        KEY_HINTS[KEY_HINTS.length - 1]!;
+        tiers.find((hint) => visibleWidth(hintLine(theme, hint)) <= budget) ??
+        tiers[tiers.length - 1]!;
 
     return cell(hintLine(theme, hints), width);
 }

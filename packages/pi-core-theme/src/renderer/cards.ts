@@ -513,6 +513,7 @@ class ToolCard implements Component {
 
         const presenterContext: LuneToolPresenterContext = {
             toolName: this.name,
+            toolCallId: context.toolCallId,
             args: context.args,
             cwd: context.cwd,
             isPartial: context.isPartial,
@@ -817,6 +818,7 @@ class ToolCard implements Component {
                     () =>
                         presenter?.presentHeading?.({
                             toolName: name,
+                            toolCallId: call.id,
                             args: nestedArgs(call) ?? {},
                             cwd: context.cwd,
                             isPartial: call.status === "running",

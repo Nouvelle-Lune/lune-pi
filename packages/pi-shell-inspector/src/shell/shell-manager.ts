@@ -1,6 +1,5 @@
 import {
     DEFAULT_MAX_LINES,
-    truncateTail,
     type CustomEntry,
     type ExtensionAPI,
     type ExtensionContext,
@@ -12,12 +11,10 @@ import xterm, { type Terminal as XtermTerminal } from "@xterm/headless";
 // named-export detection, so the class has to come off the default import.
 const { Terminal } = xterm;
 
-import { appendFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-
+import { appendRetainedOutput, emptyJobOutput, type JobOutput } from "./job-output.ts";
 import { ScreenFeed } from "./screen-feed.ts";
+
+export type { JobOutput } from "./job-output.ts";
 
 /**
  * Geometry of the per-job VT emulator.
@@ -76,23 +73,6 @@ export interface JobsStatusStat {
     completedCount: number;
     failedCount: number;
     killedCount: number;
-}
-
-/**
- * Bounded copy of a job's output plus the totals of everything appended so far.
- *
- * `content` carries the whole text until it crosses pi's tail limits (2000 lines / 50KB); after
- * that it keeps the tail only while the complete stream is spilled to `fullOutputPath`.
- */
-export interface JobOutput {
-    content: string;
-    truncated: boolean;
-
-    /** Newlines appended so far: a final line without a trailing newline is not counted. */
-    totalLines: number;
-    totalBytes: number;
-
-    fullOutputPath?: string;
 }
 
 export type ShellManagerEvent =
@@ -175,6 +155,10 @@ export class ShellManager {
         cwd: string;
         anchorEntryId?: string;
         controller: AbortController;
+        /** When a process that already runs is adopted: the time it started. */
+        startedAt?: number;
+        /** When a process that already runs is adopted: what it printed so far, owned by the job from now on. */
+        output?: JobOutput;
     }): void {
         // Ids come from tool call ids; a duplicate means a caller bug, and
         // overwriting would discard a live job's output mid-stream.
@@ -183,6 +167,8 @@ export class ShellManager {
         }
 
         const now = Date.now();
+        const output = input.output ?? emptyJobOutput();
+        const terminal = createScreen();
 
         this.jobs.set(input.id, {
             id: input.id,
@@ -191,17 +177,16 @@ export class ShellManager {
             cwd: input.cwd,
             anchorEntryId: input.anchorEntryId,
             status: "running",
-            startedAt: now,
+            startedAt: input.startedAt ?? now,
             lastActivityAt: now,
-            output: {
-                content: "",
-                truncated: false,
-                totalLines: 0,
-                totalBytes: 0,
-            },
-            terminal: createScreen(),
+            output,
+            terminal,
             controller: input.controller,
         });
+
+        if (output.content.length > 0) {
+            screenFeeds.get(terminal)?.write(output.content);
+        }
 
         this.jobsStatusStat.runningCount++;
 
@@ -287,27 +272,7 @@ export class ShellManager {
 
     appendOutput(id: string, chunk: string): void {
         const job = this.getRunningJob(id);
-        const next = job.output.content + chunk;
-        job.output.totalBytes += Buffer.byteLength(chunk);
-        job.output.totalLines += (chunk.match(/\n/g) ?? []).length;
-
-        if (job.output.fullOutputPath !== undefined) {
-            appendFileSync(job.output.fullOutputPath, chunk, "utf8");
-
-            job.output.content = truncateTail(next).content;
-        } else {
-            const truncation = truncateTail(next);
-            if (!truncation.truncated) {
-                job.output.content = next;
-            } else {
-                const path = join(tmpdir(), `pi-shell-inspector-bash-${randomUUID()}.log`);
-                writeFileSync(path, next, "utf8");
-
-                job.output.fullOutputPath = path;
-                job.output.truncated = true;
-                job.output.content = truncation.content;
-            }
-        }
+        appendRetainedOutput(job.output, chunk);
 
         job.lastActivityAt = Date.now();
 

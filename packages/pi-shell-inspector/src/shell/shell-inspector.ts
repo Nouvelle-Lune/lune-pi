@@ -21,19 +21,33 @@ import {
     paneGeometry,
     type PaneGeometry,
 } from "./inspector/geometry.ts";
-import { CommandPreviews, type ThemeColor } from "./inspector/job-format.ts";
+import {
+    CommandPreviews,
+    isForegroundRow,
+    type ForegroundRow,
+    type InspectorRow,
+    type ThemeColor,
+} from "./inspector/job-format.ts";
 import { OutputRowsCache } from "./inspector/output-rows.ts";
 import { OutputViewport } from "./inspector/output-viewport.ts";
-import { renderDetails, renderEmptyList, renderJobList } from "./inspector/panes.ts";
+import {
+    renderDetails,
+    renderEmptyList,
+    renderForegroundDetails,
+    renderJobList,
+} from "./inspector/panes.ts";
 import { ScrollbarVisibility } from "./inspector/scrollbar.ts";
+import type { ForegroundRuns } from "./foreground-runs.ts";
+import { formatKeyLabel } from "./key-label.ts";
 import { formatShellCommand } from "./shell-command.ts";
-import type { ShellJob, ShellManager } from "./shell-manager.ts";
+import type { ShellManager } from "./shell-manager.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
 
 export async function openShellInspector(
     ctx: ExtensionContext,
     manager: ShellManager,
+    runs?: ForegroundRuns,
 ): Promise<void> {
     await ctx.ui.custom<void>(
         (tui, _theme, _keybindings, done) => {
@@ -43,6 +57,8 @@ export async function openShellInspector(
                 () => tui.requestRender(),
                 () => done(),
                 () => tui.terminal.rows,
+                ctx.ui.theme,
+                runs,
             );
 
             return inspector;
@@ -71,7 +87,7 @@ export async function openShellInspector(
 interface FrameLayout {
     geometry: PaneGeometry;
     listStart: number;
-    /** Job IDs as the list showed them, so a click selects the shell the user saw in that row. */
+    /** Row IDs as the list showed them, so a click selects the shell the user saw in that row. */
     order: readonly string[];
     /** Columns of the back-to-bottom label on the bottom separator, while one is drawn. */
     backToBottom?: { start: number; end: number };
@@ -84,11 +100,13 @@ export class ShellInspector implements Component {
     private readonly close: () => void;
     private readonly terminalRows: () => number;
     private readonly theme: Theme;
+    private readonly runs: ForegroundRuns | undefined;
 
     private selectedId: string | undefined;
     /** Row of the selection in the last frame, which a cleared shell leaves to the next one. */
     private selectedIndex = 0;
     private unsubscribeJobs: (() => void) | undefined;
+    private unsubscribeRuns: (() => void) | undefined;
     private refreshTimer: ReturnType<typeof setInterval> | undefined;
 
     private readonly viewport = new OutputViewport();
@@ -106,6 +124,7 @@ export class ShellInspector implements Component {
         close: () => void,
         terminalRows: () => number = () => 40,
         theme: Theme = ctx.ui.theme,
+        runs?: ForegroundRuns,
     ) {
         this.ctx = ctx;
         this.manager = manager;
@@ -113,6 +132,7 @@ export class ShellInspector implements Component {
         this.close = close;
         this.terminalRows = terminalRows;
         this.theme = theme;
+        this.runs = runs;
 
         this.scrollbars = new ScrollbarVisibility(() => this.requestRender());
         this.footerNotice = new FooterNotice(() => this.requestRender());
@@ -122,6 +142,12 @@ export class ShellInspector implements Component {
         this.selectedId = this.manager.getInspectorJobId();
 
         this.unsubscribeJobs = this.manager.subscribe(() => {
+            this.syncRefreshTimer();
+            this.requestRender();
+        });
+
+        // A foreground command joins the list once it runs long, and leaves it when it ends or moves.
+        this.unsubscribeRuns = this.runs?.subscribe(() => {
             this.syncRefreshTimer();
             this.requestRender();
         });
@@ -139,6 +165,11 @@ export class ShellInspector implements Component {
         const selected = this.selectedJob();
 
         if (!selected) {
+            return;
+        }
+
+        if (isForegroundRow(selected)) {
+            this.handleForegroundInput(selected, data);
             return;
         }
 
@@ -175,10 +206,37 @@ export class ShellInspector implements Component {
             return;
         }
 
+        this.handleListNavigation(data);
+    }
+
+    /** A foreground command has no output pane here: it can only move to a background shell. */
+    private handleForegroundInput(row: ForegroundRow, data: string): void {
+        if (data === "b") {
+            this.moveToBackground(row);
+            return;
+        }
+
+        this.handleListNavigation(data);
+    }
+
+    private handleListNavigation(data: string): void {
         if (matchesKey(data, Key.down) || data === "j") {
             this.moveSelection(1);
         } else if (matchesKey(data, Key.up) || data === "k") {
             this.moveSelection(-1);
+        }
+    }
+
+    private moveToBackground(row: ForegroundRow): void {
+        // The background shell keeps the call's id, so the selection stays on the moved command.
+        if (this.runs?.move(row.id)) {
+            this.viewport.follow();
+            this.showNotice(
+                `Moved ${formatShellCommand(row.command, 28)} to background`,
+                "success",
+            );
+        } else {
+            this.showNotice("Move failed, the command already ended", "accent");
         }
     }
 
@@ -270,6 +328,7 @@ export class ShellInspector implements Component {
         const listStart = listWindowStart(this.selectedIndex, jobs.length, bodyHeight);
 
         const layout: FrameLayout = { geometry, listStart, order: jobs.map((job) => job.id) };
+        const selected = hasJobs ? jobs[this.selectedIndex]! : undefined;
         this.layout = layout;
 
         const left = hasJobs
@@ -290,16 +349,22 @@ export class ShellInspector implements Component {
 
         let right: string[] = [];
 
-        if (hasJobs) {
-            const job = jobs[this.selectedIndex]!;
-
+        if (selected && isForegroundRow(selected)) {
+            right = renderForegroundDetails(
+                this.theme,
+                this.previews,
+                { row: selected, moveKeyLabel: formatKeyLabel(this.runs?.moveKey ?? "") },
+                rightWidth,
+                bodyHeight,
+            );
+        } else if (selected) {
             this.outputWidth = rightWidth - 2;
             right = renderDetails(
                 this.theme,
                 this.previews,
                 {
-                    job,
-                    output: this.outputs.get(this.manager, job.id, this.outputWidth),
+                    job: selected,
+                    output: this.outputs.get(this.manager, selected.id, this.outputWidth),
                     viewport: this.viewport,
                     showScrollbar: this.scrollbars.isVisible("output"),
                 },
@@ -308,17 +373,20 @@ export class ShellInspector implements Component {
             );
         }
 
+        const foregroundSelected = selected !== undefined && isForegroundRow(selected);
+
         // The details pane clamps the output position, so the separator can only read it afterwards.
         const header = renderHeader(
             this.theme,
             geometry.innerWidth,
             jobs.length,
             this.manager.jobsStatusStat.runningCount,
+            jobs.filter(isForegroundRow).length,
         );
         const separator = renderBottomSeparator(
             this.theme,
             geometry,
-            hasJobs && this.viewport.paused,
+            hasJobs && !foregroundSelected && this.viewport.paused,
         );
 
         layout.backToBottom = separator.label;
@@ -328,7 +396,12 @@ export class ShellInspector implements Component {
             left,
             right,
             separator: separator.line,
-            footer: renderFooter(this.theme, geometry.innerWidth, this.footerNotice.active),
+            footer: renderFooter(
+                this.theme,
+                geometry.innerWidth,
+                this.footerNotice.active,
+                foregroundSelected,
+            ),
         });
     }
 
@@ -350,6 +423,8 @@ export class ShellInspector implements Component {
 
         this.unsubscribeJobs?.();
         this.unsubscribeJobs = undefined;
+        this.unsubscribeRuns?.();
+        this.unsubscribeRuns = undefined;
     }
 
     private clearSelectedJob(
@@ -376,12 +451,18 @@ export class ShellInspector implements Component {
     }
 
     /**
-     * Running shells first. Both parts keep start order, so rows move only as shells start or settle.
+     * Long-running foreground commands first, then running shells, then the rest. Each part keeps
+     * start order, so rows move only as commands start, move or settle.
      */
-    private listedJobs(): readonly Readonly<ShellJob>[] {
+    private listedJobs(): readonly InspectorRow[] {
         const jobs = this.manager.getAllJobsList();
+        const foreground: ForegroundRow[] = (this.runs?.listLong() ?? []).map((run) => ({
+            ...run,
+            status: "foreground",
+        }));
 
         return [
+            ...foreground,
             ...jobs.filter((job) => job.status === "running"),
             ...jobs.filter((job) => job.status !== "running"),
         ];
@@ -390,13 +471,13 @@ export class ShellInspector implements Component {
     /**
      * The selected shell's row, or -1 without shells. A cleared shell leaves its row to the next one.
      */
-    private selectionIndex(jobs: readonly Readonly<ShellJob>[]): number {
+    private selectionIndex(jobs: readonly InspectorRow[]): number {
         const index = jobs.findIndex((job) => job.id === this.selectedId);
 
         return index === -1 ? Math.min(this.selectedIndex, jobs.length - 1) : index;
     }
 
-    private selectedJob(): Readonly<ShellJob> | undefined {
+    private selectedJob(): InspectorRow | undefined {
         const jobs = this.listedJobs();
 
         return jobs[this.selectionIndex(jobs)];
@@ -414,7 +495,7 @@ export class ShellInspector implements Component {
         this.selectJob(jobs, Math.min(jobs.length - 1, Math.max(0, index + step)));
     }
 
-    private selectJob(jobs: readonly Readonly<ShellJob>[], index: number): void {
+    private selectJob(jobs: readonly InspectorRow[], index: number): void {
         const job = jobs[index];
 
         if (!job || job.id === this.selectedId) {
@@ -439,7 +520,8 @@ export class ShellInspector implements Component {
     private scrollOutput(step: number): void {
         const job = this.selectedJob();
 
-        if (!job) {
+        // A foreground command's output streams in the transcript, not in this pane.
+        if (!job || isForegroundRow(job)) {
             return;
         }
 
@@ -475,7 +557,9 @@ export class ShellInspector implements Component {
     }
 
     private syncRefreshTimer(): void {
-        const hasRunningJobs = this.manager.jobsStatusStat.runningCount > 0;
+        // A foreground row shows how long its command has run, so it ticks like a running shell.
+        const hasRunningJobs =
+            this.manager.jobsStatusStat.runningCount > 0 || (this.runs?.listLong().length ?? 0) > 0;
 
         if (hasRunningJobs && !this.refreshTimer) {
             this.refreshTimer = setInterval(() => {
