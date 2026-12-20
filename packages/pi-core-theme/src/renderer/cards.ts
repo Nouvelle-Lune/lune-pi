@@ -656,8 +656,13 @@ class ToolCard implements Component {
             this.body = renderRichToolResult(
                 this.name,
                 this.result,
-                // A narrative change opens to its bounded preview; the full diff opens on its own.
-                { expanded: open && !this.narratedChange(grouped), isPartial: context.isPartial },
+                // A narrative change opens to its bounded preview under its own summary row; the full
+                // diff opens on its own.
+                {
+                    expanded: open && !this.narratedPreview(grouped),
+                    isPartial: context.isPartial,
+                    showHeader: !this.narratedChange(grouped),
+                },
                 theme,
                 context,
                 this.metadata,
@@ -866,6 +871,16 @@ class ToolCard implements Component {
     /** A narrative edit or write reads as `● Update(path)`, its change hanging under it. */
     private narratedChange(grouped: boolean): boolean {
         return !grouped && !this.composite && narrative() && isFileEdit(this.name);
+    }
+    /**
+     * Whether an open narrative change shows its collapsed preview. A preview set to counts only
+     * would repeat the summary row, so the change opens to its expanded diff instead.
+     */
+    private narratedPreview(grouped: boolean): boolean {
+        if (!this.narratedChange(grouped)) return false;
+        const lines =
+            this.name === "write" ? config.writeDiffCollapsedLines : config.editDiffCollapsedLines;
+        return lines > 0;
     }
     private changeHeading(
         width: number,

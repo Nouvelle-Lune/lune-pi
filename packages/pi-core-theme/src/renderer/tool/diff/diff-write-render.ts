@@ -450,18 +450,23 @@ export function renderWriteDiffResult(
                     normalizeCollapsedHintLine(hintLines[0]),
                 );
             }
-            const header = renderWriteHeader(
-                options.fileExistedBeforeWrite === true,
-                safeWidth,
-                theme,
-                options.headerLabel,
-            );
+            const header =
+                options.showHeader === false
+                    ? []
+                    : [
+                          renderWriteHeader(
+                              options.fileExistedBeforeWrite === true,
+                              safeWidth,
+                              theme,
+                              options.headerLabel,
+                          ),
+                      ];
             if (mode === "summary") {
                 const summaryRows =
                     approximateStats.lines === 0
-                        ? [header]
+                        ? header
                         : [
-                              header,
+                              ...header,
                               ...renderSingleDiffRow(
                                   buildDiffSummaryText(approximateStats, safeWidth),
                                   "toolOutput",
@@ -526,7 +531,10 @@ export function renderWriteDiffResult(
                 live.expandedPreviewMaxLines,
                 options.showDisclosure !== false,
             );
-            const finalLines = clampDiffLinesToWidth([header, ...bodyWithLimit.lines], safeWidth);
+            const finalLines = clampDiffLinesToWidth(
+                [...header, ...bodyWithLimit.lines],
+                safeWidth,
+            );
             return cache.set(
                 safeWidth,
                 options.expanded,

@@ -17,7 +17,8 @@ All notable changes are documented here using
   as rows of their own, even when their arguments were cut short. Edit and write calls get their
   own heading, `● Update(path)` or `● Write(path)`, with `⎿ Added 2 lines, removed 1 line` or
   `⎿ Wrote 85 lines to path` under it, and no blank rows around them. Edits in a row to the same
-  file share one heading, with one `⎿` row each. Opening one shows its diff. A failed edit's
+  file share one heading, with one `⎿` row each. Opening one shows its diff right under that
+  row, even when **Diff · Edit preview** or **Diff · Write preview** is 0. A failed edit's
   error leaves out the file path the heading already names. Notices from Lune extensions, such
   as a finished background shell or a subagent's reply, show as one row on the spine, such as
   `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A

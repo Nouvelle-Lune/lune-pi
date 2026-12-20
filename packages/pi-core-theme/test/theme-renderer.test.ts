@@ -4087,6 +4087,76 @@ test("a narrative write heads with Write(path) and counts the lines it wrote", (
     assert.match(output(card), /Wrote 13 lines to src\/b\.ts/);
 });
 
+const narrativeWrite = (lineCount: number) => ({
+    content: Array.from({ length: lineCount }, (_, index) => `wrote ${index + 1}`).join("\n"),
+    result: {
+        content: [{ type: "text" as const, text: "ok" }],
+        details: { luneThemeWrite: { fileExistedBeforeWrite: false } },
+    },
+});
+
+test("a narrative write with a counts-only preview opens to the lines it wrote", (t) => {
+    const runtime = fixture(t, "narrative");
+    assert.equal(config.writeDiffCollapsedLines, 0, "Counts only is the default");
+    const { content, result } = narrativeWrite(5);
+    const card = runtime.add("write", { path: "src/b.ts", content }, result);
+    assert.doesNotMatch(output(card), /\d+ │ wrote/, "Closed shows no diff rows");
+    clickLabel(card, SHOW_MORE);
+    const rows = lines(card);
+    const written = rows.filter((row) => /\b\d+ │ wrote \d+/.test(row));
+    assert.equal(written.length, 5, rows.join("\n"));
+    const summary = rows.findIndex((row) => row.includes("Wrote 5 lines to src/b.ts"));
+    assert.ok(summary >= 0 && summary < rows.indexOf(written[0]!), "Rows follow the summary");
+    // The summary row already says the file was written, so no created/overwritten row repeats it.
+    const between = rows.slice(summary + 1, rows.indexOf(written[0]!)).join("\n");
+    assert.doesNotMatch(between, /\bcreated\b|\boverwritten\b/);
+    assert.doesNotMatch(output(card), /\bcreated\b|\boverwritten\b/);
+});
+
+test("an expanded ledger write card still opens with its created header", (t) => {
+    const runtime = fixture(t, "on");
+    const { content, result } = narrativeWrite(3);
+    const card = runtime.add("write", { path: "src/b.ts", content }, result);
+    card.setExpanded(true);
+    const rows = lines(card);
+    const header = rows.findIndex((row) => /\bcreated\b/.test(row));
+    const first = rows.findIndex((row) => /\b1 │ wrote 1/.test(row));
+    assert.ok(header >= 0 && first > header, rows.join("\n"));
+});
+
+test("a narrative edit with a counts-only preview opens to its diff rows", (t) => {
+    const runtime = fixture(t, "narrative");
+    assert.equal(config.editDiffCollapsedLines, 0);
+    const card = runtime.add("edit", { path: "src/a.ts" }, editResult(3, 1));
+    assert.doesNotMatch(output(card), /\d+ │ added/);
+    clickLabel(card, SHOW_MORE);
+    const rows = lines(card);
+    assert.equal(rows.filter((row) => /\b\d+ │ added \d+/.test(row)).length, 3, rows.join("\n"));
+    assert.match(output(card), /gone 1/);
+});
+
+test("a narrative write with a nonzero preview opens to the bounded preview", (t) => {
+    const runtime = fixture(t, "narrative");
+    setConfig({ ...config, writeDiffCollapsedLines: 2 });
+    const { content, result } = narrativeWrite(8);
+    const card = runtime.add("write", { path: "src/b.ts", content }, result);
+    clickLabel(card, SHOW_MORE);
+    const written = lines(card).filter((row) => /\b\d+ │ wrote \d+/.test(row));
+    assert.equal(written.length, 2, "Only the collapsed preview rows, not the expanded diff");
+    assert.match(output(card), /\[\+\] \d+ more diff lines/);
+});
+
+test("a narrative write past the expanded limit opens with a more-diff-lines row", (t) => {
+    const runtime = fixture(t, "narrative");
+    setConfig({ ...config, expandedPreviewMaxLines: 3 });
+    const { content, result } = narrativeWrite(10);
+    const card = runtime.add("write", { path: "src/b.ts", content }, result);
+    clickLabel(card, SHOW_MORE);
+    const written = lines(card).filter((row) => /\b\d+ │ wrote \d+/.test(row));
+    assert.ok(written.length > 0 && written.length < 10, `${written.length} rows`);
+    assert.match(output(card), /\[\+\] \d+ more diff lines/);
+});
+
 function thinkingFixture(t: TestContext, mode: "on" | "compact" | "narrative", elapsed: number) {
     const runtime = fixture(t, mode);
     let now = 1_000_000;

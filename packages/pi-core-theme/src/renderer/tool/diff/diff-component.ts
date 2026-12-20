@@ -11,6 +11,8 @@ export type DisplayConfigInput = ToolDisplayConfig | (() => ToolDisplayConfig);
 export interface DiffRenderOptions {
     expanded: boolean;
     showDisclosure?: boolean;
+    /** Whether a write opens with its `created` or `overwritten` row; a card that already says so leaves it out. */
+    showHeader?: boolean;
     filePath?: string;
     previousContent?: string;
     fileExistedBeforeWrite?: boolean;
