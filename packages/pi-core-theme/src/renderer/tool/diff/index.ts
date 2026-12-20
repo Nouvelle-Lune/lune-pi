@@ -82,6 +82,7 @@ interface ResultOptions {
     isPartial?: boolean;
     isError?: boolean;
     isHovered?: () => boolean;
+    showHeader?: boolean;
 }
 
 export function diffHiddenRow(component: Component, lines: readonly string[]): number {
@@ -137,6 +138,7 @@ export function renderRichToolResult(
     const shared = {
         expanded: options.expanded,
         showDisclosure: false,
+        showHeader: options.showHeader,
         filePath: typeof path === "string" ? path : undefined,
         isHovered: options.isHovered,
         invalidate: context.invalidate,
