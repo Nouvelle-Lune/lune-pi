@@ -70,6 +70,9 @@ import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
+/** Steps through a parent's children: back to the sibling before, on to the one after. */
+const BEFORE = -1;
+const AFTER = 1;
 
 export interface TranscriptTui {
     readonly mode: TUI["mode"];
@@ -900,6 +903,22 @@ export function installTranscriptGroups(
         owned(component) &&
         !membership.has(component) &&
         isFileEdit(tool(component).toolName);
+    /**
+     * The change on either side of this one that tells the same call under one heading with it,
+     * past only messages a round runs through.
+     */
+    const runNeighbor = (component: Component, step: typeof BEFORE | typeof AFTER) => {
+        const place = siblingsOf(component);
+        if (!place) return undefined;
+        let at = place.at + step;
+        while (at >= 0 && at < place.siblings.length && crossable(place.siblings[at]!)) at += step;
+        const neighbor = place.siblings[at];
+        return neighbor &&
+            changeCard(neighbor) &&
+            tool(neighbor).toolName === tool(component).toolName
+            ? neighbor
+            : undefined;
+    };
     // A notice a narrative transcript tells on its spine sits inside its turn, so the row Pi leaves
     // above every custom message would break the rail. Pi renders that row from `children[0]`.
     const noticePrototype = CustomMessageComponent.prototype as unknown as Container;
@@ -1096,25 +1115,26 @@ export function installTranscriptGroups(
             return !!place && changeCard(place.siblings[place.at + 1]);
         },
         /**
-         * Whether a narrative change goes on with the one before it, the same call to the same
-         * file past only messages a round runs through, so it hangs under that card's heading.
+         * Whether a narrative change goes on with the one before it, the same call past only
+         * messages a round runs through, so it hangs under that card's heading.
          */
         continuesEdit(id: string) {
             const component = indexed.get(id);
-            if (!component || !changeCard(component)) return false;
-            const place = siblingsOf(component);
-            if (!place) return false;
-            let at = place.at - 1;
-            while (at >= 0 && crossable(place.siblings[at]!)) at--;
-            const previous = place.siblings[at];
-            if (!previous || !changeCard(previous)) return false;
-            const before = tool(previous);
-            const target = changeTarget(component);
-            return (
-                !!target &&
-                before.toolName === component.toolName &&
-                changeTarget(before) === target
-            );
+            return !!component && changeCard(component) && !!runNeighbor(component, BEFORE);
+        },
+        /** How many files the run of changes this one belongs to names, once their paths stream. */
+        changeFiles(id: string) {
+            const component = indexed.get(id);
+            if (!component || !changeCard(component)) return 0;
+            let first: Component = component;
+            for (let card = runNeighbor(first, BEFORE); card; card = runNeighbor(first, BEFORE))
+                first = card;
+            const files = new Set<string>();
+            for (let card: Component | undefined = first; card; card = runNeighbor(card, AFTER)) {
+                const target = changeTarget(tool(card));
+                if (target) files.add(target);
+            }
+            return files.size;
         },
         isGrouped(id: string) {
             const component = indexed.get(id);

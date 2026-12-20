@@ -19,7 +19,11 @@ All notable changes are documented here using
   `⎿ Wrote 85 lines to path` under it, and no blank rows around them. Edits in a row to the same
   file share one heading, with one `⎿` row each. Opening one shows its diff right under that
   row, even when **Diff · Edit preview** or **Diff · Write preview** is 0. A failed edit's
-  error leaves out the file path the heading already names. Notices from Lune extensions, such
+  error leaves out the file path the heading already names. Calls in a row to the same change
+  tool across several files also share one heading, such as `● Write(4 files)` or
+  `● Update(3 files)`, and each `⎿` row names its own file, such as
+  `⎿ Added 3 lines, removed 1 line in src/a.ts`, with its own `[+] more`; a running one reads
+  `⎿ Writing src/b.ts…`. Notices from Lune extensions, such
   as a finished background shell or a subagent's reply, show as one row on the spine, such as
   `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A
   background-shell card shows only its job line. Each turn has one
