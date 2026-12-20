@@ -4249,16 +4249,24 @@ for (const mode of ["on", "compact"] as const) {
 type TurnFixture = ReturnType<typeof fixture>;
 type TurnBlock = AssistantMessage["content"][number];
 const THOUGHT_ROWS = /Thought\b/;
-/** The working status line `✶ Pondering…`: a mark and an animated verb, and nothing after it. */
+/** The working status line `✶ Pondering… for 6.6s`: a mark, an animated verb and the turn's time. */
 const parseStatus = (line: string) => {
-    const match = line.match(/^[·✢✳✶✻✽] (.+)…$/);
+    const match = line.match(/^[·✢✳✶✻✽] (.+?)…(?: for (\d+(?:\.\d)?s|\d+m \d+s|\d+h \d+m))?$/);
     assert.ok(match, line);
     const verb = match![1]!;
     assert.ok(
         TURN_VERBS.some((candidate) => candidate === verb),
         line,
     );
-    return { verb };
+    return { verb, time: match![2] };
+};
+const STATUS_TENTH_MS = 100;
+/** Reads a status time such as `6.6s` or `6m 44s` back into milliseconds. */
+const statusTimeMs = (time: string | undefined) => {
+    assert.ok(time !== undefined, "the status carries no time");
+    const minutes = /(\d+)m/.exec(time);
+    const seconds = /(\d+(?:\.\d)?)s/.exec(time);
+    return (minutes ? Number(minutes[1]) * 60_000 : 0) + (seconds ? Number(seconds[1]) * 1000 : 0);
 };
 const turnClock = (t: TestContext) => {
     let now = 1_000_000;
@@ -4711,7 +4719,7 @@ test("narrative turn heading holds still as the clock advances and stays Thought
     assert.match(ended[0]!, /Thought for 1\.0s \(plan\)/);
 });
 
-test("narrative working status hides Pi's spinner once and shows only the verb and its ellipsis", (t) => {
+test("narrative working status hides Pi's spinner once and shows the verb and the turn's time", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     mockFrames(t);
@@ -4726,11 +4734,41 @@ test("narrative working status hides Pi's spinner once and shows only the verb a
     );
     const lines = statusLines(runtime);
     assert.ok(lines.length > 0);
-    // parseStatus only accepts a mark, a verb and an ellipsis, so no time or subject can follow.
+    // parseStatus accepts only a mark, a verb, an ellipsis and an optional time, so no subject can follow.
     for (const line of lines) parseStatus(line);
 });
 
-test("narrative working status carries no turn time or subject, even while a thought streams or a tool runs", (t) => {
+test("narrative working status shows the turn's total running time, not a single thought's", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    const startedAt = Date.now();
+    const thoughtMs = 1000;
+    const idleMs = 5000;
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: thoughtMs });
+    advanceFrames(t, clock, idleMs);
+    const expected = Date.now() - startedAt;
+    const actual = statusTimeMs(latestStatus(runtime).time);
+    assert.ok(expected > thoughtMs);
+    assert.ok(Math.abs(actual - expected) <= STATUS_TENTH_MS, `${actual} vs ${expected}`);
+});
+
+test("narrative working status time keeps growing as the turn runs on", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    advanceFrames(t, clock, 1000);
+    const before = statusTimeMs(latestStatus(runtime).time);
+    const laterMs = 4000;
+    advanceFrames(t, clock, laterMs);
+    const after = statusTimeMs(latestStatus(runtime).time);
+    assert.ok(Math.abs(after - before - laterMs) <= STATUS_TENTH_MS, `${before} -> ${after}`);
+});
+
+test("narrative working status carries no thought subject, even while a thought streams or a tool runs", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     mockFrames(t);
@@ -4748,8 +4786,9 @@ test("narrative working status carries no turn time or subject, even while a tho
     assert.ok(lines.length > 0);
     for (const line of lines) {
         parseStatus(line);
-        assert.doesNotMatch(line, /\bfor \d|first plan|streaming idea|\d\.\ds/);
+        assert.doesNotMatch(line, /first plan|streaming idea|[()]/);
     }
+    assert.ok(statusTimeMs(latestStatus(runtime).time) > 0);
 });
 
 test("narrative working status moves on to another verb as the turn runs on", (t) => {

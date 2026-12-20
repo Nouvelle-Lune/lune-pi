@@ -31,10 +31,10 @@ All notable changes are documented here using
   is the first line of the turn's first thought, cut to fit. Opening it shows every thought, and
   the time is their total. While the turn's first thought streams, the heading reads
   `✻ Thinking (first line)`. The live `Thinking` row at the foot of the turn names the thought
-  streaming now. The running turn's animated verb sits on the input box's top border, in Pi's
-  working status, so it stays in view however long the turn grows: `✶ Pondering…`, with no time
-  or subject, since the rows above already show them. It draws verbs
-  at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
+  streaming now. The running turn's animated verb and its total time sit on the input box's top
+  border, in Pi's working status, so they stay in view however long the turn grows:
+  `✶ Pondering… for 6.6s`, with no subject, since the rows above already name the thoughts. It
+  draws verbs at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
   `Moongazing` or `Connecting dots`; every few seconds the word decodes, letter by letter, into
   the next one, trailing ellipsis included, and a wave of the stage colors moves through it.
   Pi's spinner steps aside for it and returns when the turn ends. Times past a minute read
