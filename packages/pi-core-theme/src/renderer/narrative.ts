@@ -245,20 +245,23 @@ export function digestLine(
     return `${story}${waiting}${tail}`;
 }
 
+/** A narrative thought's still mark: `✻ Thought` once it settles, `✻ Thinking` while it runs. */
+export function thoughtMark(theme: Theme, running = false): string {
+    return `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", running ? "Thinking" : "Thought")}`;
+}
+
 /**
  * A settled thought reads as past narration, such as `✻ Thought for 12.4s (Find the timing)`. A
- * turn still under way passes `live`, its animated mark and verb, to read `✶ Pondering for 3.2s`.
- * What it was about gives way first when the row has no room for it.
+ * heading with another mark passes it, such as a turn's animated verb to read `✶ Pondering for
+ * 3.2s`. What it was about gives way first when the row has no room for it.
  */
 export function thoughtHeading(
     theme: Theme,
     elapsedMs?: number,
     about?: string,
     width = Number.POSITIVE_INFINITY,
-    live?: string,
+    mark = thoughtMark(theme),
 ): string {
-    const mark =
-        live ?? `${theme.fg("dim", THINKING_MARK)} ${stageText(theme, "thinking", "Thought")}`;
     const heading = elapsedMs
         ? `${mark} ${theme.fg("muted", `for ${formatSeconds(elapsedMs)}`)}`
         : mark;

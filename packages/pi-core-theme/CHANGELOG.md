@@ -24,12 +24,15 @@ All notable changes are documented here using
   background-shell card shows only its job line. Each turn has one
   `✻ Thought for 12.4s (first line)` heading for all of its thinking. The subject in parentheses
   is the first line of the newest thought, cut to fit, and moves on as each new thought settles.
-  Opening it shows every thought, and the time is their total. While the turn runs, the heading
-  reads in the present tense, such as `✶ Pondering… for 3.2s`. It draws verbs at random each turn from Claude Code's
-  spinner verbs and a few Lune ones, such as `Moongazing` or `Connecting dots`; every few
-  seconds the word decodes, letter by letter, into the next one, trailing ellipsis included, and
-  a wave of the stage colors moves through it. When the turn ends, the heading settles to
-  `Thought for`. Times past a minute read `6m 44s`. Thinking that is still streaming shows as the last row, so rows above it do not
+  Opening it shows every thought, and the time is their total. While the turn's first thought
+  streams, the heading reads `✻ Thinking (first line)`. The running turn's live line sits on the
+  input box's top border, in Pi's working status, so it stays in view however long the turn
+  grows: `✶ Pondering… for 3.2s (first line)`, timed from the start of the turn. It draws verbs
+  at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
+  `Moongazing` or `Connecting dots`; every few seconds the word decodes, letter by letter, into
+  the next one, trailing ellipsis included, and a wave of the stage colors moves through it.
+  Pi's spinner steps aside for it and returns when the turn ends. Times past a minute read
+  `6m 44s`. Thinking that is still streaming shows as the last row, so rows above it do not
   move. Prose followed by more tool calls gets the same blank spine row as tool calls followed
   by prose. Reopened sessions show `✻ Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.

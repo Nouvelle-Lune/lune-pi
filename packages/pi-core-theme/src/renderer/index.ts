@@ -16,6 +16,7 @@ import { HoverState, installHoverTracking } from "../ui/hover.ts";
 import { installLinkHover } from "../ui/link-hover.ts";
 import { createOutputBrowser } from "../ui/output-panel.ts";
 import { ExpansionState } from "../ui/expansion.ts";
+import { workingStatusWidth } from "../ui/prompt-editor.ts";
 import {
     createToolRenderers,
     NATIVE_RENDERERS,
@@ -190,10 +191,38 @@ export function createThemeRendererHost(
                 mouseTracking = enabled;
                 hover.clear();
             };
+            // A narrative turn tells its live line in Pi's working status, which stays in view by the
+            // prompt however far the turn runs; it hands the status back when the turn ends.
+            let holdsStatus = false;
+            const syncStatus = () => {
+                const ui = current.ui;
+                if (
+                    typeof ui.setWorkingMessage !== "function" ||
+                    typeof ui.setWorkingIndicator !== "function"
+                )
+                    return;
+                const line =
+                    !disposed && tui
+                        ? thinking.status(workingStatusWidth(tui.terminal.columns))
+                        : undefined;
+                if (line === undefined) {
+                    if (!holdsStatus) return;
+                    holdsStatus = false;
+                    ui.setWorkingMessage();
+                    ui.setWorkingIndicator();
+                    return;
+                }
+                if (!holdsStatus) {
+                    holdsStatus = true;
+                    // The live line brings its own star, so Pi's spinner steps aside.
+                    ui.setWorkingIndicator({ frames: [] });
+                }
+                ui.setWorkingMessage(line);
+            };
             const syncAnimation = (repaintNow = false) => {
                 const interval = disposed
                     ? 0
-                    : thinking.active || thinking.heading
+                    : thinking.active || thinking.narrating
                       ? THINKING_FRAME_MS
                       : executing.size
                         ? animationInterval()
@@ -210,11 +239,13 @@ export function createThemeRendererHost(
                             const frame = thinkingFrame();
                             if (lastThinkingFrame === frame) return;
                             lastThinkingFrame = frame;
+                            syncStatus();
                             repaint();
                         }, interval);
                         timer.unref();
                     }
                 }
+                syncStatus();
                 if (repaintNow || changed) repaint();
             };
             const refresh = () => {
@@ -348,6 +379,7 @@ export function createThemeRendererHost(
                     disposed = true;
                     clearTimeout(replay);
                     if (timer) clearInterval(timer);
+                    syncStatus();
                     stopHoverTracking();
                     releaseThemeRenderer();
                     outputBrowser.dispose();

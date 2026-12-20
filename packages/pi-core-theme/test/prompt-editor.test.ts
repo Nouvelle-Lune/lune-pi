@@ -11,6 +11,7 @@ import {
     installPromptEditor,
     PROMPT_GUTTER,
     PromptEditor,
+    workingStatusWidth,
 } from "../src/ui/prompt-editor.ts";
 
 const id = (text: string) => text;
@@ -291,6 +292,18 @@ test("release does not clear a factory installed afterwards by someone else", ()
     fake.ui.setEditorComponent(other as never);
     release();
     assert.equal(fake.current(), other);
+});
+
+test("workingStatusWidth leaves room for the frame's ends and Pi's rule around the status", () => {
+    assert.equal(workingStatusWidth(120), 111);
+    assert.equal(workingStatusWidth(80), 71);
+    assert.equal(workingStatusWidth(10), 1);
+});
+
+test("workingStatusWidth never drops below one column on tiny terminals", () => {
+    assert.equal(workingStatusWidth(9), 1);
+    assert.equal(workingStatusWidth(3), 1);
+    assert.equal(workingStatusWidth(0), 1);
 });
 
 test("installPromptEditor does nothing when the ui lacks editor hooks", () => {
