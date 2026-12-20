@@ -584,14 +584,21 @@ export function installThinking(
             return narrative() && turn() !== undefined;
         },
         /**
-         * The live line of the narrative turn under way, for the working status by the prompt: only
-         * its animated verb, since the transcript's own rows tell the time and the thoughts.
+         * The live line of the narrative turn under way, for the working status by the prompt: its
+         * animated verb and how long the turn has run, since the transcript's own rows tell the
+         * thoughts.
          */
         status(width: number) {
             const since = turn();
             if (!narrative() || since === undefined) return undefined;
+            const theme = context.ui.theme;
             const now = Date.now();
-            return truncateToWidth(aurora.render(context.ui.theme, now, now - since), width, "");
+            const ran = now - since;
+            return truncateToWidth(
+                thoughtHeading(theme, ran, undefined, width, aurora.render(theme, now, ran)),
+                width,
+                "",
+            );
         },
         /** The thought under way: when it began and, once streamed, what it is about. */
         live() {
