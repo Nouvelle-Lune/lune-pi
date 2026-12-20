@@ -179,6 +179,7 @@ export function createThemeRendererHost(
                 isGrouped: groups.isGrouped,
                 isTurnStart: groups.isTurnStart,
                 continuesEdit: groups.continuesEdit,
+                changeFiles: groups.changeFiles,
                 spineRevision: groups.spineRevision,
             };
             let rendererPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;

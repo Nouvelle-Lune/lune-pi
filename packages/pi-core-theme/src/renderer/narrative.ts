@@ -64,13 +64,34 @@ export function changeCounts(theme: Theme, added: number, removed: number): stri
         )
         .join(theme.fg("text", ", "));
 }
+/** A file a change row names, linked when its path resolves. */
+const fileLink = (theme: Theme, path: string, href?: string) =>
+    theme.fg("accent", href ? hyperlink(path, href) : path);
 /** What a write did, such as `Wrote 9 lines to src/a.ts`. */
 export function writeCount(theme: Theme, written: number, path: string, href?: string): string {
     return `${theme.fg("text", "Wrote")} ${lineCount(theme, written)} ${theme.fg(
         "text",
         "to",
-    )} ${theme.fg("accent", href ? hyperlink(path, href) : path)}`;
+    )} ${fileLink(theme, path, href)}`;
 }
+/**
+ * A change named by its file, for a heading that names several: `Added 3 lines in src/a.ts`, or
+ * `Updated src/a.ts` when its counts are unknown.
+ */
+export function changeIn(
+    theme: Theme,
+    name: string,
+    told: string,
+    path: string,
+    href?: string,
+): string {
+    const file = fileLink(theme, path, href);
+    return told
+        ? `${told} ${theme.fg("text", "in")} ${file}`
+        : `${theme.fg("text", phrase(name).done)} ${file}`;
+}
+/** What a run of changes names in its heading's parentheses once it spans several files. */
+export const changeFiles = (files: number) => `${files} files`;
 
 /** Pi prints a notice under a reply cut off by its length, or stopped or failed before any call. */
 export function stopNotice(message: AssistantMessage): boolean {
@@ -150,9 +171,12 @@ export function phrase(name: string, background = false): Phrase {
     return PHRASES.get(base) ?? CALLS;
 }
 
-/** A change still under way, such as `Updating…`, hung under the card it goes on from. */
-export function changeUnderWay(theme: Theme, name: string): string {
-    return theme.fg("dim", `${phrase(name).live}${ELLIPSIS}`);
+/**
+ * A change still under way, such as `Updating…`, hung under the card it goes on from; one in a run
+ * across several files names its own, such as `Updating src/a.ts…`.
+ */
+export function changeUnderWay(theme: Theme, name: string, path?: string): string {
+    return theme.fg("dim", `${phrase(name).live}${path ? ` ${path}` : ""}${ELLIPSIS}`);
 }
 
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;

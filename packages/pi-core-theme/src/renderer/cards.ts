@@ -59,6 +59,8 @@ import {
 import {
     changeCounts,
     changeError,
+    changeFiles,
+    changeIn,
     changeTitle,
     changeUnderWay,
     fileEditVerb,
@@ -86,6 +88,8 @@ export interface ToolCardControls {
     isTurnStart?(id: string): boolean;
     /** Whether a narrative change goes on from the card before it, under that card's heading. */
     continuesEdit?(id: string): boolean;
+    /** How many files the run of narrative changes this card belongs to names. */
+    changeFiles?(id: string): number;
     spineRevision?(): number;
 }
 type CardState = {
@@ -470,9 +474,9 @@ class ToolCard implements Component {
         const open = context.expanded;
         const grouped = this.controls()?.isGrouped(context.toolCallId) ?? false;
         const turnStart = !grouped && (this.controls()?.isTurnStart?.(context.toolCallId) ?? false);
-        const follows =
-            this.narratedChange(grouped) &&
-            (this.controls()?.continuesEdit?.(context.toolCallId) ?? false);
+        const narrated = this.narratedChange(grouped);
+        const follows = narrated && (this.controls()?.continuesEdit?.(context.toolCallId) ?? false);
+        const files = narrated ? (this.controls()?.changeFiles?.(context.toolCallId) ?? 0) : 0;
         const presenter = lookupToolPresenter(this.name);
         // Nested presenters can change without a new tool result.
         const nestedPresenters =
@@ -489,6 +493,7 @@ class ToolCard implements Component {
             grouped,
             turnStart,
             follows,
+            files,
             this.controls()?.spineRevision?.(),
             this.hovered,
             [...this.hiddenActions.values()].find((target) => this.hover.has(target)),
@@ -532,7 +537,7 @@ class ToolCard implements Component {
         this.callList.reset();
         this.hiddenRows.clear();
         const frame = status === "running" || context.isPartial ? animationFrame() : undefined;
-        const lines = this.renderLines(width, open, grouped, turnStart, follows, {
+        const lines = this.renderLines(width, open, grouped, turnStart, follows, files, {
             status,
             heading,
             expanded,
@@ -547,6 +552,7 @@ class ToolCard implements Component {
         grouped: boolean,
         turnStart: boolean,
         follows: boolean,
+        files: number,
         presentation: {
             status: CallStatus;
             heading?: LuneToolHeadingPresentation;
@@ -574,7 +580,17 @@ class ToolCard implements Component {
             if (follows)
                 return current.result && !context.isPartial
                     ? []
-                    : [this.followRow(width, open, changeUnderWay(theme, this.name))];
+                    : [
+                          this.followRow(
+                              width,
+                              open,
+                              changeUnderWay(
+                                  theme,
+                                  this.name,
+                                  files > 1 ? this.changePath() : undefined,
+                              ),
+                          ),
+                      ];
             const lines = [
                 this.heading(
                     width,
@@ -583,8 +599,19 @@ class ToolCard implements Component {
                     presentation.status,
                     turnStart,
                     presentation.heading,
+                    files,
                 ),
             ];
+            // A heading that names several files leaves each change its own row, this one's too.
+            if (files > 1 && (!current.result || context.isPartial))
+                lines.push(
+                    this.followRow(
+                        width,
+                        open,
+                        changeUnderWay(theme, this.name, this.changePath()),
+                        lines.length,
+                    ),
+                );
             // A narrative change shows its diff under the result; its input would repeat it.
             if (this.narratedChange(grouped)) return lines;
             if (open) {
@@ -666,7 +693,8 @@ class ToolCard implements Component {
             this.bodyKey = bodyKey;
         }
         const rich = this.body;
-        if (this.narratedChange(grouped)) return this.changeRows(width, open, rich, follows);
+        if (this.narratedChange(grouped))
+            return this.changeRows(width, open, rich, follows, files > 1);
         const output = current.output ?? "";
         if (!open) {
             const rows = calls.map((row) => truncateToWidth(`${rail}  ${row}`, safeWidth, ""));
@@ -766,6 +794,7 @@ class ToolCard implements Component {
         status: CallStatus,
         turnStart: boolean,
         presentation?: LuneToolHeadingPresentation,
+        files = 0,
     ): string {
         const theme = this.theme;
         const context = this.context;
@@ -825,7 +854,7 @@ class ToolCard implements Component {
                   );
         }
         if (this.narratedChange(grouped))
-            return this.changeHeading(width, open, status, lead, presentation);
+            return this.changeHeading(width, open, status, lead, presentation, files);
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? 2 + visibleWidth(hint) : 0;
         const contentWidth = grouped ? Math.max(1, width) : open ? inner : safeWidth;
@@ -873,11 +902,14 @@ class ToolCard implements Component {
         status: CallStatus,
         lead: string,
         presentation?: LuneToolHeadingPresentation,
+        files = 0,
     ): string {
         const theme = this.theme;
         const { args, cwd } = this.context;
         const safeWidth = Math.max(1, width - 1);
-        const hint = open ? SHOW_LESS : SHOW_MORE;
+        // A run across several files names none in its heading, so each row opens its own change.
+        const several = files > 1;
+        const hint = several ? "" : open ? SHOW_LESS : SHOW_MORE;
         const summary = presentation?.summary;
         const line = `${lead}${changeTitle(
             theme,
@@ -885,17 +917,25 @@ class ToolCard implements Component {
                 status,
                 verb: fileEditVerb(this.name),
                 stage: presentation?.stage ?? "edit",
-                path: summary ?? toolSummary(this.name, args, cwd),
-                href: summary === undefined ? toolHref(this.name, args, cwd) : undefined,
+                path: several ? changeFiles(files) : (summary ?? toolSummary(this.name, args, cwd)),
+                href: several || summary !== undefined ? undefined : toolHref(this.name, args, cwd),
             },
-            leadRoom(safeWidth, hint) - SPINE_GUTTER,
+            (hint ? leadRoom(safeWidth, hint) : safeWidth) - SPINE_GUTTER,
         )}`;
+        if (several) return truncateToWidth(line, safeWidth, "");
         return open
             ? openHint(theme, safeWidth, line, SHOW_LESS, "right")
             : this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
     }
-    /** What the change did, such as `Added 3 lines, removed 1 line` or `Wrote 9 lines to a.ts`. */
-    private changeSummary(): string {
+    /** The file this change names, as its heading would. */
+    private changePath(): string {
+        return toolSummary(this.name, this.context.args, this.context.cwd);
+    }
+    /**
+     * What the change did, such as `Added 3 lines, removed 1 line` or `Wrote 9 lines to a.ts`; one in
+     * a run across several files names its own, such as `Added 3 lines in a.ts`.
+     */
+    private changeSummary(several = false): string {
         const theme = this.theme;
         const { args, cwd } = this.context;
         const result = state(this.context).result ?? this.result;
@@ -911,17 +951,22 @@ class ToolCard implements Component {
                 toolHref(this.name, args, cwd),
             );
         }
-        return stats ? changeCounts(theme, stats.added, stats.removed) : "";
+        const counts = stats ? changeCounts(theme, stats.added, stats.removed) : "";
+        return several
+            ? changeIn(theme, this.name, counts, this.changePath(), toolHref(this.name, args, cwd))
+            : counts;
     }
     /**
      * The change under its heading: its summary and, once open, its diff preview. One that goes on
-     * from the card before it hangs its summary under that card's heading, with its own hint.
+     * from the card before it hangs its summary under that card's heading, with its own hint; so
+     * does every change in a run whose heading names several files, each naming its own.
      */
     private changeRows(
         width: number,
         open: boolean,
         rich: Component | undefined,
         follows = false,
+        several = false,
     ): string[] {
         const theme = this.theme;
         const context = this.context;
@@ -936,9 +981,13 @@ class ToolCard implements Component {
                   context.cwd,
               )
             : "";
-        const told = context.isError ? theme.fg("error", error || "failed") : this.changeSummary();
-        if (follows && context.isPartial) return [];
-        const lines = follows
+        const failure = error || "failed";
+        const told = context.isError
+            ? theme.fg("error", several ? `${this.changePath()}: ${failure}` : failure)
+            : this.changeSummary(several);
+        const hinted = follows || several;
+        if (hinted && context.isPartial) return [];
+        const lines = hinted
             ? [this.followRow(width, open, told || theme.fg("dim", phrase(this.name).done))]
             : told
               ? [truncateToWidth(`${rail}${theme.fg("dim", RESULT_LEAD)}${told}`, safeWidth, "…")]
@@ -969,7 +1018,7 @@ class ToolCard implements Component {
         return lines;
     }
     /** A row hung under the heading of the change this one goes on from, with its own hint. */
-    private followRow(width: number, open: boolean, told: string): string {
+    private followRow(width: number, open: boolean, told: string, row = 0): string {
         const theme = this.theme;
         const safeWidth = Math.max(1, width - 1);
         const hint = open ? SHOW_LESS : SHOW_MORE;
@@ -981,7 +1030,7 @@ class ToolCard implements Component {
         )}`;
         return open
             ? openHint(theme, safeWidth, line, SHOW_LESS, "right")
-            : this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
+            : this.disclosure.render(theme, safeWidth, row, this.hovered, line, SHOW_MORE, "right");
     }
     private callDetail(call: NestedCall, open: boolean): string | undefined {
         if (open && call.error) return singleLine(call.error);

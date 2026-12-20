@@ -59,7 +59,7 @@ import {
 } from "../src/ui/style.ts";
 import { framedRow, RESULT_LEAD } from "../src/renderer/cards.ts";
 import { FOLD_HEAD, FOLD_LIMIT } from "../src/renderer/ledger.ts";
-import { phrase } from "../src/renderer/narrative.ts";
+import { changeFiles, phrase } from "../src/renderer/narrative.ts";
 import {
     SPINE_GUTTER,
     SpineProse,
@@ -4841,18 +4841,130 @@ test("a narrative edit of the file the card before it changed hangs one follow r
     assert.match(rows[0]!, MORE);
 });
 
-test("an edit following a card that changed another file, or with another tool, keeps its own heading", (t) => {
+const OK = { content: [{ type: "text" as const, text: "ok" }], details: undefined };
+const addWrite = (runtime: TurnFixture, path: string, lines = 3, running = false) =>
+    runtime.add(
+        "write",
+        { path, content: Array.from({ length: lines }, (_, i) => `row ${i}`).join("\n") },
+        running ? { content: [], details: undefined } : OK,
+        false,
+        running,
+    );
+
+test("an edit following a card with another tool keeps its own heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const edit = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const write = addWrite(runtime, "src/b.ts");
+    assert.match(nonBlank(edit)[0]!, /Update\(src\/a\.ts\)/);
+    assert.match(nonBlank(write)[0]!, /Write\(src\/b\.ts\)/);
+});
+
+test("narrative edits of different files share one heading that counts the files, with no hint on it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false);
+    const heading = nonBlank(first)[0]!;
+    assert.ok(heading.includes(`Update(${changeFiles(2)})`), heading);
+    assert.doesNotMatch(heading, MORE);
+    assert.doesNotMatch(heading, /src\/a\.ts/);
+    assert.doesNotMatch(output(second), /Update\(/);
+});
+
+test("each row of a multi-file run, the first card's too, names its file and carries its own hint", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false);
+    const firstRow = nonBlank(first)[1]!;
+    const secondRow = nonBlank(second)[0]!;
+    assert.ok(
+        firstRow.includes(`${RESULT_LEAD}Added 2 lines, removed 1 line in src/a.ts`),
+        firstRow,
+    );
+    assert.ok(secondRow.includes(`${RESULT_LEAD}Added 5 lines in src/b.ts`), secondRow);
+    assert.match(firstRow, MORE);
+    assert.match(secondRow, MORE);
+});
+
+test("opening a row of a multi-file run opens only that card's diff", (t) => {
+    const runtime = fixture(t, "narrative");
+    setConfig({ ...config, editDiffCollapsedLines: PREVIEW });
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(12, 1), false);
+    clickLabel(first, SHOW_MORE);
+    assert.match(output(first), /\b1 │ added 1/);
+    assert.match(output(first), LESS);
+    assert.doesNotMatch(output(second), /\b1 │ added 1/);
+    assert.match(output(second), MORE);
+});
+
+test("writes of different files tell what each wrote under a heading that counts them", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = addWrite(runtime, "src/a.ts", 4);
+    const second = addWrite(runtime, "src/b.ts", 2);
+    assert.ok(nonBlank(first)[0]!.includes(`Write(${changeFiles(2)})`), nonBlank(first)[0]);
+    assert.ok(nonBlank(first)[1]!.includes(`${RESULT_LEAD}Wrote 4 lines to src/a.ts`));
+    assert.match(nonBlank(first)[1]!, MORE);
+    assert.ok(nonBlank(second)[0]!.includes(`${RESULT_LEAD}Wrote 2 lines to src/b.ts`));
+    assert.match(nonBlank(second)[0]!, MORE);
+});
+
+test("a multi-file edit run without stats names the file after the tool's done phrase", (t) => {
     const runtime = fixture(t, "narrative");
     runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
-    const otherFile = runtime.add("edit", { path: "src/b.ts" }, editResult(2, 1), false);
-    const write = runtime.add(
-        "write",
-        { path: "src/b.ts", content: "x" },
-        { content: [{ type: "text", text: "ok" }], details: undefined },
-        false,
-    );
-    assert.match(nonBlank(otherFile)[0]!, /Update\(src\/b\.ts\)/);
-    assert.match(nonBlank(write)[0]!, /Write\(src\/b\.ts\)/);
+    const second = runtime.add("edit", { path: "src/b.ts" }, OK, false);
+    const row = nonBlank(second)[0]!;
+    assert.ok(row.includes(`${phrase("edit").done} src/b.ts`), row);
+    assert.match(row, MORE);
+});
+
+test("a later write of another file shows what it is writing while it runs", (t) => {
+    const runtime = fixture(t, "narrative");
+    addWrite(runtime, "src/a.ts");
+    const second = addWrite(runtime, "src/b.ts", 3, true);
+    const rows = nonBlank(second);
+    assert.equal(rows.length, 1, rows.join("\n"));
+    assert.ok(rows[0]!.includes(`${phrase("write").live} src/b.ts`), rows[0]);
+});
+
+test("a running first card of a multi-file run shows its live row under the file count heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = addWrite(runtime, "src/a.ts", 3, true);
+    addWrite(runtime, "src/b.ts");
+    const rows = nonBlank(first);
+    assert.ok(rows[0]!.includes(`Write(${changeFiles(2)})`), rows[0]);
+    assert.ok(rows[1]!.includes(`${phrase("write").live} src/a.ts`), rows[1]);
+});
+
+test("a failed edit in a multi-file run is told with the path it failed on", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("edit", { path: "src/a.ts" }, editResult(1, 1), false);
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(1, 1), false);
+    second.updateResult({
+        content: [{ type: "text", text: "Could not find edits[0]." }],
+        isError: true,
+        details: undefined,
+    });
+    const row = nonBlank(second)[0]!;
+    assert.ok(row.includes("src/b.ts: Could not find edits[0]."), row);
+    assert.match(row, MORE);
+});
+
+test("a run of changes breaks on assistant prose, so each side keeps its own heading", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    addAssistant(runtime, turnMessage([{ type: "text", text: "Now the rest." }], "stop"));
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false);
+    assert.match(nonBlank(first)[0]!, /Update\(src\/a\.ts\)/);
+    assert.match(nonBlank(second)[0]!, /Update\(src\/b\.ts\)/);
+});
+
+test("a run of changes breaks on another tool between them", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    runtime.add("bash", { command: "ls" }, undefined, false);
+    const second = runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false);
+    assert.match(nonBlank(first)[0]!, /Update\(src\/a\.ts\)/);
+    assert.match(nonBlank(second)[0]!, /Update\(src\/b\.ts\)/);
 });
 
 test("an edit of the same file past a message that speaks keeps its own heading", (t) => {
