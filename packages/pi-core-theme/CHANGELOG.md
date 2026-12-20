@@ -22,9 +22,10 @@ All notable changes are documented here using
   as a finished background shell or a subagent's reply, show as one row on the spine, such as
   `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A
   background-shell card shows only its job line. Each turn has one
-  `✻ Thought for 12.4s (first sentence)` heading for all of its thinking. Opening it shows every
-  thought, and the time is their total. While the turn runs, the heading reads in the present
-  tense, such as `✶ Pondering… for 3.2s`. It draws verbs at random each turn from Claude Code's
+  `✻ Thought for 12.4s (first line)` heading for all of its thinking. The subject in parentheses
+  is the first line of the newest thought, cut to fit, and moves on as each new thought settles.
+  Opening it shows every thought, and the time is their total. While the turn runs, the heading
+  reads in the present tense, such as `✶ Pondering… for 3.2s`. It draws verbs at random each turn from Claude Code's
   spinner verbs and a few Lune ones, such as `Moongazing` or `Connecting dots`; every few
   seconds the word decodes, letter by letter, into the next one, trailing ellipsis included, and
   a wave of the stage colors moves through it. When the turn ends, the heading settles to

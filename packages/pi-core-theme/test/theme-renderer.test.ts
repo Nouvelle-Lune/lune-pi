@@ -4119,16 +4119,17 @@ function thinkingFixture(t: TestContext, mode: "on" | "compact" | "narrative", e
     return { runtime, assistant };
 }
 
-test("narrative settled thinking folds to a Thought heading naming its first sentence", (t) => {
+test("narrative settled thinking folds to a Thought heading naming its first line", (t) => {
     const { assistant } = thinkingFixture(t, "narrative", 4200);
     const rendered = lines(assistant);
     const heading = rendered.find((line) => line.includes("Thought for"));
     assert.ok(heading, rendered.join("\n"));
-    // The heading names what the thought was about by its first sentence, which gives way to the hint.
+    // The heading names what the thought was about by its first line, which gives way to the hint.
     assert.match(
         heading,
         new RegExp(`${THINKING_MARK} Thought for 4\\.2s \\(first line.*\\) +\\[\\+\\] more$`),
     );
+    assert.doesNotMatch(heading, /second line/);
     assert.equal(rendered.filter((row) => row.trim() !== "").length, 1, "No preview rows");
     assert.doesNotMatch(output(assistant), /Thinking\b/);
     clickLabel(assistant, SHOW_MORE);
@@ -4283,9 +4284,14 @@ test("narrative opens the single heading to every settled thought of the turn", 
     addStep(runtime, clock, { thought: "beta idea", command: "b", elapsed: 1000 });
     addStep(runtime, clock, { thought: "gamma idea", command: "c", elapsed: 1000 });
     const collapsed = output(first.assistant);
-    assert.doesNotMatch(collapsed, /beta idea|gamma idea/);
+    // The collapsed heading names only the newest thought; no other thought's text shows.
+    assert.doesNotMatch(collapsed, /alpha idea|beta idea/);
     clickLabel(first.assistant, SHOW_MORE);
-    const opened = output(first.assistant);
+    // The heading above names the newest thought, so the order is read from the rows below it.
+    const openedRows = lines(first.assistant);
+    const opened = openedRows
+        .slice(openedRows.findIndex((row) => THOUGHT_ROWS.test(row)) + 1)
+        .join("\n");
     const order = ["alpha idea", "beta idea", "gamma idea"].map((text) => opened.indexOf(text));
     assert.ok(
         order.every((index) => index >= 0),
@@ -4314,9 +4320,90 @@ test("narrative leaves the duration out when any run of the turn has no timing",
     // A restored session adds messages without thinking events, so this run has no timing.
     addStep(runtime, clock, { thought: "two", command: "b" });
     const actual = output(first.assistant);
-    assert.match(actual, new RegExp(`${THINKING_MARK} Thought \\(one\\) +\\[\\+\\] more`));
+    assert.match(actual, new RegExp(`${THINKING_MARK} Thought \\(two\\) +\\[\\+\\] more`));
     assert.doesNotMatch(actual, /Thought for/);
     assert.equal(thoughtRows(runtime).length, 1);
+});
+
+test("narrative heading names the newest settled thought as each one folds in", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "idea one", command: "a", elapsed: 1000 });
+    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
+    addStep(runtime, clock, { thought: "idea two", command: "b", elapsed: 1000 });
+    assert.equal(thoughtRows(runtime).length, 1, chatRows(runtime).join("\n"));
+    assert.match(thoughtRows(runtime)[0]!, /\(idea two\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea one/);
+    addStep(runtime, clock, { thought: "idea three", command: "c", elapsed: 1000 });
+    assert.match(thoughtRows(runtime)[0]!, /\(idea three\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea two/);
+});
+
+test("narrative heading keeps the previous subject while a later thought streams and takes it once settled", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "settled idea", command: "a", elapsed: 1000 });
+    const later = turnMessage([
+        { type: "thinking", thinking: "streaming idea" },
+        toolCallBlock("call-live", "b"),
+    ]);
+    addAssistant(runtime, later);
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    clock.advance(200);
+    assert.match(thoughtRows(runtime)[0]!, /\(settled idea\)/);
+    assert.doesNotMatch(chatRows(runtime).join("\n"), /\(streaming idea\)/);
+    clock.advance(1000);
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
+    });
+    runtime.emit("message_end", { message: later });
+    runtime.add("bash", { command: "b" }, undefined, false);
+    assert.match(thoughtRows(runtime)[0]!, /\(streaming idea\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /settled idea/);
+});
+
+test("narrative heading names only the first line of the newest thought", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "older idea", command: "a", elapsed: 1000 });
+    addStep(runtime, clock, {
+        thought: "first idea line\nsecond idea line",
+        command: "b",
+        elapsed: 1000,
+    });
+    const rows = thoughtRows(runtime);
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, /\(first idea line\)/);
+    assert.doesNotMatch(rows[0]!, /second idea line/);
+});
+
+test("narrative heading prefers the provider's title over the newest thought's text", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "older idea", command: "a", elapsed: 1000 });
+    const titled = turnMessage([
+        {
+            type: "thinking",
+            thinking: "body text before any title",
+            thinkingSignature: JSON.stringify({
+                type: "reasoning",
+                summary: [{ type: "summary_text", text: "**Provider title**\n\nsummary body" }],
+            }),
+        },
+        toolCallBlock("call-titled", "b"),
+    ]);
+    (titled as { api: string }).api = "openai-responses";
+    addAssistant(runtime, titled);
+    settleThinking(runtime, clock, titled, 1000);
+    runtime.add("bash", { command: "b" }, undefined, false);
+    const rows = thoughtRows(runtime);
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, /\(Provider title\)/);
+    assert.doesNotMatch(rows[0]!, /body text before/);
 });
 
 test("narrative tells a later streaming thought as its round's last row and folds it once it settles", (t) => {
@@ -4497,10 +4584,9 @@ test("narrative leaves no extra row where a later thought folded", (t) => {
     addStep(folded, clock, { thought: "plan two", command: "b", elapsed: 1000 });
     const actual = chatRows(folded);
     assert.equal(actual.length, expected.length, actual.join("\n"));
-    assert.deepEqual(
-        actual.map((row) => row.replace(/Thought for [\d.]+s/, "Thought")),
-        expected.map((row) => row.replace(/Thought for [\d.]+s/, "Thought")),
-    );
+    // Only the heading's duration and subject differ: the subject names the newest thought.
+    const plain = (row: string) => row.replace(/Thought for [\d.]+s \(.*?\)/, "Thought");
+    assert.deepEqual(actual.map(plain), expected.map(plain));
 });
 
 test("narrative joins calls added after a wordless message to the previous digest on both paths", (t) => {

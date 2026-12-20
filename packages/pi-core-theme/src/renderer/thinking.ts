@@ -27,7 +27,7 @@ import {
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
-import { firstSentence, liveThought, narrative, thoughtHeading } from "./narrative.ts";
+import { firstLine, liveThought, narrative, thoughtHeading } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -211,7 +211,10 @@ export function installThinking(
         /** Whether the thought heads the narrative turn the agent is still working through. */
         private get leading() {
             const message = this.assistant.lastMessage;
-            if (!message || carryLead(this.assistant, message, spine.lead(this.assistant), this.start))
+            if (
+                !message ||
+                carryLead(this.assistant, message, spine.lead(this.assistant), this.start)
+            )
                 return false;
             if (this.running) return true;
             const open = openLead();
@@ -256,6 +259,14 @@ export function installThinking(
                           .filter(Boolean)
                           .join("\n\n")
                     : undefined;
+            // The heading names the newest thought its turn has told, as each one settles into it.
+            const newest = runs.at(-1);
+            const latest =
+                !newest ||
+                (newest.message.timestamp === this.timestamp && newest.start === this.start)
+                    ? { title: this.title, text: this.text }
+                    : thinkingRun(newest.message, newest.start, -1);
+            const about = latest.title || firstLine(latest.text);
             const layoutKey = [
                 width,
                 open,
@@ -267,7 +278,7 @@ export function installThinking(
             const cacheKey = [
                 ...layoutKey,
                 opening,
-                this.title,
+                about,
                 running || live ? thinkingFrame() : undefined,
                 elapsedDone,
                 thought,
@@ -318,7 +329,6 @@ export function installThinking(
             const headingRoom = open
                 ? leadRoom(inner, SHOW_LESS)
                 : leadRoom(safeWidth, thought ? SHOW_MORE : "") - SPINE_GUTTER;
-            const about = this.title || firstSentence(this.text);
             const row = live
                 ? thoughtHeading(
                       theme,

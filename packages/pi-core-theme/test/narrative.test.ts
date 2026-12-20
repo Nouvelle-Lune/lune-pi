@@ -12,7 +12,7 @@ import {
     phrase,
     digestLine,
     fileEditVerb,
-    firstSentence,
+    firstLine,
     formatSeconds,
     isFileEdit,
     stopNotice,
@@ -543,10 +543,18 @@ test("a thought heading names its subject and drops it when the width leaves no 
     );
 });
 
-test("a first sentence ends at the first stop, drops markdown marks and falls back to the line", () => {
-    assert.equal(firstSentence("Find the **timing**. Then fix it."), "Find the timing.");
-    assert.equal(firstSentence("## Plan the change\nmore"), "Plan the change more");
-    assert.equal(firstSentence("v1.2 stays whole"), "v1.2 stays whole");
+test("a first line drops markdown marks and keeps only the first line with text", () => {
+    assert.equal(firstLine("Find the **timing**\nThen fix it"), "Find the timing");
+    assert.equal(firstLine("## Plan the change\nmore"), "Plan the change");
+    assert.equal(firstLine("`code` and __bold__"), "code and bold");
+});
+
+test("a first line skips leading blank lines and keeps a sentence end whole", () => {
+    assert.equal(firstLine("\n  \t\nSecond try\nlater"), "Second try");
+    assert.equal(firstLine("Do this. Then that.\nnext"), "Do this. Then that.");
+    assert.equal(firstLine("v1.2 stays whole"), "v1.2 stays whole");
+    assert.equal(firstLine(""), "");
+    assert.equal(firstLine(" \n \n"), "");
 });
 
 test("a change error leaves out the edited file's path after a preposition, for the raw and the absolute path", () => {
