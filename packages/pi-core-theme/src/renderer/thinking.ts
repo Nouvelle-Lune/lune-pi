@@ -220,9 +220,9 @@ export function installThinking(
             const open = openLead();
             return open?.assistant === this.assistant && open.start === this.start;
         }
-        /** What the thought is about, once its title has streamed. */
+        /** What the thought is about: its provider title, else its first line once text has streamed. */
         get subject() {
-            return this.title;
+            return this.title || firstLine(this.text);
         }
         private get running() {
             return (
