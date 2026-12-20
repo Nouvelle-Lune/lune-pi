@@ -139,18 +139,6 @@ export function installThinking(
         if (since === undefined || !assistant || !message || message.timestamp < since) return;
         return carryLead(assistant, message, spine.lead(assistant));
     };
-    /** What the turn under way is about: the thought streaming now, else the newest to settle. */
-    const subjectNow = () => {
-        let run: ThinkingRun | undefined;
-        if (active) run = thinkingRun(active.message, active.start, active.index);
-        else {
-            const lead = openLead();
-            const newest =
-                lead && turnOf(lead.assistant as unknown as AssistantInternals, lead.start).at(-1);
-            if (newest) run = thinkingRun(newest.message, newest.start, -1);
-        }
-        return run && (run.title || firstLine(run.text));
-    };
     /** Thinking time across a turn's settled runs, kept only when every one of them was timed. */
     const thoughtFor = (runs: readonly TurnRun[]) => {
         let total = 0;
@@ -271,14 +259,8 @@ export function installThinking(
                           .filter(Boolean)
                           .join("\n\n")
                     : undefined;
-            // The heading names the newest thought its turn has told, as each one settles into it.
-            const newest = runs.at(-1);
-            const latest =
-                !newest ||
-                (newest.message.timestamp === this.timestamp && newest.start === this.start)
-                    ? { title: this.title, text: this.text }
-                    : thinkingRun(newest.message, newest.start, -1);
-            const about = latest.title || firstLine(latest.text);
+            // The heading names its turn's first thought; opening it tells every one that followed.
+            const about = this.title || firstLine(this.text);
             const layoutKey = [
                 width,
                 open,
@@ -602,16 +584,14 @@ export function installThinking(
             return narrative() && turn() !== undefined;
         },
         /**
-         * The live line of the narrative turn under way, for the working status by the prompt: its
-         * animated verb, how long the turn has run, and what its newest thought is about.
+         * The live line of the narrative turn under way, for the working status by the prompt: only
+         * its animated verb, since the transcript's own rows tell the time and the thoughts.
          */
         status(width: number) {
             const since = turn();
             if (!narrative() || since === undefined) return undefined;
-            const theme = context.ui.theme;
             const now = Date.now();
-            const ran = now - since;
-            return thoughtHeading(theme, ran, subjectNow(), width, aurora.render(theme, now, ran));
+            return truncateToWidth(aurora.render(context.ui.theme, now, now - since), width, "");
         },
         /** The thought under way: when it began and, once streamed, what it is about. */
         live() {
