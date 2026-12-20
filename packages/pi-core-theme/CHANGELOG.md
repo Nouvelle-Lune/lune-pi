@@ -56,6 +56,8 @@ All notable changes are documented here using
 
 ### Changed
 
+- **Narrative tool display by default.** With Core theme enabled, **Style · Tool display** now
+  starts in `narrative` mode when no choice has been saved. Existing saved choices are kept.
 - **Lune Core Night and Day.** Lune Core Dark and Light are now Lune Core Night and Lune Core
   Day: a black or cool moon-white canvas, neutral surfaces and a neutral prompt border, with
   blue kept for the crescent, focus and links. Header keys and the tagline are neutral too.
