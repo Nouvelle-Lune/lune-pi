@@ -288,11 +288,10 @@ export function liveThought(
         .join(theme.fg("dim", SEPARATOR));
 }
 
-/** A thought's first sentence, or the title its provider gave it, on one line. */
-export function firstSentence(text: string): string {
-    const line = singleLine(text.replace(/\*\*|__|`|^#+\s*/gm, ""));
-    const end = /[.!?。！？](?=\s|$)/.exec(line);
-    return end ? line.slice(0, end.index + 1) : line;
+/** A thought's first line with text, without its Markdown marks; its heading cuts it to fit. */
+export function firstLine(text: string): string {
+    const plain = text.replace(/\*\*|__|`|^#+[ \t]*/gm, "");
+    return singleLine(plain.split(/\r?\n/).find((line) => line.trim()) ?? "");
 }
 
 const SECOND_MS = 1000;
