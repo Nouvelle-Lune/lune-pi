@@ -5355,3 +5355,164 @@ test("a failed narrative edit tells its error without the path its heading names
 });
 
 const plainRail = (runtime: TurnFixture) => stripVTControlCharacters(spineRail(runtime.theme));
+
+type SwitchMode = "on" | "compact" | "narrative" | "off";
+const flushRefresh = () => new Promise((resolve) => setTimeout(resolve, 5));
+const kinds = (runtime: TurnFixture) =>
+    runtime.chat.children.map((child) => child.constructor.name);
+// Durations differ between runs of the same transcript only by the clock.
+const normalizedRows = (runtime: TurnFixture) =>
+    chatRows(runtime).map((row) => row.replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, "<time>"));
+const SPLICED_ENTRY = "SPLICED CUSTOM ENTRY";
+
+/** A turn of six thinking messages that each call bash, then a closing message with text. */
+const playLiveTurn = (t: TestContext, mode: SwitchMode, splice = false) => {
+    const runtime = fixture(t, mode as "on");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    runtime.chat.addChild(new UserMessageComponent("do the thing", getMarkdownTheme()));
+    for (let index = 0; index < 6; index++) {
+        const { assistant } = addStep(runtime, clock, {
+            thought: `thought number ${index}\nmore detail`,
+            command: `echo ${index}`,
+            elapsed: 2000,
+        });
+        // Pi's addCustomEntryToChat splices at the streaming message without addChild.
+        if (splice && index === 3)
+            runtime.chat.children.splice(
+                runtime.chat.children.indexOf(assistant),
+                0,
+                new Text(SPLICED_ENTRY, 0, 0),
+            );
+    }
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    return runtime;
+};
+
+/** A resumed session: its children exist before the extension mounts. */
+const playResumedTurn = async (t: TestContext, mode: SwitchMode) => {
+    const runtime = fixture(t, "on");
+    runtime.mounted.dispose();
+    const clock = turnClock(t);
+    setConfig({ ...config, mode });
+    runtime.chat.addChild(new UserMessageComponent("do the thing", getMarkdownTheme()));
+    for (let index = 0; index < 6; index++)
+        addStep(runtime, clock, {
+            thought: `thought number ${index}\nmore detail`,
+            command: `echo ${index}`,
+        });
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    const listeners = new Map<string, Set<(event: never) => void>>();
+    const host = createThemeRendererHost(
+        {
+            registerToolRenderer() {},
+            on(name: string, listener: (event: never) => void) {
+                const values = listeners.get(name) ?? new Set();
+                values.add(listener);
+                listeners.set(name, values);
+                return () => values.delete(listener);
+            },
+        } as unknown as ExtensionAPI,
+        new WriteExecutionMetadataStore(),
+    );
+    const mounted = host.mount(runtime.context);
+    t.after(() => mounted.dispose());
+    await flushRefresh();
+    return { runtime, mounted };
+};
+
+const switchMode = async (runtime: TurnFixture, mounted: { update(): void }, mode: SwitchMode) => {
+    setConfig({ ...config, mode });
+    mounted.update();
+    await flushRefresh();
+};
+
+const interleaved = [
+    "UserMessageComponent",
+    ...Array.from({ length: 6 }, () => [
+        "AssistantMessageComponent",
+        "ToolExecutionComponent",
+    ]).flat(),
+    "AssistantMessageComponent",
+];
+
+for (const target of ["on", "off", "compact"] as const) {
+    test(`a live narrative turn switched to ${target} renders like a turn that began in ${target}`, async (t) => {
+        const fresh = playLiveTurn(t, target);
+        await flushRefresh();
+        const expectedKinds = kinds(fresh);
+        const expectedRows = normalizedRows(fresh);
+        // Hosts patch Pi's Container globally, so only one may be mounted at a time.
+        fresh.mounted.dispose();
+
+        const runtime = playLiveTurn(t, "narrative");
+        await flushRefresh();
+        assert.ok(kinds(runtime).includes("ToolGroup"), kinds(runtime).join());
+        await switchMode(runtime, runtime.mounted, target);
+
+        const actualKinds = kinds(runtime);
+        const actualRows = normalizedRows(runtime);
+        assert.deepEqual(actualKinds, expectedKinds);
+        assert.deepEqual(actualRows, expectedRows);
+        if (target === "on") assert.deepEqual(actualKinds, interleaved);
+    });
+}
+
+test("a resumed narrative session switched to on restores each call after the message it followed", async (t) => {
+    const fresh = await playResumedTurn(t, "on");
+    const expectedKinds = kinds(fresh.runtime);
+    const expectedRows = normalizedRows(fresh.runtime);
+    fresh.mounted.dispose();
+
+    const { runtime, mounted } = await playResumedTurn(t, "narrative");
+    assert.ok(kinds(runtime).includes("ToolGroup"), kinds(runtime).join());
+    await switchMode(runtime, mounted, "on");
+
+    const actualKinds = kinds(runtime);
+    assert.deepEqual(actualKinds, interleaved);
+    assert.deepEqual(actualKinds, expectedKinds);
+    assert.deepEqual(normalizedRows(runtime), expectedRows);
+});
+
+test("an entry Pi splices into a narrative turn without addChild keeps its place when switching to on", async (t) => {
+    const fresh = playLiveTurn(t, "on", true);
+    await flushRefresh();
+    const expectedRows = normalizedRows(fresh);
+    fresh.mounted.dispose();
+
+    const runtime = playLiveTurn(t, "narrative", true);
+    await flushRefresh();
+    await switchMode(runtime, runtime.mounted, "on");
+
+    const children = runtime.chat.children;
+    const entry = children.findIndex(
+        (child) => child instanceof Text && lines(child).join("").includes(SPLICED_ENTRY),
+    );
+    assert.notEqual(entry, -1);
+    const actualKinds = kinds(runtime);
+    const expectedKinds = [...interleaved];
+    // The entry sits right before the assistant message of the fourth step.
+    expectedKinds.splice(1 + 3 * 2, 0, "Text");
+    assert.deepEqual(actualKinds, expectedKinds);
+    assert.ok(children[entry + 1] instanceof AssistantMessageComponent);
+    assert.deepEqual(normalizedRows(runtime), expectedRows);
+});
+
+test("a narrative turn re-applied as narrative, and a round trip through on, render like a fresh narrative turn", async (t) => {
+    const fresh = playLiveTurn(t, "narrative");
+    await flushRefresh();
+    const expectedKinds = kinds(fresh);
+    const expectedRows = normalizedRows(fresh);
+    fresh.mounted.dispose();
+
+    const runtime = playLiveTurn(t, "narrative");
+    await flushRefresh();
+    await switchMode(runtime, runtime.mounted, "narrative");
+    assert.deepEqual(kinds(runtime), expectedKinds);
+    assert.deepEqual(normalizedRows(runtime), expectedRows);
+
+    await switchMode(runtime, runtime.mounted, "on");
+    await switchMode(runtime, runtime.mounted, "narrative");
+    assert.deepEqual(kinds(runtime), expectedKinds);
+    assert.deepEqual(normalizedRows(runtime), expectedRows);
+});
