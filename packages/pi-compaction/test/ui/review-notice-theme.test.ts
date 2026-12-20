@@ -521,6 +521,46 @@ test("progress: retry status appears in the composer banner body during summariz
     ]);
 });
 
+test("progress: retry status appears in the composer banner body during reviewing", () => {
+    const widgets = recordWidgets();
+    createReviewNotice(stubPi().pi)(
+        update("chunks", {
+            candidateTools: 2,
+            protectedTools: 1,
+            completedBatches: 3,
+            totalBatches: 4,
+            retryAttempt: 1,
+            retryMaxAttempts: 2,
+        }),
+        context(widgets),
+    );
+    const calls: unknown[] = [];
+
+    withGlobal(
+        COMPOSER_FRAME_SYMBOL,
+        {
+            version: 1,
+            active: true,
+            renderAboveBanner: (_width: number, _theme: Theme, options: unknown) => {
+                calls.push(options);
+                return ["<banner>"];
+            },
+        },
+        () => widgets.component()!.render(80),
+    );
+
+    assert.deepEqual(calls, [
+        {
+            glyph: "◐",
+            label: "TOOL REVIEW",
+            body: "retrying 1/2 · 3 calls · 2 in review",
+            right: "3/4 requests",
+            stage: "thinking",
+            maxLines: 1,
+        },
+    ]);
+});
+
 test("soft compaction entry: uses Core Theme card when available and falls back when renderRecord throws", () => {
     const { pi, renderers } = stubPi();
     createReviewNotice(pi);

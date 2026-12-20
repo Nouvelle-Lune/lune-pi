@@ -124,6 +124,8 @@ function createHarness(options: {
     configuration?: () => CompactionOptions | null;
     classify?: (request: ClassifierContext, signal: AbortSignal) => Promise<ClassifierResult>;
     listener?: (update: CompactionRunUpdate | undefined) => void;
+    hasUI?: boolean;
+    notify?: (text: string, type?: string) => void;
 }): Harness {
     const handlers = new Map<string, Array<(...args: never[]) => unknown>>();
     const pi = {
@@ -142,8 +144,12 @@ function createHarness(options: {
         }),
     );
     const ctx = {
-        hasUI: true,
-        ui: { notify: (text: string, type?: string) => notifications.push({ text, type }) },
+        hasUI: options.hasUI ?? true,
+        ui: {
+            notify:
+                options.notify ??
+                ((text: string, type?: string) => notifications.push({ text, type })),
+        },
         sessionManager: {
             getSessionId: () => "session-1",
             getLeafId: () => session.leafId,
@@ -442,8 +448,9 @@ test("run listener: every session lifecycle event clears the notice", async () =
     }
 });
 
-test("run listener: a throwing listener is logged and does not fail the compaction", async (t) => {
+test("run listener: a throwing listener notifies UI without console output and does not fail the compaction", async (t) => {
     const warn = t.mock.method(console, "warn", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
     const harness = createHarness({
         listener: () => {
             throw new Error("listener bug");
@@ -455,6 +462,45 @@ test("run listener: a throwing listener is logged and does not fail the compacti
     );
     assert.ok(result.compaction);
     await commit(harness, result);
-    assert.ok(warn.mock.callCount() > 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(error.mock.callCount(), 0);
+    assert.ok(harness.notifications.length > 0);
+    assert.ok(harness.notifications.every((n) => n.type === "warning"));
+    assert.match(harness.notifications[0]!.text, /listener bug/);
     assert.equal(harness.controller.getRun()?.stage, "complete");
+});
+
+test("run listener: a throwing listener falls back to console.warn when UI is absent or notify throws", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
+
+    for (const scenario of [
+        { name: "headless", hasUI: false },
+        {
+            name: "broken notify",
+            hasUI: true,
+            notify: () => {
+                throw new Error("notify sink retired");
+            },
+        },
+    ]) {
+        warn.mock.resetCalls();
+        error.mock.resetCalls();
+        const harness = createHarness({
+            hasUI: scenario.hasUI,
+            notify: scenario.notify,
+            listener: () => {
+                throw new Error("listener bug");
+            },
+        });
+        const result = await harness.controller.beforeCompact(
+            reviewEvent(new AbortController().signal),
+            harness.ctx,
+        );
+        assert.ok(result.compaction, scenario.name);
+        await commit(harness, result);
+        assert.ok(warn.mock.callCount() > 0, scenario.name);
+        assert.equal(error.mock.callCount(), 0, scenario.name);
+        assert.equal(harness.controller.getRun()?.stage, "complete", scenario.name);
+    }
 });

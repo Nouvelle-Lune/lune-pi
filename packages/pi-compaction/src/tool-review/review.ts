@@ -22,7 +22,11 @@ import {
     type ResultChunk,
     type ToolPair,
 } from "./candidates.ts";
-import { isClassifierOverflow, runRequests } from "./classification.ts";
+import {
+    isClassifierOverflow,
+    runRequests,
+    type ClassifierRetryCallbacks,
+} from "./classification.ts";
 
 const CHUNK_CHARS = 2_000;
 
@@ -96,6 +100,7 @@ export async function reviewToolHistory(
     signal: AbortSignal,
     progress: (update: ToolReviewProgress) => void,
     minResultChars = 0,
+    retryCallbacks?: ClassifierRetryCallbacks,
 ): Promise<{
     messagesToSummarize: AgentMessage[];
     turnPrefixMessages: AgentMessage[];
@@ -166,6 +171,7 @@ export async function reviewToolHistory(
                 completedBatches,
                 totalBatches,
             }),
+        retryCallbacks,
     );
     let oversizedRequests = 0;
     results.forEach((result, position) => {

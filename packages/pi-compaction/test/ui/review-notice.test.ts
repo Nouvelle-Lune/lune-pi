@@ -616,25 +616,92 @@ test("notice: when the append throws, the widget is already cleared and the erro
     assert.equal(widgets.component(), undefined);
 });
 
-test("notice: a render failure renders nothing, logs, and clears the widget after the render", async (t) => {
-    const logged = t.mock.method(console, "error", () => undefined);
-    const broken = {
-        fg: () => {
-            throw new Error("theme exploded");
+test("notice: a render failure renders nothing synchronously, clears the widget and notifies UI on microtask, and allows subsequent updates to remount", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    let shouldThrow = true;
+    const flakyTheme = {
+        fg: (_color: string, text: string) => {
+            if (shouldThrow) throw new Error("theme exploded");
+            return text;
         },
     } as never;
-    const widgets = recordWidgets(broken);
-    createReviewNotice(stubPi().pi)(update("preparing"), context(true, widgets));
+    const widgets = recordWidgets(flakyTheme);
+    const notifications: { text: string; type?: string }[] = [];
+    const ctx = {
+        hasUI: true,
+        ui: {
+            setWidget: widgets.setWidget,
+            notify: (text: string, type?: string) => notifications.push({ text, type }),
+        },
+    } as unknown as ExtensionContext;
+    const listener = createReviewNotice(stubPi().pi);
+    listener(update("preparing"), ctx);
     const lines = widgets.component()!.render(100);
     assert.deepEqual(lines, []);
-    assert.equal(logged.mock.callCount(), 1);
-    // Pi is mid-render, so the clear must wait for a microtask.
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(notifications.length, 0);
+    // Pi is mid-render, so the clear and report must wait for a microtask.
     assert.equal(widgets.calls.length, 1);
+
     await Promise.resolve();
     assert.equal(widgets.calls.length, 2);
     assert.equal(widgets.calls[1]!.key, REVIEW_NOTICE_WIDGET);
     assert.equal(widgets.calls[1]!.content, undefined);
     assert.deepEqual(widgets.component()?.render(100) ?? [], []);
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0]!.type, "error");
+    assert.match(notifications[0]!.text, /theme exploded/);
+
+    shouldThrow = false;
+    listener(update("preparing"), ctx);
+    assert.equal(widgets.calls.length, 3);
+    assert.deepEqual(widgets.component()!.render(100), ["◐ Tool review · preparing"]);
+});
+
+test("notice: a render failure falls back to console.error on microtask only when ui.notify is missing or throws", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const broken = {
+        fg: () => {
+            throw new Error("theme exploded");
+        },
+    } as never;
+
+    for (const scenario of [
+        { name: "missing notify", notify: undefined },
+        {
+            name: "throwing notify",
+            notify: () => {
+                throw new Error("notify sink retired");
+            },
+        },
+    ]) {
+        error.mock.resetCalls();
+        warn.mock.resetCalls();
+        const widgets = recordWidgets(broken);
+        const ctx = {
+            hasUI: true,
+            ui: {
+                setWidget: widgets.setWidget,
+                ...(scenario.notify ? { notify: scenario.notify } : {}),
+            },
+        } as unknown as ExtensionContext;
+
+        createReviewNotice(stubPi().pi)(update("preparing"), ctx);
+        assert.deepEqual(widgets.component()!.render(100), [], scenario.name);
+        assert.equal(error.mock.callCount(), 0, `${scenario.name} must not log during render`);
+        assert.equal(widgets.calls.length, 1, scenario.name);
+
+        await Promise.resolve();
+        assert.equal(widgets.calls.length, 2, scenario.name);
+        assert.equal(widgets.calls[1]!.content, undefined, scenario.name);
+        assert.equal(error.mock.callCount(), 1, scenario.name);
+        assert.equal(warn.mock.callCount(), 0, scenario.name);
+    }
 });
 
 test("notice: an RPC context receives the plain row at width 80 above the editor", () => {
@@ -771,6 +838,34 @@ test("view and progress line: retry attempt renders during summarizing and fits 
         const line = reviewProgressLine(view!, width, plainTheme());
         assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
         assert.ok(!line.includes("…"));
+    }
+});
+
+test("view and progress line: retry attempt renders during reviewing and fits narrow widths", () => {
+    const view = reviewProgressView(
+        update("chunks", {
+            candidateTools: 12,
+            protectedTools: 21,
+            completedBatches: 7,
+            totalBatches: 24,
+            retryAttempt: 1,
+            retryMaxAttempts: 2,
+            retryError: "read ECONNRESET",
+        }),
+    );
+    assert.deepEqual(view, {
+        state: "reviewing",
+        retry: { attempt: 1, maxAttempts: 2 },
+        calls: { total: 33, reviewed: 12 },
+        batches: { completed: 7, total: 24 },
+    });
+    const wide = reviewProgressLine(view!, 120, plainTheme());
+    assert.equal(wide, "◐ Tool review · retrying 1/2 · 33 calls · 12 in review · 7/24 requests");
+    for (let width = 120; width >= 1; width--) {
+        const line = reviewProgressLine(view!, width, plainTheme());
+        assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
+        assert.ok(!line.includes("…"));
+        assert.ok(line.startsWith("◐"));
     }
 });
 
