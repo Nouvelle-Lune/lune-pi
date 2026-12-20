@@ -28,11 +28,12 @@ All notable changes are documented here using
   `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A
   background-shell card shows only its job line. Each turn has one
   `✻ Thought for 12.4s (first line)` heading for all of its thinking. The subject in parentheses
-  is the first line of the newest thought, cut to fit, and moves on as each new thought settles.
-  Opening it shows every thought, and the time is their total. While the turn's first thought
-  streams, the heading reads `✻ Thinking (first line)`. The running turn's live line sits on the
-  input box's top border, in Pi's working status, so it stays in view however long the turn
-  grows: `✶ Pondering… for 3.2s (first line)`, timed from the start of the turn. It draws verbs
+  is the first line of the turn's first thought, cut to fit. Opening it shows every thought, and
+  the time is their total. While the turn's first thought streams, the heading reads
+  `✻ Thinking (first line)`. The live `Thinking` row at the foot of the turn names the thought
+  streaming now. The running turn's animated verb sits on the input box's top border, in Pi's
+  working status, so it stays in view however long the turn grows: `✶ Pondering…`, with no time
+  or subject, since the rows above already show them. It draws verbs
   at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
   `Moongazing` or `Connecting dots`; every few seconds the word decodes, letter by letter, into
   the next one, trailing ellipsis included, and a wave of the stage colors moves through it.

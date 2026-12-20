@@ -4249,16 +4249,16 @@ for (const mode of ["on", "compact"] as const) {
 type TurnFixture = ReturnType<typeof fixture>;
 type TurnBlock = AssistantMessage["content"][number];
 const THOUGHT_ROWS = /Thought\b/;
-/** The working status line `✶ Pondering… for 3.2s (subject)`, read back into its parts. */
+/** The working status line `✶ Pondering…`: a mark and an animated verb, and nothing after it. */
 const parseStatus = (line: string) => {
-    const match = line.match(/^[·✢✳✶✻✽] (.+)… for (\d+\.\ds)(?: \((.*)\))?$/);
+    const match = line.match(/^[·✢✳✶✻✽] (.+)…$/);
     assert.ok(match, line);
     const verb = match![1]!;
     assert.ok(
         TURN_VERBS.some((candidate) => candidate === verb),
         line,
     );
-    return { verb, time: match![2]!, subject: match![3] };
+    return { verb };
 };
 const turnClock = (t: TestContext) => {
     let now = 1_000_000;
@@ -4381,10 +4381,11 @@ test("narrative opens the single heading to every settled thought of the turn", 
     addStep(runtime, clock, { thought: "beta idea", command: "b", elapsed: 1000 });
     addStep(runtime, clock, { thought: "gamma idea", command: "c", elapsed: 1000 });
     const collapsed = output(first.assistant);
-    // The collapsed heading names only the newest thought; no other thought's text shows.
-    assert.doesNotMatch(collapsed, /alpha idea|beta idea/);
+    // The collapsed heading names only the first thought; no later thought's text shows.
+    assert.match(collapsed, /\(alpha idea\)/);
+    assert.doesNotMatch(collapsed, /beta idea|gamma idea/);
     clickLabel(first.assistant, SHOW_MORE);
-    // The heading above names the newest thought, so the order is read from the rows below it.
+    // The heading above names the first thought, so the order is read from the rows below it.
     const openedRows = lines(first.assistant);
     const opened = openedRows
         .slice(openedRows.findIndex((row) => THOUGHT_ROWS.test(row)) + 1)
@@ -4417,26 +4418,26 @@ test("narrative leaves the duration out when any run of the turn has no timing",
     // A restored session adds messages without thinking events, so this run has no timing.
     addStep(runtime, clock, { thought: "two", command: "b" });
     const actual = output(first.assistant);
-    assert.match(actual, new RegExp(`${THINKING_MARK} Thought \\(two\\) +\\[\\+\\] more`));
+    assert.match(actual, new RegExp(`${THINKING_MARK} Thought \\(one\\) +\\[\\+\\] more`));
     assert.doesNotMatch(actual, /Thought for/);
     assert.equal(thoughtRows(runtime).length, 1);
 });
 
-test("narrative heading names the newest settled thought as each one folds in", (t) => {
+test("narrative heading keeps naming the first thought as later ones fold in", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     addStep(runtime, clock, { thought: "idea one", command: "a", elapsed: 1000 });
     assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
     addStep(runtime, clock, { thought: "idea two", command: "b", elapsed: 1000 });
     assert.equal(thoughtRows(runtime).length, 1, chatRows(runtime).join("\n"));
-    assert.match(thoughtRows(runtime)[0]!, /\(idea two\)/);
-    assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea one/);
-    addStep(runtime, clock, { thought: "idea three", command: "c", elapsed: 1000 });
-    assert.match(thoughtRows(runtime)[0]!, /\(idea three\)/);
+    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
     assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea two/);
+    addStep(runtime, clock, { thought: "idea three", command: "c", elapsed: 1000 });
+    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea two|idea three/);
 });
 
-test("narrative heading keeps the previous subject while a later thought streams and takes it once settled", (t) => {
+test("narrative heading keeps the first subject while a later thought streams and once it settles", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     addStep(runtime, clock, { thought: "settled idea", command: "a", elapsed: 1000 });
@@ -4451,7 +4452,7 @@ test("narrative heading keeps the previous subject while a later thought streams
     });
     clock.advance(200);
     assert.match(thoughtRows(runtime)[0]!, /\(settled idea\)/);
-    assert.doesNotMatch(chatRows(runtime).join("\n"), /\(streaming idea\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /streaming idea/);
     clock.advance(1000);
     runtime.emit("message_update", {
         message: later,
@@ -4459,29 +4460,28 @@ test("narrative heading keeps the previous subject while a later thought streams
     });
     runtime.emit("message_end", { message: later });
     runtime.add("bash", { command: "b" }, undefined, false);
-    assert.match(thoughtRows(runtime)[0]!, /\(streaming idea\)/);
-    assert.doesNotMatch(thoughtRows(runtime)[0]!, /settled idea/);
+    assert.match(thoughtRows(runtime)[0]!, /\(settled idea\)/);
+    assert.doesNotMatch(thoughtRows(runtime)[0]!, /streaming idea/);
 });
 
-test("narrative heading names only the first line of the newest thought", (t) => {
+test("narrative heading names only the first line of the first thought", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
-    addStep(runtime, clock, { thought: "older idea", command: "a", elapsed: 1000 });
     addStep(runtime, clock, {
         thought: "first idea line\nsecond idea line",
-        command: "b",
+        command: "a",
         elapsed: 1000,
     });
+    addStep(runtime, clock, { thought: "later idea", command: "b", elapsed: 1000 });
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
     assert.match(rows[0]!, /\(first idea line\)/);
-    assert.doesNotMatch(rows[0]!, /second idea line/);
+    assert.doesNotMatch(rows[0]!, /second idea line|later idea/);
 });
 
-test("narrative heading prefers the provider's title over the newest thought's text", (t) => {
+test("narrative heading prefers the provider's title over the first thought's text", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
-    addStep(runtime, clock, { thought: "older idea", command: "a", elapsed: 1000 });
     const titled = turnMessage([
         {
             type: "thinking",
@@ -4491,16 +4491,45 @@ test("narrative heading prefers the provider's title over the newest thought's t
                 summary: [{ type: "summary_text", text: "**Provider title**\n\nsummary body" }],
             }),
         },
-        toolCallBlock("call-titled", "b"),
+        toolCallBlock("call-titled", "a"),
     ]);
     (titled as { api: string }).api = "openai-responses";
     addAssistant(runtime, titled);
     settleThinking(runtime, clock, titled, 1000);
-    runtime.add("bash", { command: "b" }, undefined, false);
+    runtime.add("bash", { command: "a" }, undefined, false);
+    addStep(runtime, clock, { thought: "later idea", command: "b", elapsed: 1000 });
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
     assert.match(rows[0]!, /\(Provider title\)/);
-    assert.doesNotMatch(rows[0]!, /body text before/);
+    assert.doesNotMatch(rows[0]!, /body text before|later idea/);
+});
+
+test("narrative live Thinking row names the titled thought streaming now, not the heading's first thought", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
+    const later = turnMessage([
+        {
+            type: "thinking",
+            thinking: "body text",
+            thinkingSignature: JSON.stringify({
+                type: "reasoning",
+                summary: [{ type: "summary_text", text: "**Streaming title**\n\nsummary body" }],
+            }),
+        },
+        toolCallBlock("call-live", "b"),
+    ]);
+    (later as { api: string }).api = "openai-responses";
+    addAssistant(runtime, later);
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    clock.advance(200);
+    const live = chatRows(runtime).filter((row) => /Thinking\b/.test(row));
+    assert.equal(live.length, 1, chatRows(runtime).join("\n"));
+    assert.match(live[0]!, /Thinking · Streaming title · 0\.2s/);
+    assert.match(thoughtRows(runtime)[0]!, /\(first plan\)/);
 });
 
 test("narrative tells a later streaming thought as its round's last row and folds it once it settles", (t) => {
@@ -4682,7 +4711,7 @@ test("narrative turn heading holds still as the clock advances and stays Thought
     assert.match(ended[0]!, /Thought for 1\.0s \(plan\)/);
 });
 
-test("narrative working status hides Pi's spinner once and shows verb, ellipsis, turn time and subject", (t) => {
+test("narrative working status hides Pi's spinner once and shows only the verb and its ellipsis", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     mockFrames(t);
@@ -4695,31 +4724,32 @@ test("narrative working status hides Pi's spinner once and shows verb, ellipsis,
         indicators.map((call) => call.args),
         [[{ frames: [] }]],
     );
-    const actual = latestStatus(runtime);
-    assert.equal(actual.time, "1.2s");
-    assert.equal(actual.subject, "plan");
+    const lines = statusLines(runtime);
+    assert.ok(lines.length > 0);
+    // parseStatus only accepts a mark, a verb and an ellipsis, so no time or subject can follow.
+    for (const line of lines) parseStatus(line);
 });
 
-test("narrative working status counts the whole turn, so its time keeps growing during a tool call", (t) => {
+test("narrative working status carries no turn time or subject, even while a thought streams or a tool runs", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     mockFrames(t);
     startTurn(runtime);
-    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
     runtime.emit("tool_execution_start", {
         toolCallId: "tool-0",
         toolName: "bash",
         args: { command: "a" },
     });
     advanceFrames(t, clock, 1500);
-    assert.equal(latestStatus(runtime).time, "2.5s");
+    streamThought(runtime, "streaming idea");
     advanceFrames(t, clock, 500);
-    assert.equal(latestStatus(runtime).time, "3.0s");
-    assert.match(
-        thoughtRows(runtime)[0]!,
-        /Thought for 1\.0s/,
-        "the heading keeps its thinking time",
-    );
+    const lines = statusLines(runtime);
+    assert.ok(lines.length > 0);
+    for (const line of lines) {
+        parseStatus(line);
+        assert.doesNotMatch(line, /\bfor \d|first plan|streaming idea|\d\.\ds/);
+    }
 });
 
 test("narrative working status moves on to another verb as the turn runs on", (t) => {
@@ -4733,28 +4763,7 @@ test("narrative working status moves on to another verb as the turn runs on", (t
     // Past one verb period plus its resolve time.
     advanceFrames(t, clock, 3400);
     const after = latestStatus(runtime);
-    assert.equal(after.time, "4.4s");
     assert.notEqual(after.verb, before.verb);
-});
-
-test("narrative working status names the thought streaming now, then the newest settled one", (t) => {
-    const runtime = fixture(t, "narrative");
-    const clock = turnClock(t);
-    mockFrames(t);
-    startTurn(runtime);
-    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
-    assert.equal(latestStatus(runtime).subject, "first plan");
-    const message = streamThought(runtime, "streaming idea");
-    advanceFrames(t, clock, 100);
-    assert.equal(latestStatus(runtime).subject, "streaming idea");
-    clock.advance(500);
-    runtime.emit("message_update", {
-        message,
-        assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
-    });
-    runtime.emit("message_end", { message });
-    advanceFrames(t, clock, 100);
-    assert.equal(latestStatus(runtime).subject, "streaming idea", "settled, still the newest");
 });
 
 for (const columns of [120, 50]) {
@@ -4763,21 +4772,13 @@ for (const columns of [120, 50]) {
         const clock = turnClock(t);
         mockFrames(t);
         startTurn(runtime);
-        addStep(runtime, clock, {
-            thought: "a very long thought about how to untangle the whole renderer pipeline",
-            command: "a",
-            elapsed: 1000,
-        });
+        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
         // Walk across several verbs, since their lengths differ.
         for (let step = 0; step < 6; step++) advanceFrames(t, clock, 3400);
         const lines = statusLines(runtime);
         assert.ok(lines.length > 0);
         const room = workingStatusWidth(columns);
         for (const line of lines) assert.ok(visibleWidth(line) <= room, `${room}: ${line}`);
-        assert.ok(
-            lines.some((line) => /\(.+\)$/.test(line)),
-            "the subject still shows where there is room",
-        );
     });
 }
 

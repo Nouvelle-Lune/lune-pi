@@ -276,8 +276,8 @@ export function thoughtMark(theme: Theme, running = false): string {
 
 /**
  * A settled thought reads as past narration, such as `✻ Thought for 12.4s (Find the timing)`. A
- * heading with another mark passes it, such as a turn's animated verb to read `✶ Pondering for
- * 3.2s`. What it was about gives way first when the row has no room for it.
+ * heading with another mark passes it, such as a turn's first thought still streaming to read
+ * `✻ Thinking (Find the timing)`. What it was about gives way first when the row has no room.
  */
 export function thoughtHeading(
     theme: Theme,
