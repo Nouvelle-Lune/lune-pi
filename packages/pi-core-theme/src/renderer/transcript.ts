@@ -264,6 +264,11 @@ export function installTranscriptGroups(
     class ToolGroup extends Container {
         /** The container the group sits in, which tells whether later messages ran on from it. */
         host?: Container;
+        /**
+         * Its calls and the messages the round runs through, in the order Pi placed them: grouping
+         * moves those messages after the group, so ungrouping puts them back between the calls.
+         */
+        order: Component[] = [];
         private expanded = false;
         private lastHostExpansion = false;
         /** A clicked narrative round lists its calls as rows; Pi's own toggle opens their cards. */
@@ -982,6 +987,7 @@ export function installTranscriptGroups(
         let run: Component[] = [];
         // Messages a round runs through follow its group, which tells their calls.
         let crossed: Component[] = [];
+        let span: Component[] = [];
         const flush = () => {
             if (run.length < 2 && !groupsSingleCalls()) children.push(...run);
             else if (run.length) {
@@ -990,6 +996,7 @@ export function installTranscriptGroups(
                 original.clear.call(group);
                 group.inheritExpansion(run.map(tool));
                 for (const child of run) group.addTool(child);
+                group.order = span;
                 group.host = parent;
                 groups.add(group);
                 const before = children.at(-1);
@@ -999,13 +1006,17 @@ export function installTranscriptGroups(
             children.push(...crossed);
             run = [];
             crossed = [];
+            span = [];
         };
         for (const child of parent.children) {
             if (groupable(child)) {
                 indexed.set(tool(child).toolCallId, tool(child));
                 run.push(child);
-            } else if (run.length && crossable(child)) crossed.push(child);
-            else {
+                span.push(child);
+            } else if (run.length && crossable(child)) {
+                crossed.push(child);
+                span.push(child);
+            } else {
                 flush();
                 children.push(child);
             }
@@ -1016,12 +1027,26 @@ export function installTranscriptGroups(
     };
     const ungroup = () => {
         walkTranscript(getTui(), (component) => {
-            if (component instanceof Container && !(component instanceof ToolGroup))
-                component.children = component.children.flatMap((child) => {
-                    if (!(child instanceof ToolGroup)) return [child];
-                    for (const item of child.children) membership.delete(item);
-                    return child.children;
-                });
+            if (!(component instanceof Container) || component instanceof ToolGroup) return;
+            const siblings = new Set(component.children);
+            // Each call goes back after the message it followed, so an entry Pi spliced in
+            // among those messages without addChild keeps its place before the next one.
+            const following = new Map<Component, Component[]>();
+            for (const child of component.children) {
+                if (!(child instanceof ToolGroup)) continue;
+                const calls = new Set(child.children);
+                let anchor: Component = child;
+                for (const item of child.order) {
+                    if (calls.has(item))
+                        following.set(anchor, [...(following.get(anchor) ?? []), item]);
+                    else if (siblings.has(item)) anchor = item;
+                }
+                for (const item of child.children) membership.delete(item);
+            }
+            component.children = component.children.flatMap((child) => [
+                ...(child instanceof ToolGroup ? [] : [child]),
+                ...(following.get(child) ?? []),
+            ]);
         });
         groups.clear();
         indexed.clear();
@@ -1070,6 +1095,9 @@ export function installTranscriptGroups(
                 const previous = this.children[back];
                 if (previous instanceof ToolGroup) {
                     this.children.pop();
+                    for (const message of this.children.slice(back + 1))
+                        if (!previous.order.includes(message)) previous.order.push(message);
+                    previous.order.push(component);
                     previous.addTool(component);
                 } else if (previous && groupable(previous)) groupChildren(this);
                 else if (groupsSingleCalls()) groupChildren(this);

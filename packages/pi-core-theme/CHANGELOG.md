@@ -114,6 +114,10 @@ All notable changes are documented here using
 - **`/context` counts lune-memory recall as Memory.** The `lune-memory-context` prompt section
   was counted and shown under System prompt. It now appears under Memory, after the project
   instruction files.
+- **Leaving narrative keeps each call by its thinking.** Switching **Style · Tool display**
+  from `narrative` to another choice left the earlier tool calls stacked together, with
+  their thinking blocks and messages all below them. Each call now returns to its place
+  after the thinking or message it followed.
 
 ## [0.2.0] - 2026-11-28
 
