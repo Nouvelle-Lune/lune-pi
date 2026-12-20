@@ -630,3 +630,78 @@ describe("presenter hardening", () => {
         );
     });
 });
+
+describe("bash presenter for a call the user moved to the background", () => {
+    const moved = (details: Record<string, unknown>): PresenterContext => ({
+        args: { command: "npm run dev" },
+        result: {
+            content: [],
+            details: {
+                shellJobId: "call-moved",
+                background: true,
+                movedToBackground: true,
+                ...details,
+            },
+        },
+    });
+
+    it("presents it as a background call whose heading detail differs from a plain background call", (t) => {
+        const presenters = install(t);
+        const plain = presenters.heading("bash", {
+            args: { command: "npm run dev", mode: "background" },
+            result: { content: [], details: { shellJobId: "call-moved", background: true } },
+        }) as { summary: string; detail?: string };
+
+        const actual = presenters.heading("bash", moved({})) as {
+            summary: string;
+            detail?: string;
+        };
+
+        assert.equal(actual.summary, plain.summary);
+        assert.ok(actual.detail);
+        assert.notEqual(actual.detail, plain.detail);
+    });
+
+    it("adds the output section and the full output when the call printed something", (t) => {
+        const presenters = install(t);
+        const output = "compiled 12 files";
+
+        const actual = presenters.expanded("bash", moved({ output })) as {
+            blocks: { kind: string; text?: string }[];
+            fullOutput?: { text: string };
+        };
+
+        assert.ok(actual.blocks.some((block) => block.kind === "text" && block.text === output));
+        assert.equal(actual.fullOutput?.text, output);
+        assert.ok(
+            actual.blocks.some((block) => block.kind === "meta"),
+            "the job meta stays",
+        );
+    });
+
+    it("adds neither when nothing was printed", (t) => {
+        const presenters = install(t);
+        const withoutOutput = presenters.expanded("bash", moved({})) as {
+            blocks: unknown[];
+            fullOutput?: unknown;
+        };
+        const blank = presenters.expanded("bash", moved({ output: "  \n" })) as {
+            blocks: unknown[];
+            fullOutput?: unknown;
+        };
+
+        assert.equal(withoutOutput.fullOutput, undefined);
+        assert.equal(blank.fullOutput, undefined);
+        assert.equal(blank.blocks.length, withoutOutput.blocks.length);
+    });
+
+    it("keeps the theme's own error summary when the call failed", (t) => {
+        const presenters = install(t);
+
+        const actual = presenters.heading("bash", { ...moved({}), isError: true }) as {
+            detail?: string;
+        };
+
+        assert.equal(actual.detail, undefined);
+    });
+});

@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
+import { afterEach, beforeEach, describe, it, mock, type TestContext } from "node:test";
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { getDockRegistry, type DockHost } from "@lune_99/pi-lune-extensions-core/dock/host";
 
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
+import { ForegroundRuns } from "../../src/shell/foreground-runs.ts";
+import { moveToBackgroundHint } from "../../src/shell/shell-dock.ts";
 import { installShellInspector } from "../../src/index.ts";
 import { ShellDockContribution } from "../../src/shell/shell-dock-contribution.ts";
 import { ShellManager, type ShellJobStatus } from "../../src/shell/shell-manager.ts";
+import { createFakeBashOperations } from "../helpers/fake-bash-operations.ts";
 import {
     createFakeContext,
     createFakeUi,
@@ -55,6 +58,7 @@ function createShellHost(): ShellHost {
             };
         },
         registerTool() {},
+        registerShortcut() {},
         registerMessageRenderer() {},
         registerCommand(
             name: string,
@@ -637,5 +641,81 @@ describe("shell dock contribution", () => {
 
         await reloaded.host.fire("session_shutdown", reloaded.ctx);
         reloaded.closed = true;
+    });
+    describe("move hint for long-running foreground commands", () => {
+        const HINT_DELAY_MS = 1_000;
+        const MOVE_KEY = "ctrl+b";
+
+        beforeEach(() => {
+            mock.timers.enable({ apis: ["setTimeout"] });
+        });
+        afterEach(() => {
+            mock.timers.reset();
+        });
+
+        function mountWithRuns(t: TestContext) {
+            const ui = createFakeUi();
+            const ctx = createFakeContext("/work", { ui });
+            let invalidations = 0;
+            const release = attachHost(ui, () => {
+                invalidations++;
+            });
+            const runs = new ForegroundRuns({
+                manager,
+                moveKey: MOVE_KEY,
+                hintDelayMs: HINT_DELAY_MS,
+                operations: createFakeBashOperations(),
+            });
+            const contribution = new ShellDockContribution(manager, runs);
+            contribution.attach(ctx);
+            t.after(() => {
+                runs.clear();
+                contribution.detach();
+                release();
+            });
+            return { ui, runs, contribution, invalidations: () => invalidations };
+        }
+
+        it("adds the hint to the detail snapshot only once a foreground command is long-running", (t) => {
+            const { ui, runs, contribution } = mountWithRuns(t);
+            const hint = () =>
+                stripTerminalSequences(
+                    moveToBackgroundHint(ui.theme as unknown as Theme, MOVE_KEY),
+                );
+            const detail = () =>
+                stripTerminalSequences(contribution.getSnapshot().detail!.render(200)[0]!);
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+
+            assert.equal(detail().includes(hint()), false, "a short command is not offered");
+
+            mock.timers.tick(HINT_DELAY_MS);
+
+            assert.ok(detail().includes(hint()));
+        });
+
+        it("asks the host to redraw when the foreground runs change", (t) => {
+            const { contribution, invalidations } = mountWithRuns(t);
+            const before = invalidations();
+
+            contribution.onForegroundRunsChanged();
+
+            assert.ok(invalidations() > before);
+        });
+
+        it("drops the hint when the long command ends", (t) => {
+            const { ui, runs, contribution } = mountWithRuns(t);
+            const handle = runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+            const hint = stripTerminalSequences(
+                moveToBackgroundHint(ui.theme as unknown as Theme, MOVE_KEY),
+            );
+
+            handle.end();
+
+            const detail = stripTerminalSequences(
+                contribution.getSnapshot().detail!.render(200)[0]!,
+            );
+            assert.equal(detail.includes(hint), false);
+        });
     });
 });

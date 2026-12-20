@@ -6,8 +6,9 @@
  * or reloaded at runtime, and without it every tool keeps its own rendering: a missing registry
  * simply means no presenter is ever consulted.
  *
- * Only background `bash` calls are presented. A foreground call delegates to pi's built-in tool and
- * must keep the built-in `$ <command>` row untouched, so both hooks answer `undefined` for it.
+ * Background `bash` calls are presented, along with a short-lived detail on a foreground call after it
+ * crosses the move hint delay. Foreground calls still delegate to pi's built-in tool and keep the
+ * built-in command row structure untouched.
  *
  * Every value a presenter emits is model-controlled or comes from persisted session details, so it
  * passes through `cleanSingleLine` first: a stray escape sequence must never reach a row, and a
@@ -15,6 +16,7 @@
  */
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
+import { formatKeyLabel } from "./key-label.ts";
 import { collapseShellCommand } from "./shell-command.ts";
 
 /** Registry key of the tool-presenter protocol; the value exists only while the theme is active. */
@@ -26,6 +28,7 @@ type LuneTone = "text" | "muted" | "dim" | "accent" | "success" | "warning" | "e
 
 interface LuneToolPresenterContext {
     readonly toolName: string;
+    readonly toolCallId?: string;
     readonly args: Readonly<Record<string, unknown>>;
     readonly cwd?: string;
     readonly isPartial: boolean;
@@ -100,6 +103,25 @@ function registerToolPresenter(name: string, presenter: LuneToolPresenter): () =
             registry.presenters.delete(name);
         }
     };
+}
+
+const foregroundHintSources = new Set<ForegroundHintSource>();
+
+interface ForegroundHintSource {
+    readonly moveKey: string;
+    isLongRunning(id: string): boolean;
+}
+
+function foregroundMoveHint(toolCallId: string | undefined): string | undefined {
+    if (!toolCallId) return undefined;
+
+    for (const source of foregroundHintSources) {
+        if (source.isLongRunning(toolCallId)) {
+            return `${formatKeyLabel(source.moveKey)} to move to background`;
+        }
+    }
+
+    return undefined;
 }
 
 /** Control bytes that survive `stripTerminalSequences`, including the C1 range. */
@@ -180,6 +202,10 @@ function jobIdentity(job: JobPresentation): string {
 interface BackgroundBashPresentation {
     readonly isBackground: boolean;
     readonly shellJobId?: string;
+    /** Started in the foreground; the user moved it to a background shell. */
+    readonly movedToBackground?: boolean;
+    /** What a moved call printed before the move. */
+    readonly output?: string;
 }
 
 /** Details of a background `bash` call; an unknown mode or payload never counts as background. */
@@ -194,9 +220,14 @@ function backgroundBashPresentation(context: LuneToolPresenterContext): Backgrou
     const source = details as Record<string, unknown>;
     const shellJobId = cleanSingleLine(source.shellJobId);
 
+    const movedToBackground = source.movedToBackground === true;
+    const output = movedToBackground && typeof source.output === "string" ? source.output : "";
+
     return {
         isBackground: fromArgs || source.background === true,
         ...(shellJobId ? { shellJobId } : {}),
+        ...(movedToBackground ? { movedToBackground } : {}),
+        ...(output.trim().length > 0 ? { output } : {}),
     };
 }
 
@@ -320,15 +351,21 @@ const BACKGROUND_HINT: LuneToolHeadingPresentation = {
     detailTone: "muted",
 };
 
+/** The same hint for a foreground call the user moved there. */
+const MOVED_HINT: LuneToolHeadingPresentation = {
+    detail: "↗ moved to background · /shell",
+    detailTone: "muted",
+};
+
 const bashPresenter: LuneToolPresenter = {
     version: 1,
 
     presentHeading(context) {
         const details = backgroundBashPresentation(context);
 
-        // A foreground call is pi's own tool row; presenting it would replace the standard look.
         if (!details.isBackground) {
-            return undefined;
+            const hint = context.isPartial ? foregroundMoveHint(context.toolCallId) : undefined;
+            return hint ? { detail: hint, detailTone: "muted" } : undefined;
         }
 
         const label = cleanSingleLine(context.args.label);
@@ -339,7 +376,7 @@ const bashPresenter: LuneToolPresenter = {
             stage: "run",
             summary: cleanSingleLine(summary),
             // A failed call keeps the theme's own error summary instead of a neutral runtime hint.
-            ...(context.isError ? {} : BACKGROUND_HINT),
+            ...(context.isError ? {} : details.movedToBackground ? MOVED_HINT : BACKGROUND_HINT),
         };
     },
 
@@ -361,12 +398,25 @@ const bashPresenter: LuneToolPresenter = {
             items.push({ label: "job", value: details.shellJobId });
         }
 
+        const blocks: LuneToolBlock[] = [
+            { kind: "meta", items },
+            { kind: "section", title: "command" },
+            { kind: "text", text: stringArg(context.args, "command") },
+        ];
+
+        // The row showed this output while the call ran in the foreground; the move keeps it.
+        if (details.output !== undefined) {
+            blocks.push(
+                { kind: "section", title: "output before the move" },
+                { kind: "text", text: details.output },
+            );
+        }
+
         return {
-            blocks: [
-                { kind: "meta", items },
-                { kind: "section", title: "command" },
-                { kind: "text", text: stringArg(context.args, "command") },
-            ],
+            blocks,
+            ...(details.output !== undefined
+                ? { fullOutput: { title: "output before the move", text: details.output } }
+                : {}),
         };
     },
 };
@@ -545,7 +595,8 @@ function registerAllPresenters(): () => void {
  * load in the process. The release is idempotent and must run when its load ends: a presenter that
  * outlives every load would keep drawing rows for an extension that is gone.
  */
-export function registerShellToolPresenters(): () => void {
+export function registerShellToolPresenters(source?: ForegroundHintSource): () => void {
+    if (source) foregroundHintSources.add(source);
     presenterLease ??= { release: registerAllPresenters(), loads: 0 };
     presenterLease.loads += 1;
 
@@ -557,6 +608,7 @@ export function registerShellToolPresenters(): () => void {
             return;
         }
         released = true;
+        if (source) foregroundHintSources.delete(source);
 
         // A lease released and registered again belongs to newer loads; this one owns nothing.
         if (presenterLease !== owner) {

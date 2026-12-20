@@ -16,11 +16,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
-import { ShellDock } from "../../src/shell/shell-dock.ts";
+import { ForegroundRuns } from "../../src/shell/foreground-runs.ts";
+import { moveToBackgroundHint, ShellDock } from "../../src/shell/shell-dock.ts";
 import { ShellManager, type ShellJobStatus } from "../../src/shell/shell-manager.ts";
+import { createFakeBashOperations } from "../helpers/fake-bash-operations.ts";
 import {
     createFakeContext,
     createFakeUi,
@@ -659,6 +661,72 @@ describe("shell dock", () => {
                 [],
                 "a UI-less clear must not touch the widget registry",
             );
+        });
+    });
+    describe("move hint for long-running foreground commands", () => {
+        const HINT_DELAY_MS = 1_000;
+        const MOVE_KEY = "ctrl+b";
+        let runs: ForegroundRuns;
+
+        beforeEach(() => {
+            // The terminal-free dock only needs the hint timer; leave the refresh interval real.
+            mock.timers.enable({ apis: ["setTimeout"] });
+            runs = new ForegroundRuns({
+                manager,
+                moveKey: MOVE_KEY,
+                hintDelayMs: HINT_DELAY_MS,
+                operations: createFakeBashOperations(),
+            });
+            dock = new ShellDock(manager, runs);
+        });
+
+        afterEach(() => {
+            runs.clear();
+            mock.timers.reset();
+        });
+
+        const expectedHint = () =>
+            stripTerminalSequences(moveToBackgroundHint(ui.theme as unknown as Theme, MOVE_KEY));
+
+        it("hides the row while a foreground command is still short and there are no shells", () => {
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+
+            render();
+
+            assert.equal(ui.mountedWidget("belowEditor", WIDGET_KEY), undefined);
+        });
+
+        it("shows the hint alone for a long foreground command when there are no shells", () => {
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+
+            render();
+
+            assert.equal(stripTerminalSequences(line()), expectedHint());
+        });
+
+        it("adds the hint to the summary of the shells that exist", () => {
+            addJob("job-1", "sleep 30");
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+
+            render();
+
+            const actual = stripTerminalSequences(line());
+            assert.ok(actual.includes(expectedHint()));
+            assert.ok(actual.includes("sleep 30"), "the shell summary stays");
+        });
+
+        it("drops the hint, and the row with it, once the long command ends", () => {
+            const handle = runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+            render();
+            assert.ok(ui.mountedWidget("belowEditor", WIDGET_KEY));
+
+            handle.end();
+            dock.render();
+
+            assert.equal(ui.mountedWidget("belowEditor", WIDGET_KEY), undefined);
         });
     });
 });

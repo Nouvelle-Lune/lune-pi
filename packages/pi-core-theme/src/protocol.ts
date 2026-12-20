@@ -9,6 +9,8 @@ export type LuneTone = "text" | "muted" | "dim" | "accent" | "success" | "warnin
 
 export interface LuneToolPresenterContext {
     readonly toolName: string;
+    /** Stable id of the tool execution, when the host has one. */
+    readonly toolCallId?: string;
     readonly args: Readonly<Record<string, unknown>>;
     readonly cwd?: string;
     readonly isPartial: boolean;

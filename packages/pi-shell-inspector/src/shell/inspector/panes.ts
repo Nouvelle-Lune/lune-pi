@@ -4,10 +4,13 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ShellJob } from "../shell-manager.ts";
 import { cell, fill } from "./cells.ts";
 import {
+    foregroundMeta,
     jobMeta,
     statusColor,
     statusMarker,
     type CommandPreviews,
+    type ForegroundRow,
+    type InspectorRow,
     type ThemeColor,
 } from "./job-format.ts";
 import { luneThemeTokens, type LuneThemeTokens } from "./lune-tokens.ts";
@@ -16,8 +19,8 @@ import type { OutputViewport } from "./output-viewport.ts";
 import { paintScrollbar, scrollThumb } from "./scrollbar.ts";
 
 export interface JobListView {
-    /** Only the jobs the pane shows, beginning at `start` in the whole list. */
-    visibleJobs: readonly Readonly<ShellJob>[];
+    /** Only the rows the pane shows, beginning at `start` in the whole list. */
+    visibleJobs: readonly InspectorRow[];
     start: number;
     totalJobs: number;
     selectedIndex: number;
@@ -73,6 +76,60 @@ export function renderJobList(
 
 export function renderEmptyList(theme: Theme, width: number, height: number): string[] {
     return fill([cell(theme.fg("muted", "No background shell running"), width)], width, height);
+}
+
+export interface ForegroundDetailsView {
+    row: ForegroundRow;
+    /** How the move shortcut reads, for the note on moving every foreground command at once. */
+    moveKeyLabel: string;
+}
+
+/**
+ * The right pane for a foreground command: what runs and where. Its output streams in the
+ * transcript, so the pane only says how to move it.
+ */
+export function renderForegroundDetails(
+    theme: Theme,
+    previews: CommandPreviews,
+    view: ForegroundDetailsView,
+    width: number,
+    height: number,
+): string[] {
+    const { row } = view;
+    const contentWidth = width - 2;
+    const color = statusColor(row.status);
+    const tokens = luneThemeTokens(theme);
+    const command = theme.bold(
+        bodyText(theme, tokens, previews.fit(row.command, Math.max(4, contentWidth - 2))),
+    );
+    const key = (text: string): string => theme.fg("text", text);
+    const muted = (text: string): string => theme.fg("muted", text);
+
+    const rows: string[] = [
+        cell(`${theme.fg(color, statusMarker(row.status))} ${command}`, width),
+        ...wrap(
+            theme,
+            theme.fg(color, row.status) + muted(` · ${foregroundMeta(row)}`),
+            contentWidth,
+        ),
+        cell("", width),
+        ...wrap(
+            theme,
+            muted("Its output streams in the transcript while the agent waits for it."),
+            contentWidth,
+        ),
+        cell("", width),
+        ...wrap(
+            theme,
+            key("b") +
+                muted(" moves it to a background shell; ") +
+                key(view.moveKeyLabel) +
+                muted(" moves every foreground command."),
+            contentWidth,
+        ),
+    ];
+
+    return fill(rows, width, height);
 }
 
 export interface DetailsView {

@@ -66,6 +66,9 @@ All notable changes are documented here using
 
 ### Changed
 
+- **Live presenter execution ids.** Tool presenters receive the current execution id when the host
+  has one, so an extension can update a live tool row for that exact call without replacing Core
+  Theme's own status, summary or layout.
 - **Narrative tool display by default.** With Core theme enabled, **Style · Tool display** now
   starts in `narrative` mode when no choice has been saved. Existing saved choices are kept.
 - **Lune Core Night and Day.** Lune Core Dark and Light are now Lune Core Night and Lune Core
