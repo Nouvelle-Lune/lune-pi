@@ -83,11 +83,25 @@ import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
 import { TURN_VERBS } from "../src/renderer/thinking-animation.ts";
+import { workingStatusWidth } from "../src/ui/prompt-editor.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
 
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
-function fixture(t: TestContext, mode: "on" | "compact" | "narrative" = "on", nativeMouse = false) {
+interface FixtureOptions {
+    /** Builds a ui without Pi's working-status methods, as an older Pi has. */
+    withoutWorkingStatus?: boolean;
+    columns?: number;
+}
+type StatusCall =
+    | { method: "setWorkingMessage"; args: [string?] }
+    | { method: "setWorkingIndicator"; args: [{ frames: string[] }?] };
+function fixture(
+    t: TestContext,
+    mode: "on" | "compact" | "narrative" = "on",
+    nativeMouse = false,
+    options: FixtureOptions = {},
+) {
     const previous = { ...config, excludeRenderers: [...config.excludeRenderers] };
     // Color interpolation is only observable with truecolor; 256-color terminals quantize frames together.
     const previousColorTerm = process.env.COLORTERM;
@@ -121,8 +135,9 @@ function fixture(t: TestContext, mode: "on" | "compact" | "narrative" = "on", na
     let outputPanel: Component | undefined;
     let outputReady: ((panel: Component) => void) | undefined;
     const notices: string[] = [];
+    const statusCalls: StatusCall[] = [];
     const terminal: Terminal = {
-        columns: 120,
+        columns: options.columns ?? 120,
         rows: 40,
         kittyProtocolActive: false,
         start(input) {
@@ -200,6 +215,16 @@ function fixture(t: TestContext, mode: "on" | "compact" | "narrative" = "on", na
             notify(message: string) {
                 notices.push(message);
             },
+            ...(options.withoutWorkingStatus
+                ? {}
+                : {
+                      setWorkingMessage(...args: [string?]) {
+                          statusCalls.push({ method: "setWorkingMessage", args });
+                      },
+                      setWorkingIndicator(...args: [{ frames: string[] }?]) {
+                          statusCalls.push({ method: "setWorkingIndicator", args });
+                      },
+                  }),
             custom(
                 factory: Parameters<ExtensionContext["ui"]["custom"]>[0],
                 options?: Parameters<ExtensionContext["ui"]["custom"]>[1],
@@ -313,6 +338,7 @@ function fixture(t: TestContext, mode: "on" | "compact" | "narrative" = "on", na
             }),
         outputPanel: () => outputPanel,
         notices,
+        statusCalls,
         immediateFrames: () => immediateFrames,
         mounted,
         widgets,
@@ -4223,15 +4249,16 @@ for (const mode of ["on", "compact"] as const) {
 type TurnFixture = ReturnType<typeof fixture>;
 type TurnBlock = AssistantMessage["content"][number];
 const THOUGHT_ROWS = /Thought\b/;
-const liveHeadingVerb = (row: string) => {
-    const match = row.match(/[·✢✳✶✻✽] (.+)… for 1\.0s/);
-    assert.ok(match, row);
+/** The working status line `✶ Pondering… for 3.2s (subject)`, read back into its parts. */
+const parseStatus = (line: string) => {
+    const match = line.match(/^[·✢✳✶✻✽] (.+)… for (\d+\.\ds)(?: \((.*)\))?$/);
+    assert.ok(match, line);
     const verb = match![1]!;
     assert.ok(
         TURN_VERBS.some((candidate) => candidate === verb),
-        row,
+        line,
     );
-    return verb;
+    return { verb, time: match![2]!, subject: match![3] };
 };
 const turnClock = (t: TestContext) => {
     let now = 1_000_000;
@@ -4562,45 +4589,257 @@ test("on mode keeps its single native row between prose and its tool calls", (t)
     assert.equal(call - prose, 2, "the narrative gap adds nothing here");
 });
 
-test("narrative heading speaks in the present tense while the turn runs and settles at its end", (t) => {
+// The animation timer is mocked so a test steps the live line by advancing the clock and ticking.
+const mockFrames = (t: TestContext) => t.mock.timers.enable({ apis: ["setInterval"] });
+const advanceFrames = (t: TestContext, clock: ReturnType<typeof turnClock>, ms: number) => {
+    clock.advance(ms);
+    t.mock.timers.tick(THINKING_FRAME_MS * 2);
+};
+const statusLines = (runtime: TurnFixture) =>
+    runtime.statusCalls.flatMap((call) =>
+        call.method === "setWorkingMessage" && call.args[0] !== undefined
+            ? [stripVTControlCharacters(call.args[0])]
+            : [],
+    );
+const latestStatus = (runtime: TurnFixture) => {
+    const line = statusLines(runtime).at(-1);
+    assert.ok(line !== undefined, "no working status was set");
+    return parseStatus(line);
+};
+/** Streams a message's first thinking block and leaves it unsettled, as Pi does mid-thought. */
+const streamThought = (runtime: TurnFixture, thought: string) => {
+    const message = turnMessage([
+        { type: "thinking", thinking: thought },
+        toolCallBlock(`call-${turnStamp}`, "a"),
+    ]);
+    addAssistant(runtime, message);
+    runtime.emit("message_update", {
+        message,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    return message;
+};
+const verbMarks = (row: string) => TURN_VERBS.filter((verb) => row.includes(`${verb}…`));
+
+test("narrative turn heading reads Thinking with its subject, and no time, while the first thought streams", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
+    mockFrames(t);
     startTurn(runtime);
-    const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    const running = thoughtRows(runtime);
-    assert.equal(running.length, 0, "the word Thought is absent while the turn runs");
-    const rows = lines(first.assistant);
-    const heading = rows.find((row) => /… for 1\.0s/.test(row));
-    assert.ok(heading, rows.join("\n"));
-    liveHeadingVerb(heading!);
-    runtime.emit("agent_end", {});
-    const settled = thoughtRows(runtime);
-    assert.equal(settled.length, 1);
-    assert.match(settled[0]!, /Thought for 1\.0s/);
+    streamThought(runtime, "map the cache layout");
+    advanceFrames(t, clock, 2500);
+    const rows = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, /Thinking \(map the cache layout\)/);
+    assert.doesNotMatch(rows[0]!, /\bfor \d/);
+    assert.deepEqual(verbMarks(rows[0]!), []);
+    assert.equal(thoughtRows(runtime).length, 0);
 });
 
-test("narrative live heading moves on to another verb as the turn runs on and keeps counting thinking time only", (t) => {
+test("narrative turn heading reads Thought for its time once the first thought settles while the turn runs", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
+    mockFrames(t);
     startTurn(runtime);
-    const first = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    const beforeRows = lines(first.assistant);
-    const beforeHeading = beforeRows.find((row) => /… for 1\.0s/.test(row));
-    assert.ok(beforeHeading, beforeRows.join("\n"));
-    const before = liveHeadingVerb(beforeHeading!);
-    // Well past one verb period plus its resolve time, with no thinking in between.
-    clock.advance(10_000);
-    const rows = lines(first.assistant);
-    const row = rows.find((text) => /… for 1\.0s/.test(text));
-    assert.ok(row, rows.join("\n"));
-    const after = liveHeadingVerb(row!);
-    assert.notEqual(after, before);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const rows = thoughtRows(runtime);
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, /Thought for 1\.0s \(plan\)/);
+    assert.deepEqual(verbMarks(rows[0]!), []);
+});
+
+// The round's own Thinking row below the digest keeps counting; only the turn heading holds still.
+const turnHeadingRows = (runtime: TurnFixture) =>
+    chatRows(runtime).filter((row) => /Thinking \(|Thought\b/.test(row));
+
+test("narrative turn heading holds still as the clock advances while its first thought streams", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    streamThought(runtime, "first idea");
+    const expected = turnHeadingRows(runtime);
+    assert.equal(expected.length, 1, chatRows(runtime).join("\n"));
+    advanceFrames(t, clock, 10_000);
+    const actual = turnHeadingRows(runtime);
+    assert.deepEqual(actual, expected);
+});
+
+test("narrative turn heading holds still as the clock advances and stays Thought at the turn's end", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const expected = turnHeadingRows(runtime);
+    assert.equal(expected.length, 1, chatRows(runtime).join("\n"));
+    advanceFrames(t, clock, 10_000);
+    const actual = turnHeadingRows(runtime);
+    assert.deepEqual(actual, expected);
     runtime.emit("agent_end", {});
+    const ended = thoughtRows(runtime);
+    assert.equal(ended.length, 1);
+    assert.match(ended[0]!, /Thought for 1\.0s \(plan\)/);
+});
+
+test("narrative working status hides Pi's spinner once and shows verb, ellipsis, turn time and subject", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    advanceFrames(t, clock, 100);
+    advanceFrames(t, clock, 100);
+    const indicators = runtime.statusCalls.filter((call) => call.method === "setWorkingIndicator");
+    assert.deepEqual(
+        indicators.map((call) => call.args),
+        [[{ frames: [] }]],
+    );
+    const actual = latestStatus(runtime);
+    assert.equal(actual.time, "1.2s");
+    assert.equal(actual.subject, "plan");
+});
+
+test("narrative working status counts the whole turn, so its time keeps growing during a tool call", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    runtime.emit("tool_execution_start", {
+        toolCallId: "tool-0",
+        toolName: "bash",
+        args: { command: "a" },
+    });
+    advanceFrames(t, clock, 1500);
+    assert.equal(latestStatus(runtime).time, "2.5s");
+    advanceFrames(t, clock, 500);
+    assert.equal(latestStatus(runtime).time, "3.0s");
     assert.match(
         thoughtRows(runtime)[0]!,
         /Thought for 1\.0s/,
-        "the time does not jump at the end",
+        "the heading keeps its thinking time",
     );
+});
+
+test("narrative working status moves on to another verb as the turn runs on", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    advanceFrames(t, clock, 0);
+    const before = latestStatus(runtime);
+    // Past one verb period plus its resolve time.
+    advanceFrames(t, clock, 3400);
+    const after = latestStatus(runtime);
+    assert.equal(after.time, "4.4s");
+    assert.notEqual(after.verb, before.verb);
+});
+
+test("narrative working status names the thought streaming now, then the newest settled one", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
+    assert.equal(latestStatus(runtime).subject, "first plan");
+    const message = streamThought(runtime, "streaming idea");
+    advanceFrames(t, clock, 100);
+    assert.equal(latestStatus(runtime).subject, "streaming idea");
+    clock.advance(500);
+    runtime.emit("message_update", {
+        message,
+        assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
+    });
+    runtime.emit("message_end", { message });
+    advanceFrames(t, clock, 100);
+    assert.equal(latestStatus(runtime).subject, "streaming idea", "settled, still the newest");
+});
+
+for (const columns of [120, 50]) {
+    test(`narrative working status fits the room Pi leaves it on a ${columns}-column terminal`, (t) => {
+        const runtime = fixture(t, "narrative", false, { columns });
+        const clock = turnClock(t);
+        mockFrames(t);
+        startTurn(runtime);
+        addStep(runtime, clock, {
+            thought: "a very long thought about how to untangle the whole renderer pipeline",
+            command: "a",
+            elapsed: 1000,
+        });
+        // Walk across several verbs, since their lengths differ.
+        for (let step = 0; step < 6; step++) advanceFrames(t, clock, 3400);
+        const lines = statusLines(runtime);
+        assert.ok(lines.length > 0);
+        const room = workingStatusWidth(columns);
+        for (const line of lines) assert.ok(visibleWidth(line) <= room, `${room}: ${line}`);
+        assert.ok(
+            lines.some((line) => /\(.+\)$/.test(line)),
+            "the subject still shows where there is room",
+        );
+    });
+}
+
+test("narrative hands the working status back once when the turn ends", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    runtime.emit("agent_end", {});
+    const tail = runtime.statusCalls.slice(-2);
+    assert.deepEqual(tail, [
+        { method: "setWorkingMessage", args: [] },
+        { method: "setWorkingIndicator", args: [] },
+    ]);
+    const before = runtime.statusCalls.length;
+    advanceFrames(t, clock, 5000);
+    runtime.mounted.dispose();
+    assert.equal(runtime.statusCalls.length, before, "nothing more once handed back");
+});
+
+test("narrative hands the working status back when the renderer is disposed mid-turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    runtime.mounted.dispose();
+    assert.deepEqual(runtime.statusCalls.slice(-2), [
+        { method: "setWorkingMessage", args: [] },
+        { method: "setWorkingIndicator", args: [] },
+    ]);
+    const before = runtime.statusCalls.length;
+    advanceFrames(t, clock, 5000);
+    assert.equal(runtime.statusCalls.length, before, "the timer is gone");
+});
+
+for (const mode of ["on", "compact"] as const) {
+    test(`${mode} mode leaves Pi's working status alone`, (t) => {
+        const runtime = fixture(t, mode);
+        const clock = turnClock(t);
+        mockFrames(t);
+        startTurn(runtime);
+        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+        advanceFrames(t, clock, 5000);
+        runtime.emit("agent_end", {});
+        runtime.mounted.dispose();
+        assert.deepEqual(runtime.statusCalls, []);
+    });
+}
+
+test("narrative turns run without error when Pi's ui lacks the working status methods", (t) => {
+    const runtime = fixture(t, "narrative", false, { withoutWorkingStatus: true });
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    advanceFrames(t, clock, 5000);
+    runtime.emit("agent_end", {});
+    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
+    runtime.mounted.dispose();
+    assert.deepEqual(runtime.statusCalls, []);
 });
 
 test("narrative headings stay Thought when the session never started an agent turn", (t) => {

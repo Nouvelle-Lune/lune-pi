@@ -27,7 +27,7 @@ import {
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
-import { firstLine, liveThought, narrative, thoughtHeading } from "./narrative.ts";
+import { firstLine, liveThought, narrative, thoughtHeading, thoughtMark } from "./narrative.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -139,6 +139,18 @@ export function installThinking(
         if (since === undefined || !assistant || !message || message.timestamp < since) return;
         return carryLead(assistant, message, spine.lead(assistant));
     };
+    /** What the turn under way is about: the thought streaming now, else the newest to settle. */
+    const subjectNow = () => {
+        let run: ThinkingRun | undefined;
+        if (active) run = thinkingRun(active.message, active.start, active.index);
+        else {
+            const lead = openLead();
+            const newest =
+                lead && turnOf(lead.assistant as unknown as AssistantInternals, lead.start).at(-1);
+            if (newest) run = thinkingRun(newest.message, newest.start, -1);
+        }
+        return run && (run.title || firstLine(run.text));
+    };
     /** Thinking time across a turn's settled runs, kept only when every one of them was timed. */
     const thoughtFor = (runs: readonly TurnRun[]) => {
         let total = 0;
@@ -246,7 +258,7 @@ export function installThinking(
             const runs = narrated ? turnOf(this.assistant, this.start) : [];
             const told = runs.length > 1;
             const running = this.running;
-            // A heading tells its turn in the present tense until the turn ends.
+            // The heading of the turn under way holds still; the turn's live line runs by the prompt.
             const live = narrated && this.leading;
             const elapsedDone = told
                 ? thoughtFor(runs)
@@ -279,7 +291,8 @@ export function installThinking(
                 ...layoutKey,
                 opening,
                 about,
-                running || live ? thinkingFrame() : undefined,
+                running && !live ? thinkingFrame() : undefined,
+                running,
                 elapsedDone,
                 thought,
             ];
@@ -316,26 +329,19 @@ export function installThinking(
                 this.layout = { key: layoutKey, lines: rows };
             }
             const now = Date.now();
-            // A live heading counts its turn's thinking so far, the thought under way included.
-            const settled = live ? thoughtFor(runs) : undefined;
-            const elapsed = live
-                ? settled === undefined
-                    ? undefined
-                    : settled + (active ? now - active.since : 0)
-                : running
-                  ? now - active!.since
-                  : elapsedDone;
+            const elapsed = running ? now - active!.since : elapsedDone;
             // The subject gives way to the hint; a thought without text has no hint to make room for.
             const headingRoom = open
                 ? leadRoom(inner, SHOW_LESS)
                 : leadRoom(safeWidth, thought ? SHOW_MORE : "") - SPINE_GUTTER;
+            // A heading still thinking its turn's first thought names it until it settles and is timed.
             const row = live
                 ? thoughtHeading(
                       theme,
-                      elapsed,
+                      running ? undefined : elapsed,
                       about,
                       headingRoom,
-                      aurora.render(theme, now, now - (turn() ?? active?.since ?? now)),
+                      thoughtMark(theme, running),
                   )
                 : !running && narrated
                   ? thoughtHeading(theme, elapsed, about, headingRoom)
@@ -591,9 +597,21 @@ export function installThinking(
         get active() {
             return !!active;
         },
-        /** Whether a narrative heading tells the turn under way, so it animates until the turn ends. */
-        get heading() {
-            return narrative() && !!openLead();
+        /** Whether a narrative turn is under way, so its live line animates until the turn ends. */
+        get narrating() {
+            return narrative() && turn() !== undefined;
+        },
+        /**
+         * The live line of the narrative turn under way, for the working status by the prompt: its
+         * animated verb, how long the turn has run, and what its newest thought is about.
+         */
+        status(width: number) {
+            const since = turn();
+            if (!narrative() || since === undefined) return undefined;
+            const theme = context.ui.theme;
+            const now = Date.now();
+            const ran = now - since;
+            return thoughtHeading(theme, ran, subjectNow(), width, aurora.render(theme, now, ran));
         },
         /** The thought under way: when it began and, once streamed, what it is about. */
         live() {

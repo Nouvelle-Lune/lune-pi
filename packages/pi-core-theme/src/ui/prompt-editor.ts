@@ -79,6 +79,15 @@ const ARROW = "❯";
 /** Quiet multiline hint embedded on the right of the top rule when Pi's status leaves room. */
 const TOP_HINT = "Shift+Enter newline";
 const TOP_HINT_WIDTH = TOP_HINT.length + 4;
+/** Columns the frame's rounded ends take from the top rule: ` ╭` and `╮ `. */
+const FRAME_ENDS = 4;
+/** Columns Pi's rule keeps around its working status: `── ` before it and ` ─` after. */
+const STATUS_RULE = 5;
+
+/** How wide Pi's working status may run on the prompt's top rule in a terminal `columns` wide. */
+export function workingStatusWidth(columns: number): number {
+    return Math.max(1, columns - FRAME_ENDS - STATUS_RULE);
+}
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
@@ -197,7 +206,7 @@ export class PromptEditor extends CustomEditor {
     // frame only rounds its ends and places a quiet newline hint when room permits.
     protected override renderTopBorder(width: number, hiddenLineCount: number): string {
         if (width < MIN_FRAME_WIDTH) return super.renderTopBorder(width, hiddenLineCount);
-        const innerWidth = width - 4;
+        const innerWidth = width - FRAME_ENDS;
         const base = super.renderTopBorder(innerWidth, hiddenLineCount);
         const inner = this.embedTopHint(base, innerWidth, hiddenLineCount);
         return " " + this.borderColor("╭") + inner + this.borderColor("╮") + " ";
