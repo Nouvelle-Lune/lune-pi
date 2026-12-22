@@ -81,7 +81,7 @@ Turning **Core theme** off restores Pi's native header, tool rendering, precedin
 
 ## Theme settings
 
-The Theme tab groups options under **Style**, **Diff** and **UI**. Choose individual cards, compact tool rounds, a narrative line per tool round or native tools; adjust preview sizes and diff layouts; and select the palette you want.
+The Theme tab groups options under **Style**, **Diff** and **UI**. Choose individual cards, compact tool rounds, a narrative row per kind of action or native tools; adjust preview sizes and diff layouts; and select the palette you want.
 
 `Ctrl+G` switches global/project scope and `Ctrl+R` removes the selected override. The startup header reads global settings; the rest of the theme also follows trusted-project overrides.
 

@@ -1,12 +1,15 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 import {
+    activityStatus,
     registerToolPresenter,
+    type LuneActivityStatus,
     type LuneToolBlock,
     type LuneToolFieldItem,
     type LuneToolMetaItem,
     type LuneToolPresenter,
     type LuneToolPresenterContext,
+    type LuneToolSubject,
     type LuneTone,
 } from "./lune-theme.ts";
 
@@ -119,6 +122,7 @@ const startPresenter: LuneToolPresenter = {
             summary,
             ...(detail === undefined ? {} : { detail }),
             detailTone: "muted",
+            subjects: runSubject(runId, title ?? role),
         };
     },
 
@@ -169,6 +173,7 @@ const sendPresenter: LuneToolPresenter = {
         return {
             stage: "agent",
             summary,
+            subjects: runSubject(runId, title),
             ...(outcome === undefined
                 ? {}
                 : {
@@ -228,6 +233,10 @@ const statusPresenter: LuneToolPresenter = {
 
             return {
                 stage: "read",
+                subjects: runSubject(textOf(single, "runId"), textOf(single, "title"), {
+                    status: waiting ? "waiting" : runStatus(state),
+                    detail,
+                }),
                 summary: runHeading(textOf(single, "runId"), textOf(single, "title")),
                 ...(detail === undefined ? {} : { detail }),
                 detailTone: waiting
@@ -328,6 +337,11 @@ const stopPresenter: LuneToolPresenter = {
         return {
             stage: "agent",
             ...(summary === undefined ? {} : { summary }),
+            subjects: runSubject(
+                runId,
+                title,
+                stopped ? { status: "cancelled", detail: "interrupted" } : {},
+            ),
             ...(details === undefined
                 ? {}
                 : {
@@ -371,6 +385,9 @@ const archivePresenter: LuneToolPresenter = {
         return {
             stage: "agent",
             summary: summarizeIds(ids),
+            subjects: archived.flatMap((run) =>
+                runSubject(textOf(run, "runId"), textOf(run, "title"), { detail: "archived" }),
+            ),
             ...(details === undefined
                 ? {}
                 : {
@@ -493,6 +510,22 @@ function runHeading(runId: string | undefined, title: string | undefined): strin
     }
 
     return title === undefined || title === runId ? `#${runId}` : `#${runId} · ${title}`;
+}
+
+/** The run a call is about, by the id its other calls and its notice use too. */
+function runSubject(
+    id: string | undefined,
+    label: string | undefined,
+    state: Pick<LuneToolSubject, "status" | "detail"> = {},
+): readonly LuneToolSubject[] {
+    return id === undefined ? [] : [{ id, ...(label === undefined ? {} : { label }), ...state }];
+}
+
+/** A persisted run state in the theme's vocabulary; an unknown one reads as no state at all. */
+function runStatus(state: string | undefined): LuneActivityStatus | undefined {
+    return state === "running" || state === "idle" || state === "failed" || state === "interrupted"
+        ? activityStatus(state)
+        : undefined;
 }
 
 function isWaiting(run: DetailsRecord): boolean {

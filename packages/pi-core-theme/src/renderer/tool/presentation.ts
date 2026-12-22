@@ -6,6 +6,7 @@ import type {
     LuneToolHeadingPresentation,
     LuneToolPresenter,
     LuneToolPresenterContext,
+    LuneToolSubject,
 } from "../../protocol.ts";
 import {
     meta,
@@ -36,11 +37,13 @@ export function presentToolHeading(
         const heading = presenter?.presentHeading?.(context);
         if (!heading) return undefined;
         const { stage, status, summary, detail, detailTone } = heading;
+        const subjects = presenterSubjects(heading.subjects);
         if (
             stage === undefined &&
             status === undefined &&
             summary === undefined &&
-            detail === undefined
+            detail === undefined &&
+            subjects === undefined
         )
             return undefined;
         return {
@@ -48,8 +51,24 @@ export function presentToolHeading(
             status,
             summary: summary === undefined ? undefined : singleLine(summary),
             detail: detail === undefined ? undefined : presenterDetail(theme, detail, detailTone),
+            subjects,
         };
     });
+}
+
+/** Subjects with an id, their text on one line; none at all reads as a call without subjects. */
+function presenterSubjects(
+    subjects: readonly LuneToolSubject[] | undefined,
+): readonly LuneToolSubject[] | undefined {
+    const known = subjects
+        ?.filter(({ id }) => !!id)
+        .map(({ id, label, status, detail }) => ({
+            id,
+            status,
+            label: singleLine(label) || undefined,
+            detail: singleLine(detail) || undefined,
+        }));
+    return known?.length ? known : undefined;
 }
 
 function presenterDetail(theme: Theme, detail: string, tone?: LuneTone): string {

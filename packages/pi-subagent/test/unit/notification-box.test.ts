@@ -268,7 +268,7 @@ test("with Core Theme the notification and every run use the agent stage hue", (
     );
 });
 
-test("with Core Theme the notification tells itself as a named row, one subagent per run", () => {
+test("with Core Theme the notification tells itself as a named row, one agent per run", () => {
     const calls: LuneActivity[] = [];
 
     globals[RENDERER_KEY] = {
@@ -285,8 +285,13 @@ test("with Core Theme the notification tells itself as a named row, one subagent
     renderRunNotificationBox({ content, details }, options(), fakeTheme())!.render(50);
 
     const actual = calls[0]!.told;
-    const expected = { verb: "Heard from", one: "subagent", named: true };
+    const expected = { verb: "Heard from", one: "agent", named: true };
     assert.deepEqual(actual, expected);
+    // The id is what lets a narrative transcript join a report to the calls about its run.
+    assert.deepEqual(
+        calls[0]!.entries.map((entry) => entry.id),
+        ["r1", "r2"],
+    );
 });
 
 test("with Core Theme the detail is the task status, or idle for a cut-short turn, not the session state", () => {

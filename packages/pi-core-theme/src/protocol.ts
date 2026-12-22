@@ -53,6 +53,18 @@ export type LuneToolBlock =
           readonly maxLines?: number;
       };
 
+/** Something that outlives the call about it, such as a background shell or a subagent. */
+export interface LuneToolSubject {
+    /** Every call and notice about it shares this id, so a narrative transcript tells it once. */
+    readonly id: string;
+    /** What names it to a reader, such as a shell's label. */
+    readonly label?: string;
+    /** Its state as the call reports it; a call that only starts it leaves this out. */
+    readonly status?: LuneActivityStatus;
+    /** Dim fact beside it, such as `running`. */
+    readonly detail?: string;
+}
+
 export interface LuneToolHeadingPresentation {
     readonly stage?: LuneStage;
     readonly status?: LuneActivityStatus;
@@ -60,6 +72,8 @@ export interface LuneToolHeadingPresentation {
     /** An empty string suppresses the default detail. */
     readonly detail?: string;
     readonly detailTone?: LuneTone;
+    /** What the call is about; a narrative transcript tells these instead of the detail. */
+    readonly subjects?: readonly LuneToolSubject[];
 }
 
 export interface LuneToolExpandedPresentation {
@@ -114,6 +128,8 @@ export function lookupToolPresenter(name: string): LuneToolPresenter | undefined
 export const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
 export interface LuneActivityEntry {
+    /** The `LuneToolSubject` the entry reports on, so its calls and this entry read as one. */
+    readonly id?: string;
     /** Rendered like a tool name in a call tree. */
     name: string;
     readonly stage?: LuneStage;

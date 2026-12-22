@@ -3,18 +3,16 @@ import { test } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import { CALLS } from "../src/renderer/narrative.ts";
+import { activityCalls } from "../src/renderer/activity-card.ts";
+import { CALLS, toldPhrase } from "../src/renderer/narrative.ts";
 import {
-    FOLD_HEAD,
-    FOLD_LIMIT,
-    foldLine,
-    foldRows,
     ledgerLine,
     ledgerRows,
     liveRow,
     REPEAT_MARK,
     type LedgerCall,
 } from "../src/renderer/ledger.ts";
+import { statusMark } from "../src/ui/style.ts";
 
 function theme() {
     initTheme("dark");
@@ -27,26 +25,19 @@ const call = (name: string, summary = "", extra: Partial<LedgerCall> = {}): Ledg
     summary,
     ...extra,
 });
-/** Alternating kinds never merge, so n calls make n rows. */
-const alternating = (count: number) =>
-    ledgerRows(
-        Array.from({ length: count }, (_, index) =>
-            call(index % 2 === 0 ? "read" : "bash", `item-${index}`),
-        ),
-    );
-
-test("adjacent calls of one kind and tense merge into one row in call order", () => {
-    const rows = ledgerRows([call("read", "a"), call("fs.read", "b"), call("read", "c")]);
-    assert.equal(rows.length, 1);
-    assert.deepEqual(
-        rows[0]!.calls.map((entry) => entry.summary),
-        ["a", "b", "c"],
-    );
-});
-
-test("calls of different kinds, or separated by another kind, stay in separate rows", () => {
-    const rows = ledgerRows([call("read", "a"), call("bash", "x"), call("read", "b")]);
-    assert.equal(rows.length, 3);
+test("calls of one kind share a row however they took turns, in the order kinds first came", () => {
+    const rows = ledgerRows([
+        call("read", "a"),
+        call("bash", "x"),
+        call("fs.read", "b"),
+        call("bash", "y"),
+    ]);
+    const actual = rows.map((row) => row.calls.map((entry) => entry.summary));
+    const expected = [
+        ["a", "b"],
+        ["x", "y"],
+    ];
+    assert.deepEqual(actual, expected);
 });
 
 test("a settled call and a running call of one kind do not merge", () => {
@@ -61,7 +52,7 @@ test("a settled call and a running call of one kind do not merge", () => {
     assert.equal(rows[1]!.calls.length, 2);
 });
 
-test("a call that carries a detail keeps its own row on both sides", () => {
+test("a call that carries a detail keeps its own row while the rest of its kind merge", () => {
     const rows = ledgerRows([
         call("read", "a"),
         call("read", "b", { detail: "2 lines" }),
@@ -69,7 +60,7 @@ test("a call that carries a detail keeps its own row on both sides", () => {
     ]);
     assert.deepEqual(
         rows.map((row) => row.calls.map((entry) => entry.summary)),
-        [["a"], ["b"], ["c"]],
+        [["a", "c"], ["b"]],
     );
 });
 
@@ -78,45 +69,119 @@ test("a background shell call does not merge with a foreground command", () => {
     assert.equal(rows.length, 2);
 });
 
-test("a stretch of at most the fold limit keeps every row", () => {
-    for (const count of [1, FOLD_LIMIT - 1, FOLD_LIMIT]) {
-        const rows = alternating(count);
-        const actual = foldRows(rows);
-        assert.deepEqual(actual.head, rows);
-        assert.equal(actual.hidden.length, 0);
-        assert.equal(actual.tail.length, 0);
-    }
-});
+const line = (calls: LedgerCall[], width = 100) =>
+    ledgerRows(calls).map((row) => plain(ledgerLine(theme(), row, width)));
+const about = (
+    name: string,
+    subjects: LedgerCall["subjects"],
+    extra: Partial<LedgerCall> = {},
+): LedgerCall => call(name, "", { subjects, ...extra });
+const start = (id: string, label?: string) => about("bash", [{ id, label }], { background: true });
+const finished = (id: string, extra: object = {}) =>
+    about("bash", [{ id, status: "done", ...extra }], {
+        phrase: toldPhrase({ verb: "Finished", one: "shell" }),
+    });
 
-test("a longer stretch keeps its first rows and its last and hides the rows between", () => {
-    const rows = alternating(FOLD_LIMIT + 3);
-    const actual = foldRows(rows);
-    assert.deepEqual(actual.head, rows.slice(0, FOLD_HEAD));
-    assert.deepEqual(actual.tail, [rows.at(-1)]);
-    assert.equal(actual.hidden.length, rows.length - FOLD_HEAD - 1);
-    assert.deepEqual([...actual.head, ...actual.hidden, ...actual.tail], rows);
-});
-
-test("a fold line counts the hidden calls and tallies them by kind", () => {
-    const hidden = ledgerRows([
-        call("read", "a"),
-        call("read", "b"),
-        call("bash", "x"),
-        call("read", "c"),
+test("every call and notice about shells shares one row that tells each shell once", () => {
+    const actual = line([
+        start("s1", "build"),
+        call("read", "a.ts"),
+        about("background_shell", [{ id: "s1", status: "running", detail: "running" }]),
+        finished("s1", { detail: "exit 0", durationMs: 2000 }),
     ]);
-    const actual = plain(foldLine(theme(), hidden, 100));
-    assert.equal(actual, "… 4 more actions (3 files, 1 command) …");
+    // The later report replaces the earlier one, and the label outlives a report without one.
+    assert.match(actual[0]!, /^● Ran 1 shell \(build\) +exit 0 · 2\.0s$/);
+    assert.equal(actual.length, 2, "The read keeps its own row");
 });
 
-test("a fold line counts a merged row's calls, is singular for one and reports failures", () => {
-    const failed = ledgerRows([{ ...call("bash", "x"), status: "failed" }]);
-    const actual = plain(foldLine(theme(), failed, 100));
-    assert.match(actual, /^… 1 more action \(1 command: .*1 failed.*\) …$/);
+test("a shell only started and reported running is still told as started", () => {
+    const actual = line([
+        start("s1", "serve"),
+        about("background_shell", [{ id: "s1", status: "running", detail: "running" }]),
+    ]);
+    assert.equal(actual.length, 1);
+    assert.match(actual[0]!, /^● Started 1 shell \(serve\) +running$/);
 });
 
-test("a fold line stays within its width", () => {
-    const hidden = alternating(6);
-    assert.ok(visibleWidth(foldLine(theme(), hidden, 18)) <= 18);
+test("calls of several kinds about settled agents read as worked with them", () => {
+    const actual = line([
+        about("subagent_start", [{ id: "r1", label: "review" }]),
+        about("subagent_status", [{ id: "r1", status: "done" }]),
+        about("subagent_start", [{ id: "r2", label: "fix" }]),
+    ]);
+    assert.equal(actual.length, 1);
+    assert.match(actual[0]!, /^● Worked with 2 agents \(review, fix\) +1 running$/);
+});
+
+test("an agent messaged after it reported is under way again, and the row still worked with it", () => {
+    const actual = line([
+        about("subagent_start", [{ id: "r1", label: "review" }]),
+        about("subagent_status", [{ id: "r1", status: "done", detail: "done" }]),
+        about("subagent_send", [{ id: "r1" }]),
+    ]);
+    assert.match(actual[0]!, /^● Worked with 1 agent \(review\)$/);
+});
+
+test("in a row of several subjects only one set to work counts as running without a status", () => {
+    const actual = line([
+        start("s1", "a"),
+        start("s2", "b"),
+        about("kill_background_shell", [{ id: "s3", label: "c" }]),
+        finished("s2", { status: "failed" }),
+    ]);
+    assert.match(actual[0]!, /^● Ran 3 shells \(a, b, c\) +1 running · 1 failed$/);
+});
+
+test("one subject reads with what it said, several with their names alone", () => {
+    const report = (id: string) =>
+        about("notice", [{ id, label: `agent-${id}`, said: "All good.", status: "done" }], {
+            phrase: toldPhrase({ verb: "Heard from", one: "agent" }),
+        });
+    assert.match(line([report("r1")])[0]!, /1 agent \(agent-r1: All good\.\)$/);
+    assert.match(line([report("r1"), report("r2")])[0]!, /2 agents \(agent-r1, agent-r2\)$/);
+});
+
+test("a row is marked failed only when everything in it failed", () => {
+    const paint = theme();
+    const marks = (calls: LedgerCall[]) =>
+        ledgerLine(paint, ledgerRows(calls)[0]!, 80).startsWith(statusMark("failed", paint));
+    const failed = call("bash", "x", { status: "failed" });
+    assert.equal(marks([failed, { ...failed, summary: "y" }]), true);
+    assert.equal(marks([failed, call("bash", "y")]), false);
+    assert.match(line([failed, call("bash", "y")])[0]!, /^● Ran 2 commands .* 1 failed$/);
+});
+
+test("a row of file calls counts distinct files and marks a repeat", () => {
+    const actual = line([call("read", "a.ts"), call("read", "a.ts")]);
+    assert.deepEqual(actual, [`● Read 1 file (a.ts ${REPEAT_MARK}2)`]);
+});
+
+test("several different calls go by their brief names and a lone call by its summary", () => {
+    const npm = call("bash", "npm test -- --watch", { brief: "npm test" });
+    const git = call("bash", "git log --oneline", { brief: "git log" });
+    assert.deepEqual(line([npm]), ["● Ran (npm test -- --watch)"]);
+    assert.deepEqual(line([npm, git]), ["● Ran 2 commands (npm test, git log)"]);
+});
+
+test("two files that share a brief name are told by their summaries, two commands are not", () => {
+    const files = line([
+        call("read", "a/index.ts", { brief: "index.ts" }),
+        call("read", "b/index.ts", { brief: "index.ts" }),
+    ]);
+    const commands = line([
+        call("bash", "git log -1", { brief: "git log" }),
+        call("bash", "git log -2", { brief: "git log" }),
+    ]);
+    assert.deepEqual(files, ["● Read 2 files (a/index.ts, b/index.ts)"]);
+    assert.deepEqual(commands, [`● Ran 2 commands (git log ${REPEAT_MARK}2)`]);
+});
+
+test("names that do not fit are counted as +N within the width", () => {
+    const calls = ["alpha", "bravo", "charlie", "delta", "echo"].map((name) =>
+        call("read", `${name}.ts`),
+    );
+    const [actual] = line(calls, 44);
+    assert.equal(actual, "● Read 5 files (alpha.ts, bravo.ts, +3)");
 });
 
 test("a ledger row reads status mark, verb, count and summary, with an outcome flush right", () => {
@@ -228,4 +293,15 @@ test("a bare phrase with a noun counts several calls and leaves a lone call unco
     const [lone] = ledgerRows([call("bash", "a")]);
     assert.ok(plain(ledgerLine(theme(), several!, 80)).includes(`2 ${several!.phrase.many}`));
     assert.doesNotMatch(plain(ledgerLine(theme(), lone!, 80)), /\b1\b/);
+});
+
+test("a named notice gives its subject the entry's name and keeps what it said apart", () => {
+    const calls = activityCalls(theme(), {
+        title: "notice",
+        told: { verb: "Heard from", one: "agent", named: true },
+        entries: [{ id: "r1", name: "reviewer", status: "done", summary: "All good." }],
+    });
+    const actual = calls[0]!.subjects![0]!;
+    assert.equal(actual.label, "reviewer");
+    assert.equal(actual.said, "All good.");
 });

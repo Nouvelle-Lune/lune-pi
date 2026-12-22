@@ -3,6 +3,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
+import type { LuneActivityTold } from "../protocol.ts";
 import {
     inkText,
     meta,
@@ -18,7 +19,7 @@ import { fitSummary, singleLine, toolSummary } from "./tool/summary.ts";
 
 const ELLIPSIS = "…";
 
-/** Narrative mode tells each tool round as one digest line between the assistant's prose. */
+/** Narrative mode tells the work between the assistant's prose as a few ledger rows. */
 export const narrative = () => config.mode === "narrative";
 
 /**
@@ -117,6 +118,12 @@ export interface Phrase {
     readonly many: string;
     /** A lone call drops its count, so one command reads `Ran (npm test)`. */
     readonly bare?: boolean;
+    /** Counts what its calls name rather than the calls, so one file read twice is one file. */
+    readonly distinct?: boolean;
+    /** The phrase for calls of several kinds about one thing, such as a shell started and checked. */
+    readonly thread?: Phrase;
+    /** Sets what it is about to work, so that is under way until a later call or notice reports. */
+    readonly begins?: boolean;
 }
 const words = (done: string, live: string, one: string, many = `${one}s`): Phrase => ({
     done,
@@ -128,22 +135,35 @@ export const CALLS: Phrase = words("Called", "Calling", "tool");
 const COMMANDS: Phrase = { ...words("Ran", "Running", "command"), bare: true };
 const PATTERNS = words("Searched", "Searching", "pattern");
 const QUERIES = words("Searched", "Searching", "web query", "web queries");
-const AGENTS = (done: string, live: string) => words(done, live, "agent");
-const SHELLS = (done: string, live: string) => words(done, live, "shell");
+const AGENT = words("Worked with", "Working with", "agent");
+const SHELL = words("Ran", "Running", "shell");
+const THREADS: readonly Phrase[] = [AGENT, SHELL];
+const AGENTS = (done: string, live: string): Phrase => ({
+    ...words(done, live, AGENT.one),
+    thread: AGENT,
+});
+const SHELLS = (done: string, live: string): Phrase => ({
+    ...words(done, live, SHELL.one),
+    thread: SHELL,
+});
+const THINGS = (...told: Parameters<typeof words>): Phrase => ({
+    ...words(...told),
+    distinct: true,
+});
 const QUESTIONS = (done: string, live: string) => words(done, live, "question");
 const NOTES = (done: string, live: string) => words(done, live, "memory note");
 /** A bash call that leaves its command running starts a shell rather than running a command. */
-const BACKGROUND = SHELLS("Started", "Starting");
+const BACKGROUND: Phrase = { ...SHELLS("Started", "Starting"), begins: true };
 // Keyed by base name, so namespaced calls such as `fs.read` read the same as built-in tools.
 const PHRASES = new Map<string, Phrase>([
-    ["read", words("Read", "Reading", "file")],
+    ["read", THINGS("Read", "Reading", "file")],
     // A narrative edit keeps its own card; these name the edits a script such as codemode ran.
-    ["edit", words("Updated", "Updating", "file")],
-    ["write", words("Wrote", "Writing", "file")],
+    ["edit", THINGS("Updated", "Updating", "file")],
+    ["write", THINGS("Wrote", "Writing", "file")],
     ["codemode", words("Ran", "Running", "script")],
     ["grep", PATTERNS],
     ["find", PATTERNS],
-    ["ls", words("Listed", "Listing", "directory", "directories")],
+    ["ls", THINGS("Listed", "Listing", "directory", "directories")],
     ["web_search", QUERIES],
     ["brave_web_search", QUERIES],
     ["tool_search", words("Searched", "Searching", "tool query", "tool queries")],
@@ -151,8 +171,8 @@ const PHRASES = new Map<string, Phrase>([
     ["powershell", COMMANDS],
     ["background_shell", SHELLS("Checked", "Checking")],
     ["kill_background_shell", SHELLS("Stopped", "Stopping")],
-    ["subagent_start", AGENTS("Started", "Starting")],
-    ["subagent_send", AGENTS("Messaged", "Messaging")],
+    ["subagent_start", { ...AGENTS("Started", "Starting"), begins: true }],
+    ["subagent_send", { ...AGENTS("Messaged", "Messaging"), begins: true }],
     ["subagent_status", AGENTS("Checked", "Checking")],
     ["subagent_stop", AGENTS("Stopped", "Stopping")],
     ["subagent_archive", AGENTS("Archived", "Archiving")],
@@ -169,6 +189,14 @@ export function phrase(name: string, background = false): Phrase {
     const base = baseName(name);
     if (background && COMMANDS === PHRASES.get(base)) return BACKGROUND;
     return PHRASES.get(base) ?? CALLS;
+}
+
+/** The phrase a notice's owner tells it by, on the thread of the calls about the same thing. */
+export function toldPhrase({ verb, one, many }: LuneActivityTold): Phrase {
+    return {
+        ...words(verb, verb, one, many),
+        thread: THREADS.find((thread) => thread.one === one),
+    };
 }
 
 /**

@@ -112,7 +112,7 @@ function fitArg(word: string): string {
     const slash = tail.indexOf("/");
     return `…${slash > 0 && slash < tail.length / 2 ? tail.slice(slash) : tail}`;
 }
-// A pipeline reads as one command. Navigation and bare echo labels only frame the real
+// A pipeline reads as one command. Navigation and bare echo or printf labels only frame the real
 // commands, so they should not take a visible slot from them.
 function shellUnits(command: string): ShellPart[][] {
     const units: ShellPart[][] = [];
@@ -125,7 +125,8 @@ function shellUnits(command: string): ShellPart[][] {
 function isNoise(unit: ShellPart[]): boolean {
     const tokens = unit.length === 1 ? unit[0]!.tokens : [];
     return (
-        tokens[0] === "cd" || (tokens[0] === "echo" && !tokens.some((word) => /^\d*>/.test(word)))
+        tokens[0] === "cd" ||
+        (["echo", "printf"].includes(tokens[0]!) && !tokens.some((word) => /^\d*>/.test(word)))
     );
 }
 function summarizeCommand(tokens: string[], depth: number): string {
@@ -194,6 +195,49 @@ function summarizeShell(command: string, depth: number): string {
     }
     const suffix = hiddenCount(texts.length - 1);
     return singleLine(clip(texts[0] ?? "", SUMMARY_WIDTH - suffix.length) + suffix);
+}
+
+/** The words that still name a command, such as `npm run build`. */
+const NAME_WORDS = 3;
+const PLAIN_WORD = /^[\w@.-]+$/;
+// Shell syntax around a command, and commands that only set up or label the ones after them.
+const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "("]);
+const SETUP = new Set([
+    ...["cd", "echo", "printf", "set", "export", "unset", "trap", "sleep", "wait"],
+    ...["[", "[[", "test", "for", "case", "done", "fi", "esac", "}", ")"],
+]);
+/** A command's words from its program on, without the keywords and assignments before it. */
+function commandWords(tokens: readonly string[]): readonly string[] {
+    const start = tokens.findIndex((word) => !KEYWORDS.has(word) && !/^\w+=/.test(word));
+    return start < 0 ? [] : tokens.slice(start);
+}
+/**
+ * What a command is called where a row names several: its program and the plain words after it,
+ * such as `git log`, `npm run build` or `python3 build.py`; a path reads as its last segment.
+ */
+export function commandName(command: string, depth = 0): string {
+    const words = shellUnits(command)
+        .map((unit) => commandWords(unit[0]!.tokens))
+        .find(([program]) => program && !SETUP.has(program));
+    if (!words) return commandSummary(command);
+    const script = words.findIndex((word) => /^-[a-z]*c$/.test(word));
+    if (/(?:^|\/)(?:ba|z|fi)?sh$/.test(words[0]!) && script > 0 && depth < 2)
+        return commandName(words[script + 1] ?? "", depth + 1);
+    const name: string[] = [];
+    for (const word of words.slice(0, NAME_WORDS)) {
+        const last = singleLine(word.split("/").findLast(Boolean));
+        if (word.startsWith("-") || !PLAIN_WORD.test(last)) break;
+        name.push(clip(last, ARG_WIDTH));
+    }
+    return name.join(" ") || commandSummary(command);
+}
+/** A call's name where a row tells several: a file without its folders, a pattern without its path. */
+export function toolBrief(name: string, args: Record<string, unknown>, cwd?: string): string {
+    if (typeof args.command === "string") return commandName(args.command);
+    const pattern = singleLine(args.pattern);
+    if (pattern) return pattern;
+    const path = singleLine(args.path ?? args.file_path);
+    return path.split(/[\\/]/).findLast(Boolean) ?? toolSummary(name, args, cwd);
 }
 
 export function toolSummary(name: string, args: Record<string, unknown>, cwd?: string): string {

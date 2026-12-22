@@ -52,14 +52,14 @@ export function createThemePanel(header: HeaderOptions) {
             field("mode", {
                 label: "Style · Tool display",
                 description:
-                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells each round as ledger rows between the replies, with each change under its own heading; off restores native Pi rendering. Requires Core theme to be enabled.",
+                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells the work between the replies as one row per kind of action, with each change under its own heading; off restores native Pi rendering. Requires Core theme to be enabled.",
                 choices: [
                     { value: "on", label: "on", description: "Lune cards and rich diffs" },
                     { value: "compact", label: "compact", description: "Collapsed tool rounds" },
                     {
                         value: "narrative",
                         label: "narrative",
-                        description: "Ledger rows and change summaries",
+                        description: "One row per kind of action, and change summaries",
                     },
                     { value: "off", label: "off", description: "Native Pi tools" },
                 ],

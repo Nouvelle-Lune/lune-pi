@@ -7,14 +7,16 @@ All notable changes are documented here using
 
 ### Added
 
-- **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The tool
-  calls between two pieces of prose show as ledger rows on the spine, such as
-  `● Read 3 files (greet.ts, app.ts, …)` or `● Ran (npm test)`. The verb takes its stage color and
-  the mark shows the outcome. Neighbouring calls of one kind share a row, a name repeated in it
-  reads once with a count, such as `(app.ts ×2)`, and a running row shows the elapsed time. A
-  stretch of more than four rows keeps its first two and its last, and folds the rest into
-  `… 9 more actions (…) …` with `[+] more`. Calls inside `codemode` and parallel tool uses show
-  as rows of their own, even when their arguments were cut short. Edit and write calls get their
+- **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The work
+  between two pieces of prose shows as one row per kind of action on the spine, such as
+  `● Read 3 files (greet.ts, app.ts ×2, +1)` or `● Ran 6 commands (git log, rg ×3, npm test, ls)`,
+  however the calls took turns. The verb takes its stage color, a running row shows the elapsed
+  time, and outcomes line up on the right; a row where only some calls failed keeps its settled
+  mark and counts them, such as `1 failed`. A background shell or a subagent is told once: its
+  start, checks and closing notice share one row that goes by its label, such as
+  `● Ran 3 shells (build, watch tests, +1) 1 running`. `[+] more` on the first row lists every
+  call and notice in the order it came. Calls inside `codemode` and parallel tool uses count
+  like any other, even when their arguments were cut short. Edit and write calls get their
   own heading, `● Update(path)` or `● Write(path)`, with `⎿ Added 2 lines, removed 1 line` or
   `⎿ Wrote 85 lines to path` under it, and no blank rows around them. Edits in a row to the same
   file share one heading, with one `⎿` row each. Opening one shows its diff right under that
@@ -23,9 +25,9 @@ All notable changes are documented here using
   tool across several files also share one heading, such as `● Write(4 files)` or
   `● Update(3 files)`, and each `⎿` row names its own file, such as
   `⎿ Added 3 lines, removed 1 line in src/a.ts`, with its own `[+] more`; a running one reads
-  `⎿ Writing src/b.ts…`. Notices from Lune extensions, such
-  as a finished background shell or a subagent's reply, show as one row on the spine, such as
-  `● Finished 1 shell (npm test) exit 0 · 1m 1s`, and `[+] more` opens the full notice. A
+  `⎿ Writing src/b.ts…`. A notice from a Lune extension that
+  no call came before, such as a subagent's reply that starts a turn, shows as its own row, and
+  `[+] more` opens the full notice there or in the opened list. A
   background-shell card shows only its job line. Each turn has one
   `✻ Thought for 12.4s (first line)` heading for all of its thinking. The subject in parentheses
   is the first line of the turn's first thought, cut to fit. Opening it shows every thought, and

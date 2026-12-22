@@ -26,8 +26,8 @@ import {
 } from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { framedRow, HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "./cards.ts";
-import { isLive, ledgerLine, type LedgerRow } from "./ledger.ts";
-import { narrative, type Phrase } from "./narrative.ts";
+import { isLive, ledgerLine, type LedgerCall, type LedgerRow } from "./ledger.ts";
+import { narrative, toldPhrase } from "./narrative.ts";
 import { SPINE_GUTTER, spineRail, spineSlot, type SpineSlot } from "./spine.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
 import { attentionCounts, formatDuration, renderToolLine } from "./tool/presentation.ts";
@@ -36,6 +36,34 @@ import { attentionCounts, formatDuration, renderToolLine } from "./tool/presenta
 const BODY_INDENT = "    ";
 // Collapsed rows hang under the heading, past the tree gutter.
 const ROW_INDENT = "   ";
+
+/**
+ * An activity's entries as ledger calls. `nameOf` gives the name an earlier call told an entry's
+ * subject by, so a finished shell keeps the label it started with.
+ */
+export function activityCalls(
+    theme: Theme,
+    { entries, told, stage }: LuneActivity,
+    nameOf?: (id: string) => string | undefined,
+): LedgerCall[] {
+    const phrase = told && toldPhrase(told);
+    return entries.map(({ id, name, summary = "", status, detail, durationMs, ...entry }) => {
+        const said = told?.named ? summary : undefined;
+        const label = told?.named ? name : ((id && nameOf?.(id)) ?? summary);
+        return {
+            name,
+            status,
+            summary: said ? `${label}: ${said}` : label,
+            phrase,
+            stage: validStage(entry.stage) ?? validStage(stage),
+            ...(id && { subjects: [{ id, label, said, status, detail, durationMs }] }),
+            detail:
+                !id && entries.length === 1
+                    ? meta(theme, [detail, formatDuration(durationMs)]) || undefined
+                    : undefined,
+        };
+    });
+}
 
 interface ActivityState {
     /** Pi's global expand toggle when the state was last synced. */
@@ -127,6 +155,10 @@ export class ActivityCard implements Component {
         // A narrative transcript seats the card on its spine: collapsed as one ledger row, open as
         // its box hung from the rail inside a turn.
         const slot = narrative() ? spineSlot() : undefined;
+        if (slot?.ask) {
+            slot.ask(this.activity, this.state.expanded);
+            return [];
+        }
         const seat = slot && (!this.state.expanded || slot.continued) ? slot : undefined;
         if (seat) seat.seated = true;
         const key = [
@@ -138,6 +170,7 @@ export class ActivityCard implements Component {
             this.hovered,
             this.hoveredOutput,
             seat?.lead,
+            ...(seat ? this.activity.entries.map(({ id }) => id && seat.nameOf?.(id)) : []),
         ];
         const previous = this.rendered?.key;
         if (previous?.every((value, index) => value === key[index])) return this.rendered!.lines;
@@ -156,31 +189,12 @@ export class ActivityCard implements Component {
         }
         const theme = this.theme;
         const safeWidth = Math.max(1, width - 1);
-        const { entries, told, title } = this.activity;
-        const phrase: Phrase = told
-            ? {
-                  done: told.verb,
-                  live: told.verb,
-                  one: told.one,
-                  many: told.many ?? `${told.one}s`,
-              }
-            : { done: title, live: title, one: "", many: "", bare: true };
+        const { title } = this.activity;
+        const calls = activityCalls(theme, this.activity, slot.nameOf);
         const row: LedgerRow = {
-            phrase,
-            live: entries.some((entry) => isLive(entry.status)),
-            calls: entries.map((entry) => ({
-                name: entry.name,
-                status: entry.status,
-                summary:
-                    told?.named && entry.summary
-                        ? `${entry.name}: ${entry.summary}`
-                        : (entry.summary ?? ""),
-                stage: validStage(entry.stage) ?? validStage(this.activity.stage),
-                detail:
-                    entries.length === 1
-                        ? meta(theme, [entry.detail, formatDuration(entry.durationMs)]) || undefined
-                        : undefined,
-            })),
+            phrase: calls[0]?.phrase ?? { done: title, live: title, one: "", many: "", bare: true },
+            live: calls.some((call) => isLive(call.status)),
+            calls,
         };
         this.header.reset();
         this.hints.length = 0;

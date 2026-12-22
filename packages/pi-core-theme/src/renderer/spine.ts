@@ -13,6 +13,7 @@ import {
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
+import type { LuneActivity } from "../protocol.ts";
 import { stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 
@@ -151,6 +152,13 @@ export interface SpineSlot {
     readonly continued: boolean;
     /** Set by the surface that took the slot, so the notice drops Pi's gap above it. */
     seated: boolean;
+    /** What the transcript calls the subject an entry reports on, once a call has named it. */
+    readonly nameOf?: (id: string) => string | undefined;
+    /**
+     * A round asks the notice for its activity, to tell it among its own rows, instead of having
+     * it draw; `open` is true while the notice shows its full box.
+     */
+    readonly ask?: (activity: LuneActivity, open: boolean) => void;
 }
 
 let currentSlot: SpineSlot | undefined;

@@ -15,6 +15,7 @@ const LUNE_TOOL_PRESENTERS = Symbol.for("@lune_99/pi-core-theme/tool-presenter/v
 
 interface PresenterContext {
     readonly args: Record<string, unknown>;
+    readonly toolCallId?: string;
     readonly result?: {
         readonly content: readonly { readonly type: string; readonly text?: string }[];
         readonly details?: unknown;
@@ -102,6 +103,7 @@ describe("bash presenter", () => {
             summary: "build · npm run build --workspace=core",
             detail: "↗ background · /shell",
             detailTone: "muted",
+            subjects: [{ id: "call-bg", label: "build" }],
         });
         assert.deepEqual(presenters.expanded("bash", context), {
             blocks: [
@@ -131,11 +133,13 @@ describe("bash presenter", () => {
             summary: "sleep 30",
             detail: "↗ background · /shell",
             detailTone: "muted",
+            subjects: [{ id: "call-sleep" }],
         });
 
         // Before the call answers only the args exist; Pi still asks for the row it is drawing.
         const partial: PresenterContext = {
             args: { command: "npm run dev", mode: "background", label: "dev" },
+            toolCallId: "call-dev",
             isPartial: true,
         };
 
@@ -144,6 +148,8 @@ describe("bash presenter", () => {
             summary: "dev · npm run dev",
             detail: "↗ background · /shell",
             detailTone: "muted",
+            // The call's own id is the one its job will take.
+            subjects: [{ id: "call-dev", label: "dev" }],
         });
         assert.deepEqual(presenters.expanded("bash", partial), {
             blocks: [
@@ -213,6 +219,11 @@ describe("background_shell presenter", () => {
             stage: "run",
             summary: "watch · echo done +1",
             detail: "1 running · 1 completed · 1 unknown",
+            subjects: [
+                { id: "call-a", label: "watch", status: "running", detail: "running" },
+                { id: "call-b", label: undefined, status: "done", detail: "completed" },
+                { id: "call-ghost", label: undefined, status: undefined, detail: undefined },
+            ],
         });
     });
 
@@ -224,7 +235,17 @@ describe("background_shell presenter", () => {
                 args: { jobs: [{ jobID: "call-a" }, { jobID: "call-b" }] },
                 isPartial: true,
             }),
-            { stage: "run", summary: "call-a · call-b", detail: undefined },
+            {
+                stage: "run",
+                summary: "call-a · call-b",
+                detail: undefined,
+                subjects: ["call-a", "call-b"].map((id) => ({
+                    id,
+                    label: undefined,
+                    status: undefined,
+                    detail: undefined,
+                })),
+            },
         );
     });
 
@@ -301,6 +322,7 @@ describe("kill_background_shell presenter", () => {
             summary: "server",
             detail: "killed",
             detailTone: "warning",
+            subjects: [{ id: "call-k", label: "server", status: "cancelled", detail: "killed" }],
         });
         assert.deepEqual(presenters.expanded("kill_background_shell", context), {
             blocks: [
@@ -341,6 +363,7 @@ describe("kill_background_shell presenter", () => {
             summary: "echo done",
             detail: "not running",
             detailTone: "muted",
+            subjects: [{ id: "call-c", label: undefined, status: undefined, detail: undefined }],
         });
         assert.deepEqual(presenters.expanded("kill_background_shell", context), {
             blocks: [
@@ -372,6 +395,9 @@ describe("kill_background_shell presenter", () => {
             summary: "call-ghost",
             detail: "unknown",
             detailTone: "muted",
+            subjects: [
+                { id: "call-ghost", label: undefined, status: undefined, detail: undefined },
+            ],
         });
         assert.deepEqual(presenters.expanded("kill_background_shell", context), {
             blocks: [{ kind: "meta", items: [{ label: "job", value: "call-ghost" }] }],
@@ -475,6 +501,7 @@ describe("presenter hardening", () => {
             stage: "run",
             summary: "build tail",
             detail: "1 running",
+            subjects: [{ id: "call-a", label: "build tail", status: "running", detail: "running" }],
         });
 
         const expanded = presenters.expanded("background_shell", context) as {
@@ -510,6 +537,7 @@ describe("presenter hardening", () => {
             stage: "run",
             summary: "calla b",
             detail: "1 completed",
+            subjects: [{ id: "calla b", label: undefined, status: "done", detail: "completed" }],
         });
         assert.deepEqual(presenters.expanded("background_shell", context), {
             blocks: [
@@ -532,7 +560,11 @@ describe("presenter hardening", () => {
 
         assert.deepEqual(
             presenters.heading("bash", context),
-            { stage: "run", summary: "build · npm run build" },
+            {
+                stage: "run",
+                summary: "build · npm run build",
+                subjects: [{ id: "call-bg", label: "build" }],
+            },
             "the neutral background hint must give way to the red error summary",
         );
 
@@ -545,6 +577,7 @@ describe("presenter hardening", () => {
             summary: "build · npm run build",
             detail: "↗ background · /shell",
             detailTone: "muted",
+            subjects: [{ id: "call-bg", label: "build" }],
         });
     });
 
@@ -566,6 +599,9 @@ describe("presenter hardening", () => {
                 stage: "run",
                 summary: "call-a",
                 detail: "no jobs",
+                subjects: [
+                    { id: "call-a", label: undefined, status: undefined, detail: undefined },
+                ],
             });
             assert.deepEqual(presenters.expanded("background_shell", context), {
                 blocks: [
@@ -597,6 +633,7 @@ describe("presenter hardening", () => {
                 summary: "call-k",
                 detail: undefined,
                 detailTone: "muted",
+                subjects: [],
             });
         }
         assert.equal(
@@ -618,6 +655,7 @@ describe("presenter hardening", () => {
                 summary: "npm test",
                 detail: "↗ background · /shell",
                 detailTone: "muted",
+                subjects: [],
             },
         );
         assert.equal(
