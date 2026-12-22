@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **Idle modules step aside.** A module with nothing to tell, such as Ask without a question, stays
+  out of the row until something happens or you press Down to focus the dock. Focus starts on a
+  module that has something to show.
+- **Running modules keep moving.** The dock redraws once a second while a module works, so its moon
+  turns and its clock counts. It rests again when the work ends.
+- **Modules keep their full text while it fits.** The width is shared out evenly only when the
+  modules do not fit side by side, so a short neighbor no longer cuts a longer one.
 - **Token speed measures decoding only.** `tok/s` now counts the output tokens after the first one
   over the time from the first streamed content to the end of the response, so the wait for the
   first token no longer lowers it. Reasoning a provider never streams is left out with that wait.

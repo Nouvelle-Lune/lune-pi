@@ -86,10 +86,14 @@ export class DockView {
         const available = Math.max(0, width - overhead);
         const pointer = selected >= 0 ? highlight(theme, theme.fg("accent", "❯")) : "";
 
-        const cells = entries.slice(this.start, end).map((entry, index) => {
+        const visible = entries.slice(this.start, end);
+        // Cells that fit side by side keep their full text; only a crowded row shares out its width.
+        const whole = visible.map((entry) => renderCellText(entry, mode, available));
+        const fits = whole.reduce((sum, text) => sum + visibleWidth(text), 0) <= available;
+        const cells = visible.map((entry, index) => {
             // Leftmost cells absorb the remainder so allocation stays independent of the selection.
             const allocated = Math.floor(available / count) + (index < available % count ? 1 : 0);
-            const text = renderCellText(entry, mode, allocated);
+            const text = fits ? whole[index]! : renderCellText(entry, mode, allocated);
             const active = entry.id === selectedId;
             // Reuse the gutter or separator's final blank column instead of adding space to a cell.
             const prefix =

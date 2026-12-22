@@ -198,6 +198,8 @@ test("beforeTree keeps the runs running when asked to", async (t) => {
 });
 
 test("a run kept running on a tree navigation shows in the Dock as running on another branch", async (t) => {
+    // A fixed clock gives the run's start time and the phase of its moon.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const base = baseEntry(fx);
@@ -233,7 +235,7 @@ test("a run kept running on a tree navigation shows in the Dock as running on an
 
     assert.equal(run.state, "running");
     assert.equal(manager.branchRuns().length, 0);
-    assert.equal(detail, "◐ Agents · 1 running · 1 on another branch");
+    assert.equal(detail, "◐ Agents · run-1 · 0s · 1 on another branch");
 });
 
 test("beforeTree cancels the navigation when the dialog is cancelled", async (t) => {

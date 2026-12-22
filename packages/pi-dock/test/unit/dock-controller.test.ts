@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 
-import type { LuneDockSnapshot } from "@lune_99/pi-lune-extensions-core/dock";
+import { DOCK_TICK_MS, type LuneDockSnapshot } from "@lune_99/pi-lune-extensions-core/dock";
 import { createDockRegistry, type DockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
 
 import { DockComponent, DockController, WIDGET_ID } from "../../src/dock-controller.ts";
@@ -48,6 +48,11 @@ function registerContribution(
         activate: options.activate ?? (() => undefined),
     });
 }
+
+const idleSnapshot = (text: string): LuneDockSnapshot => ({
+    ...textSnapshot(text),
+    state: "idle",
+});
 
 function componentOf(ui: FakeDockUi): DockComponent {
     assert.ok(
@@ -178,6 +183,95 @@ describe("dock controller", () => {
         assert.equal(dockRowOf(component, 80).trim(), "claude-test · medium", "no cell may remain");
         assert.equal(ui.sendInput(keys.down), undefined);
         assert.equal(ui.tui.focusedComponent, editor);
+    });
+
+    it("leaves an idle item out of the row until the dock has focus", async () => {
+        const { ui, ctx, registry } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => idleSnapshot("shells"),
+        });
+        registerContribution(registry, ctx.ui, "questions");
+        await settle();
+        const component = componentOf(ui);
+
+        assert.match(dockRowOf(component), /^│ questions +│/);
+        focusDock(ui);
+        assert.match(dockRowOf(component), /^│ shells │❯questions +│/);
+        component.handleInput(keys.escape);
+        assert.match(dockRowOf(component), /^│ questions +│/);
+    });
+
+    it("starts focus on the first item that is not idle, also over an idle selection", async () => {
+        const { ui, ctx, registry, controller } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => idleSnapshot("shells"),
+        });
+        registerContribution(registry, ctx.ui, "agents", {
+            snapshot: () => idleSnapshot("agents"),
+        });
+        registerContribution(registry, ctx.ui, "questions");
+        await settle();
+
+        const component = focusDock(ui);
+        assert.equal(controller.selectedId, "questions");
+        component.handleInput(keys.home);
+        component.handleInput(keys.escape);
+        focusDock(ui);
+
+        assert.equal(controller.selectedId, "questions");
+    });
+
+    it("enters focus on the first item when every item is idle", async () => {
+        const { ui, ctx, registry, controller } = createTestContext();
+        for (const id of ["shells", "agents"])
+            registerContribution(registry, ctx.ui, id, { snapshot: () => idleSnapshot(id) });
+        await settle();
+
+        const component = focusDock(ui);
+
+        assert.equal(controller.selectedId, "shells");
+        assert.match(dockRowOf(component), /❯shells │ agents/);
+    });
+
+    it("redraws once a tick while an item runs, and stops when none runs", async (t) => {
+        t.mock.timers.enable({ apis: ["setInterval"] });
+        const { ui, ctx, registry } = createTestContext();
+        let publish!: (snapshot: LuneDockSnapshot) => void;
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => ({ ...textSnapshot("shells"), state: "running" }),
+            subscribe: (listener) => {
+                publish = listener;
+                return () => {};
+            },
+        });
+        await settle();
+        const redraws = (ms: number) => {
+            const before = ui.tui.renderRequests;
+            t.mock.timers.tick(ms);
+            return ui.tui.renderRequests - before;
+        };
+
+        assert.equal(redraws(DOCK_TICK_MS - 1), 0);
+        assert.equal(redraws(1), 1);
+        assert.equal(redraws(DOCK_TICK_MS), 1);
+        publish(textSnapshot("settled"));
+        await settle();
+        assert.equal(redraws(DOCK_TICK_MS * 3), 0);
+    });
+
+    it("stops redrawing a running item once detached", async (t) => {
+        t.mock.timers.enable({ apis: ["setInterval"] });
+        const { ui, ctx, registry, controller } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => ({ ...textSnapshot("shells"), state: "running" }),
+        });
+        await settle();
+
+        controller.detach();
+        const before = ui.tui.renderRequests;
+        t.mock.timers.tick(DOCK_TICK_MS * 3);
+
+        assert.equal(ui.tui.renderRequests, before);
     });
 
     it("moves the selection with Left and Right and wraps around both ends", () => {

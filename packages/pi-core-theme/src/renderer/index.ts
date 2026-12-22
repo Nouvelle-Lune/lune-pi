@@ -26,6 +26,7 @@ import {
 import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } from "./transcript.ts";
 import { installThinking } from "./thinking.ts";
 import { installUserMessages } from "./user-message.ts";
+import { installPinnedMessage } from "./pinned-message.ts";
 import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
@@ -176,7 +177,8 @@ export function createThemeRendererHost(
                 },
                 () => turnStart,
             );
-            const userMessages = installUserMessages(current, () => tui);
+            const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
+            const pinnedMessage = installPinnedMessage(() => tui, userMessages.renderPinned);
             controls = {
                 activity,
                 toggleTool: groups.toggleTool,
@@ -275,10 +277,13 @@ export function createThemeRendererHost(
                     };
                 }
                 syncMouse();
+                pinnedMessage.sync();
                 return {
                     render: () => [],
                     invalidate() {
                         hover.clear();
+                        // Pi invalidates every component right after it switched its screen mode.
+                        pinnedMessage.sync();
                     },
                 };
             });
@@ -390,6 +395,7 @@ export function createThemeRendererHost(
                     outputBrowser.dispose();
                     for (const unsubscribe of subscriptions.splice(0).reverse()) unsubscribe();
                     expansion.collapse();
+                    pinnedMessage.dispose();
                     userMessages.dispose();
                     thinking.dispose();
                     groups.dispose();

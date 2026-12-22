@@ -15,12 +15,22 @@ export { LUNE_DOCK_PROTOCOL_VERSION } from "./types.ts";
 export type {
     LuneDockDisplayMode,
     LuneDockSnapshot,
+    LuneDockState,
     LuneDockProvider,
     LuneDockHost,
     IndependentDock,
     DockDefinition,
     DockHandle,
 } from "./types.ts";
+
+const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
+/** How often a host redraws a running item; its moon turns one phase each time. */
+export const DOCK_TICK_MS = 1000;
+
+/** The mark of a running item. Read it on every render, so it turns as the host redraws. */
+export function dockMoon(now = Date.now()): string {
+    return MOON_PHASES[Math.floor(now / DOCK_TICK_MS) % MOON_PHASES.length]!;
+}
 
 /**
  * Build a contributor adapter; the shared Dock service is discovered on attach.

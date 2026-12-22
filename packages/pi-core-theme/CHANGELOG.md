@@ -50,6 +50,14 @@ All notable changes are documented here using
   by prose, and an open turn keeps its rail beside the prose until it closes. Reopened sessions
   show `Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.
+- **Your message stays at the top of the screen.** In fullscreen, a user message that scrolls off
+  the top keeps its place there, with a thin line under it, for as long as its turn is on screen.
+  Scrolling back into an older turn shows that turn's message, the next message pushes it out on
+  its way up, and nothing is pinned when no message is above the screen. It takes up to three rows
+  of its own, so it covers no text; a longer message ends in a count such as `+23 lines`. Screens
+  under 16 rows and regular mode, where the terminal does the scrolling, pin nothing.
+- **Long user messages fold.** A message of more than 12 lines shows its first 8 and `+18 lines`.
+  `[+] more`, or Pi's tool-output toggle, opens the rest.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
   and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is
@@ -92,11 +100,14 @@ All notable changes are documented here using
   duplicating `[X] failed` / `[?] waiting` / `cancelled` tags. All ten bundled palettes define
   explicit stage, surface and control-border tokens; external Pi themes fall back to syntax and
   theme roles.
-- **Lunar Spine transcript layout and `YOU ❯` user bands.** User messages render as full-width
-  raised bands anchored by an accent `YOU ❯` gutter (keeping Pi's OSC 133 prompt zones and
-  Markdown links). Assistant turns connect thinking, tool rows, tool groups and diffs along a
-  continuous vertical spine (`◐` → `│` → `╰─`) into indented replies, with right-aligned tool
-  metadata and `[+] more` / `[-] less` disclosure hints.
+- **Lunar Spine transcript layout and `YOU ❯` messages.** A user message opens its turn's spine as
+  `╭─ YOU ❯`, on the terminal's own background and with the time it was sent on the right, and
+  keeps Pi's OSC 133 prompt zones and Markdown links. The rail runs from it down into the reply.
+  In the `narrative` tool display, a message sent while the agent works joins the turn as
+  `├─ YOU ❯`, so the turn keeps one thought heading and one closing total. Assistant turns connect
+  thinking, tool rows, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)
+  into indented replies, with right-aligned tool metadata and `[+] more` / `[-] less` disclosure
+  hints.
 - **Lune design language across the interface.** Open cards and expanded tool groups sit on the
   raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
   active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`

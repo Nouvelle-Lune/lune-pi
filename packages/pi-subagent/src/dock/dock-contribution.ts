@@ -1,7 +1,8 @@
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import {
     createDockContribution,
+    dockMoon,
     type DockHandle,
     type IndependentDock,
     type LuneDockSnapshot,
@@ -42,6 +43,8 @@ const STATUS_RANKS: ReadonlyArray<readonly [DockStatus, number]> = [
 const ELSEWHERE_RANK = 6;
 const LATEST_RANK = 1;
 const HINT_RANK = 0;
+/** The longest name of the one running run, so a long title leaves room for the other items. */
+const NAME_WIDTH = 28;
 
 /**
  * The Dock item of the unarchived runs on the current branch, and of unarchived runs on other
@@ -132,12 +135,17 @@ export class SubagentDockContribution {
     private snapshot(theme: Theme): LuneDockSnapshot {
         const { here, elsewhere } = this.runs();
         const runs = [...here, ...elsewhere];
-        const summary = this.summary(runs, elsewhere.length, theme);
+        const summary = () => this.summary(runs, elsewhere.length, theme);
 
         return {
-            base: this.line(runs, theme, []),
+            base: this.line(runs, theme, () => []),
             detail: this.line(runs, theme, summary),
-            full: this.line(runs, theme, [...summary, ...this.latest(runs, theme)]),
+            full: this.line(runs, theme, () => [...summary(), ...this.latest(runs, theme)]),
+            state: runs.some((run) => run.state === "running")
+                ? "running"
+                : runs.length > 0
+                  ? undefined
+                  : "idle",
         };
     }
 
@@ -150,7 +158,7 @@ export class SubagentDockContribution {
             return undefined;
         }
 
-        return this.line(runs, theme, [
+        return this.line(runs, theme, () => [
             ...this.summary(runs, elsewhere.length, theme),
             ...this.latest(runs, theme),
             { text: theme.fg("dim", "/agents to open"), rank: HINT_RANK },
@@ -158,17 +166,25 @@ export class SubagentDockContribution {
     }
 
     /** `◐ Agents · 2 running · 1 done` with every part that fits, down to the marker alone. */
-    private line(runs: readonly Run[], theme: Theme, parts: readonly RankedPart[]): Component {
-        const [color, symbol] = this.marker(runs);
-        const marker = theme.fg(color, symbol);
+    private line(
+        runs: readonly Run[],
+        theme: Theme,
+        parts: () => readonly RankedPart[],
+    ): Component {
         const separator = theme.fg("muted", " · ");
 
         return {
-            render: (width) => [
-                fitRanked(parts, width, (texts) =>
-                    [`${marker} Agents`, ...texts].join(separator),
-                ) ?? marker,
-            ],
+            // The moon and the clock of a running run move on between snapshots.
+            render: (width) => {
+                const [color, symbol] = this.marker(runs);
+                const marker = theme.fg(color, symbol);
+
+                return [
+                    fitRanked(parts(), width, (texts) =>
+                        [`${marker} Agents`, ...texts].join(separator),
+                    ) ?? marker,
+                ];
+            },
             invalidate() {},
         };
     }
@@ -189,8 +205,22 @@ export class SubagentDockContribution {
             counts.set(status, (counts.get(status) ?? 0) + 1);
         }
 
-        const parts = STATUS_RANKS.filter(([status]) => counts.has(status)).map(
-            ([status, rank]) => ({ text: muted(`${counts.get(status)} ${status}`), rank }),
+        const only = onlyRunning(runs);
+
+        const parts = STATUS_RANKS.filter(([status]) => counts.has(status)).flatMap(
+            ([status, rank]) =>
+                status === "running" && only
+                    ? [
+                          {
+                              text: truncateToWidth(muted(only.run.title), NAME_WIDTH, muted("…")),
+                              rank: LATEST_RANK,
+                          },
+                          {
+                              text: muted(`${Math.floor((Date.now() - only.since) / 1000)}s`),
+                              rank,
+                          },
+                      ]
+                    : [{ text: muted(`${counts.get(status)} ${status}`), rank }],
         );
 
         if (elsewhere > 0) {
@@ -205,7 +235,7 @@ export class SubagentDockContribution {
         return parts;
     }
 
-    /** `latest: reviewer done`: the run whose turn started or ended last. */
+    /** `latest: reviewer done`: the run whose turn started or ended last, unless the line names it. */
     private latest(runs: readonly Run[], theme: Theme): RankedPart[] {
         let latest: Run | undefined;
         let latestAt = -Infinity;
@@ -219,7 +249,7 @@ export class SubagentDockContribution {
             }
         }
 
-        return latest
+        return latest && latest !== onlyRunning(runs)?.run
             ? [
                   {
                       text: theme.fg("muted", `latest: ${latest.title} ${dockStatus(latest)}`),
@@ -239,7 +269,7 @@ export class SubagentDockContribution {
         }
 
         if (runs.some((run) => run.state === "running")) {
-            return ["warning", "◐"];
+            return ["warning", dockMoon()];
         }
 
         // Settled with failures: green would claim success, and red stays for new failures.
@@ -253,6 +283,14 @@ export class SubagentDockContribution {
 
         return ["dim", "○"];
     }
+}
+
+/** One run at work goes by its name and clock; several, or one without a start time, as a count. */
+function onlyRunning(runs: readonly Run[]): { run: Run; since: number } | undefined {
+    const running = runs.filter((run) => run.state === "running");
+    const since = Date.parse(running[0]?.turnStartedAt ?? "");
+
+    return running.length === 1 && !Number.isNaN(since) ? { run: running[0]!, since } : undefined;
 }
 
 /** One status per run: the session's state, and the last report once the session is idle. */

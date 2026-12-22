@@ -61,5 +61,6 @@ test("a running run counts from the start of its current turn, which can be late
         .find((entry) => entry.id === SUBAGENT_CONTRIBUTION_ID)!;
     const line = mounted.snapshot.full!.render(300)[0]!;
 
-    assert.match(line, new RegExp(`latest: ${runA.name} running$`));
+    // A is the latest run and the line already names it; a latest part would name B instead.
+    assert.match(line, new RegExp(` Agents · ${runA.name} · \\d+s · 1 done$`));
 });

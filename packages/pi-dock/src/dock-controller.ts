@@ -12,7 +12,7 @@ import {
     type TuiAltScreen,
 } from "@earendil-works/pi-tui";
 import { getDockRegistry, type DockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
-import type { LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
+import { DOCK_TICK_MS, type LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
 import {
     DockFooter,
     replacesFooter,
@@ -137,6 +137,7 @@ export class DockController {
     private queuedGeneration: number | undefined;
     private generation = 0;
     private opening = false;
+    private ticker: ReturnType<typeof setInterval> | undefined;
     private readonly registry: DockRegistry;
     private readonly statusSource: DockStatusSource;
 
@@ -175,7 +176,10 @@ export class DockController {
         const status = replacesFooter(this.layout.style) ? this.collectStatus() : undefined;
         if (replacesFooter(this.layout.style) && !status) return undefined;
         return {
-            entries: this.items,
+            // An idle item has nothing to tell; it comes back while the user picks one to open.
+            entries: focused
+                ? this.items
+                : this.items.filter(({ snapshot }) => snapshot.state !== "idle"),
             status,
             selectedId: focused ? this.selectedId : undefined,
             mode: this.displayMode,
@@ -227,6 +231,7 @@ export class DockController {
         this.component = undefined;
         this.editor = undefined;
         this.items = [];
+        this.syncTicker();
         this.selectedId = undefined;
         this.opening = false;
     }
@@ -373,7 +378,20 @@ export class DockController {
                 this.items[Math.max(0, Math.min(previousIndex, this.items.length - 1))]?.id;
         }
         if (this.items.length === 0) this.leaveFocus();
+        this.syncTicker();
         this.tui?.requestRender();
+    }
+
+    /** A running item's clock and moon move on between its updates. */
+    private syncTicker(): void {
+        const running = this.items.some(({ snapshot }) => snapshot.state === "running");
+        if (running && !this.ticker) {
+            this.ticker = setInterval(() => this.tui?.requestRender(), DOCK_TICK_MS);
+            this.ticker.unref();
+        } else if (!running && this.ticker) {
+            clearInterval(this.ticker);
+            this.ticker = undefined;
+        }
     }
 
     private handleEntryInput(data: string): { consume: true } | undefined {
@@ -389,6 +407,11 @@ export class DockController {
         if (!forced && this.ctx.ui.getEditorText().length !== 0) return;
         this.refresh();
         if (this.items.length === 0) return;
+        // Start on an item with something to tell rather than on one that just came back.
+        const idle = (id: string | undefined) =>
+            this.items.find((entry) => entry.id === id)?.snapshot.state === "idle";
+        if (idle(this.selectedId))
+            this.selectedId = (this.items.find(({ id }) => !idle(id)) ?? this.items[0]!).id;
         this.editor = focused;
         this.tui.setFocus(this.component);
         this.tui.requestRender();

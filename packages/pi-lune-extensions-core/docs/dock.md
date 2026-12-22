@@ -7,6 +7,12 @@ A plugin supplies complete one-line `base`, optional `detail` and optional `full
 components through a `LuneDockSnapshot`. Higher levels are complete presentations,
 not append-only fragments. Core knows no business-state meanings.
 
+An optional `state` lets a host present the item well. `idle` means it has nothing to tell, so a
+host may leave it out until the user reaches for the dock. `running` means it works on, so a host
+redraws it every `DOCK_TICK_MS` (one second). A component of a running item should read its clock
+and `dockMoon()`, the shared running mark that turns one phase per tick, in `render()`. An item that
+only has outcomes to show leaves `state` out.
+
 ```ts
 import { createDockContribution, type DockDefinition } from "@lune_99/pi-lune-extensions-core/dock";
 

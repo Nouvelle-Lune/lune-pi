@@ -48,8 +48,12 @@ The same **Theme** tab configures:
 - **Diff:** automatic/split/unified layouts, inline changes, syntax highlighting,
   indicators, wrapping and collapsed edit/write preview limits.
 - **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
-  interactions. User messages render as full-width raised `YOU ❯` bands (shrinking to `❯` on narrow
-  terminals while preserving Pi's OSC 133 prompt zones and Markdown links). Assistant turns connect
+  interactions. A user message opens its turn as `╭─ YOU ❯` (`❯` on narrow terminals), with the time
+  it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. One sent while
+  the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display. A message of more
+  than 12 lines folds to its first 8. In fullscreen, the message of the turn at the top of the
+  screen stays there in up to three rows of its own once it scrolled off; screens under 16 rows and
+  regular mode pin nothing. Assistant turns connect
   thinking, tool calls, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)
   into indented replies, while pure-prose replies lead with `◐`. Every collapsed card, group and thinking block is one heading row
   ending in a flush-right dim `[+] more` hint, and an open one shows `[-] less`; a hovered hint turns

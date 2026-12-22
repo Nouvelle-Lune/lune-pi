@@ -14,7 +14,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import type { LuneActivity } from "../protocol.ts";
-import { stopNotice } from "./narrative.ts";
+import { narrative, stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 
 /** Three columns: leading space, rail or moon glyph, trailing space (` ◐ `, ` │ `, ` ╰─`, `   `). */
@@ -68,6 +68,23 @@ export class SpineConnector implements Component {
                 ? `${spineEnd(theme)}${this.foot?.(Math.max(0, width - 1 - SPINE_GUTTER)) ?? ""}`
                 : spineRail(theme);
         return [truncateToWidth(line, width, "")];
+    }
+}
+
+/** Pi's gap above a user message; the rail of a turn that the message joins runs on through it. */
+export class SpineGap extends Spacer {
+    private readonly getTheme: () => Theme;
+    private readonly joined: () => boolean;
+
+    constructor(getTheme: () => Theme, joined: () => boolean) {
+        super(1);
+        this.getTheme = getTheme;
+        this.joined = joined;
+    }
+
+    override render(width: number): string[] {
+        if (width <= 0 || !this.joined()) return super.render(width);
+        return [truncateToWidth(spineRail(this.getTheme()), width, "")];
     }
 }
 
@@ -190,6 +207,8 @@ export function spineSlot(): SpineSlot | undefined {
 export interface SpineRole {
     /** True when an earlier thinking block or tool call in the same turn already opened the spine. */
     readonly continued: boolean;
+    /** True right under the user message whose rail runs down to this component. */
+    readonly asked: boolean;
 }
 
 /** The thinking run heading a narrative turn: the turn's first thought, which tells the rest. */
@@ -224,6 +243,7 @@ function closesTurn(message: AssistantMessage): boolean {
 export class SpineTracker {
     private readonly roles = new WeakMap<Component, SpineRole>();
     private readonly leads = new WeakMap<Component, ThoughtLead | undefined>();
+    private readonly joined = new WeakSet<Component>();
     private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
     private version = 0;
 
@@ -232,7 +252,15 @@ export class SpineTracker {
     }
 
     role(component: Component): SpineRole {
-        return this.roles.get(component) ?? { continued: false };
+        return this.roles.get(component) ?? { continued: false, asked: false };
+    }
+
+    /**
+     * Whether a user message was sent into a turn still open, so it joins that turn's spine. Only
+     * a narrative turn runs on through a message; the other displays start anew below it.
+     */
+    joins(message: Component): boolean {
+        return narrative() && this.joined.has(message);
     }
 
     /** Whether a turn's spine starts at a component, rather than one that sits on no spine. */
@@ -253,25 +281,37 @@ export class SpineTracker {
     /**
      * Follows narrative turns through a container. A turn runs through its messages and tool
      * calls, `inRound` telling those already grouped, and ends with the message that closes it or
-     * at anything else. A notice arriving mid-turn stays inside it, so the turn keeps one heading.
+     * at anything else. A notice or a user message arriving mid-turn stays inside it, so the turn
+     * keeps one heading.
      */
     follow(parent: Container, inRound: (component: Component) => boolean): void {
         let lead: ThoughtLead | undefined;
+        // Whether the turn still works, so a user message arriving now joins it.
+        let open = false;
+        // Whether Pi cut the last message short, so the calls it left behind go nowhere.
+        let cut = false;
         parent.children.forEach((child, index) => {
             this.places.set(child, { parent, index });
             if (child instanceof AssistantMessageComponent) {
                 this.leads.set(child, lead);
                 const message = (child as unknown as { lastMessage?: AssistantMessage })
                     .lastMessage;
-                if (message)
-                    lead = closesTurn(message) ? undefined : carryLead(child, message, lead);
-            } else if (
-                !(child instanceof Spacer) &&
-                !(child instanceof ToolExecutionComponent) &&
-                !(child instanceof CustomMessageComponent) &&
-                !inRound(child)
-            )
+                if (!message) return;
+                lead = closesTurn(message) ? undefined : carryLead(child, message, lead);
+                cut = message.stopReason === "aborted" || message.stopReason === "error";
+                open = !cut && !closesTurn(message);
+            } else if (child instanceof ToolExecutionComponent || inRound(child)) {
+                open = !cut;
+            } else if (child instanceof UserMessageComponent) {
+                if (!open) lead = undefined;
+                if (this.joined.has(child) === open) return;
+                if (open) this.joined.add(child);
+                else this.joined.delete(child);
+                this.version++;
+            } else if (!(child instanceof Spacer) && !(child instanceof CustomMessageComponent)) {
                 lead = undefined;
+                if (child.constructor?.name?.includes("Summary")) open = false;
+            }
         });
     }
 
@@ -284,18 +324,25 @@ export class SpineTracker {
         let inTurn = false;
         // Whether the last turn row still waits on more: a notice arriving now sits inside it.
         let open = false;
+        // Whether a user message came last, whose rail runs on into what follows it.
+        let asked = false;
         let changed = false;
         const assign = (child: Component, continued: boolean) => {
             const previous = this.roles.get(child);
-            if (!previous || previous.continued !== continued) {
-                this.roles.set(child, { continued });
+            if (previous?.continued !== continued || previous.asked !== asked) {
+                this.roles.set(child, { continued, asked });
                 changed = true;
             }
+            asked = false;
         };
         for (const child of parent.children) {
             if (child instanceof UserMessageComponent) {
-                inTurn = false;
-                open = false;
+                // A message that joins a turn steers it instead of opening one.
+                if (!this.joins(child)) {
+                    inTurn = false;
+                    open = false;
+                }
+                asked = true;
                 continue;
             }
             if (child instanceof AssistantMessageComponent) {
@@ -336,6 +383,7 @@ export class SpineTracker {
             if (child.constructor?.name?.includes("Summary")) {
                 inTurn = false;
                 open = false;
+                asked = false;
             }
         }
         if (changed) this.version++;
