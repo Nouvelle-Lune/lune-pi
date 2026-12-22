@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ResourceScope } from "../resources/resources.ts";
 import { createMentionAutocomplete } from "./autocomplete.ts";
@@ -28,7 +28,7 @@ export interface MentionOptions {
 
 /**
  * `@` lists local sessions with pi's file matches, and `@@` lists sessions only. A picked
- * session becomes a source-specific token. On submit, each such token becomes an `@` reference to
+ * session becomes a source-specific token. On submit, each token becomes the absolute path to
  * a filtered copy of that session, which the model reads when it needs the background.
  */
 export function installMentions(
@@ -151,7 +151,7 @@ class TranscriptCache {
 
 async function writeTranscript(session: LocalSession): Promise<TranscriptFiles> {
     const content = await readFile(session.path);
-    const directory = join(tmpdir(), "pi-lune-session-refs");
+    const directory = resolve(tmpdir(), "pi-lune-session-refs");
     await mkdir(directory, { recursive: true });
     // Hash the full snapshot: metadata can change without moving the active branch's leaf, and
     // Antigravity keeps the title and project outside the file.

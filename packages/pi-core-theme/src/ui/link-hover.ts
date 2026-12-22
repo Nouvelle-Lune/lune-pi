@@ -170,11 +170,26 @@ export function hoveredLinks(
  * pointer instead. Only fullscreen reports pointer motion; elsewhere the terminal shows hover.
  */
 export function installLinkHover(tui: object, repaint: () => void) {
-    const host = tui as { getScreenLines?: () => string[] };
+    const host = tui as {
+        mode?: string;
+        prepareTextLine?: unknown;
+        getScreenLines?: () => string[];
+    };
+    // Pi 1.10+ prepares regular-mode rows individually and reuses unchanged scrollback.
+    // Fullscreen also calls prepareTextLine, but needs the pointer and all rows of a wrapped link.
+    if (host.mode === "regular" && typeof host.prepareTextLine === "function") {
+        return patchMethod<(line: string) => string>(
+            tui,
+            "prepareTextLine",
+            (original) =>
+                function (this: unknown, line) {
+                    return original.call(this, underlineLinks(line));
+                },
+        );
+    }
+
     let pointer: Pointer | undefined;
-    // The main screen passes the whole transcript on every frame, almost all of it unchanged, so
-    // rows without a hovered link reuse the last frame's result. Keeping only that frame's rows
-    // bounds the cache by what is rendered.
+    // Whole-frame rendering can include the entire transcript. Cache only the previous frame.
     let previous = new Map<string, string>();
     const stopFrames = patchMethod<(lines: string[]) => string[]>(
         tui,

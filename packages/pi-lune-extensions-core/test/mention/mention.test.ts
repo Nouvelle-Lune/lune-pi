@@ -134,8 +134,8 @@ test("replaceMentions swaps only the mention tokens and keeps the surrounding te
 });
 
 test("fileReference quotes a path only when it contains whitespace", () => {
-    assert.equal(fileReference("/tmp/a.md"), "@/tmp/a.md");
-    assert.equal(fileReference("/tmp/my dir/a.md"), '@"/tmp/my dir/a.md"');
+    assert.equal(fileReference("/tmp/a.md"), "/tmp/a.md");
+    assert.equal(fileReference("/tmp/my dir/a.md"), '"/tmp/my dir/a.md"');
 });
 
 test("clip truncates by code point and reports how many characters were cut", () => {

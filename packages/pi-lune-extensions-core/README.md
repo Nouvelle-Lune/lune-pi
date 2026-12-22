@@ -253,8 +253,9 @@ compaction. Antigravity drops the steps that a rewind replaced and keeps the las
 summary with the messages after it. The filtered copy keeps your prompts, assistant text and readable compaction
 summaries. Thinking, images, tool calls and output, system context and encrypted compaction
 payloads are left out. The result is written to
-`<os.tmpdir()>/pi-lune-session-refs/<source>.<session id>.<snapshot hash>.md` (at most 40 KB), and the token
-becomes an `@` reference to that file, so the agent reads it only when it needs it.
+`<os.tmpdir()>/pi-lune-session-refs/<source>.<session id>.<snapshot hash>.md` (at most 40 KB).
+Core replaces the token with the file’s absolute path, quoting paths that contain whitespace.
+The agent reads the file only when it needs the earlier conversation.
 The Markdown links to the complete `<source>.<session id>.<snapshot hash>.jsonl` copy in the same
 directory for details it leaves out; it does not expose the original session file path.
 Copies remain available across Pi restarts until the operating system reclaims them; cleanup
