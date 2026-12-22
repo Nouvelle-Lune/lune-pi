@@ -26,6 +26,7 @@ import {
 import {
     Container,
     Markdown,
+    Spacer,
     Text,
     TuiAltScreen,
     type Terminal,
@@ -53,7 +54,7 @@ import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import { hoverText, inkText, SHOW_LESS, SHOW_MORE, stageText, surface } from "../src/ui/style.ts";
+import { hoverText, inkText, SHOW_LESS, SHOW_MORE, stageText } from "../src/ui/style.ts";
 import { CHANGE_LEAD, framedRow } from "../src/renderer/cards.ts";
 import { changeFiles, phrase } from "../src/renderer/narrative.ts";
 import {
@@ -3515,7 +3516,7 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
     );
 });
 
-test("UserMessageComponent renders raised YOU ❯ band, narrow fallback, OSC 133 prompt zones, live palette switch, and clean dispose", (t) => {
+test("UserMessageComponent renders its turn's ╭─ YOU ❯ head, narrow fallback, OSC 133 prompt zones, live palette switch, and clean dispose", (t) => {
     const runtime = fixture(t);
     const paletteTheme = createPalette("pi-core-dark", runtime.theme);
     const ui = runtime.context.ui as { theme: Theme };
@@ -3526,47 +3527,149 @@ test("UserMessageComponent renders raised YOU ❯ band, narrow fallback, OSC 133
 
     const wideRaw = userMessage.render(48);
     const widePlain = wideRaw.map(stripVTControlCharacters);
-    assert.equal(wideRaw.length, 4, "top blank row, two content rows, bottom blank row");
+    assert.equal(wideRaw.length, 2, "one row per line, with no blank padding rows");
     for (const line of widePlain) assert.equal(visibleWidth(line), 48);
     assert.ok(wideRaw[0]!.startsWith("\x1b]133;A\x07"), "preserves OSC 133 zone start");
     assert.ok(
         wideRaw.at(-1)!.startsWith("\x1b]133;B\x07\x1b]133;C\x07"),
         "preserves OSC 133 zone end",
     );
-    assert.match(widePlain[0]!, /^ +$/);
-    assert.match(widePlain[1]!, /^ {2}YOU ❯ {2}first line +$/);
-    assert.match(widePlain[2]!, /^ {9}second line +$/);
-    assert.match(widePlain[3]!, /^ +$/);
-    assert.ok(wideRaw[1]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))));
-    assert.ok(wideRaw[1]!.includes(inkText(paletteTheme, "first line")));
+    assert.match(widePlain[0]!, /^ ╭─ YOU ❯ first line +$/);
+    assert.match(widePlain[1]!, /^ │ {8}second line +$/);
+    assert.ok(wideRaw[0]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))));
+    assert.ok(wideRaw[0]!.includes(paletteTheme.fg("border", "╭─")));
+    assert.ok(wideRaw[0]!.includes(inkText(paletteTheme, "first line")));
+    assert.ok(wideRaw[1]!.includes(spineRail(paletteTheme)));
+    for (const row of wideRaw) assert.doesNotMatch(row, /\x1b\[48;/, "no painted background");
 
-    const raised = surface(paletteTheme, "surfaceRaised");
-    assert.ok(typeof raised !== "string");
-    const raisedHex = paletteTheme.style("X", { bg: raised }).split("X")[0]!;
-    for (const row of wideRaw) assert.ok(row.includes(raisedHex), "every row paints surfaceRaised");
+    // Narrow (< 24 columns) shrinks the mark to `❯`.
+    const narrowPlain = userMessage.render(20).map(stripVTControlCharacters);
+    assert.match(narrowPlain[0]!, /^ ╭─ ❯ first line +$/);
+    assert.match(narrowPlain[1]!, /^ │ {4}second line +$/);
 
-    // Narrow (< 24 columns) shrinks the gutter to ` ❯ `.
-    const narrowRaw = userMessage.render(20);
-    const narrowPlain = narrowRaw.map(stripVTControlCharacters);
-    assert.match(narrowPlain[1]!, /^ ❯ first line +$/);
-    assert.match(narrowPlain[2]!, /^ {3}second line +$/);
-
-    // Switching palettes updates the raised surface and inkText live.
+    // Switching palettes repaints the mark and the text live.
     const lightPalette = createPalette("pi-core-light", runtime.theme);
     ui.theme = lightPalette;
     setThemeInstance(lightPalette);
     const switched = userMessage.render(48);
-    const lightRaised = surface(lightPalette, "surfaceRaised");
-    assert.ok(typeof lightRaised !== "string");
-    const lightBg = lightPalette.style("X", { bg: lightRaised }).split("X")[0]!;
-    assert.ok(switched[1]!.includes(lightBg));
-    assert.ok(switched[1]!.includes(inkText(lightPalette, "first line")));
+    assert.ok(switched[0]!.includes(lightPalette.bold(lightPalette.fg("accent", "YOU ❯"))));
+    assert.ok(switched[0]!.includes(inkText(lightPalette, "first line")));
 
-    // Disposing restores Pi's native UserMessageComponent rendering without the YOU ❯ band.
+    // Disposing restores Pi's native UserMessageComponent rendering without the YOU ❯ head.
+    assert.ok("setExpanded" in UserMessageComponent.prototype);
     runtime.mounted.dispose();
+    assert.ok(!("setExpanded" in UserMessageComponent.prototype));
     const afterDispose = userMessage.render(48).map(stripVTControlCharacters).join("\n");
     assert.doesNotMatch(afterDispose, /YOU ❯/);
     assert.match(afterDispose, /first line/);
+});
+
+// Local time, so the labels do not depend on the time zone.
+const SENT_NOW = new Date(2026, 11, 22, 14, 32);
+const YESTERDAY = new Date(2026, 11, 21, 14, 32);
+const sendClock = (t: TestContext) =>
+    t.mock.timers.enable({ apis: ["Date"], now: SENT_NOW.getTime() });
+/** A message as Pi replays it from a session, with the time it was sent. */
+const replayed = (text: string, sent: Date) =>
+    new UserMessageComponent(
+        text,
+        getMarkdownTheme(),
+        1,
+        [],
+        undefined,
+        sent.toISOString() as ConstructorParameters<typeof UserMessageComponent>[5],
+    );
+
+test("a live user message shows the time it was built, flush right from width 64", (t) => {
+    sendClock(t);
+    const runtime = fixture(t);
+    const message = new UserMessageComponent("hello", getMarkdownTheme());
+    runtime.chat.addChild(message);
+    t.mock.timers.setTime(SENT_NOW.getTime() + 5 * 60_000);
+
+    const [wide] = lines(message, 64);
+    assert.match(wide!, /^ ╭─ YOU ❯ hello +14:32 $/);
+    assert.equal(visibleWidth(wide!), 64);
+    assert.ok(message.render(64)[0]!.includes(runtime.theme.fg("dim", "14:32")));
+    assert.match(lines(message, 63)[0]!, /^ ╭─ YOU ❯ hello +$/);
+});
+
+test("a replayed user message from an older day shows its date before its time", (t) => {
+    sendClock(t);
+    const runtime = fixture(t);
+    const message = replayed("hello", YESTERDAY);
+    runtime.chat.addChild(message);
+    const day = YESTERDAY.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    assert.ok(lines(message, 80)[0]!.endsWith(`  ${day} 14:32 `), lines(message, 80)[0]);
+});
+
+test("a message on screen before the theme shows a time only if Pi told it", (t) => {
+    sendClock(t);
+    initTheme("dark");
+    const untimed = new UserMessageComponent("untimed", getMarkdownTheme());
+    const timed = replayed("timed", new Date(2026, 11, 22, 9, 5));
+    const runtime = fixture(t);
+    runtime.chat.addChild(untimed);
+    runtime.chat.addChild(timed);
+    runtime.emit("session_tree", {});
+    assert.match(lines(untimed, 80)[0]!, /^ ╭─ YOU ❯ untimed +$/);
+    assert.match(lines(timed, 80)[0]!, /^ ╭─ YOU ❯ timed +09:05 $/);
+});
+
+const numberedMessage = (count: number) =>
+    new UserMessageComponent(
+        Array.from({ length: count }, (_, index) => `item ${index + 1}.`).join("\n"),
+        getMarkdownTheme(),
+    );
+const itemRows = (message: Component) =>
+    lines(message, 60).filter((row) => /item \d+\./.test(row)).length;
+
+test("a user message of twelve rows shows whole and a longer one folds to eight", (t) => {
+    const runtime = fixture(t);
+    const short = numberedMessage(12);
+    const long = numberedMessage(13);
+    runtime.chat.addChild(short);
+    runtime.chat.addChild(long);
+
+    assert.equal(itemRows(short), 12);
+    assert.doesNotMatch(lines(short, 60).join("\n"), /\[\+\] more/);
+    assert.equal(itemRows(long), 8);
+    const folded = lines(long, 60);
+    assert.equal(folded.length, 9);
+    assert.match(folded.at(-1)!, /^ │ +\+5 lines +\[\+\] more *$/);
+});
+
+test("Pi's host expansion opens a folded user message and folds it again", (t) => {
+    const runtime = fixture(t);
+    const message = numberedMessage(13);
+    runtime.chat.addChild(message);
+
+    hostExpand(runtime, true);
+    assert.equal(itemRows(message), 13);
+    assert.match(lines(message, 60).at(-1)!, /^ │ +\[-\] less *$/);
+    hostExpand(runtime, false);
+    assert.equal(itemRows(message), 8);
+});
+
+test("only a click on the hint toggles a folded user message", (t) => {
+    const runtime = fixture(t);
+    const message = numberedMessage(13);
+    runtime.chat.addChild(message);
+    const clickHint = (label: string) => {
+        const rows = lines(message, 60);
+        const row = rows.findIndex((line) => line.includes(label));
+        return click(message, row, rows[row]!.indexOf(label), 60);
+    };
+
+    assert.equal(click(message, 1, 12, 60)?.handled ?? false, false);
+    assert.equal(itemRows(message), 8);
+    assert.equal(clickHint(SHOW_MORE)?.handled, true);
+    assert.equal(itemRows(message), 13);
+    assert.equal(clickHint(SHOW_LESS)?.handled, true);
+    assert.equal(itemRows(message), 8);
+    setConfig({ ...config, fullscreenMouse: false });
+    assert.equal(clickHint(SHOW_MORE)?.handled ?? false, false);
+    assert.equal(itemRows(message), 8);
 });
 
 test("Lunar Spine connects thinking, tools, and prose across turns and resets on user or summary boundaries", (t) => {
@@ -4933,13 +5036,81 @@ test("narrative headings stay Thought when the session never started an agent tu
     assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
 });
 
-test("narrative gives a turn after a user message its own Thought heading", (t) => {
+/** Pi puts a one-row gap above every user message after the first entry. */
+const sendMessage = (runtime: TurnFixture, text: string) => {
+    runtime.chat.addChild(new Spacer(1));
+    runtime.chat.addChild(new UserMessageComponent(text, getMarkdownTheme()));
+};
+const rowOf = (rows: readonly string[], text: string) => {
+    const at = rows.findIndex((row) => row.includes(text));
+    assert.ok(at >= 0, rows.join("\n"));
+    return at;
+};
+
+test("narrative joins a message sent mid-turn to the turn, under one heading and one trace", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
-    addStep(runtime, clock, { thought: "first turn", command: "a", elapsed: 1000 });
-    runtime.chat.addChild(new UserMessageComponent("next question", getMarkdownTheme()));
-    addStep(runtime, clock, { thought: "second turn", command: "b", elapsed: 1000 });
-    assert.equal(thoughtRows(runtime).length, 2, chatRows(runtime).join("\n"));
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    sendMessage(runtime, "steer it");
+    addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    runtime.emit("agent_end", {});
+
+    const rows = chatRows(runtime);
+    const at = rowOf(rows, "steer it");
+    assert.match(rows[at]!, /^ ├─ YOU ❯ steer it/);
+    assert.match(rows[at - 1]!, /^ │ *$/, "the rail runs through Pi's gap");
+    assert.equal(thoughtRows(runtime).length, 1, rows.join("\n"));
+    assert.ok(
+        rows.some((row) => /╰─.* 2 calls/.test(row)),
+        rows.join("\n"),
+    );
+});
+
+for (const stopReason of ["stop", "aborted", "error"]) {
+    test(`narrative opens a new turn for a message after a message ending in ${stopReason}`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        addStep(runtime, clock, { thought: "first turn", command: "a", elapsed: 1000 });
+        addAssistant(
+            runtime,
+            turnMessage(
+                stopReason === "stop"
+                    ? [{ type: "text", text: "All done." }]
+                    : [toolCallBlock("cut-call", "never")],
+                stopReason,
+            ),
+        );
+        sendMessage(runtime, "next question");
+        addStep(runtime, clock, { thought: "second turn", command: "b", elapsed: 1000 });
+
+        const rows = chatRows(runtime);
+        const at = rowOf(rows, "next question");
+        assert.match(rows[at]!, /^ ╭─ YOU ❯ next question/);
+        assert.equal(rows[at - 1], "", "Pi's gap stays blank");
+        assert.match(rows[at + 1]!, /^ │ *$/, "the rail replaces the blank row under the message");
+        assert.equal(thoughtRows(runtime).length, 2, rows.join("\n"));
+    });
+}
+
+test("a joined message starts anew outside narrative display and joins again on return", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    sendMessage(runtime, "steer it");
+    addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+    const show = (mode: "on" | "narrative") => {
+        setConfig({ ...config, mode });
+        runtime.mounted.update();
+        const rows = chatRows(runtime);
+        const at = rowOf(rows, "steer it");
+        return [rows[at - 1]!.trimEnd(), rows[at]!.slice(0, " ├─ YOU ❯".length)];
+    };
+
+    assert.deepEqual(show("narrative"), [" │", " ├─ YOU ❯"]);
+    assert.deepEqual(show("on"), ["", " ╭─ YOU ❯"]);
+    assert.deepEqual(show("narrative"), [" │", " ├─ YOU ❯"]);
 });
 
 test("narrative closes a turn on an assistant message that calls no tool and heads the next turn anew", (t) => {

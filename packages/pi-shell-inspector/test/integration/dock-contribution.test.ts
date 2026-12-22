@@ -141,11 +141,14 @@ function firstChar(contribution: ShellDockContribution): string {
     return stripTerminalSequences(contribution.getSnapshot().base.render(100)[0]!).charAt(0);
 }
 
+/** A time at which the moon of a running job shows its first phase, ◐. */
+const FIRST_PHASE_MS = 1_000_000;
+
 /** The theme color requested for the marker of a fresh snapshot. */
 function markerColor(ui: FakeExtensionUi, contribution: ShellDockContribution): string {
     const before = ui.fgCalls.length;
-    contribution.getSnapshot();
-    const call = ui.fgCalls.slice(before).find((entry) => "✕◐●○".includes(entry.text));
+    contribution.getSnapshot().base.render(100);
+    const call = ui.fgCalls.slice(before).find((entry) => "✕◐◓◑◒●○".includes(entry.text));
     assert.ok(call, "the snapshot must color its marker");
     return call.color;
 }
@@ -169,7 +172,8 @@ describe("shell dock contribution", () => {
         manager.clearAllJobs();
     });
 
-    it("aggregates running, completed, failed, and killed jobs into the shared item status", () => {
+    it("aggregates running, completed, failed, and killed jobs into the shared item status", (t) => {
+        t.mock.timers.enable({ apis: ["Date"], now: FIRST_PHASE_MS });
         // Contract: the shell item counts tracked jobs and prioritizes unseen failures over running and completed work.
         const contribution = new ShellDockContribution(manager);
         directContributions.push(contribution);
@@ -192,9 +196,9 @@ describe("shell dock contribution", () => {
             "◐",
             "running work outranks completed work",
         );
-        assert.match(
+        assert.equal(
             stripTerminalSequences(contribution.getSnapshot().detail!.render(100)[0]!),
-            /1 running · 1 completed/,
+            "◐ Shell · echo running · 0s · 1 completed",
         );
 
         addJob(manager, "failed", "failed");
@@ -240,18 +244,20 @@ describe("shell dock contribution", () => {
         );
     });
 
-    it("leaves out whole parts of the full line in rank order and never cuts one with an ellipsis", async () => {
+    it("leaves out whole parts of the full line in rank order and never cuts one with an ellipsis", async (t) => {
+        t.mock.timers.enable({ apis: ["Date"], now: FIRST_PHASE_MS });
         // Contract: elapsed goes first, then the latest command, completed, running, failed/killed,
         // the Shell title and finally the marker; the kept parts stay in their original order.
         const session = await startSession();
         addJob(session.manager, "r", "running");
+        addJob(session.manager, "r2", "running");
         addJob(session.manager, "c", "completed");
         addJob(session.manager, "f", "failed");
         const full = getDockRegistry().getContributions(session.ui)[0]!.snapshot.full!;
         const levels = [
-            "✕ Shell · 1 running · 1 completed · 1 failed/killed · latest: echo f",
-            "✕ Shell · 1 running · 1 completed · 1 failed/killed",
-            "✕ Shell · 1 running · 1 failed/killed",
+            "✕ Shell · 2 running · 1 completed · 1 failed/killed · latest: echo f",
+            "✕ Shell · 2 running · 1 completed · 1 failed/killed",
+            "✕ Shell · 2 running · 1 failed/killed",
             "✕ Shell · 1 failed/killed",
             "✕ Shell",
             "✕",
@@ -260,7 +266,7 @@ describe("shell dock contribution", () => {
 
         assert.match(
             stripTerminalSequences(full.render(200)[0]!),
-            /^✕ Shell · 1 running · 1 completed · 1 failed\/killed · latest: echo f · \d+s$/,
+            /^✕ Shell · 2 running · 1 completed · 1 failed\/killed · latest: echo f · 0s$/,
         );
         levels.forEach((expected, index) => {
             const rendered = stripTerminalSequences(full.render(visibleWidth(expected))[0]!);
@@ -334,7 +340,7 @@ describe("shell dock contribution", () => {
 
         /** A contribution under a shared Dock host with a controlled clock, counting redraws. */
         function timedContribution(t: TestContext) {
-            t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+            t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: FIRST_PHASE_MS });
             const ui = createFakeUi();
             const ctx = createFakeContext("/work", { ui });
             let invalidations = 0;
@@ -429,7 +435,8 @@ describe("shell dock contribution", () => {
             addJob(manager, "f", "failed");
             t.mock.timers.tick(ALERT_MS);
             addJob(manager, "run", "running");
-            assert.equal(fx.marker(), "◐");
+            // Ten seconds on, the moon is two phases further.
+            assert.equal(fx.marker(), "◑");
             assert.equal(fx.color(), "warning");
 
             manager.settleJob("run", { type: "killed", error: "killed by test" });
@@ -530,7 +537,8 @@ describe("shell dock contribution", () => {
         );
     });
 
-    it("returns from busy to healthy when the last running job completes beside completed history", () => {
+    it("returns from busy to healthy when the last running job completes beside completed history", (t) => {
+        t.mock.timers.enable({ apis: ["Date"], now: FIRST_PHASE_MS });
         // Contract: running work keeps the aggregate busy until it settles, then completed history is healthy.
         const contribution = new ShellDockContribution(manager);
         directContributions.push(contribution);
@@ -547,6 +555,71 @@ describe("shell dock contribution", () => {
             stripTerminalSequences(contribution.getSnapshot().base.render(100)[0]!).charAt(0),
             "●",
         );
+    });
+
+    /** A contribution on the jobs of this test, with its clock at the first moon phase. */
+    function clockedContribution(t: TestContext, ui = createFakeUi()) {
+        t.mock.timers.enable({ apis: ["Date"], now: FIRST_PHASE_MS });
+        const contribution = new ShellDockContribution(manager);
+        directContributions.push(contribution);
+        contribution.attach(createFakeContext("/work", { ui }));
+        return contribution;
+    }
+
+    const startJob = (command: string, label?: string) =>
+        manager.startJob({
+            id: command,
+            command,
+            label,
+            cwd: "/work",
+            controller: new AbortController(),
+        });
+
+    it("names the one running job with its clock, both read at render time", (t) => {
+        const contribution = clockedContribution(t);
+        startJob("npm   test");
+        const { detail, full } = contribution.getSnapshot();
+        const line = (level: typeof detail) => stripTerminalSequences(level!.render(100)[0]!);
+
+        assert.equal(line(detail), "◐ Shell · npm test · 0s");
+        t.mock.timers.setTime(FIRST_PHASE_MS + 5_000);
+
+        assert.equal(line(detail), "◓ Shell · npm test · 5s");
+        assert.equal(line(full), line(detail), "the named job is not repeated as latest");
+    });
+
+    it("names the one running job by its label, cut to 28 columns with a muted ellipsis", (t) => {
+        const MUTED = "\x1b[95m";
+        const ui = createFakeUi();
+        // Only muted text is painted, so the colour in force at a character can be read.
+        t.mock.method(ui.theme, "fg", (color: string, text: string) =>
+            color === "muted" ? `${MUTED}${text}\x1b[39m` : text,
+        );
+        const contribution = clockedContribution(t, ui);
+        startJob("npm test", "run the whole test suite of the workspace");
+
+        const line = contribution.getSnapshot().detail!.render(100)[0]!;
+
+        const actual = stripTerminalSequences(line);
+        assert.equal(actual, "◐ Shell · run the whole test suite of… · 0s");
+        const styleAt = (text: string) =>
+            line
+                .slice(0, line.indexOf(text))
+                .match(/\x1b\[[\d;]*m/g)
+                ?.at(-1);
+        assert.equal(styleAt("run the"), MUTED);
+        assert.equal(styleAt("…"), MUTED);
+    });
+
+    it("is idle without jobs, running while one runs and neither once all settled", (t) => {
+        const contribution = clockedContribution(t);
+        assert.equal(contribution.getSnapshot().state, "idle");
+
+        startJob("sleep 9");
+        assert.equal(contribution.getSnapshot().state, "running");
+
+        manager.settleJob("sleep 9", { type: "completed", exitCode: 0 });
+        assert.equal(contribution.getSnapshot().state, undefined);
     });
 
     it("keeps a host scoped to another UI from hiding this session's fallback and restores the fallback when detached", async () => {
@@ -700,6 +773,18 @@ describe("shell dock contribution", () => {
             contribution.onForegroundRunsChanged();
 
             assert.ok(invalidations() > before);
+        });
+
+        it("is not idle while a long foreground command can be moved", (t) => {
+            const { runs, contribution } = mountWithRuns(t);
+            const handle = runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            assert.equal(contribution.getSnapshot().state, "idle");
+
+            mock.timers.tick(HINT_DELAY_MS);
+            assert.equal(contribution.getSnapshot().state, undefined);
+
+            handle.end();
+            assert.equal(contribution.getSnapshot().state, "idle");
         });
 
         it("drops the hint when the long command ends", (t) => {

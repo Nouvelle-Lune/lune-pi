@@ -177,6 +177,14 @@ describe("question dock contribution", () => {
         );
     });
 
+    it("is idle without a pending request and states nothing while one waits", () => {
+        const state = () => getQuestionDockSnapshot(createFakeContext(), questionManager).state;
+
+        assert.equal(state(), "idle");
+        questionManager.create([{ question: "A request?" }]);
+        assert.equal(state(), undefined);
+    });
+
     it("shows that the agent waits on every level while a blocking call waits, and drops it after an abort", () => {
         // Contract: a waited-on request pauses the agent, so base, detail and full all say so.
         const request = questionManager.create([

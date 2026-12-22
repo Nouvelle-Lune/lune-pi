@@ -21,6 +21,8 @@
 
 ### Changed
 
+- **Ask leaves the Dock while nothing is pending.** The shared Dock shows the module when a question
+  waits, and otherwise only while the Dock has focus.
 - **Withdraw prompt checks every user message.** The `withdraw_user_questions` guidelines now ask
   the model to inspect each pending request before replying to a user message and withdraw only the
   requests that message answers, cancels or invalidates, while keeping deferred requests and

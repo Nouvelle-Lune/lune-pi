@@ -496,7 +496,9 @@ export function installThinking(
                 ? [
                       ending(() =>
                           !spine.role(this).continued
-                              ? "blank"
+                              ? spine.role(this).asked
+                                  ? "rail"
+                                  : "blank"
                               : hasThinking || hasToolCalls || unfinished()
                                 ? "rail"
                                 : "end",

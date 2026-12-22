@@ -8,6 +8,10 @@
 
 ### Changed
 
+- **The Dock names the shell at work.** With one running shell, the shared Dock shows its label or
+  command and its clock, such as `◓ Shell · npm test · 12s`, instead of `1 running`. Several still
+  show as a count. The mark turns through the moon's phases, and the item leaves the Dock while
+  there is nothing to show.
 - **Aligned `/shell` inspector and Dock styling.** The inspector frame now uses rounded `╭─╮` /
   `╰─╯` corners with `borderMuted` inner dividers, neutral `userMessageBg` selection rows with
   ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running

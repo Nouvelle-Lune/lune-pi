@@ -66,6 +66,7 @@ import {
     carryLead,
     SPINE_GUTTER,
     SpineConnector,
+    SpineGap,
     SpineTracker,
     spineRail,
     spineStart,
@@ -1178,6 +1179,14 @@ export function installTranscriptGroups(
         )
             return;
         spine.sync(parent, isToolGroup, groupable);
+        parent.children.forEach((child, index) => {
+            const gap = parent.children[index - 1];
+            if (!spine.joins(child) || !(gap instanceof Spacer) || gap instanceof SpineGap) return;
+            parent.children[index - 1] = new SpineGap(
+                () => context.ui.theme,
+                () => active && spine.joins(child),
+            );
+        });
     };
     const groupChildren = (parent: Container) => {
         if (

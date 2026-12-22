@@ -64,6 +64,7 @@ export function getQuestionDockSnapshot(
         full: component(
             title.length > 0 ? [...summary, { text: muted(title), rank: TITLE_RANK }] : summary,
         ),
+        state: count === 0 ? "idle" : undefined,
     };
 }
 

@@ -28,6 +28,7 @@ Dock starts enabled with the `boxed` style (unifying seamlessly with Lune Core T
 
 - **Brings Lune's signals together.** Shell Inspector shows job activity; Ask Question shows pending requests. Each module opens its existing panel directly.
 - **Gets you there from the keyboard.** Press Down in an empty editor, choose a module with Left/Right, and press Enter. Closing the panel returns focus to the dock.
+- **Stays quiet.** A module with nothing to tell is left out until something happens or you focus the dock. A module at work turns its moon and counts the seconds.
 - **Keeps the session in view.** The model, thinking level and response decode speed sit right-aligned beside the modules. Speed counts only the time after the first token, and errors, cancellations and burst-delivered responses are left out. It stays hidden until a reliable measurement exists, then keeps the last measured value after completion or cancellation. It is highlighted during generation and dim afterward. The next row carries the working directory, branch, tokens, cache, cost and context use.
 - **Holds the numbers steady.** Usage statistics sit on a fixed grid, so new or changing values never move a bar or a label. The divider before the right-aligned model follows the same grid.
 - **Fits the space you have.** Narrow terminals hide the whole speed segment before shortening the model, and shorten the directory to its project folder before they drop whole statistic slots. The git branch stays. A crowded module row scrolls around your selection.

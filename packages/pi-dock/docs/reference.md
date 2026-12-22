@@ -76,8 +76,10 @@ read when the session starts. Both are dim; blue is kept for the focus pointer a
 a response generates. The branch is body text beside the muted directory.
 
 Every cell composes exactly one physical row. Plugins own their complete text, markers and theme
-styling. Dock selects a level, allocates horizontal width, separates cells with a dim bar and
-highlights the selected contribution. Focus places `❯` directly beside the selected module using
+styling. Dock selects a level, separates cells with a dim bar and highlights the selected
+contribution. Cells that fit side by side keep their full text; only a crowded row shares out its
+width. An idle contribution is left out until the dock has focus, and while one is running the row
+redraws once a second. Focus places `❯` directly beside the selected module using
 existing space, so module spacing and content widths stay the same. The highlight preserves plugin
 status colors. In `ruled` and `boxed`, key hints ride the rule under the cells. Each key is body text
 without a background, with its action in muted text beside it. With no contributions
@@ -182,21 +184,23 @@ gets focus. A session shutdown, reload or tree jump invalidates pending focus re
 ## Plugin presentations
 
 Shell Inspector supplies base identity, a detail summary of running/completed/failed jobs, and
-a full summary with the latest command and elapsed time. Unseen failures remain red; running
-work uses neutral muted styling and completed history uses green. Opening and closing the inspector
+a full summary with the latest command and elapsed time. A single running job
+shows its name and clock instead of the count. Unseen failures remain red; running
+work turns a moon in the warning color and completed history uses green. Opening and closing the inspector
 acknowledges failures present at open, while later failures remain unseen. Only-failed history
 stays red. This is plugin-owned, ephemeral view state.
 
 Ask Question supplies base identity, pending request count in detail (requests, rather than
 individual questions), and the next request's subject in full. Enter opens the existing
-`/question` panel, including draft persistence on Esc. Both plugins remain registered when idle,
-showing only their status marker and name at every display level. Visibility is controlled by
-Dock settings and never by plugin state.
+`/question` panel, including draft persistence on Esc. Both plugins remain registered when idle.
+They then show only their status marker and name at every display level, and only while the dock
+has focus. Dock settings decide which modules the dock may show at all.
 
 The Dock protocol in Core (`@lune_99/pi-lune-extensions-core/dock`, protocol version 1) exposes `LuneDockSnapshot` and
 `LuneDockProvider`: `getSnapshot()`, `subscribe(listener)` and `activate()`. Every supplied
 Component renders exactly one line. Optional level resolution is deterministic: detail uses
-detail or base; full uses full, detail or base. There are no status/count/color fields.
+detail or base; full uses full, detail or base. There are no count or color fields. An optional
+`state` tells the host when to leave the item out (`idle`) or to redraw it every second (`running`).
 Snapshot updates atomically replace all levels and snapshots are never persisted.
 
 Narrow terminals allocate bounded widths and keep a scrolling window around selection with

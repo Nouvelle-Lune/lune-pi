@@ -13,6 +13,9 @@ All notable changes are documented here using
   other sources. Titles and projects come from the `conversation_summaries.db` in
   `~/.gemini/antigravity-cli` and `~/.gemini/antigravity`; subagent conversations and steps
   replaced by a rewind are left out.
+- **Dock items tell their state.** `LuneDockSnapshot` has an optional `state`: a host may leave an
+  `idle` item out, and redraws a `running` one every `DOCK_TICK_MS`. `dockMoon()` gives running
+  items one shared mark that turns with each redraw.
 
 ### Changed
 

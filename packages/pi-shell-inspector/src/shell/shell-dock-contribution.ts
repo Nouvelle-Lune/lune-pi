@@ -1,7 +1,8 @@
 import type { ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import {
     createDockContribution,
+    dockMoon,
     type DockHandle,
     type LuneDockSnapshot,
 } from "@lune_99/pi-lune-extensions-core/dock";
@@ -11,7 +12,7 @@ import type { ForegroundRuns } from "./foreground-runs.ts";
 import { moveToBackgroundHint, ShellDock } from "./shell-dock.ts";
 import { collapseShellCommand } from "./shell-command.ts";
 import { openShellInspector } from "./shell-inspector.ts";
-import type { ShellManager, ShellManagerEvent } from "./shell-manager.ts";
+import type { ShellJob, ShellManager, ShellManagerEvent } from "./shell-manager.ts";
 
 export const SHELL_CONTRIBUTION_ID = "shell-inspector";
 
@@ -26,6 +27,8 @@ const RUNNING_RANK = 4;
 const COMPLETED_RANK = 3;
 const LATEST_RANK = 2;
 const ELAPSED_RANK = 1;
+/** The longest name of the one running job, so a long command leaves room for the other items. */
+const NAME_WIDTH = 28;
 
 /**
  * The Dock item of the background shells. Its lines count the jobs by status and never cut a
@@ -103,13 +106,14 @@ export class ShellDockContribution {
         const running = jobs.filter((job) => job.status === "running");
         const completed = jobs.filter((job) => job.status === "completed");
         let color: ThemeColor;
-        let marker: string;
+        // A function, since the moon of a running job turns between snapshots.
+        let marker: string | (() => string);
         if (failed.some((job) => this.alerts.shows(job.id, job.finishedAt))) {
             color = "error";
             marker = "✕";
         } else if (running.length > 0) {
             color = "warning";
-            marker = "◐";
+            marker = dockMoon;
         } else if (failed.length > 0) {
             // Settled with failures: green would claim success, and red stays for new failures.
             color = "muted";
@@ -122,10 +126,29 @@ export class ShellDockContribution {
             marker = "○";
         }
         const muted = (text: string): string => theme.fg("muted", text);
-        const summary: RankedPart[] = [
-            running.length > 0
-                ? { text: muted(`${running.length} running`), rank: RUNNING_RANK }
-                : undefined,
+        const elapsed = (job: ShellJob): string =>
+            muted(`${Math.floor(((job.finishedAt ?? Date.now()) - job.startedAt) / 1000)}s`);
+        // One job goes by its name and clock; several only fit as a count.
+        const only = running.length === 1 ? running[0]! : undefined;
+        const summary = (): RankedPart[] => [
+            ...(only
+                ? [
+                      {
+                          text: truncateToWidth(
+                              muted(only.label ?? collapseShellCommand(only.command)),
+                              NAME_WIDTH,
+                              muted("…"),
+                          ),
+                          rank: LATEST_RANK,
+                      },
+                      { text: elapsed(only), rank: RUNNING_RANK },
+                  ]
+                : running.length > 0
+                  ? [{ text: muted(`${running.length} running`), rank: RUNNING_RANK }]
+                  : []),
+            ...settled,
+        ];
+        const settled: RankedPart[] = [
             completed.length > 0
                 ? { text: muted(`${completed.length} completed`), rank: COMPLETED_RANK }
                 : undefined,
@@ -137,34 +160,36 @@ export class ShellDockContribution {
                 : undefined,
         ].filter((part) => part !== undefined);
         const latest = jobs[jobs.length - 1];
-        const details: RankedPart[] = latest
-            ? [
-                  {
-                      text: muted(`latest: ${collapseShellCommand(latest.command)}`),
-                      rank: LATEST_RANK,
-                  },
-                  {
-                      text: muted(
-                          `${Math.floor(((latest.finishedAt ?? Date.now()) - latest.startedAt) / 1000)}s`,
-                      ),
-                      rank: ELAPSED_RANK,
-                  },
-              ]
-            : [];
-        const symbol = theme.fg(color, marker);
+        // The one running job already stands in the line with its clock.
+        const details = (): RankedPart[] =>
+            latest && latest !== only
+                ? [
+                      {
+                          text: muted(`latest: ${collapseShellCommand(latest.command)}`),
+                          rank: LATEST_RANK,
+                      },
+                      { text: elapsed(latest), rank: ELAPSED_RANK },
+                  ]
+                : [];
         // `● Shell · 2 running · 1 completed` with every part that fits, down to the marker alone.
-        const component = (parts: readonly RankedPart[]): Component => ({
-            render: (width) => [
-                fitRanked(parts, width, (texts) =>
-                    [`${symbol} Shell`, ...texts].join(muted(" · ")),
-                ) ?? (visibleWidth(symbol) <= width ? symbol : ""),
-            ],
+        const component = (parts: () => readonly RankedPart[]): Component => ({
+            render: (width) => {
+                const symbol = theme.fg(color, typeof marker === "string" ? marker : marker());
+                return [
+                    fitRanked(parts(), width, (texts) =>
+                        [`${symbol} Shell`, ...texts].join(muted(" · ")),
+                    ) ?? (visibleWidth(symbol) <= width ? symbol : ""),
+                ];
+            },
             invalidate() {},
         });
+        // A long foreground command offers its move here, so the item stays while one runs.
+        const movable = this.runs !== undefined && this.runs.listLong().length > 0;
         return {
-            base: component([]),
+            base: component(() => []),
             detail: component(summary),
-            full: component([...summary, ...details]),
+            full: component(() => [...summary(), ...details()]),
+            state: running.length > 0 ? "running" : jobs.length > 0 || movable ? undefined : "idle",
         };
     }
 

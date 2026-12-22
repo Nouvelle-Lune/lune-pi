@@ -93,6 +93,17 @@ describe("dock renderer", () => {
         assert.deepEqual(recording.separators, [{ color: "borderMuted", text: " │ " }]);
     });
 
+    it("gives each cell its full text when they all fit side by side", () => {
+        const long = "● Shell · a rather long job name · 42s";
+        const entries = [
+            { id: "shell", snapshot: { base: textComponent(long) } },
+            { id: "ask", snapshot: { base: textComponent("○ Ask") } },
+        ];
+
+        // An equal share of 60 columns would cut the long cell, though both cells fit.
+        assert.deepEqual(renderDockLine(entries, 60, identityTheme), [` ${long} │ ○ Ask`]);
+    });
+
     it("never exceeds the requested width, including with wide characters", () => {
         const wide = modules(8).map((entry) => ({
             ...entry,

@@ -14,6 +14,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Changed
 
+- **The Dock names the agent at work.** With one running run, the Dock shows its title and clock,
+  such as `◓ Agents · Review retry policy · 12s`, instead of `1 running`. Several still show as a
+  count. The mark turns through the moon's phases, and the item leaves the shared Dock while there
+  are no runs.
 - **Aligned `/agents` inspector, Dock and notice styling.** The inspector frame uses rounded
   `╭─╮` / `╰─╯` corners with `borderMuted` inner rules, neutral `userMessageBg` selection rows
   with ANSI-safe scrollbars, uppercase detail section rules and body-text/muted footer key hints.

@@ -26,7 +26,15 @@ export interface LuneDockSnapshot {
     base: Component;
     detail?: Component;
     full?: Component;
+    /**
+     * `idle` has nothing to tell, so a host may leave the item out until the user reaches for the
+     * dock. `running` works on, so a host redraws it about once a second for its clock and moon.
+     */
+    state?: LuneDockState;
 }
+
+/** What a contributor is doing; one that only has outcomes to show leaves its state out. */
+export type LuneDockState = "idle" | "running";
 
 /**
  * Borrowed contributor capability; ownership of business state remains in the plugin.
