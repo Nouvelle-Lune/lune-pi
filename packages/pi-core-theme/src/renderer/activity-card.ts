@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
     truncateToWidth,
-    visibleWidth,
     wrapTextWithAnsi,
     type Component,
     type TuiMouseEvent,
@@ -199,8 +198,7 @@ export class ActivityCard implements Component {
         this.header.reset();
         this.hints.length = 0;
         this.outputRows.clear();
-        const room = leadRoom(safeWidth, SHOW_MORE) - visibleWidth(slot.lead);
-        const line = `${slot.lead}${ledgerLine(theme, row, Math.max(1, room))}`;
+        const line = ledgerLine(theme, row, Math.max(1, leadRoom(safeWidth, SHOW_MORE)));
         return [
             this.interaction
                 ? this.header.render(theme, safeWidth, 0, this.hovered, line, undefined, "right")

@@ -19,7 +19,7 @@
   `$ <command>` row, labels are stripped of terminal control sequences, and a failed background call
   keeps the theme's red error summary. Without the theme nothing changes. In the theme's
   `narrative` tool display, a shell's start, checks and settled notice share one row under its
-  label, such as `● Ran 1 shell (npm test) exit 0 · 1m 1s`.
+  label, such as `● Ran 1 shell   npm test   exit 0 · 1m 1s`.
 
 ### Fixed
 

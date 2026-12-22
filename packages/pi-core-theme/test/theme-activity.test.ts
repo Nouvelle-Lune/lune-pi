@@ -581,7 +581,7 @@ test("a narrative collapsed activity seated on the spine is one ledger row led b
     const actual = plain(seat(slot, () => card(theme, value, false).render(120)));
 
     assert.equal(actual.length, 1);
-    assert.ok(actual[0]!.startsWith(plain([slot.lead])[0]!), "the row starts with the spine lead");
+    assert.ok(actual[0]!.startsWith(" ● "), "the row's node takes the rail's place");
     assert.ok(actual[0]!.includes(TOLD.verb), actual[0]);
     assert.ok(actual[0]!.includes(`2 ${TOLD.one}s`), actual[0]);
     assert.ok(actual[0]!.includes("npm test, npm run build"), actual[0]);

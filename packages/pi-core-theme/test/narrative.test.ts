@@ -26,7 +26,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import { carryLead } from "../src/renderer/spine.ts";
 import { runExtent } from "../src/renderer/thinking-content.ts";
 import { leadRoom } from "../src/ui/disclosure.ts";
-import { RESULT_LEAD } from "../src/renderer/cards.ts";
+import { CHANGE_LEAD } from "../src/renderer/cards.ts";
 import { TURN_VERBS, TurnAnimation, TurnRandom } from "../src/renderer/thinking-animation.ts";
 import { SEPARATOR, THINKING_MARK } from "../src/ui/style.ts";
 import { Value } from "typebox/value";
@@ -436,15 +436,18 @@ test("the settings panel offers narrative as a mode choice with a preview", () =
         .render(100)
         .map(plain);
     const thought = rows.findIndex((row) => /Thought for/.test(row));
-    const read = rows.findIndex((row) => /● Read 2 files \(.+\)/.test(row));
-    const ran = rows.findIndex((row) => /● Ran \(.+\)/.test(row));
+    const read = rows.findIndex((row) => /● Read 2 files {2,}\S/.test(row));
+    const ran = rows.findIndex((row) => /● Ran 1 command {2,}\S/.test(row));
     const update = rows.findIndex((row) => /● Update\(.+\)/.test(row));
     assert.ok(thought >= 0 && read >= 0 && ran >= 0 && update >= 0, rows.join("\n"));
     assert.ok(
         thought < read && read < ran && ran < update,
         "Thought, ledger rows, then the change",
     );
-    assert.ok(rows[update + 1]!.includes(`${RESULT_LEAD}Added 1 line, removed 1 line`));
+    assert.ok(
+        rows[update + 1]!.startsWith(` │ ${CHANGE_LEAD}Added 1 line, removed 1 line`),
+        rows[update + 1],
+    );
 });
 
 type Block = AssistantMessage["content"][number];
@@ -507,17 +510,17 @@ test("a file edit's verb names its change and other tools keep their name", () =
     assert.equal(fileEditVerb("read"), "read");
 });
 
-test("a change heading reads Verb(path) after its status mark and the path gives way to the width", () => {
+test("a change heading reads Verb(path) after its node on the spine and the path gives way to the width", () => {
     const change = {
         status: "done",
         verb: "Update",
         stage: "edit",
         path: "src/deep/a.ts",
     } as const;
-    assert.match(plain(changeTitle(theme(), change, 80)), /^● Update\(src\/deep\/a\.ts\)$/);
+    assert.match(plain(changeTitle(theme(), change, 80)), /^ ● Update\(src\/deep\/a\.ts\)$/);
     const narrow = plain(changeTitle(theme(), change, 20));
     assert.ok(visibleWidth(narrow) <= 20, narrow);
-    assert.match(narrow, /^● Update\(.*\)$/);
+    assert.match(narrow, /^ ● Update\(.*\)$/);
 });
 
 test("change counts name added and removed lines, singular or plural, and omit a zero part", () => {

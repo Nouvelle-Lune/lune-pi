@@ -143,6 +143,9 @@ const HIDDEN_DIFF = "[+] more diff · open full diff";
 // A narrative change hangs its summary under the heading; its diff lines up with the summary.
 export const RESULT_LEAD = `  ${RESULT_MARK}  `;
 export const RESULT_INDENT = " ".repeat(visibleWidth(RESULT_LEAD));
+/** Hangs a narrative change's result beside the rail, under the verb of its heading. */
+export const CHANGE_LEAD = `${RESULT_MARK}  `;
+const CHANGE_INDENT = " ".repeat(visibleWidth(CHANGE_LEAD));
 const sameKeys = (left: readonly unknown[] | undefined, right: readonly unknown[]) =>
     left?.length === right.length && left.every((value, index) => value === right[index]);
 const MAX_CARD_TEXT_CHARACTERS = 64_000;
@@ -861,7 +864,7 @@ class ToolCard implements Component {
                   );
         }
         if (this.narratedChange(grouped))
-            return this.changeHeading(width, open, status, lead, presentation, files);
+            return this.changeHeading(width, open, status, presentation, files);
         const hint = grouped ? "" : open ? SHOW_LESS : SHOW_MORE;
         const reserve = hint ? 2 + visibleWidth(hint) : 0;
         const contentWidth = grouped ? Math.max(1, width) : open ? inner : safeWidth;
@@ -899,7 +902,7 @@ class ToolCard implements Component {
         if (!hint) return truncateToWidth(line, safeWidth, "");
         return this.disclosure.render(theme, safeWidth, 0, this.hovered, line, SHOW_MORE, "right");
     }
-    /** A narrative edit or write reads as `● Update(path)`, its change hanging under it. */
+    /** A narrative edit or write reads as ` ● Update(path)`, its change hanging under it. */
     private narratedChange(grouped: boolean): boolean {
         return !grouped && !this.composite && narrative() && isFileEdit(this.name);
     }
@@ -917,7 +920,6 @@ class ToolCard implements Component {
         width: number,
         open: boolean,
         status: CallStatus,
-        lead: string,
         presentation?: LuneToolHeadingPresentation,
         files = 0,
     ): string {
@@ -928,7 +930,7 @@ class ToolCard implements Component {
         const several = files > 1;
         const hint = several ? "" : open ? SHOW_LESS : SHOW_MORE;
         const summary = presentation?.summary;
-        const line = `${lead}${changeTitle(
+        const line = changeTitle(
             theme,
             {
                 status,
@@ -937,8 +939,8 @@ class ToolCard implements Component {
                 path: several ? changeFiles(files) : (summary ?? toolSummary(this.name, args, cwd)),
                 href: several || summary !== undefined ? undefined : toolHref(this.name, args, cwd),
             },
-            (hint ? leadRoom(safeWidth, hint) : safeWidth) - SPINE_GUTTER,
-        )}`;
+            hint ? leadRoom(safeWidth, hint) : safeWidth,
+        );
         if (several) return truncateToWidth(line, safeWidth, "");
         return open
             ? openHint(theme, safeWidth, line, SHOW_LESS, "right")
@@ -989,7 +991,7 @@ class ToolCard implements Component {
         const context = this.context;
         const rail = spineRail(theme);
         const safeWidth = Math.max(1, width - 1);
-        const bodyWidth = Math.max(1, safeWidth - SPINE_GUTTER - visibleWidth(RESULT_INDENT));
+        const bodyWidth = Math.max(1, safeWidth - SPINE_GUTTER - visibleWidth(CHANGE_INDENT));
         // The row under the heading already says which file failed.
         const error = context.isError
             ? changeError(
@@ -1007,7 +1009,7 @@ class ToolCard implements Component {
         const lines = hinted
             ? [this.followRow(width, open, told || theme.fg("dim", phrase(this.name).done))]
             : told
-              ? [truncateToWidth(`${rail}${theme.fg("dim", RESULT_LEAD)}${told}`, safeWidth, "…")]
+              ? [truncateToWidth(`${rail}${theme.fg("dim", CHANGE_LEAD)}${told}`, safeWidth, "…")]
               : [];
         if (!open || context.isError || context.isPartial || !rich) return lines;
         const body = [...rich.render(bodyWidth)];
@@ -1030,7 +1032,7 @@ class ToolCard implements Component {
                     ),
             );
         lines.push(
-            ...body.map((row) => truncateToWidth(`${rail}${RESULT_INDENT}${row}`, safeWidth, "")),
+            ...body.map((row) => truncateToWidth(`${rail}${CHANGE_INDENT}${row}`, safeWidth, "")),
         );
         return lines;
     }
@@ -1039,8 +1041,8 @@ class ToolCard implements Component {
         const theme = this.theme;
         const safeWidth = Math.max(1, width - 1);
         const hint = open ? SHOW_LESS : SHOW_MORE;
-        const room = leadRoom(safeWidth, hint) - SPINE_GUTTER - visibleWidth(RESULT_LEAD);
-        const line = `${spineRail(theme)}${theme.fg("dim", RESULT_LEAD)}${truncateToWidth(
+        const room = leadRoom(safeWidth, hint) - SPINE_GUTTER - visibleWidth(CHANGE_LEAD);
+        const line = `${spineRail(theme)}${theme.fg("dim", CHANGE_LEAD)}${truncateToWidth(
             told,
             Math.max(1, room),
             "…",

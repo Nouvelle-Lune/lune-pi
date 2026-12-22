@@ -32,16 +32,21 @@ export class ThinkingAnimation {
         return this.palette[Math.round(amount * LAST_COLOR_STEP)]!;
     }
     render(theme: Theme, now: number): string {
+        const { mark, word } = this.frame(theme, now);
+        return `${mark} ${word}`;
+    }
+    /** The mark and the word apart, for a row that seats the mark on the spine. */
+    frame(theme: Theme, now: number): { mark: string; word: string } {
         const phase = now / 900;
         const star = stars[Math.floor(now / STAR_MS) % stars.length]!;
-        const mark = this.color(theme, (Math.sin(phase * Math.PI * 2) + 1) / 2) + star;
-        const title = [..."Thinking"]
+        const mark = `${this.color(theme, (Math.sin(phase * Math.PI * 2) + 1) / 2)}${star}\x1b[39m`;
+        const word = [..."Thinking"]
             .map(
                 (char, index) =>
                     this.color(theme, (Math.cos(phase * Math.PI * 2 - index * 0.6) + 1) / 2) + char,
             )
             .join("");
-        return `${mark}\x1b[39m ${title}\x1b[39m`;
+        return { mark, word: `${word}\x1b[39m` };
     }
 }
 

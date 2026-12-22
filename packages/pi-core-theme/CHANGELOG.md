@@ -8,13 +8,15 @@ All notable changes are documented here using
 ### Added
 
 - **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The work
-  between two pieces of prose shows as one row per kind of action on the spine, such as
-  `● Read 3 files (greet.ts, app.ts ×2, +1)` or `● Ran 6 commands (git log, rg ×3, npm test, ls)`,
-  however the calls took turns. The verb takes its stage color, a running row shows the elapsed
-  time, and outcomes line up on the right; a row where only some calls failed keeps its settled
-  mark and counts them, such as `1 failed`. A background shell or a subagent is told once: its
+  between two pieces of prose shows as one row per kind of action, such as
+  `● Read 3 files   greet.ts, app.ts ×2` or `● Ran 6 commands   git log, rg ×3, npm test, ls`,
+  however the calls took turns. Each row sits on the spine: its mark takes the rail's place and
+  the color of its stage, and turns into a red `✕` only when everything in the row failed. The
+  names start in one column down the transcript, outcomes line up on the right, and where only
+  some calls failed, those names turn red beside a count such as `1 failed`. A running row turns
+  the moon and shows the elapsed time. A background shell or a subagent is told once: its
   start, checks and closing notice share one row that goes by its label, such as
-  `● Ran 3 shells (build, watch tests, +1) 1 running`. `[+] more` on the first row lists every
+  `● Ran 3 shells   build, watch tests, +1   1 running`. `[+] more` on the first row lists every
   call and notice in the order it came. Calls inside `codemode` and parallel tool uses count
   like any other, even when their arguments were cut short. Edit and write calls get their
   own heading, `● Update(path)` or `● Write(path)`, with `⎿ Added 2 lines, removed 1 line` or
@@ -28,12 +30,15 @@ All notable changes are documented here using
   `⎿ Writing src/b.ts…`. A notice from a Lune extension that
   no call came before, such as a subagent's reply that starts a turn, shows as its own row, and
   `[+] more` opens the full notice there or in the opened list. A
-  background-shell card shows only its job line. Each turn has one
-  `✻ Thought for 12.4s (first line)` heading for all of its thinking. The subject in parentheses
-  is the first line of the turn's first thought, cut to fit. Opening it shows every thought, and
-  the time is their total. While the turn's first thought streams, the heading reads
-  `✻ Thinking (first line)`. The live `Thinking` row at the foot of the turn names the thought
-  streaming now. The running turn's animated verb and its total time sit on the input box's top
+  background-shell card shows only its job line. The row that closes a turn's spine tells the
+  whole turn: one `━` per call in the color of its stage, then its totals, such as
+  `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`. Each turn has one
+  `Thought for 12.4s` heading for all of its thinking, which takes the turn's opening `◐` as its
+  mark, or `✻` later in a turn. Beside it stands the first line of the turn's first thought, cut
+  to fit. Opening it shows every thought, and the time is their total. While the turn's first
+  thought streams, the heading reads `Thinking`. The live `✶ Thinking` row at the foot of the
+  turn names the thought streaming now. The running turn's animated verb and its total time sit
+  on the input box's top
   border, in Pi's working status, so they stay in view however long the turn grows:
   `✶ Pondering… for 6.6s`, with no subject, since the rows above already name the thoughts. It
   draws verbs at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
@@ -42,7 +47,8 @@ All notable changes are documented here using
   Pi's spinner steps aside for it and returns when the turn ends. Times past a minute read
   `6m 44s`. Thinking that is still streaming shows as the last row, so rows above it do not
   move. Prose followed by more tool calls gets the same blank spine row as tool calls followed
-  by prose. Reopened sessions show `✻ Thought` without a time, since Pi does not save it.
+  by prose, and an open turn keeps its rail beside the prose until it closes. Reopened sessions
+  show `Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
