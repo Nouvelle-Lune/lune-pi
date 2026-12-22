@@ -34,12 +34,13 @@ as those lists, respects quiet startup, and is hidden when no agents are loaded.
 The same **Theme** tab configures:
 
 - **Style:** `on` for individual cards and groups, `compact` for collapsed tool rounds,
-  `narrative` for one digest line per tool round between the replies, or `off` for native Pi
-  tools; tool exclusions and width-aware summaries. A narrative round reads like
-  `Read 3 files, listed 1 directory, ran 1 command`, with failed, waiting or cancelled counts
-  after it. Its `[+] more` lists each call on one row. A running round shows the call it is
-  waiting on, with the elapsed time on the right. Edit and write calls keep their own card and
-  diff. A settled thought shows only its `✻ Thought for 12.4s` heading. Pi's tool-output
+  `narrative` for one row per kind of action between the replies, or `off` for native Pi
+  tools; tool exclusions and width-aware summaries. A narrative row reads like
+  `Read 3 files (greet.ts, app.ts ×2, +1)`, with failed, waiting or running counts on the right.
+  Everything about a background shell or a subagent, from its start to its closing notice, shares
+  one row under its label. `[+] more` on the first row lists each call and notice in the order it
+  came. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
+  keep their own heading and diff. A settled thought shows only its `✻ Thought for 12.4s` heading. Pi's tool-output
   toggle still opens every card.
 - **Diff:** automatic/split/unified layouts, inline changes, syntax highlighting,
   indicators, wrapping and collapsed edit/write preview limits.

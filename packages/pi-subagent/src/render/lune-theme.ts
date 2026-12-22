@@ -36,6 +36,8 @@ export interface LuneActivity {
         readonly named?: boolean;
     };
     entries: readonly {
+        /** The run, which the theme matches to the calls about it. */
+        id?: string;
         name: string;
         summary?: string;
         /** The entry's own stage hue, which the theme inherits from its name when unset. */
@@ -119,6 +121,14 @@ export type LuneToolBlock =
           readonly maxLines?: number;
       };
 
+/** The run a call is about; its start, messages, checks and notice share the id. */
+export interface LuneToolSubject {
+    readonly id: string;
+    readonly label?: string;
+    readonly status?: LuneActivityStatus;
+    readonly detail?: string;
+}
+
 export interface LuneToolHeadingPresentation {
     /** Optional 6-stage color override for the tool name. */
     readonly stage?: LuneStage;
@@ -129,6 +139,7 @@ export interface LuneToolHeadingPresentation {
     /** Right-aligned metadata replacing `N lines`; `""` suppresses that fact. */
     readonly detail?: string;
     readonly detailTone?: LuneTone;
+    readonly subjects?: readonly LuneToolSubject[];
 }
 
 export interface LuneToolExpandedPresentation {

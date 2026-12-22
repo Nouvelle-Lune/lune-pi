@@ -176,13 +176,19 @@ test("subagent_start heads with the role, the title and the run on its isolation
             summary: "reviewer · Security review",
             detail: "#aaaa0001 · worktree",
             detailTone: "muted",
+            subjects: [{ id: "aaaa0001", label: "Security review" }],
         },
     );
 
     // While the model streams its arguments there is no result yet, only the task preview.
     assert.deepEqual(
         heading("subagent_start", { args: { task: "Review\n  src/a.ts." }, isPartial: true }),
-        { stage: "agent", summary: "inline · Review src/a.ts.", detailTone: "muted" },
+        {
+            stage: "agent",
+            summary: "inline · Review src/a.ts.",
+            detailTone: "muted",
+            subjects: [],
+        },
     );
 });
 
@@ -227,12 +233,14 @@ test("subagent_send heads with the run, its title and the message, and marks a s
         summary: '#aaaa0001 "Security review" · Check b.ts too.',
         detail: "steered",
         detailTone: "accent",
+        subjects: [{ id: "aaaa0001", label: "Security review" }],
     });
     assert.deepEqual(heading("subagent_send", result({ ...sendDetails, outcome: "deferred" })), {
         stage: "agent",
         summary: '#aaaa0001 "Security review" · Check b.ts too.',
         detail: "deferred",
         detailTone: "muted",
+        subjects: [{ id: "aaaa0001", label: "Security review" }],
     });
 });
 
@@ -300,6 +308,9 @@ test("subagent_status heads one run with its state, or that it needs input", (t)
         detail: "needs input",
         detailTone: "warning",
         status: "waiting",
+        subjects: [
+            { id: "aaaa0002", label: "Fix tests", status: "waiting", detail: "needs input" },
+        ],
     });
 
     const failed: SubagentStatusOneDetails = {
@@ -313,7 +324,21 @@ test("subagent_status heads one run with its state, or that it needs input", (t)
         summary: "#aaaa0002 · Fix tests",
         detail: "failed",
         detailTone: "error",
+        subjects: [{ id: "aaaa0002", label: "Fix tests", status: "failed", detail: "failed" }],
     });
+});
+
+test("subagent_status reports a run's state on its subject, and an unknown state as none", (t) => {
+    present(t);
+
+    const actual = ["running", "idle", "interrupted", "paused"].map((state) => {
+        const details = { ...statusOne, reportStatus: "done", state };
+
+        return heading("subagent_status", result(details))!.subjects![0]!.status;
+    });
+    const expected = ["running", "done", "cancelled", undefined];
+
+    assert.deepEqual(actual, expected);
 });
 
 test("subagent_status of one run expands into its facts and the whole report", (t) => {
@@ -390,6 +415,14 @@ test("subagent_stop heads with the run and how it ended, and expands into its fa
         summary: "#aaaa0001 · Security review",
         detail: "interrupted",
         detailTone: "warning",
+        subjects: [
+            {
+                id: "aaaa0001",
+                label: "Security review",
+                status: "cancelled",
+                detail: "interrupted",
+            },
+        ],
     });
 
     const settled: SubagentStopDetails = { ...stopDetails, stopped: false, state: "idle" };
@@ -399,6 +432,8 @@ test("subagent_stop heads with the run and how it ended, and expands into its fa
         summary: "#aaaa0001 · Security review",
         detail: "not running (idle)",
         detailTone: "muted",
+        // A run that was not running is not reported as cancelled.
+        subjects: [{ id: "aaaa0001", label: "Security review" }],
     });
     assert.deepEqual(expanded("subagent_stop", result(settled)), {
         blocks: [
@@ -434,6 +469,11 @@ test("subagent_archive heads with the archived runs and counts the refusals", (t
         summary: "aaaa0001, aaaa0002, aaaa0003 +1",
         detail: "4 archived · 1 refused",
         detailTone: "warning",
+        subjects: ["One", "Two", "Three", "Four"].map((label, index) => ({
+            id: `aaaa000${index + 1}`,
+            label,
+            detail: "archived",
+        })),
     });
 
     const clean: SubagentArchiveDetails = {
@@ -448,6 +488,10 @@ test("subagent_archive heads with the archived runs and counts the refusals", (t
         summary: "aaaa0001, aaaa0002",
         detail: "2 archived",
         detailTone: "muted",
+        subjects: [
+            { id: "aaaa0001", label: "One", detail: "archived" },
+            { id: "aaaa0002", label: "Two", detail: "archived" },
+        ],
     });
 });
 
@@ -583,7 +627,13 @@ test("malformed persisted details never throw and read as absent", (t) => {
             "subagent_archive",
             result({ kind: "subagent_archive", archived: [null], requested: 123, refused: "many" }),
         ),
-        { stage: "agent", summary: "", detail: "0 archived", detailTone: "muted" },
+        {
+            stage: "agent",
+            summary: "",
+            detail: "0 archived",
+            detailTone: "muted",
+            subjects: [],
+        },
     );
     assert.equal(
         expanded(
@@ -632,6 +682,7 @@ test("a presenter without a result still answers for the call that is on screen"
     assert.deepEqual(heading("subagent_send", { args: { runId: "aaaa0001" } }), {
         stage: "agent",
         summary: "#aaaa0001",
+        subjects: [{ id: "aaaa0001" }],
     });
     assert.equal(expanded("subagent_status", {}), undefined);
     assert.equal(expanded("subagent_stop", {}), undefined);

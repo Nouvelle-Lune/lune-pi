@@ -43,7 +43,12 @@ import {
     THINKING_FRAME_MS,
     thinkingFrame,
 } from "../src/renderer/thinking-animation.ts";
-import { commandSummary, fitSummary } from "../src/renderer/tool/summary.ts";
+import {
+    commandName,
+    commandSummary,
+    fitSummary,
+    toolBrief,
+} from "../src/renderer/tool/summary.ts";
 import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
@@ -58,7 +63,6 @@ import {
     THINKING_MARK,
 } from "../src/ui/style.ts";
 import { framedRow, RESULT_LEAD } from "../src/renderer/cards.ts";
-import { FOLD_HEAD, FOLD_LIMIT } from "../src/renderer/ledger.ts";
 import { changeFiles, phrase } from "../src/renderer/narrative.ts";
 import {
     SPINE_GUTTER,
@@ -865,6 +869,7 @@ test("command summaries fit whole commands greedily and never clip the hidden-co
     assert.equal(commandSummary("a && b && c"), "a · b · +1 command");
     assert.equal(commandSummary("a; b; c; d"), "a · b · +2 commands");
     assert.equal(commandSummary("a && b"), "a · b");
+    assert.equal(commandSummary("printf 'step\\n' && a"), "a", "A printf label takes no slot");
     const wide = `tool ${"a".repeat(36)} ${"b".repeat(36)}`;
     // The second command would overflow 80 columns, so only the clipped first one is shown.
     const dropped = commandSummary(`${wide} && next`);
@@ -874,6 +879,39 @@ test("command summaries fit whole commands greedily and never clip the hidden-co
     assert.ok(clipped.endsWith("… · +2 commands"), clipped);
     assert.equal(commandSummary("tool a b c d"), "tool a b c +1 arg");
     assert.equal(commandSummary("tool a b c d e"), "tool a b c +2 args");
+});
+
+test("a command is named by its program and plain words, past the setup around it", () => {
+    const actual = [
+        "git log --oneline",
+        "npm run build",
+        "/usr/bin/python3 scripts/build.py",
+        "cd pkg && CI=1 npm test",
+        "printf '%s' x; sleep 1; date",
+        "if [ -f x ]; then rg foo; fi",
+        "bash -c 'cd pkg && npm test'",
+        "sleep 30",
+    ].map((command) => commandName(command));
+    const expected = [
+        "git log",
+        "npm run build",
+        "python3 build.py",
+        "npm test",
+        "date",
+        "rg foo",
+        "npm test",
+        commandSummary("sleep 30"),
+    ];
+    assert.deepEqual(actual, expected);
+});
+
+test("a brief call name is a file's base name, a search's pattern or a command's name", () => {
+    const actual = [
+        toolBrief("read", { path: "src/deep/a.ts" }),
+        toolBrief("grep", { pattern: "needle", path: "src" }),
+        toolBrief("bash", { command: "git status --short" }),
+    ];
+    assert.deepEqual(actual, ["a.ts", "needle", "git status"]);
 });
 
 test("command summaries and fitSummary emit plain text without ANSI sequences", () => {
@@ -3819,33 +3857,55 @@ const fail = (card: ToolExecutionComponent) =>
 
 // Ledger rows lead with a status mark; the row's verb and noun follow it.
 const LEDGER_ROW = /● (?:Read|Ran|Listed|Searched|Started)\b/;
-// A ledger over FOLD_LIMIT rows: alternating kinds never merge, so each call is one row.
-const foldedChat = (t: TestContext, rows = FOLD_LIMIT + 2) => {
-    const runtime = fixture(t, "narrative");
-    let last!: ToolExecutionComponent;
-    for (let index = 0; index < rows; index++)
-        last =
-            index % 2 === 0
-                ? runtime.add("read", { path: `file-${index}.ts` }, undefined, index === 0)
-                : runtime.add("bash", { command: `cmd-${index}` }, undefined, false);
-    return { runtime, group: runtime.target(last), rows };
-};
-
-test("narrative tells consecutive calls as ledger rows and merges adjacent calls of one kind", (t) => {
+// Calls that take turns between two kinds, so a ledger condenses them into two rows.
+const condensedChat = (t: TestContext) => {
     const runtime = fixture(t, "narrative");
     runtime.add("read", { path: "a.ts" });
-    const second = runtime.add("read", { path: "b.ts" }, undefined, false);
-    runtime.add("read", { path: "c.ts" }, undefined, false);
-    runtime.add("ls", { path: "." }, undefined, false);
-    runtime.add("bash", { command: "npm test" }, undefined, false);
-    const group = runtime.target(second);
+    runtime.add("bash", { command: "cmd-1" }, undefined, false);
+    runtime.add("read", { path: "b.ts" }, undefined, false);
+    const last = runtime.add("bash", { command: "cmd-2" }, undefined, false);
+    return { runtime, group: runtime.target(last) };
+};
+
+test("narrative tells a round as one row per kind with the hint on its first row", (t) => {
+    const { group } = condensedChat(t);
     const rendered = lines(group);
-    assert.equal(rendered.length, 3, "Three kinds make three rows");
-    assert.match(rendered[0]!, /● Read 3 files \(a\.ts, b\.ts, c\.ts\)$/);
-    assert.match(rendered[1]!, /● Listed 1 directory \(\.\)$/);
-    assert.match(rendered[2]!, /● Ran \(npm test\)$/);
-    assert.doesNotMatch(output(group), MORE, "A round that fits needs no hint");
+    assert.equal(rendered.length, 2, rendered.join("\n"));
+    assert.match(rendered[0]!, /● Read 2 files \(a\.ts, b\.ts\) +\[\+\] more$/);
+    assert.match(rendered[1]!, /● Ran 2 commands \(cmd-1, cmd-2\)$/);
     assert.doesNotMatch(output(group), INPUT_LABEL);
+});
+
+test("narrative rows leave the hint's column free so their outcomes line up", (t) => {
+    const runtime = fixture(t, "narrative");
+    fail(runtime.add("read", { path: "a.ts" }));
+    runtime.add("read", { path: "b.ts" }, undefined, false);
+    const bash = runtime.add("bash", { command: "npm test" }, undefined, false);
+    fail(bash);
+    const rows = lines(runtime.target(bash));
+    assert.match(rows[0]!, /1 failed +\[\+\] more$/);
+    assert.match(rows[1]!, /failed$/);
+    assert.equal(rows[1]!.indexOf("failed"), rows[0]!.indexOf("failed"), rows.join("\n"));
+});
+
+test("a narrative round of single calls has no hint", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("read", { path: "a.ts" });
+    runtime.add("ls", { path: "." }, undefined, false);
+    const last = runtime.add("bash", { command: "npm test" }, undefined, false);
+    const rows = lines(runtime.target(last));
+    assert.equal(rows.length, 3);
+    assert.doesNotMatch(rows.join("\n"), MORE);
+});
+
+test("narrative names several commands by program and a lone command in full", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.add("bash", { command: "git log --oneline" });
+    const last = runtime.add("bash", { command: "npm run build" }, undefined, false);
+    const group = runtime.target(last);
+    assert.match(lines(group)[0]!, /● Ran 2 commands \(git log, npm run build\)/);
+    clickLabel(group, SHOW_MORE);
+    assert.match(lines(group)[0]!, /● Ran \(git log --oneline\)/);
 });
 
 test("narrative tells even a single call as a ledger row", (t) => {
@@ -3896,52 +3956,35 @@ test("narrative keeps edit and write cards standalone and splits the runs around
     assert.match(output(write), /Write\(b\.ts\)/);
 });
 
-test("narrative folds the middle of a long round behind a hint and keeps its first rows and its last", (t) => {
-    const { group, rows } = foldedChat(t);
-    const rendered = lines(group);
-    const hidden = rows - FOLD_HEAD - 1;
-    const fold = rendered.findIndex((row) => /more actions?/.test(row));
-    assert.equal(fold, FOLD_HEAD, "The fold follows the kept head rows");
-    assert.match(
-        rendered[fold]!,
-        new RegExp(`${hidden} more actions .* +${escapeRegExp(SHOW_MORE)}$`),
-    );
-    assert.equal(rendered.length, FOLD_HEAD + 1 + 1, "Head rows, the fold, and the last row");
-    assert.match(rendered[0]!, /● Read 1 file \(file-0\.ts\)/);
-    assert.match(rendered[FOLD_HEAD - 1]!, /● Ran \(cmd-1\)/);
-    assert.match(rendered.at(-1)!, new RegExp(`cmd-${rows - 1}|file-${rows - 1}`));
-    assert.doesNotMatch(rendered.join("\n"), /file-2\.ts/, "Folded rows are not shown");
-});
-
-test("clicking a folded narrative round lists every row and a click closes them", (t) => {
-    const { group, rows } = foldedChat(t);
-    const folded = lines(group);
+test("clicking a condensed narrative round lists every call in order and a click closes it", (t) => {
+    const { group } = condensedChat(t);
+    const collapsed = lines(group);
     clickLabel(group, SHOW_MORE);
     const opened = lines(group);
-    assert.equal(opened.length, rows, "One row per call once listed");
-    assert.match(opened[0]!, LESS);
-    assert.match(opened[0]!, /● Read 1 file \(file-0\.ts\)/);
-    assert.match(opened[2]!, /● Read 1 file \(file-2\.ts\)/);
-    assert.doesNotMatch(opened.join("\n"), /INPUT ─|OUTPUT ─/);
+    assert.equal(opened.length, 4, opened.join("\n"));
+    assert.match(opened[0]!, /● Read 1 file \(a\.ts\) +\[-\] less$/);
+    assert.match(opened[1]!, /● Ran \(cmd-1\)$/);
+    assert.match(opened[2]!, /● Read 1 file \(b\.ts\)$/);
+    assert.match(opened[3]!, /● Ran \(cmd-2\)$/);
     clickLabel(group, SHOW_LESS);
-    assert.deepEqual(lines(group), folded);
+    assert.deepEqual(lines(group), collapsed);
 });
 
 test("Pi's host expansion frames full cards under a narrative round and collapse clears the listing", (t) => {
-    const { runtime, group } = foldedChat(t);
-    const folded = lines(group);
+    const { runtime, group } = condensedChat(t);
+    const collapsed = lines(group);
     hostExpand(runtime, true);
     const expanded = output(group);
     assert.match(expanded, INPUT_LABEL);
     assert.match(expanded, /OUTPUT ─/);
     assert.match(expanded, LESS);
     hostExpand(runtime, false);
-    assert.deepEqual(lines(group), folded, "Collapsing returns to the folded ledger");
+    assert.deepEqual(lines(group), collapsed, "Collapsing returns to the ledger");
     // A listing opened by click must not survive the host collapsing the transcript.
     clickLabel(group, SHOW_MORE);
-    assert.ok(lines(group).length > folded.length);
+    assert.ok(lines(group).length > collapsed.length);
     hostExpand(runtime, false);
-    assert.deepEqual(lines(group), folded, "Collapsing closes the mouse-listed state too");
+    assert.deepEqual(lines(group), collapsed, "Collapsing closes the mouse-listed state too");
 });
 
 test("a running narrative row leads with the moon, names its call and shows elapsed time", (t) => {
@@ -4025,7 +4068,7 @@ test("a narrative codemode call is told as ledger rows for its nested calls", (t
     );
     const rows = lines(runtime.target(card));
     assert.equal(rows.length, 2);
-    assert.match(rows[0]!, /● Read 2 files \(a\.ts, b\.ts\)$/);
+    assert.match(rows[0]!, /● Read 2 files \(a\.ts, b\.ts\) +\[\+\] more$/);
     assert.match(rows[1]!, /● Ran \(npm test\)$/);
     assert.doesNotMatch(rows.join("\n"), /codemode|INPUT ─|SCRIPT ─|\{"command"/);
 });
@@ -5059,11 +5102,16 @@ const published = () =>
     (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as LuneThemeRenderer;
 const TOLD = { verb: "Finished", one: "shell" } as const;
 /** A custom message whose renderer draws the activity as Core Theme's own card, as a Lune notice does. */
-const addNotice = (runtime: TurnFixture, entries: string[] = ["npm test"]) => {
+const addNotice = (runtime: TurnFixture, entries: string[] = ["npm test"], id?: string) => {
     const activity = {
         title: "notice",
         told: TOLD,
-        entries: entries.map((summary) => ({ name: "bash", status: "done" as const, summary })),
+        entries: entries.map((summary) => ({
+            id,
+            name: "bash",
+            status: "done" as const,
+            summary,
+        })),
     };
     const message = noticeMessage();
     const component = new CustomMessageComponent(message, (_message, options) =>
@@ -5111,6 +5159,91 @@ test("a notice after the turn closed keeps a blank gap above it and sits on a bl
     assert.equal(added[0]!.trim(), "");
     assert.ok(added[1]!.includes(TOLD.verb), added[1]);
     assert.ok(!added[1]!.startsWith(plainRail(runtime)), added[1]);
+});
+
+/** Two commands with a notice between them, all inside one open turn. */
+const noticeRound = (t: TestContext) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("bash", { command: "echo one" });
+    const notice = addNotice(runtime);
+    const second = runtime.add("bash", { command: "echo two" }, undefined, false);
+    return { runtime, first, notice, second, group: runtime.target(second) };
+};
+
+test("a notice between calls is told among the round's rows and draws nothing itself", (t) => {
+    const { runtime, first, notice, group } = noticeRound(t);
+    assert.equal(runtime.target(first), group, "The notice does not split the round");
+    const rows = lines(group);
+    assert.equal(rows.length, 2, rows.join("\n"));
+    assert.match(rows[0]!, /● Ran 2 commands \(echo one, echo two\) +\[\+\] more$/);
+    assert.match(rows[1]!, /● Finished 1 shell \(npm test\)$/);
+    assert.deepEqual(lines(notice), []);
+});
+
+test("a listed round opens a notice in its place and closes it on its own", (t) => {
+    const { group, notice } = noticeRound(t);
+    clickLabel(group, SHOW_MORE);
+    const listed = lines(group);
+    assert.equal(listed.length, 3, listed.join("\n"));
+    assert.match(listed[0]!, /● Ran \(echo one\) +\[-\] less$/);
+    assert.match(listed[1]!, /● Finished 1 shell \(npm test\) +\[\+\] more$/);
+    assert.match(listed[2]!, /● Ran \(echo two\)$/);
+
+    click(group, 1, listed[1]!.indexOf(SHOW_MORE));
+    const opened = lines(group);
+    assert.ok(opened.length > listed.length, opened.join("\n"));
+    assert.equal(opened[0], listed[0], "The list stays open");
+    assert.equal(opened.at(-1), listed[2], "The box sits between its neighbours");
+    assert.deepEqual(lines(notice), [], "The box is not drawn a second time");
+
+    // The open list's own hint is the first [-] less; the box's follows it.
+    const close = opened.findIndex((row, index) => index > 0 && row.includes(SHOW_LESS));
+    click(group, close, opened[close]!.indexOf(SHOW_LESS));
+    assert.deepEqual(lines(group), listed);
+});
+
+test("a notice left open keeps its box below the collapsed round", (t) => {
+    const { group, notice } = noticeRound(t);
+    clickLabel(group, SHOW_MORE);
+    click(group, 1, lines(group)[1]!.indexOf(SHOW_MORE));
+    clickLabel(group, SHOW_LESS);
+    const rows = lines(group);
+    assert.match(rows[0]!, MORE);
+    assert.match(rows[1]!, /● Finished 1 shell \(npm test\)$/);
+    assert.match(output(notice), LESS, "The open box is drawn by the notice itself");
+});
+
+test("Pi's host expansion draws a notice between the cards at its place in time", (t) => {
+    const { runtime, group, notice } = noticeRound(t);
+    const collapsed = lines(group);
+    hostExpand(runtime, true);
+    const rows = lines(group);
+    const one = rows.findIndex((row) => row.includes("echo one"));
+    const two = rows.findLastIndex((row) => row.includes("echo two"));
+    const told = rows.findIndex((row) => /Finished|notice/.test(row));
+    assert.ok(one >= 0 && told > one && told < two, rows.join("\n"));
+    assert.deepEqual(lines(notice), []);
+    hostExpand(runtime, false);
+    assert.deepEqual(lines(group), collapsed);
+});
+
+test("disposing the renderer puts a round's calls and notices back in their order", (t) => {
+    const { runtime, first, notice, second } = noticeRound(t);
+    runtime.mounted.dispose();
+    const actual = runtime.chat.children.filter(
+        (child) => child === first || child === notice || child === second,
+    );
+    assert.deepEqual(actual, [first, notice, second]);
+});
+
+test("a notice about a background call joins it as one shell under the call's name", (t) => {
+    const runtime = fixture(t, "narrative");
+    const card = runtime.add("bash", { command: "sleep 9", mode: "background" });
+    const { toolCallId } = card as unknown as { toolCallId: string };
+    addNotice(runtime, [""], toolCallId);
+    const rows = lines(runtime.target(card));
+    assert.equal(rows.length, 1, rows.join("\n"));
+    assert.match(rows[0]!, /● Ran 1 shell \(sleep 9\)/);
 });
 
 test("a notice outside narrative mode keeps Pi's leading gap and its heading card", (t) => {

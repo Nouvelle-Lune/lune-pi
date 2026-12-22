@@ -63,12 +63,21 @@ type LuneToolBlock =
           readonly maxLines?: number;
       };
 
+/** The shell a call is about; its start, checks and notice share the id. */
+interface LuneToolSubject {
+    readonly id: string;
+    readonly label?: string;
+    readonly status?: LuneActivityStatus;
+    readonly detail?: string;
+}
+
 interface LuneToolHeadingPresentation {
     readonly stage?: LuneStage;
     readonly status?: LuneActivityStatus;
     readonly summary?: string;
     readonly detail?: string;
     readonly detailTone?: LuneTone;
+    readonly subjects?: readonly LuneToolSubject[];
 }
 
 interface LuneToolExpandedPresentation {
@@ -307,6 +316,36 @@ function requestedSummary(ids: readonly string[], jobs: readonly JobPresentation
     return cleanSingleLine(parts.length > 2 ? `${shown} +${parts.length - 2}` : shown);
 }
 
+/** A job's state in the theme's vocabulary: a kill was asked for, so it is not a failure. */
+const ACTIVITY_STATUS: ReadonlyMap<string, LuneActivityStatus> = new Map([
+    ["running", "running"],
+    ["completed", "done"],
+    ["failed", "failed"],
+    ["killed", "cancelled"],
+]);
+
+/** The job a call starts, whose state is only known to the calls after it. */
+function jobSubject(id: string | undefined, label: string): readonly LuneToolSubject[] {
+    return id ? [{ id, ...(label ? { label } : {}) }] : [];
+}
+
+/** The requested jobs as subjects; one the manager does not know keeps only its id. */
+function jobSubjects(
+    ids: readonly string[],
+    jobs: readonly JobPresentation[],
+): readonly LuneToolSubject[] {
+    return ids.map((id) => {
+        const job = jobs.find((entry) => entry.id === id);
+
+        return {
+            id,
+            label: job?.label,
+            status: job && ACTIVITY_STATUS.get(job.status),
+            detail: job?.status,
+        };
+    });
+}
+
 const STATUS_ORDER: readonly string[] = ["running", "completed", "failed", "killed"];
 
 /** `2 running · 1 completed`, with unknown ids counted separately from real job states. */
@@ -375,6 +414,7 @@ const bashPresenter: LuneToolPresenter = {
         return {
             stage: "run",
             summary: cleanSingleLine(summary),
+            subjects: jobSubject(details.shellJobId ?? context.toolCallId, label),
             // A failed call keeps the theme's own error summary instead of a neutral runtime hint.
             ...(context.isError ? {} : details.movedToBackground ? MOVED_HINT : BACKGROUND_HINT),
         };
@@ -443,6 +483,7 @@ const backgroundShellPresenter: LuneToolPresenter = {
         return {
             stage: "run",
             summary: requestedSummary(ids, jobs),
+            subjects: jobSubjects(ids, jobs),
             detail: details ? summarizeStatuses(jobs, details.unknownIds.length) : undefined,
         };
     },
@@ -523,6 +564,16 @@ const killBackgroundShellPresenter: LuneToolPresenter = {
         return {
             stage: "run",
             summary: cleanSingleLine(summary),
+            subjects: details?.jobId
+                ? [
+                      {
+                          id: details.jobId,
+                          label: details.label,
+                          status: status === "killed" ? "cancelled" : undefined,
+                          detail: status === "killed" ? "killed" : undefined,
+                      },
+                  ]
+                : [],
             detail:
                 status === "killed"
                     ? "killed"

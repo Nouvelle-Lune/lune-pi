@@ -172,8 +172,9 @@ class RunNotificationBox implements Component {
             // Every run is delegated work, so the card and its rows share the agent stage hue.
             stage: "agent",
             // Each run is named, so the row says which subagent spoke.
-            told: { verb: "Heard from", one: "subagent", named: true },
+            told: { verb: "Heard from", one: "agent", named: true },
             entries: this.runs.map((run) => ({
+                id: run.runId,
                 name: run.name,
                 stage: "agent",
                 summary: run.question ?? run.reason ?? firstLine(this.body(run)),

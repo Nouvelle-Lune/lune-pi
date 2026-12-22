@@ -29,8 +29,11 @@ import {
     registerToolPresenter,
     type LuneTone,
     type LuneToolPresenter,
+    type LuneToolPresenterContext,
     type LuneToolPresenterRegistry,
+    type LuneToolSubject,
 } from "../src/protocol.ts";
+import { presentToolHeading } from "../src/renderer/tool/presentation.ts";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { stageText } from "../src/ui/style.ts";
@@ -287,6 +290,24 @@ test("releasing a replaced presenter keeps the newer owner and ignores a repeate
     assert.equal(lookupToolPresenter("lune_demo"), undefined);
     releaseSecond();
     assert.equal(lookupToolPresenter("lune_demo"), undefined);
+});
+
+test("a heading passes on the subjects that have an id, with single-line labels and details", () => {
+    const subjects = (values: LuneToolSubject[]) =>
+        presentToolHeading(
+            {} as Theme,
+            { version: 1, presentHeading: () => ({ subjects: values }) },
+            {} as LuneToolPresenterContext,
+        )?.subjects;
+
+    const actual = subjects([
+        { id: "a", label: "one\n\x1b[2Jtwo", status: "running", detail: "up\nhere" },
+        { id: "", label: "no id" },
+    ]);
+    const expected = [{ id: "a", status: "running", label: "one two", detail: "up here" }];
+
+    assert.deepEqual(actual, expected);
+    assert.equal(subjects([{ id: "" }]), undefined);
 });
 
 test("a presenter overrides the tool heading summary, stage, status, and styled detail", (t) => {

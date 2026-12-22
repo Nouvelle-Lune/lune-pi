@@ -490,6 +490,7 @@ describe("background shell notification box under Lune Core's theme", () => {
             told: { verb: "Finished", one: "shell" },
             entries: [
                 {
+                    id: "job-1",
                     name: "bash",
                     summary: "npm run build --watch",
                     stage: "run",
@@ -531,6 +532,7 @@ describe("background shell notification box under Lune Core's theme", () => {
             told: { verb: "Finished", one: "shell" },
             entries: [
                 {
+                    id: "job-a",
                     name: "bash",
                     summary: "echo a",
                     stage: "run",
@@ -542,6 +544,7 @@ describe("background shell notification box under Lune Core's theme", () => {
                     fullOutputPath: undefined,
                 },
                 {
+                    id: "job-b",
                     name: "bash",
                     summary: "make test",
                     stage: "run",

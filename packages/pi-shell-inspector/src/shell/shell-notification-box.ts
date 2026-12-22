@@ -55,6 +55,8 @@ interface LuneThemeRenderer {
             /** How a narrative transcript tells the batch as one row, such as `Finished 2 shells`. */
             told?: { verb: string; one: string; many?: string; named?: boolean };
             entries: readonly {
+                /** The job, which the theme matches to the calls that started and checked it. */
+                id?: string;
                 name: string;
                 summary?: string;
                 /** Stage hue for this row, stated explicitly so the box never relies on the theme's own mapping. */
@@ -227,6 +229,7 @@ class BackgroundShellNotificationBox implements Component {
             stage: "run",
             told: { verb: "Finished", one: "shell" },
             entries: this.jobs.map((job) => ({
+                id: job.shellJobId,
                 name: "bash",
                 summary: collapseShellCommand(job.command),
                 stage: "run",
