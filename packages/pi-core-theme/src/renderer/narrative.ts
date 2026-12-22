@@ -8,8 +8,8 @@ import {
     inkText,
     meta,
     SEPARATOR,
+    stageNode,
     stageText,
-    statusMark,
     THINKING_MARK,
     type Stage,
 } from "../ui/style.ts";
@@ -33,13 +33,13 @@ const FILE_EDITS = new Map([
 export const isFileEdit = (name: string) => FILE_EDITS.has(name);
 export const fileEditVerb = (name: string) => FILE_EDITS.get(name) ?? name;
 
-/** A change's heading, such as `● Update(src/a.ts)`; the path gives way within `width`. */
+/** A change's heading on the spine, such as ` ● Update(src/a.ts)`; the path gives way within `width`. */
 export function changeTitle(
     theme: Theme,
     change: { status: CallStatus; verb: string; stage: Stage; path: string; href?: string },
     width: number,
 ): string {
-    const head = `${statusMark(change.status, theme)} ${theme.bold(
+    const head = ` ${stageNode(theme, change.status, change.stage)} ${theme.bold(
         stageText(theme, change.stage, change.verb),
     )}`;
     const path = fitSummary(change.path, width - visibleWidth(head) - visibleWidth("()"), 0);
@@ -116,12 +116,14 @@ export interface Phrase {
     readonly live: string;
     readonly one: string;
     readonly many: string;
-    /** A lone call drops its count, so one command reads `Ran (npm test)`. */
+    /** Names no noun to count, such as a notice's title told in place of a verb. */
     readonly bare?: boolean;
     /** Counts what its calls name rather than the calls, so one file read twice is one file. */
     readonly distinct?: boolean;
     /** The phrase for calls of several kinds about one thing, such as a shell started and checked. */
     readonly thread?: Phrase;
+    /** The stage all of a thread's calls share, whatever each of them does. */
+    readonly stage?: Stage;
     /** Sets what it is about to work, so that is under way until a later call or notice reports. */
     readonly begins?: boolean;
 }
@@ -132,11 +134,11 @@ const words = (done: string, live: string, one: string, many = `${one}s`): Phras
     many,
 });
 export const CALLS: Phrase = words("Called", "Calling", "tool");
-const COMMANDS: Phrase = { ...words("Ran", "Running", "command"), bare: true };
+const COMMANDS = words("Ran", "Running", "command");
 const PATTERNS = words("Searched", "Searching", "pattern");
 const QUERIES = words("Searched", "Searching", "web query", "web queries");
-const AGENT = words("Worked with", "Working with", "agent");
-const SHELL = words("Ran", "Running", "shell");
+const AGENT: Phrase = { ...words("Worked with", "Working with", "agent"), stage: "agent" };
+const SHELL: Phrase = { ...words("Ran", "Running", "shell"), stage: "run" };
 const THREADS: readonly Phrase[] = [AGENT, SHELL];
 const AGENTS = (done: string, live: string): Phrase => ({
     ...words(done, live, AGENT.one),

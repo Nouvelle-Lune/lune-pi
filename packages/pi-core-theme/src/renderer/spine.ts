@@ -21,8 +21,11 @@ import { runExtent } from "./thinking-content.ts";
 export const SPINE_GUTTER = 3;
 export const SPINE_INDENT = "   ";
 
+/** Opens a turn, in the place its rail starts from. */
+export const OPENING_MOON = "◐";
+
 export function spineMoon(theme: Theme): string {
-    return ` ${theme.fg("accent", "◐")} `;
+    return ` ${theme.fg("accent", OPENING_MOON)} `;
 }
 
 export function spineRail(theme: Theme): string {
@@ -45,6 +48,8 @@ export class SpineConnector implements Component {
     private readonly kind: () => SpineConnectorKind;
     /** Set when the part after the connector may render nothing, so no row is left behind. */
     collapse?: () => boolean;
+    /** What the spine's end trails, once the turn it closes has something to tell. */
+    foot?: (width: number) => string;
 
     constructor(getTheme: () => Theme, kind: () => SpineConnectorKind) {
         this.getTheme = getTheme;
@@ -58,7 +63,10 @@ export class SpineConnector implements Component {
         const current = this.kind();
         if (current === "blank") return [""];
         const theme = this.getTheme();
-        const line = current === "end" ? spineEnd(theme) : spineRail(theme);
+        const line =
+            current === "end"
+                ? `${spineEnd(theme)}${this.foot?.(Math.max(0, width - 1 - SPINE_GUTTER)) ?? ""}`
+                : spineRail(theme);
         return [truncateToWidth(line, width, "")];
     }
 }
@@ -107,7 +115,7 @@ export class SpineProse implements Component {
         const first =
             currentMode === "standalone"
                 ? this.innerPad
-                    ? ` ${theme.fg("accent", "◐")}`
+                    ? ` ${theme.fg("accent", OPENING_MOON)}`
                     : spineMoon(theme)
                 : currentMode === "rail"
                   ? this.innerPad
@@ -225,6 +233,11 @@ export class SpineTracker {
 
     role(component: Component): SpineRole {
         return this.roles.get(component) ?? { continued: false };
+    }
+
+    /** Whether a turn's spine starts at a component, rather than one that sits on no spine. */
+    opens(component: Component): boolean {
+        return this.roles.get(component)?.continued === false;
     }
 
     /** The run heading the narrative turn an assistant message sits in, if one came before it. */

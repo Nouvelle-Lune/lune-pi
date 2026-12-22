@@ -26,6 +26,8 @@ export const THINKING_MARK = "✻";
 export const RESULT_MARK = "⎿";
 // A running call waxes through the moon; settled calls are full or new moons.
 const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
+const DONE_MARK = "●";
+const FAILED_NODE = "✕";
 
 // Running is neutral: stage hues name the action, and only outcomes get semantic color.
 function statusColor(status: CallStatus) {
@@ -48,8 +50,18 @@ export function statusMark(status: CallStatus, theme: Theme): string {
               ? "○"
               : status === "waiting"
                 ? "?"
-                : "●";
+                : DONE_MARK;
     return theme.fg(statusColor(status), mark);
+}
+
+/**
+ * A narrative step's mark on the spine. One that worked takes the hue of its stage, so a turn reads
+ * by what it did and only trouble changes the shape.
+ */
+export function stageNode(theme: Theme, status: CallStatus, stage?: LuneStage): string {
+    if (status === "failed") return theme.fg("error", FAILED_NODE);
+    if (status !== "done") return statusMark(status, theme);
+    return stage ? stageText(theme, stage, DONE_MARK) : theme.fg("muted", DONE_MARK);
 }
 
 /** A stage names the kind of action, never its outcome. */

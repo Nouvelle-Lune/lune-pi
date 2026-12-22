@@ -10,10 +10,12 @@ import type { Config } from "./config/config.ts";
 import { CallList } from "./ui/call-list.ts";
 import { Disclosure } from "./ui/disclosure.ts";
 import { renderToolLine } from "./renderer/tool/presentation.ts";
-import { changeCounts, changeTitle, thoughtHeading } from "./renderer/narrative.ts";
+import { changeCounts, changeTitle } from "./renderer/narrative.ts";
+import { spineRail } from "./renderer/spine.ts";
+import { thoughtRow } from "./renderer/spine-row.ts";
 import { ledgerLine, ledgerRows } from "./renderer/ledger.ts";
 import { leadRoom } from "./ui/disclosure.ts";
-import { RESULT_LEAD } from "./renderer/cards.ts";
+import { CHANGE_LEAD } from "./renderer/cards.ts";
 import { SHOW_MORE } from "./ui/style.ts";
 
 const sampleDiff =
@@ -85,7 +87,11 @@ export function createThemePanel(header: HeaderOptions) {
                                         width,
                                         0,
                                         false,
-                                        ` ${thoughtHeading(theme, 4200, "Find the greeting", leadRoom(width, SHOW_MORE) - 1)}`,
+                                        thoughtRow(
+                                            theme,
+                                            { elapsedMs: 4200, about: "Find the greeting" },
+                                            leadRoom(width, SHOW_MORE),
+                                        ),
                                         SHOW_MORE,
                                         "right",
                                     ),
@@ -93,13 +99,13 @@ export function createThemePanel(header: HeaderOptions) {
                                         { name: "read", status: "done", summary: "src/greet.ts" },
                                         { name: "read", status: "done", summary: "src/app.ts" },
                                         { name: "bash", status: "done", summary: "npm test" },
-                                    ]).map((row) => ` ${ledgerLine(theme, row, width - 1)}`),
+                                    ]).map((row) => ledgerLine(theme, row, width)),
                                     new Disclosure().render(
                                         theme,
                                         width,
                                         3,
                                         false,
-                                        ` ${changeTitle(
+                                        changeTitle(
                                             theme,
                                             {
                                                 status: "done",
@@ -107,13 +113,13 @@ export function createThemePanel(header: HeaderOptions) {
                                                 stage: "edit",
                                                 path: "src/greet.ts",
                                             },
-                                            leadRoom(width, SHOW_MORE) - 1,
-                                        )}`,
+                                            leadRoom(width, SHOW_MORE),
+                                        ),
                                         SHOW_MORE,
                                         "right",
                                     ),
                                     truncateToWidth(
-                                        ` ${theme.fg("dim", RESULT_LEAD)}${changeCounts(theme, 1, 1)}`,
+                                        `${spineRail(theme)}${theme.fg("dim", CHANGE_LEAD)}${changeCounts(theme, 1, 1)}`,
                                         width,
                                         "",
                                     ),

@@ -19,8 +19,10 @@ import {
     carryLead,
     SPINE_GUTTER,
     SpineConnector,
+    type SpineConnectorKind,
     SpineProse,
     SpineTracker,
+    OPENING_MOON,
     spineMoon,
     spineRail,
     type ThoughtLead,
@@ -28,6 +30,8 @@ import {
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 import { firstLine, liveThought, narrative, thoughtHeading, thoughtMark } from "./narrative.ts";
+import { liveThoughtRow, thoughtRow } from "./spine-row.ts";
+import { turnTrace, type TurnWork } from "./turn-trace.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -55,8 +59,14 @@ export interface Rounds {
     tellsThought(assistant: Component): boolean;
     /** Whether a round comes right after the message. */
     leadsRound(assistant: Component): boolean;
+    /** What the turn the message closes did, if it did any work. */
+    turnWork(assistant: Component): TurnWork | undefined;
 }
-const NO_ROUNDS: Rounds = { tellsThought: () => false, leadsRound: () => false };
+const NO_ROUNDS: Rounds = {
+    tellsThought: () => false,
+    leadsRound: () => false,
+    turnWork: () => undefined,
+};
 
 /** Thinking run assembly and plain-text preview, with Lune lifecycle and native prose. */
 export function installThinking(
@@ -312,53 +322,64 @@ export function installThinking(
             }
             const now = Date.now();
             const elapsed = running ? now - active!.since : elapsedDone;
-            // The subject gives way to the hint; a thought without text has no hint to make room for.
-            const headingRoom = open
-                ? leadRoom(inner, SHOW_LESS)
-                : leadRoom(safeWidth, thought ? SHOW_MORE : "") - SPINE_GUTTER;
-            // A heading still thinking its turn's first thought names it until it settles and is timed.
-            const row = live
-                ? thoughtHeading(
-                      theme,
-                      running ? undefined : elapsed,
-                      about,
-                      headingRoom,
-                      thoughtMark(theme, running),
-                  )
-                : !running && narrated
-                  ? thoughtHeading(theme, elapsed, about, headingRoom)
-                  : liveThought(
-                        theme,
-                        running
-                            ? this.animation.render(theme, now)
-                            : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`,
-                        this.title,
-                        elapsed,
-                    );
             const lead = opening ? spineMoon(theme) : rail;
             this.disclosure.reset();
+            const hint = thought ? (open ? SHOW_LESS : SHOW_MORE) : "";
+            // A heading still thinking its turn's first thought names it until it settles.
+            const heading = () =>
+                live || !running
+                    ? thoughtHeading(
+                          theme,
+                          running ? undefined : elapsed,
+                          about,
+                          leadRoom(inner, hint),
+                          thoughtMark(theme, running),
+                      )
+                    : liveThought(theme, this.animation.render(theme, now), this.title, elapsed);
+            const seated = (rowWidth: number) =>
+                live || !running
+                    ? thoughtRow(
+                          theme,
+                          {
+                              node: opening ? theme.fg("accent", OPENING_MOON) : undefined,
+                              running,
+                              elapsedMs: running ? undefined : elapsed,
+                              about,
+                          },
+                          rowWidth,
+                      )
+                    : liveThoughtRow(
+                          theme,
+                          this.animation,
+                          { title: this.title, elapsedMs: elapsed },
+                          rowWidth,
+                      );
+            const row = narrated
+                ? open
+                    ? heading()
+                    : seated(hint ? leadRoom(safeWidth, hint) : safeWidth)
+                : `${open ? "" : lead}${liveThought(
+                      theme,
+                      running
+                          ? this.animation.render(theme, now)
+                          : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`,
+                      this.title,
+                      elapsed,
+                  )}`;
             const top = open
                 ? truncateToWidth(
                       `${lead}${framedRow(
                           theme,
-                          thought ? openHint(theme, inner, row, SHOW_LESS, "right") : row,
+                          hint ? openHint(theme, inner, row, hint, "right") : row,
                           boxWidth,
                           hovered,
                       )}`,
                       width,
                       "",
                   )
-                : thought
-                  ? this.disclosure.render(
-                        theme,
-                        safeWidth,
-                        0,
-                        hovered,
-                        `${lead}${row}`,
-                        SHOW_MORE,
-                        "right",
-                    )
-                  : truncateToWidth(`${lead}${row}`, safeWidth, "");
+                : hint
+                  ? this.disclosure.render(theme, safeWidth, 0, hovered, row, hint, "right")
+                  : truncateToWidth(row, safeWidth, "");
             const lines = [top, ...this.layout!.lines];
             this.rendered = { key: cacheKey, lines };
             return lines;
@@ -459,13 +480,24 @@ export function installThinking(
                 : block.type === "thinking" && block.thinking.trim(),
         );
         const themeOf = () => context.ui.theme;
+        // Only a settled message closes a narrative turn: one still streaming may yet call a tool.
+        const unfinished = () => narrative() && this.isStreaming;
+        const foot = (width: number) => {
+            const work = narrative() ? rounds.turnWork(this) : undefined;
+            return work ? turnTrace(themeOf(), work, width) : "";
+        };
+        const ending = (kind: () => SpineConnectorKind) => {
+            const connector = new SpineConnector(themeOf, kind);
+            connector.foot = foot;
+            return connector;
+        };
         const parts: Component[] =
             visible || message.content[activeIndex]?.type === "thinking"
                 ? [
-                      new SpineConnector(themeOf, () =>
+                      ending(() =>
                           !spine.role(this).continued
                               ? "blank"
-                              : hasThinking || hasToolCalls
+                              : hasThinking || hasToolCalls || unfinished()
                                 ? "rail"
                                 : "end",
                       ),
@@ -492,7 +524,8 @@ export function installThinking(
                         themeOf,
                         () => {
                             const hasPriorSpine = spine.role(this).continued || priorThinking;
-                            if (moreAfter) return hasPriorSpine ? "rail" : "standalone";
+                            if (moreAfter || unfinished())
+                                return hasPriorSpine ? "rail" : "standalone";
                             return hasPriorSpine ? "indented" : "standalone";
                         },
                         this.outputPad,
@@ -530,8 +563,8 @@ export function installThinking(
             const hasMoreText = rest.some((item) => item.type === "text" && item.text.trim());
             if (hasMoreThinking || hasMoreText) {
                 parts.push(
-                    new SpineConnector(themeOf, () =>
-                        hasMoreThinking || hasToolCalls ? "rail" : "end",
+                    ending(() =>
+                        hasMoreThinking || hasToolCalls || unfinished() ? "rail" : "end",
                     ),
                 );
             }

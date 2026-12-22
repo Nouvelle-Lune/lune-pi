@@ -169,7 +169,11 @@ export function createThemeRendererHost(
                 hover,
                 expansion,
                 spine,
-                { tellsThought: groups.tellsThought, leadsRound: groups.leadsRound },
+                {
+                    tellsThought: groups.tellsThought,
+                    leadsRound: groups.leadsRound,
+                    turnWork: groups.turnWork,
+                },
                 () => turnStart,
             );
             const userMessages = installUserMessages(current, () => tui);

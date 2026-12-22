@@ -39,7 +39,7 @@ import {
 } from "./tool/activity.ts";
 import { labelClip, presentToolHeading, renderToolLine } from "./tool/presentation.ts";
 import { fitSummary, toolBrief, toolHref, toolSummary } from "./tool/summary.ts";
-import { richDiffSummary } from "./tool/diff/index.ts";
+import { richDiffStats, richDiffSummary } from "./tool/diff/index.ts";
 import {
     branch,
     SHOW_LESS,
@@ -49,7 +49,8 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { baseName, digestLine, isFileEdit, liveThought, narrative, wordless } from "./narrative.ts";
+import { baseName, digestLine, isFileEdit, narrative, wordless } from "./narrative.ts";
+import { liveThoughtRow } from "./spine-row.ts";
 import { activityCalls } from "./activity-card.ts";
 import {
     callRow,
@@ -72,6 +73,7 @@ import {
     type SpineSlot,
 } from "./spine.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import type { TurnWork } from "./turn-trace.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -544,26 +546,7 @@ export function installTranscriptGroups(
                 this.expanded = hostExpansion;
                 this.lastHostExpansion = hostExpansion;
             }
-            const presentations = tools.map((item) => {
-                const presenter = lookupToolPresenter(item.toolName);
-                const isPartial = !item.result || item.isPartial;
-                const isError = !!item.result?.isError;
-                const heading = presentToolHeading(palette, presenter, {
-                    toolName: item.toolName,
-                    toolCallId: item.toolCallId,
-                    args: item.args,
-                    cwd: context.cwd,
-                    isPartial,
-                    isError,
-                    result: item.result,
-                });
-                return {
-                    presenter,
-                    heading,
-                    stage: heading?.stage ?? toolStage(item.toolName),
-                    status: heading?.status ?? callStatus(isPartial, isError),
-                };
-            });
+            const presentations = tools.map((item) => this.present(item));
             const headerStage = uniformStage(presentations.map(({ stage }) => stage)) ?? null;
             const statuses = presentations.map(({ status }) => status);
             const pending = statuses.includes("running");
@@ -762,6 +745,34 @@ export function installTranscriptGroups(
             };
             return lines;
         }
+        private present(item: ToolInternals): Presentation {
+            const presenter = lookupToolPresenter(item.toolName);
+            const isPartial = !item.result || item.isPartial;
+            const isError = !!item.result?.isError;
+            const heading = presentToolHeading(context.ui.theme, presenter, {
+                toolName: item.toolName,
+                toolCallId: item.toolCallId,
+                args: item.args,
+                cwd: context.cwd,
+                isPartial,
+                isError,
+                result: item.result,
+            });
+            return {
+                presenter,
+                heading,
+                stage: heading?.stage ?? toolStage(item.toolName),
+                status: heading?.status ?? callStatus(isPartial, isError),
+            };
+        }
+        /** The round's calls and notices, for what tells the whole turn. */
+        calls(): Told[] {
+            const tools = this.children.map(tool);
+            return this.told(
+                tools,
+                tools.map((item) => this.present(item)),
+            );
+        }
         /**
          * The framed digest row an open narrative round leads with. While a call runs, the moon
          * leads and the round names that call.
@@ -803,7 +814,7 @@ export function installTranscriptGroups(
         }
         /**
          * The round as ledger rows on the spine, one per kind of call, such as
-         * `● Read 3 files (a, b, c)`. `[+] more` lists each call and notice in the order it came.
+         * ` ● Read 3 files  a, b, c`. `[+] more` lists each call and notice in the order it came.
          */
         private ledger(
             width: number,
@@ -828,19 +839,18 @@ export function installTranscriptGroups(
                   ? SHOW_MORE
                   : "";
             // Every row leaves the hint's column free, so outcomes line up down the stretch.
-            const rowWidth = (hint ? leadRoom(safeWidth, hint) : safeWidth) - visibleWidth(lead);
+            const rowWidth = Math.max(1, hint ? leadRoom(safeWidth, hint) : safeWidth);
             const lines: string[] = [];
             const drawn = new Set<Component>();
             for (const { row, notice } of rows) {
-                const gutter = lines.length ? rail : lead;
                 if (notice) {
                     // One notice can report on several subjects, and draws them all.
                     if (drawn.has(notice)) continue;
                     drawn.add(notice);
-                    this.placeNotice(notice, width, gutter, lines);
+                    this.placeNotice(notice, width, lines.length ? rail : lead, lines);
                     continue;
                 }
-                const line = `${gutter}${ledgerLine(palette, row, Math.max(1, rowWidth))}`;
+                const line = ledgerLine(palette, row, rowWidth);
                 lines.push(
                     lines.length || !hint
                         ? line
@@ -859,21 +869,19 @@ export function installTranscriptGroups(
             }
             const now = liveRow(told.filter(({ live }) => live).map(({ call }) => call));
             const thought = thinking?.thought;
-            const liveWidth = Math.max(1, safeWidth - SPINE_GUTTER);
-            const live = now
-                ? ledgerLine(palette, now, liveWidth)
-                : thinking &&
-                  truncateToWidth(
-                      liveThought(
-                          palette,
-                          animation.render(palette, Date.now()),
-                          thought?.title,
-                          thought && Date.now() - thought.since,
-                      ),
-                      liveWidth,
-                      "",
-                  );
-            if (live) lines.push(`${lines.length ? rail : lead}${live}`);
+            if (now) lines.push(ledgerLine(palette, now, safeWidth));
+            else if (thinking)
+                lines.push(
+                    liveThoughtRow(
+                        palette,
+                        animation,
+                        {
+                            title: thought?.title,
+                            elapsedMs: thought && Date.now() - thought.since,
+                        },
+                        safeWidth,
+                    ),
+                );
             return lines.map((line) => truncateToWidth(line, width, ""));
         }
         /** The round's calls and notices in the order they came, a composite's calls as its own. */
@@ -1289,6 +1297,72 @@ export function installTranscriptGroups(
             ? { group, between: siblings.slice(back + 1, -1) }
             : undefined;
     };
+    /**
+     * A closed turn does nothing more, so its work is read once from the message that closed it,
+     * until its calls are grouped anew.
+     */
+    let closed = new WeakMap<AssistantMessage, { work: TurnWork | undefined }>();
+    const turnWork = (
+        place: { siblings: readonly Component[]; at: number },
+        message: AssistantMessage,
+    ): TurnWork | undefined => {
+        let first = place.at;
+        while (first > 0 && !spine.opens(place.siblings[first]!)) first--;
+        const steps: { stage?: Stage; failed: boolean; ids: readonly string[] }[] = [];
+        const files = new Set<string>();
+        const lines = { added: 0, removed: 0 };
+        let counted = true;
+        let began: number | undefined;
+        for (const sibling of place.siblings.slice(first, place.at)) {
+            if (sibling instanceof AssistantMessageComponent)
+                began ??= (sibling as unknown as { lastMessage?: AssistantMessage }).lastMessage
+                    ?.timestamp;
+            else if (sibling instanceof ToolGroup)
+                for (const { call, notice } of sibling.calls()) {
+                    const ids = (call.subjects ?? []).map(({ id }) => id);
+                    if (notice) {
+                        // A shell or agent that failed later marks the call that set it to work.
+                        if (call.status !== "failed") continue;
+                        const step = steps.find((entry) =>
+                            ids.some((id) => entry.ids.includes(id)),
+                        );
+                        if (step) step.failed = true;
+                        continue;
+                    }
+                    steps.push({
+                        stage: call.stage ?? (call.background ? "run" : toolStage(call.name)),
+                        failed: call.status === "failed",
+                        ids,
+                    });
+                    if (isFileEdit(baseName(call.name)) && call.status === "done") {
+                        files.add(call.summary);
+                        // A script's saved calls keep no diff to count.
+                        counted = false;
+                    }
+                }
+            else if (isTool(sibling)) {
+                const item = tool(sibling);
+                const failed = !!item.result?.isError;
+                steps.push({ stage: toolStage(item.toolName), failed, ids: [] });
+                if (failed || !isFileEdit(item.toolName)) continue;
+                files.add(changeTarget(item));
+                const stats = richDiffStats(item.toolName, item.args, item.result?.details);
+                lines.added += stats?.added ?? 0;
+                lines.removed += stats?.removed ?? 0;
+                counted &&= !!stats;
+            }
+        }
+        if (!steps.length) return undefined;
+        return {
+            steps,
+            files: files.size,
+            lines: files.size && counted ? lines : undefined,
+            elapsedMs:
+                began === undefined || message.durationMs === undefined
+                    ? undefined
+                    : message.timestamp + message.durationMs - began,
+        };
+    };
     const installed = {
         addChild(this: Container, component: Component) {
             original.addChild.call(this, component);
@@ -1346,6 +1420,19 @@ export function installTranscriptGroups(
             for (const group of groups) if (group.tells(component)) return true;
             return false;
         },
+        /** What the turn this message closes did, for the row that ends its spine. */
+        turnWork(component: Component): TurnWork | undefined {
+            const message = (component as unknown as { lastMessage?: AssistantMessage })
+                .lastMessage;
+            if (!message) return undefined;
+            const known = closed.get(message);
+            if (known) return known.work;
+            const place = siblingsOf(component);
+            if (!place) return undefined;
+            const work = turnWork(place, message);
+            closed.set(message, { work });
+            return work;
+        },
         /** Whether a narrative round, or a change card on the spine, comes right after this message. */
         leadsRound(component: Component) {
             const group = leading.get(component);
@@ -1398,6 +1485,7 @@ export function installTranscriptGroups(
         },
         refresh() {
             rebuilding = true;
+            closed = new WeakMap();
             try {
                 ungroup();
                 walkTranscript(getTui(), (component) => {

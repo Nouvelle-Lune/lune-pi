@@ -53,16 +53,8 @@ import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import {
-    hoverText,
-    inkText,
-    SHOW_LESS,
-    SHOW_MORE,
-    stageText,
-    surface,
-    THINKING_MARK,
-} from "../src/ui/style.ts";
-import { framedRow, RESULT_LEAD } from "../src/renderer/cards.ts";
+import { hoverText, inkText, SHOW_LESS, SHOW_MORE, stageText, surface } from "../src/ui/style.ts";
+import { CHANGE_LEAD, framedRow } from "../src/renderer/cards.ts";
 import { changeFiles, phrase } from "../src/renderer/narrative.ts";
 import {
     SPINE_GUTTER,
@@ -3855,7 +3847,9 @@ const fail = (card: ToolExecutionComponent) =>
         details: undefined,
     });
 
-// Ledger rows lead with a status mark; the row's verb and noun follow it.
+/** How a narrative change's result hangs beside the rail. */
+const CHANGE_ROW = ` │ ${CHANGE_LEAD}`;
+// Ledger rows lead with a node on the spine; the row's verb and noun follow it.
 const LEDGER_ROW = /● (?:Read|Ran|Listed|Searched|Started)\b/;
 // Calls that take turns between two kinds, so a ledger condenses them into two rows.
 const condensedChat = (t: TestContext) => {
@@ -3871,8 +3865,8 @@ test("narrative tells a round as one row per kind with the hint on its first row
     const { group } = condensedChat(t);
     const rendered = lines(group);
     assert.equal(rendered.length, 2, rendered.join("\n"));
-    assert.match(rendered[0]!, /● Read 2 files \(a\.ts, b\.ts\) +\[\+\] more$/);
-    assert.match(rendered[1]!, /● Ran 2 commands \(cmd-1, cmd-2\)$/);
+    assert.match(rendered[0]!, /^ ● Read 2 files {2,}a\.ts, b\.ts +\[\+\] more$/);
+    assert.match(rendered[1]!, /^ ● Ran 2 commands {2,}cmd-1, cmd-2$/);
     assert.doesNotMatch(output(group), INPUT_LABEL);
 });
 
@@ -3903,9 +3897,9 @@ test("narrative names several commands by program and a lone command in full", (
     runtime.add("bash", { command: "git log --oneline" });
     const last = runtime.add("bash", { command: "npm run build" }, undefined, false);
     const group = runtime.target(last);
-    assert.match(lines(group)[0]!, /● Ran 2 commands \(git log, npm run build\)/);
+    assert.match(lines(group)[0]!, /● Ran 2 commands {2,}git log, npm run build/);
     clickLabel(group, SHOW_MORE);
-    assert.match(lines(group)[0]!, /● Ran \(git log --oneline\)/);
+    assert.match(lines(group)[0]!, /● Ran 1 command {2,}git log --oneline/);
 });
 
 test("narrative tells even a single call as a ledger row", (t) => {
@@ -3913,7 +3907,7 @@ test("narrative tells even a single call as a ledger row", (t) => {
     const card = runtime.add("bash", { command: "echo hi" });
     const rendered = lines(runtime.target(card));
     assert.equal(rendered.length, 1);
-    assert.match(rendered[0]!, /● Ran \(echo hi\)$/);
+    assert.match(rendered[0]!, /● Ran 1 command {2,}echo hi$/);
 });
 
 test("narrative keeps a failed call on its own row with its outcome flush right at narrow widths", (t) => {
@@ -3923,9 +3917,10 @@ test("narrative keeps a failed call on its own row with its outcome flush right 
     fail(bash);
     const group = runtime.target(bash);
     const rendered = lines(group);
-    assert.match(rendered[0]!, /● Read 1 file \(a\.ts\)$/);
-    assert.match(rendered[1]!, /● Ran \(npm test\) +failed$/);
-    for (const width of [40, 32, 28, 24]) {
+    assert.match(rendered[0]!, /● Read 1 file {2,}a\.ts$/);
+    assert.match(rendered[1]!, /✕ Ran 1 command {2,}npm test +failed$/);
+    // At 25 columns, less the scrollbar's, the label and the outcome only just fit side by side.
+    for (const width of [40, 32, 28, 25]) {
         const rows = lines(group, width);
         assert.equal(rows.length, 2);
         for (const row of rows) assert.ok(visibleWidth(row) <= width, row);
@@ -3962,10 +3957,10 @@ test("clicking a condensed narrative round lists every call in order and a click
     clickLabel(group, SHOW_MORE);
     const opened = lines(group);
     assert.equal(opened.length, 4, opened.join("\n"));
-    assert.match(opened[0]!, /● Read 1 file \(a\.ts\) +\[-\] less$/);
-    assert.match(opened[1]!, /● Ran \(cmd-1\)$/);
-    assert.match(opened[2]!, /● Read 1 file \(b\.ts\)$/);
-    assert.match(opened[3]!, /● Ran \(cmd-2\)$/);
+    assert.match(opened[0]!, /● Read 1 file {2,}a\.ts +\[-\] less$/);
+    assert.match(opened[1]!, /● Ran 1 command {2,}cmd-1$/);
+    assert.match(opened[2]!, /● Read 1 file {2,}b\.ts$/);
+    assert.match(opened[3]!, /● Ran 1 command {2,}cmd-2$/);
     clickLabel(group, SHOW_LESS);
     assert.deepEqual(lines(group), collapsed);
 });
@@ -3998,7 +3993,7 @@ test("a running narrative row leads with the moon, names its call and shows elap
     );
     const alone = lines(runtime.target(only));
     assert.equal(alone.length, 1);
-    assert.match(alone[0]!, new RegExp(`${RUNNING_MARK} +Running \\(npm test\\)`));
+    assert.match(alone[0]!, new RegExp(`${RUNNING_MARK} +Running 1 command +npm test`));
     assert.doesNotMatch(alone[0]!, MORE);
     assert.match(alone[0]!, /\d+(?:ms|\.\d+s|s)$/, "Elapsed time ends the running row");
 
@@ -4013,8 +4008,8 @@ test("a running narrative row leads with the moon, names its call and shows elap
     );
     const rows = lines(mixed.target(running));
     assert.equal(rows.length, 2, "The running call keeps a row apart from the settled read");
-    assert.match(rows[0]!, /● Read 1 file \(a\.ts\)$/);
-    assert.match(rows[1]!, new RegExp(`${RUNNING_MARK} +Running \\(npm test\\)`));
+    assert.match(rows[0]!, /● Read 1 file {2,}a\.ts$/);
+    assert.match(rows[1]!, new RegExp(`${RUNNING_MARK} +Running 1 command +npm test`));
 });
 
 test("a narrative row settles into its past tense once its call settles", (t) => {
@@ -4033,7 +4028,7 @@ test("a narrative row settles into its past tense once its call settles", (t) =>
         isError: false,
         details: undefined,
     });
-    assert.match(lines(group)[0]!, /● Ran \(npm test\)$/);
+    assert.match(lines(group)[0]!, /● Ran 1 command {2,}npm test$/);
     assert.doesNotMatch(lines(group)[0]!, new RegExp(RUNNING_MARK));
 });
 
@@ -4042,8 +4037,12 @@ test("a background bash call is told as a started shell", (t) => {
     const background = runtime.add("bash", { command: "sleep 9", mode: "background" });
     const foreground = runtime.add("bash", { command: "echo hi" }, undefined, false);
     const rows = lines(runtime.target(background));
-    assert.match(rows[0]!, /● Started 1 shell \(sleep 9\)$/);
-    assert.match(rows[1]!, /● Ran \(echo hi\)$/, "A foreground command keeps its own row");
+    assert.match(rows[0]!, /● Started 1 shell {2,}sleep 9$/);
+    assert.match(
+        rows[1]!,
+        /● Ran 1 command {2,}echo hi$/,
+        "A foreground command keeps its own row",
+    );
     assert.equal(runtime.target(foreground), runtime.target(background));
 });
 
@@ -4068,8 +4067,8 @@ test("a narrative codemode call is told as ledger rows for its nested calls", (t
     );
     const rows = lines(runtime.target(card));
     assert.equal(rows.length, 2);
-    assert.match(rows[0]!, /● Read 2 files \(a\.ts, b\.ts\) +\[\+\] more$/);
-    assert.match(rows[1]!, /● Ran \(npm test\)$/);
+    assert.match(rows[0]!, /^ ● Read 2 files {2,}a\.ts, b\.ts +\[\+\] more$/);
+    assert.match(rows[1]!, /● Ran 1 command {2,}npm test$/);
     assert.doesNotMatch(rows.join("\n"), /codemode|INPUT ─|SCRIPT ─|\{"command"/);
 });
 
@@ -4083,8 +4082,8 @@ test("a narrative parallel call is told as ledger rows for its planned calls", (
     });
     const rows = lines(runtime.target(card));
     assert.equal(rows.length, 2);
-    assert.match(rows[0]!, /● Read 1 file \(a\.ts\)$/);
-    assert.match(rows[1]!, /● Searched 1 pattern \(needle\)$/);
+    assert.match(rows[0]!, /● Read 1 file {2,}a\.ts$/);
+    assert.match(rows[1]!, /● Searched 1 pattern {2,}needle$/);
 });
 
 // A narrative change card opens to a bounded preview of this many diff lines.
@@ -4106,7 +4105,8 @@ test("a narrative edit heads with Update(path) and hangs its change summary unde
     const rows = lines(card).filter((row) => row.trim() !== "");
     assert.equal(rows.length, 2, "Heading and summary only while collapsed");
     assert.match(rows[0]!, new RegExp(`● Update\\(src/a\\.ts\\) +${escapeRegExp(SHOW_MORE)}$`));
-    assert.ok(rows[1]!.includes(`${RESULT_LEAD}Added 12 lines, removed 1 line`), rows[1]);
+    assert.ok(rows[1]!.startsWith(`${CHANGE_ROW}Added 12 lines, removed 1 line`), rows[1]);
+    assert.equal(rows[1]!.indexOf("⎿"), rows[0]!.indexOf("Update"), "⎿ sits under the verb");
     assert.doesNotMatch(output(card), /\d+ │ added/, "No diff body until opened");
 });
 
@@ -4120,7 +4120,7 @@ test("a narrative edit opens to a numbered diff preview and a click closes it", 
     assert.equal(numbered.length, PREVIEW);
     assert.match(numbered[0]!, /\b1 │ added 1/);
     const heading = rows.findIndex((row) => row.includes("Update(src/a.ts)"));
-    const summary = rows.findIndex((row) => row.includes(RESULT_LEAD));
+    const summary = rows.findIndex((row) => row.includes(CHANGE_ROW));
     assert.ok(heading >= 0 && heading < summary, "The summary hangs under the heading");
     assert.ok(summary < rows.indexOf(numbered[0]!), "The preview follows the summary");
     assert.match(rows[heading]!, LESS);
@@ -4132,11 +4132,11 @@ test("a narrative edit opens to a numbered diff preview and a click closes it", 
 test("a narrative edit summary leaves out a count of zero", (t) => {
     const onlyAdded = fixture(t, "narrative");
     const added = onlyAdded.add("edit", { path: "a.ts" }, editResult(3, 0));
-    assert.ok(output(added).includes(`${RESULT_LEAD}Added 3 lines`));
+    assert.ok(output(added).includes(`${CHANGE_ROW}Added 3 lines`));
     assert.doesNotMatch(output(added), /[Rr]emoved/);
     const onlyRemoved = fixture(t, "narrative");
     const removed = onlyRemoved.add("edit", { path: "a.ts" }, editResult(0, 1));
-    assert.ok(output(removed).includes(`${RESULT_LEAD}Removed 1 line`));
+    assert.ok(output(removed).includes(`${CHANGE_ROW}Removed 1 line`));
     assert.doesNotMatch(output(removed), /[Aa]dded/);
 });
 
@@ -4150,7 +4150,7 @@ test("a narrative write heads with Write(path) and counts the lines it wrote", (
     );
     const rows = lines(card).filter((row) => row.trim() !== "");
     assert.match(rows[0]!, new RegExp(`● Write\\(src/b\\.ts\\) +${escapeRegExp(SHOW_MORE)}$`));
-    assert.ok(rows[1]!.includes(`${RESULT_LEAD}Wrote 13 lines to src/b.ts`), rows[1]);
+    assert.ok(rows[1]!.includes(`${CHANGE_ROW}Wrote 13 lines to src/b.ts`), rows[1]);
     clickLabel(card, SHOW_MORE);
     assert.match(output(card), /Write\(src\/b\.ts\)/);
     assert.match(output(card), /Wrote 13 lines to src\/b\.ts/);
@@ -4264,16 +4264,16 @@ test("narrative settled thinking folds to a Thought heading naming its first lin
     const heading = rendered.find((line) => line.includes("Thought for"));
     assert.ok(heading, rendered.join("\n"));
     // The heading names what the thought was about by its first line, which gives way to the hint.
-    assert.match(
-        heading,
-        new RegExp(`${THINKING_MARK} Thought for 4\\.2s \\(first line.*\\) +\\[\\+\\] more$`),
-    );
+    // This thought opens its turn, so the moon is its node and no ✻ or parentheses remain.
+    assert.match(heading, /^ ◐ Thought for 4\.2s {2,}first line +\[\+\] more$/);
     assert.doesNotMatch(heading, /second line/);
     assert.equal(rendered.filter((row) => row.trim() !== "").length, 1, "No preview rows");
     assert.doesNotMatch(output(assistant), /Thinking\b/);
     clickLabel(assistant, SHOW_MORE);
     assert.ok(lines(assistant).filter((row) => row.trim() !== "").length > 1, "Opens to its text");
     assert.match(output(assistant), /third line/);
+    // Opened, the thought keeps its framed heading with its own mark and parentheses.
+    assert.match(output(assistant), /✻ Thought for 4\.2s \(first line\) +\[-\] less/);
 });
 
 for (const mode of ["on", "compact"] as const) {
@@ -4433,7 +4433,7 @@ test("narrative opens the single heading to every settled thought of the turn", 
     addStep(runtime, clock, { thought: "gamma idea", command: "c", elapsed: 1000 });
     const collapsed = output(first.assistant);
     // The collapsed heading names only the first thought; no later thought's text shows.
-    assert.match(collapsed, /\(alpha idea\)/);
+    assert.match(collapsed, /Thought for 3\.0s {2,}alpha idea/);
     assert.doesNotMatch(collapsed, /beta idea|gamma idea/);
     clickLabel(first.assistant, SHOW_MORE);
     // The heading above names the first thought, so the order is read from the rows below it.
@@ -4469,7 +4469,7 @@ test("narrative leaves the duration out when any run of the turn has no timing",
     // A restored session adds messages without thinking events, so this run has no timing.
     addStep(runtime, clock, { thought: "two", command: "b" });
     const actual = output(first.assistant);
-    assert.match(actual, new RegExp(`${THINKING_MARK} Thought \\(one\\) +\\[\\+\\] more`));
+    assert.match(actual, /◐ Thought {2,}one +\[\+\] more/);
     assert.doesNotMatch(actual, /Thought for/);
     assert.equal(thoughtRows(runtime).length, 1);
 });
@@ -4478,13 +4478,13 @@ test("narrative heading keeps naming the first thought as later ones fold in", (
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     addStep(runtime, clock, { thought: "idea one", command: "a", elapsed: 1000 });
-    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}idea one/);
     addStep(runtime, clock, { thought: "idea two", command: "b", elapsed: 1000 });
     assert.equal(thoughtRows(runtime).length, 1, chatRows(runtime).join("\n"));
-    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}idea one/);
     assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea two/);
     addStep(runtime, clock, { thought: "idea three", command: "c", elapsed: 1000 });
-    assert.match(thoughtRows(runtime)[0]!, /\(idea one\)/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}idea one/);
     assert.doesNotMatch(thoughtRows(runtime)[0]!, /idea two|idea three/);
 });
 
@@ -4502,7 +4502,7 @@ test("narrative heading keeps the first subject while a later thought streams an
         assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
     });
     clock.advance(200);
-    assert.match(thoughtRows(runtime)[0]!, /\(settled idea\)/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}settled idea/);
     assert.doesNotMatch(thoughtRows(runtime)[0]!, /streaming idea/);
     clock.advance(1000);
     runtime.emit("message_update", {
@@ -4511,7 +4511,7 @@ test("narrative heading keeps the first subject while a later thought streams an
     });
     runtime.emit("message_end", { message: later });
     runtime.add("bash", { command: "b" }, undefined, false);
-    assert.match(thoughtRows(runtime)[0]!, /\(settled idea\)/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}settled idea/);
     assert.doesNotMatch(thoughtRows(runtime)[0]!, /streaming idea/);
 });
 
@@ -4526,7 +4526,7 @@ test("narrative heading names only the first line of the first thought", (t) => 
     addStep(runtime, clock, { thought: "later idea", command: "b", elapsed: 1000 });
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
-    assert.match(rows[0]!, /\(first idea line\)/);
+    assert.match(rows[0]!, /Thought for [\d.]+s {2,}first idea line/);
     assert.doesNotMatch(rows[0]!, /second idea line|later idea/);
 });
 
@@ -4551,7 +4551,7 @@ test("narrative heading prefers the provider's title over the first thought's te
     addStep(runtime, clock, { thought: "later idea", command: "b", elapsed: 1000 });
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
-    assert.match(rows[0]!, /\(Provider title\)/);
+    assert.match(rows[0]!, /Thought for [\d.]+s {2,}Provider title/);
     assert.doesNotMatch(rows[0]!, /body text before|later idea/);
 });
 
@@ -4579,8 +4579,8 @@ test("narrative live Thinking row names the titled thought streaming now, not th
     clock.advance(200);
     const live = chatRows(runtime).filter((row) => /Thinking\b/.test(row));
     assert.equal(live.length, 1, chatRows(runtime).join("\n"));
-    assert.match(live[0]!, /Thinking · Streaming title · 0\.2s/);
-    assert.match(thoughtRows(runtime)[0]!, /\(first plan\)/);
+    assert.match(live[0]!, /^ [·✢✳✶✻✽] Thinking {2,}Streaming title +0\.2s$/);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for [\d.]+s {2,}first plan/);
 });
 
 test("narrative tells a later streaming thought as its round's last row and folds it once it settles", (t) => {
@@ -4710,7 +4710,7 @@ test("narrative turn heading reads Thinking with its subject, and no time, while
     advanceFrames(t, clock, 2500);
     const rows = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
-    assert.match(rows[0]!, /Thinking \(map the cache layout\)/);
+    assert.match(rows[0]!, /^ ◐ Thinking {2,}map the cache layout/);
     assert.doesNotMatch(rows[0]!, /\bfor \d/);
     assert.deepEqual(verbMarks(rows[0]!), []);
     assert.equal(thoughtRows(runtime).length, 0);
@@ -4724,13 +4724,13 @@ test("narrative turn heading reads Thought for its time once the first thought s
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
-    assert.match(rows[0]!, /Thought for 1\.0s \(plan\)/);
+    assert.match(rows[0]!, /^ ◐ Thought for 1\.0s {2,}plan\b/);
     assert.deepEqual(verbMarks(rows[0]!), []);
 });
 
 // The round's own Thinking row below the digest keeps counting; only the turn heading holds still.
 const turnHeadingRows = (runtime: TurnFixture) =>
-    chatRows(runtime).filter((row) => /Thinking \(|Thought\b/.test(row));
+    chatRows(runtime).filter((row) => /◐ Thinking\b|Thought\b/.test(row));
 
 test("narrative turn heading holds still as the clock advances while its first thought streams", (t) => {
     const runtime = fixture(t, "narrative");
@@ -4759,7 +4759,7 @@ test("narrative turn heading holds still as the clock advances and stays Thought
     runtime.emit("agent_end", {});
     const ended = thoughtRows(runtime);
     assert.equal(ended.length, 1);
-    assert.match(ended[0]!, /Thought for 1\.0s \(plan\)/);
+    assert.match(ended[0]!, /^ ◐ Thought for 1\.0s {2,}plan\b/);
 });
 
 test("narrative working status hides Pi's spinner once and shows the verb and the turn's time", (t) => {
@@ -4976,8 +4976,8 @@ test("narrative leaves no extra row where a later thought folded", (t) => {
     addStep(folded, clock, { thought: "plan two", command: "b", elapsed: 1000 });
     const actual = chatRows(folded);
     assert.equal(actual.length, expected.length, actual.join("\n"));
-    // Only the heading's duration and subject differ: the subject names the newest thought.
-    const plain = (row: string) => row.replace(/Thought for [\d.]+s \(.*?\)/, "Thought");
+    // Only the heading's duration differs, as the later thought adds to the turn's time.
+    const plain = (row: string) => row.replace(/Thought for [\d.]+s/, "Thought");
     assert.deepEqual(actual.map(plain), expected.map(plain));
 });
 
@@ -5102,14 +5102,19 @@ const published = () =>
     (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as LuneThemeRenderer;
 const TOLD = { verb: "Finished", one: "shell" } as const;
 /** A custom message whose renderer draws the activity as Core Theme's own card, as a Lune notice does. */
-const addNotice = (runtime: TurnFixture, entries: string[] = ["npm test"], id?: string) => {
+const addNotice = (
+    runtime: TurnFixture,
+    entries: string[] = ["npm test"],
+    id?: string,
+    status: "done" | "failed" = "done",
+) => {
     const activity = {
         title: "notice",
         told: TOLD,
         entries: entries.map((summary) => ({
             id,
             name: "bash",
-            status: "done" as const,
+            status,
             summary,
         })),
     };
@@ -5134,6 +5139,21 @@ const addEditTurn = (runtime: TurnFixture, clock: ReturnType<typeof turnClock>, 
     settleThinking(runtime, clock, message, 500);
 };
 
+test("a thought that does not open its turn keeps its own mark as the node", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const opening = turnMessage([
+        { type: "text", text: "Looking." },
+        toolCallBlock("call-opening", "a"),
+    ]);
+    addAssistant(runtime, opening);
+    runtime.add("bash", { command: "a" }, undefined, false);
+    addStep(runtime, clock, { thought: "next plan", command: "b", elapsed: 1000 });
+    const rows = thoughtRows(runtime);
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, /^ ✻ Thought for 1\.0s {2,}next plan\b/);
+});
+
 test("a notice told on the spine continues its turn as one ledger row with no gap above it", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
@@ -5144,10 +5164,10 @@ test("a notice told on the spine continues its turn as one ledger row with no ga
     const added = rows.slice(before);
     assert.equal(added.length, 1, rows.join("\n"));
     assert.ok(added[0]!.includes(TOLD.verb), added[0]);
-    assert.ok(added[0]!.startsWith(plainRail(runtime)), added[0]);
+    assert.ok(added[0]!.startsWith(` ● ${TOLD.verb} 1 ${TOLD.one}`), added[0]);
 });
 
-test("a notice after the turn closed keeps a blank gap above it and sits on a blank gutter", (t) => {
+test("a notice after the turn closed keeps a blank gap above it and no rail", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
@@ -5158,7 +5178,8 @@ test("a notice after the turn closed keeps a blank gap above it and sits on a bl
     assert.equal(added.length, 2, added.join("\n"));
     assert.equal(added[0]!.trim(), "");
     assert.ok(added[1]!.includes(TOLD.verb), added[1]);
-    assert.ok(!added[1]!.startsWith(plainRail(runtime)), added[1]);
+    assert.ok(added[1]!.startsWith(` ● ${TOLD.verb}`), added[1]);
+    assert.doesNotMatch(added.join("\n"), /[│╭╰]/);
 });
 
 /** Two commands with a notice between them, all inside one open turn. */
@@ -5175,8 +5196,8 @@ test("a notice between calls is told among the round's rows and draws nothing it
     assert.equal(runtime.target(first), group, "The notice does not split the round");
     const rows = lines(group);
     assert.equal(rows.length, 2, rows.join("\n"));
-    assert.match(rows[0]!, /● Ran 2 commands \(echo one, echo two\) +\[\+\] more$/);
-    assert.match(rows[1]!, /● Finished 1 shell \(npm test\)$/);
+    assert.match(rows[0]!, /● Ran 2 commands {2,}echo one, echo two +\[\+\] more$/);
+    assert.match(rows[1]!, /● Finished 1 shell {2,}npm test$/);
     assert.deepEqual(lines(notice), []);
 });
 
@@ -5185,9 +5206,9 @@ test("a listed round opens a notice in its place and closes it on its own", (t) 
     clickLabel(group, SHOW_MORE);
     const listed = lines(group);
     assert.equal(listed.length, 3, listed.join("\n"));
-    assert.match(listed[0]!, /● Ran \(echo one\) +\[-\] less$/);
-    assert.match(listed[1]!, /● Finished 1 shell \(npm test\) +\[\+\] more$/);
-    assert.match(listed[2]!, /● Ran \(echo two\)$/);
+    assert.match(listed[0]!, /● Ran 1 command {2,}echo one +\[-\] less$/);
+    assert.match(listed[1]!, /● Finished 1 shell {2,}npm test +\[\+\] more$/);
+    assert.match(listed[2]!, /● Ran 1 command {2,}echo two$/);
 
     click(group, 1, listed[1]!.indexOf(SHOW_MORE));
     const opened = lines(group);
@@ -5209,7 +5230,7 @@ test("a notice left open keeps its box below the collapsed round", (t) => {
     clickLabel(group, SHOW_LESS);
     const rows = lines(group);
     assert.match(rows[0]!, MORE);
-    assert.match(rows[1]!, /● Finished 1 shell \(npm test\)$/);
+    assert.match(rows[1]!, /● Finished 1 shell {2,}npm test$/);
     assert.match(output(notice), LESS, "The open box is drawn by the notice itself");
 });
 
@@ -5243,7 +5264,7 @@ test("a notice about a background call joins it as one shell under the call's na
     addNotice(runtime, [""], toolCallId);
     const rows = lines(runtime.target(card));
     assert.equal(rows.length, 1, rows.join("\n"));
-    assert.match(rows[0]!, /● Ran 1 shell \(sleep 9\)/);
+    assert.match(rows[0]!, /● Ran 1 shell {2,}sleep 9/);
 });
 
 test("a notice outside narrative mode keeps Pi's leading gap and its heading card", (t) => {
@@ -5319,7 +5340,7 @@ test("a narrative edit of the file the card before it changed hangs one follow r
     const rows = nonBlank(second);
     assert.equal(rows.length, 1, rows.join("\n"));
     assert.doesNotMatch(rows[0]!, /Update\(/);
-    assert.ok(rows[0]!.includes(`${RESULT_LEAD}Added 5 lines`), rows[0]);
+    assert.ok(rows[0]!.includes(`${CHANGE_ROW}Added 5 lines`), rows[0]);
     assert.match(rows[0]!, MORE);
 });
 
@@ -5359,10 +5380,10 @@ test("each row of a multi-file run, the first card's too, names its file and car
     const firstRow = nonBlank(first)[1]!;
     const secondRow = nonBlank(second)[0]!;
     assert.ok(
-        firstRow.includes(`${RESULT_LEAD}Added 2 lines, removed 1 line in src/a.ts`),
+        firstRow.includes(`${CHANGE_ROW}Added 2 lines, removed 1 line in src/a.ts`),
         firstRow,
     );
-    assert.ok(secondRow.includes(`${RESULT_LEAD}Added 5 lines in src/b.ts`), secondRow);
+    assert.ok(secondRow.includes(`${CHANGE_ROW}Added 5 lines in src/b.ts`), secondRow);
     assert.match(firstRow, MORE);
     assert.match(secondRow, MORE);
 });
@@ -5384,9 +5405,9 @@ test("writes of different files tell what each wrote under a heading that counts
     const first = addWrite(runtime, "src/a.ts", 4);
     const second = addWrite(runtime, "src/b.ts", 2);
     assert.ok(nonBlank(first)[0]!.includes(`Write(${changeFiles(2)})`), nonBlank(first)[0]);
-    assert.ok(nonBlank(first)[1]!.includes(`${RESULT_LEAD}Wrote 4 lines to src/a.ts`));
+    assert.ok(nonBlank(first)[1]!.includes(`${CHANGE_ROW}Wrote 4 lines to src/a.ts`));
     assert.match(nonBlank(first)[1]!, MORE);
-    assert.ok(nonBlank(second)[0]!.includes(`${RESULT_LEAD}Wrote 2 lines to src/b.ts`));
+    assert.ok(nonBlank(second)[0]!.includes(`${CHANGE_ROW}Wrote 2 lines to src/b.ts`));
     assert.match(nonBlank(second)[0]!, MORE);
 });
 
@@ -5487,8 +5508,6 @@ test("a failed narrative edit tells its error without the path its heading names
     assert.ok(!rows[1]!.includes("src/a.ts"), rows[1]);
 });
 
-const plainRail = (runtime: TurnFixture) => stripVTControlCharacters(spineRail(runtime.theme));
-
 type SwitchMode = "on" | "compact" | "narrative" | "off";
 const flushRefresh = () => new Promise((resolve) => setTimeout(resolve, 5));
 const kinds = (runtime: TurnFixture) =>
@@ -5535,6 +5554,11 @@ const playResumedTurn = async (t: TestContext, mode: SwitchMode) => {
             command: `echo ${index}`,
         });
     addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    return { runtime, mounted: await remount(t, runtime) };
+};
+
+/** Mounts a new renderer over children that already exist, as reopening a session does. */
+const remount = async (t: TestContext, runtime: TurnFixture) => {
     const listeners = new Map<string, Set<(event: never) => void>>();
     const host = createThemeRendererHost(
         {
@@ -5551,7 +5575,7 @@ const playResumedTurn = async (t: TestContext, mode: SwitchMode) => {
     const mounted = host.mount(runtime.context);
     t.after(() => mounted.dispose());
     await flushRefresh();
-    return { runtime, mounted };
+    return mounted;
 };
 
 const switchMode = async (runtime: TurnFixture, mounted: { update(): void }, mode: SwitchMode) => {
@@ -5649,3 +5673,194 @@ test("a narrative turn re-applied as narrative, and a round trip through on, ren
     assert.deepEqual(kinds(runtime), expectedKinds);
     assert.deepEqual(normalizedRows(runtime), expectedRows);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Narrative turns: the trace on the row that closes the spine, and the rail of an open turn
+// ---------------------------------------------------------------------------------------------
+const closingRows = (component: Component) =>
+    lines(component).filter((row) => row.startsWith(" ╰─"));
+const callBlock = (name: string): TurnBlock => ({
+    type: "toolCall",
+    id: `trace-${turnStamp++}`,
+    name,
+    arguments: {},
+});
+const addUser = (runtime: TurnFixture) =>
+    runtime.chat.addChild(new UserMessageComponent("do the thing", getMarkdownTheme()));
+/** A message that opens a turn by calling tools; its cards are added by the caller. */
+const addCalling = (runtime: TurnFixture, names: string[]) => {
+    const message = turnMessage(names.map((name) => callBlock(name)));
+    addAssistant(runtime, message);
+    return message;
+};
+/** The reply that closes a turn, `elapsed` ms after the message that opened it. */
+const replyTo = (opening: AssistantMessage, elapsed?: number) => {
+    const reply = turnMessage([{ type: "text", text: "All done." }], "stop");
+    if (elapsed !== undefined) {
+        reply.timestamp = opening.timestamp + elapsed - 1000;
+        reply.durationMs = 1000;
+    }
+    return reply;
+};
+/** Two reads, a command that works, one that fails and two edits: 72 seconds of work. */
+const traceCalls = (runtime: TurnFixture) => {
+    addUser(runtime);
+    const opening = addCalling(runtime, ["read", "read", "bash", "bash", "edit", "edit"]);
+    runtime.add("read", { path: "a.ts" }, undefined, false);
+    runtime.add("read", { path: "b.ts" }, undefined, false);
+    runtime.add("bash", { command: "npm test" }, undefined, false);
+    fail(runtime.add("bash", { command: "npm run lint" }, undefined, false));
+    runtime.add("edit", { path: "src/a.ts" }, editResult(3, 1), false);
+    runtime.add("edit", { path: "src/b.ts" }, editResult(2, 0), false);
+    return replyTo(opening, 72_000);
+};
+const TRACE_ROW = /^ ╰─━{6}─+ 6 calls · 2 files changed \+5 -1 · 1 failed · 1m 12s$/;
+
+test("a narrative turn's closing row traces its calls by stage and totals its work", (t) => {
+    const runtime = fixture(t, "narrative");
+    const reply = addAssistant(runtime, traceCalls(runtime));
+    const rows = closingRows(reply);
+    assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+    assert.match(rows[0]!, TRACE_ROW);
+    assert.equal(visibleWidth(rows[0]!), 119, "flush with the column left of the scrollbar");
+    const paint = runtime.theme;
+    const traced =
+        stageText(paint, "read", "━━") +
+        stageText(paint, "run", "━") +
+        stageText(paint, "edit", "━━") +
+        paint.fg("error", "━");
+    assert.ok(reply.render(120).some((row) => row.includes(traced)));
+});
+
+test("a reply traces its turn once it settles live, and a reopened session tells the same line", async (t) => {
+    const live = fixture(t, "narrative");
+    const message = traceCalls(live);
+    const reply = addAssistant(live, message);
+    reply.updateContent(message, true);
+    assert.deepEqual(closingRows(reply), [], "a streaming reply has not closed the turn");
+    reply.updateContent(message, false);
+    const expected = closingRows(reply);
+    assert.match(expected[0]!, TRACE_ROW);
+    live.mounted.dispose();
+
+    const reopened = fixture(t, "on");
+    reopened.mounted.dispose();
+    setConfig({ ...config, mode: "narrative" });
+    const restored = addAssistant(reopened, traceCalls(reopened));
+    await remount(t, reopened);
+    assert.deepEqual(closingRows(restored), expected);
+});
+
+test("calls a codemode script made count one by one, and its saved edits leave line counts out", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    const opening = addCalling(runtime, ["edit", "codemode"]);
+    runtime.add("edit", { path: "src/a.ts" }, editResult(3, 1), false);
+    const nested = (name: string, path: string, status = "done") => ({
+        id: `nested-${turnStamp++}`,
+        name,
+        args: { path },
+        status,
+    });
+    const calls = [
+        nested("read", "a.ts"),
+        nested("read", "b.ts", "error"),
+        nested("edit", "src/b.ts"),
+    ];
+    runtime.add(
+        "codemode",
+        { code: "text('script');" },
+        { content: [{ type: "text", text: "done" }], details: { calls } },
+        false,
+    );
+    const reply = addAssistant(runtime, replyTo(opening));
+    assert.match(closingRows(reply)[0]!, /^ ╰─━{4}─+ 4 calls · 2 files changed · 1 failed$/);
+});
+
+for (const status of ["failed", "done"] as const) {
+    test(`a later notice reporting a shell ${status} ${status === "failed" ? "marks" : "leaves"} the call that started it`, (t) => {
+        const runtime = fixture(t, "narrative");
+        addUser(runtime);
+        const opening = addCalling(runtime, ["bash"]);
+        const card = runtime.add(
+            "bash",
+            { command: "sleep 9", mode: "background" },
+            undefined,
+            false,
+        );
+        const { toolCallId } = card as unknown as { toolCallId: string };
+        addNotice(runtime, [""], toolCallId, status);
+        const reply = addAssistant(runtime, replyTo(opening));
+        const actual = closingRows(reply)[0]!;
+        const told = status === "failed" ? "1 call · 1 failed" : "1 call";
+        assert.ok(actual.endsWith(`─ ${told}`), actual);
+    });
+}
+
+test("a turn without calls closes on a plain end, apart from the work of the turn before", (t) => {
+    const runtime = fixture(t, "narrative");
+    addAssistant(runtime, traceCalls(runtime));
+    addUser(runtime);
+    const answer = turnMessage(
+        [
+            { type: "thinking", thinking: "easy" },
+            { type: "text", text: "Yes." },
+        ],
+        "stop",
+    );
+    const reply = addAssistant(runtime, answer);
+    assert.deepEqual(closingRows(reply), [" ╰─"]);
+});
+
+for (const mode of ["on", "compact"] as const) {
+    test(`${mode} closes a turn on a plain end, and switching to narrative traces it`, async (t) => {
+        const runtime = fixture(t, mode);
+        const reply = addAssistant(runtime, traceCalls(runtime));
+        await flushRefresh();
+        assert.deepEqual(closingRows(reply), [" ╰─"]);
+        await switchMode(runtime, runtime.mounted, "narrative");
+        assert.match(closingRows(reply)[0]!, TRACE_ROW, chatRows(runtime).join("\n"));
+        await switchMode(runtime, runtime.mounted, mode);
+        assert.deepEqual(closingRows(reply), [" ╰─"]);
+    });
+}
+
+/** A reply that follows a round of calls and is still streaming. */
+const streamReply = (t: TestContext, mode: "on" | "compact" | "narrative", thought: string) => {
+    const runtime = fixture(t, mode);
+    addUser(runtime);
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "a" }, undefined, false);
+    const prose: TurnBlock = { type: "text", text: "Streaming words." };
+    const message = turnMessage(
+        thought ? [{ type: "thinking", thinking: thought }, prose] : [prose],
+        "stop",
+    );
+    const reply = addAssistant(runtime, message);
+    reply.updateContent(message, true);
+    return { reply, settle: () => reply.updateContent(message, false) };
+};
+const proseRow = (component: Component) =>
+    lines(component).find((row) => row.includes("Streaming words."))!;
+
+for (const thought of ["", "wrap up"]) {
+    const kind = thought ? "thought and prose" : "prose alone";
+    test(`a streaming narrative reply of ${kind} keeps the rail until it settles without calls`, (t) => {
+        const { reply, settle } = streamReply(t, "narrative", thought);
+        const streaming = lines(reply);
+        assert.ok(!streaming.some((row) => row.includes("╰─")), streaming.join("\n"));
+        assert.equal(streaming[0]!.trimEnd(), " │", "the row above what it says");
+        assert.ok(proseRow(reply).startsWith(" │ "), proseRow(reply));
+        settle();
+        assert.equal(closingRows(reply).length, 1, lines(reply).join("\n"));
+        assert.ok(proseRow(reply).startsWith("   "), proseRow(reply));
+    });
+}
+
+for (const mode of ["on", "compact"] as const) {
+    test(`${mode} ends the rail above a reply while it is still streaming`, (t) => {
+        const { reply } = streamReply(t, mode, "");
+        assert.deepEqual(closingRows(reply), [" ╰─"]);
+        assert.ok(proseRow(reply).startsWith("   "), proseRow(reply));
+    });
+}

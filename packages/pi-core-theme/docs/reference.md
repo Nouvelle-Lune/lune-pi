@@ -35,13 +35,16 @@ The same **Theme** tab configures:
 
 - **Style:** `on` for individual cards and groups, `compact` for collapsed tool rounds,
   `narrative` for one row per kind of action between the replies, or `off` for native Pi
-  tools; tool exclusions and width-aware summaries. A narrative row reads like
-  `Read 3 files (greet.ts, app.ts ×2, +1)`, with failed, waiting or running counts on the right.
+  tools; tool exclusions and width-aware summaries. A narrative row sits on the spine and
+  reads like `● Read 3 files   greet.ts, app.ts ×2, +1`: its mark takes the color of its stage, the
+  names of failed calls turn red, and failed, waiting or running counts stand on the right.
   Everything about a background shell or a subagent, from its start to its closing notice, shares
   one row under its label. `[+] more` on the first row lists each call and notice in the order it
   came. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
-  keep their own heading and diff. A settled thought shows only its `✻ Thought for 12.4s` heading. Pi's tool-output
-  toggle still opens every card.
+  keep their own heading and diff. A settled thought shows only its `Thought for 12.4s` heading. The row
+  that closes a turn shows a colored cell for each call and the turn's totals, such as
+  `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`; a narrow terminal keeps
+  only the totals. Pi's tool-output toggle still opens every card.
 - **Diff:** automatic/split/unified layouts, inline changes, syntax highlighting,
   indicators, wrapping and collapsed edit/write preview limits.
 - **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse

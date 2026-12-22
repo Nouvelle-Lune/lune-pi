@@ -1,16 +1,17 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneToolSubject } from "../protocol.ts";
 import {
     inkText,
     meta,
+    stageNode,
     stageText,
-    statusMark,
     toolStage,
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
 import { CALLS, phrase, type Phrase } from "./narrative.ts";
+import { spineRow } from "./spine-row.ts";
 import { overallStatus, type CallStatus } from "./tool/activity.ts";
 import { attentionCounts, formatDuration, labelClip } from "./tool/presentation.ts";
 import { fitSummary } from "./tool/summary.ts";
@@ -48,7 +49,7 @@ export interface LedgerCall {
     elapsedMs?: number;
 }
 
-/** Calls of one kind and tense, told as one row such as `Read 3 files (a, b, c)`. */
+/** Calls of one kind and tense, told as one row such as `Read 3 files  a, b, c`. */
 export interface LedgerRow {
     phrase: Phrase;
     live: boolean;
@@ -58,10 +59,8 @@ export interface LedgerRow {
 /** Marks how many times a repeated name came in a summary, such as `a.ts ×2`. */
 export const REPEAT_MARK = "×";
 
-const ELLIPSIS = "…";
-/** The narrowest room worth a parenthesized summary; anything less only shows `(…)`. */
-const MIN_SUMMARY = 6;
-const GAP = "  ";
+/** The narrowest room worth names cut short; anything less only shows `…`. */
+const MIN_NAMES = 6;
 /** One of several names keeps to this width, so a long one leaves room for the next. */
 const NAME_WIDTH = 36;
 
@@ -153,16 +152,22 @@ function rowSubjects(calls: readonly LedgerCall[]): LedgerSubject[] {
     return [...subjects.values()];
 }
 
-/** A name and how many of the row's calls or subjects go by it. */
+/** A name and how many of the row's calls or subjects go by it, those that failed on their own. */
 interface Named {
     readonly name: string;
+    readonly failed: boolean;
     readonly count: number;
 }
 /** Names in the order they came, a repeated one told once with its count. */
-function tally(names: readonly string[]): Named[] {
-    const counts = new Map<string, number>();
-    for (const name of names) if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-    return [...counts].map(([name, count]) => ({ name, count }));
+function tally(names: readonly Omit<Named, "count">[]): Named[] {
+    const told: { name: string; failed: boolean; count: number }[] = [];
+    for (const { name, failed } of names) {
+        if (!name) continue;
+        const known = told.find((entry) => entry.name === name && entry.failed === failed);
+        if (known) known.count++;
+        else told.push({ name, failed, count: 1 });
+    }
+    return told;
 }
 
 /** Each call's summary keeps to the Label clip setting, as it does on a card. */
@@ -189,30 +194,48 @@ function rowNames(row: LedgerRow, subjects: readonly LedgerSubject[]): Named[] {
     const [subject, ...others] = subjects;
     if (subject && !others.length) {
         const name = subject.label ?? subject.id;
-        return tally([clipped(subject.said ? `${name}: ${subject.said}` : name)]);
+        const told = clipped(subject.said ? `${name}: ${subject.said}` : name);
+        return tally([{ name: told, failed: false }]);
     }
-    if (subject) return tally(subjects.map(({ id, label }) => clipped(label ?? id)));
-    if (row.phrase !== CALLS) return tally(callNames(calls));
+    if (subject)
+        return tally(
+            subjects.map(({ id, label, status }) => ({
+                name: clipped(label ?? id),
+                failed: status === "failed",
+            })),
+        );
     const only = calls.length === 1 ? calls[0]! : undefined;
-    return tally(
-        only?.summary ? [`${only.name}: ${clipped(only.summary)}`] : calls.map((call) => call.name),
-    );
+    const names =
+        row.phrase !== CALLS
+            ? callNames(calls)
+            : only?.summary
+              ? [`${only.name}: ${clipped(only.summary)}`]
+              : calls.map((call) => call.name);
+    return tally(names.map((name, index) => ({ name, failed: calls[index]!.status === "failed" })));
 }
 
-/** Names joined within `width`, such as `a.ts ×2, b.ts, +3`; `+3` counts what did not fit. */
-function fitNames(names: readonly Named[], width: number): string {
+/**
+ * Names joined within `width`, such as `a.ts ×2, b.ts, +3`; `+3` counts what did not fit. Among
+ * names that worked, the ones that failed stand out, or the count that hides one does.
+ */
+function fitNames(theme: Theme, names: readonly Named[], width: number): string {
+    const mixed = names.some(({ failed }) => !failed);
+    const tint = (failed: boolean, text: string) =>
+        theme.fg(failed && mixed ? "error" : "muted", text);
     const told = (shown: readonly Named[], limit: number) =>
         shown
-            .map(({ name, count }) => {
-                const text = fitSummary(name, limit, 0);
-                return count > 1 ? `${text} ${REPEAT_MARK}${count}` : text;
+            .map(({ name, count, failed }) => {
+                const times = count > 1 ? ` ${REPEAT_MARK}${count}` : "";
+                return tint(failed, fitSummary(name, limit - visibleWidth(times), 0) + times);
             })
-            .join(", ");
+            .join(theme.fg("muted", ", "));
     const all = told(names, Number.POSITIVE_INFINITY);
     if (visibleWidth(all) <= width) return all;
     const rest = (shown: number) => {
-        const hidden = names.slice(shown).reduce((total, { count }) => total + count, 0);
-        return hidden ? `, +${hidden}` : "";
+        const hidden = names.slice(shown);
+        const total = hidden.reduce((sum, { count }) => sum + count, 0);
+        const failed = hidden.some((name) => name.failed);
+        return total ? `${theme.fg("muted", ", ")}${tint(failed, `+${total}`)}` : "";
     };
     for (let shown = names.length; shown > 1; shown--) {
         const text = `${told(names.slice(0, shown), NAME_WIDTH)}${rest(shown)}`;
@@ -220,7 +243,7 @@ function fitNames(names: readonly Named[], width: number): string {
     }
     const more = rest(1);
     const room = width - visibleWidth(more);
-    return room > 0 ? `${fitSummary(told(names.slice(0, 1), room), room, 0)}${more}` : "";
+    return room >= MIN_NAMES ? `${told(names.slice(0, 1), room)}${more}` : "";
 }
 
 function outcome(theme: Theme, status: CallStatus | undefined, detail?: string): string {
@@ -271,43 +294,37 @@ function rowStatus(row: LedgerRow, subjects: readonly LedgerSubject[]): CallStat
     return first && statuses.every((status) => status === first) ? first : "done";
 }
 
-/**
- * One ledger row: `● Verb N noun (summary)` with its outcome flush right. The summary gives way
- * before the verb or the outcome; `width` is the whole row, without any hint it trails.
- */
+/** One ledger row on the spine: ` ● Verb N noun  names`, with its outcome flush right. */
 export function ledgerLine(theme: Theme, row: LedgerRow, width: number): string {
     const { calls, live } = row;
     const kind = row.phrase;
     const subjects = rowSubjects(calls);
-    // The verb takes the stage its calls share; calls of different stages stay ink.
-    const stage = uniformStage(
-        calls.map((call) => call.stage ?? (call.background ? "run" : toolStage(call.name))),
-    );
+    // The row takes the stage of its thread or the one its calls share; mixed calls stay ink.
+    const stage =
+        threadOf(kind).stage ??
+        uniformStage(
+            calls.map((call) => call.stage ?? (call.background ? "run" : toolStage(call.name))),
+        );
     const verbText = live ? kind.live : kind.done;
     const verb = theme.bold(stage ? stageText(theme, stage, verbText) : inkText(theme, verbText));
     const total =
         subjects.length ||
         (kind.distinct ? new Set(calls.map((call) => call.summary)).size : calls.length);
     // A phrase without a noun never counts, so a title read as the verb stands alone.
-    const count =
-        kind.bare && (total === 1 || !kind.many)
-            ? ""
-            : ` ${theme.bold(inkText(theme, String(total)))} ${theme.fg(
-                  "text",
-                  total === 1 ? kind.one : kind.many,
-              )}`;
-    const head = `${statusMark(rowStatus(row, subjects), theme)} ${verb}${count}`;
-    const right = rowMeta(theme, row, subjects);
-    const rightWidth = right ? visibleWidth(GAP) + visibleWidth(right) : 0;
+    const count = kind.bare
+        ? ""
+        : ` ${theme.bold(inkText(theme, String(total)))} ${theme.fg(
+              "text",
+              total === 1 ? kind.one : kind.many,
+          )}`;
     const names = rowNames(row, subjects);
-    const room = width - visibleWidth(head) - rightWidth - visibleWidth(" ()");
-    const summary = names.length && room > 0 ? fitNames(names, room) : "";
-    const whole = names.length === 1 && visibleWidth(names[0]!.name) <= room;
-    const told =
-        summary && (whole || room >= MIN_SUMMARY) ? ` ${theme.fg("muted", `(${summary})`)}` : "";
-    const left = `${head}${told}`;
-    if (!right) return truncateToWidth(left, width, ELLIPSIS);
-    const gap = width - visibleWidth(left) - visibleWidth(right);
-    if (gap < visibleWidth(GAP)) return truncateToWidth(`${left}${GAP}${right}`, width, ELLIPSIS);
-    return `${left}${" ".repeat(gap)}${right}`;
+    return spineRow(
+        {
+            node: stageNode(theme, rowStatus(row, subjects), stage),
+            label: `${verb}${count}`,
+            names: (room) => fitNames(theme, names, room),
+            right: rowMeta(theme, row, subjects),
+        },
+        width,
+    );
 }
