@@ -169,11 +169,11 @@ for (const { scenario, lateFailure } of scenarioCases) {
         assert.equal(output.mention?.action, "transform");
         const text = output.mention?.text;
         assert.ok(text, `a mention must still complete:\n${actual.stdout}`);
-        const expectedPrefix = `@${join(
+        const expectedPrefix = join(
             environment.tempDir,
             "pi-lune-session-refs",
             `pi.${TARGET_ID}.`,
-        )}`;
+        );
         assert.ok(text.startsWith(expectedPrefix), text);
         assert.ok(text.endsWith(".md"), text);
         assert.deepEqual(output.mention?.images, []);

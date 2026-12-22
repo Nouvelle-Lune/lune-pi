@@ -12,7 +12,11 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+    createReadTool,
+    type ExtensionAPI,
+    type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { ResourceScope } from "../../src/resources/index.ts";
 import { installMentions } from "../../src/mention/index.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
@@ -161,7 +165,7 @@ test("input without mentions continues unchanged", async (t) => {
     });
 });
 
-test("a mention becomes a file reference to a filtered transcript of that session", async (t) => {
+test("Pi can read the submitted path to the filtered transcript of a mentioned session", async (t) => {
     const env = await setup(t);
     const raw = await env.writeSession(ID_A, (file) =>
         file.assistant([
@@ -180,11 +184,13 @@ test("a mention becomes a file reference to a filtered transcript of that sessio
 
     assert.equal(result.action, "transform");
     assert.deepEqual(result.images, []);
-    const match = /^Continue from @(.+\.md) please$/.exec(result.text);
+    const match = /^Continue from (.+\.md) please$/.exec(result.text);
     assert.ok(match, result.text);
     const file = match[1]!;
+    const read = await createReadTool(env.tempDir).execute("read-session", { path: file });
     assert.ok(file.startsWith(path.join(env.tempDir, "pi-lune-session-refs", "pi." + ID_A + ".")));
     const markdown = await readFile(file, "utf8");
+    assert.deepEqual(read.content, [{ type: "text", text: markdown }]);
     assert.match(markdown, /\[User\]: request /);
     assert.match(markdown, /\[Assistant\]: later/);
     assert.doesNotMatch(markdown, /PRIVATE/);
@@ -210,7 +216,7 @@ test("a repeated mention reuses one pair of copies and two sessions get two pair
         text: `@session:${ID_A.slice(0, 13)} @session:${ID_A.slice(0, 13)} @session:${ID_C.slice(0, 13)}`,
     })) as { text: string };
 
-    const files = result.text.split(" ").map((part) => part.slice(1));
+    const files = result.text.split(" ");
     assert.equal(files[0], files[1]);
     assert.notEqual(files[0], files[2]);
     const written = await readdir(path.join(env.tempDir, "pi-lune-session-refs"));
@@ -228,7 +234,9 @@ test("a temp path with whitespace is quoted in the reference", async (t) => {
         text: string;
     };
 
-    assert.match(result.text, /^@".* .*\.md"$/);
+    const match = /^"(.+ .+\.md)"$/.exec(result.text);
+    assert.ok(match, result.text);
+    assert.equal(path.dirname(match[1]!), path.join(env.tempDir, "pi-lune-session-refs"));
 });
 
 test("an unknown id refuses the prompt, restores the editor text and notifies", async (t) => {
@@ -291,9 +299,10 @@ test("disposing the resource scope removes both handlers", async (t) => {
 });
 
 const referencedFile = (result: unknown) => {
-    const match = /^@(.+\.md)$/.exec((result as { text: string }).text);
-    assert.ok(match, JSON.stringify(result));
-    return match[1]!;
+    const { text } = result as { text: string };
+    assert.ok(path.isAbsolute(text), text);
+    assert.equal(path.extname(text), ".md");
+    return text;
 };
 
 const rawCopyFile = (markdown: string) => {
@@ -340,7 +349,7 @@ test("a prompt mentioning all sources keeps identical ids separate and attaches 
     })) as { action: string; text: string };
 
     assert.equal(result.action, "transform");
-    const files = result.text.split(" ").map((reference) => reference.slice(1));
+    const files = result.text.split(" ");
     assert.equal(new Set(files).size, 3);
     assert.equal(files[1], files[3]);
     for (const [index, source] of ["pi", "Codex", "Claude Code"].entries()) {
@@ -473,7 +482,8 @@ for (const source of ["codex", "claude"] as const) {
         };
 
         assert.equal(result.action, "transform");
-        assert.ok(result.text.startsWith(`${token} @`));
+        const prefix = path.join(env.tempDir, "pi-lune-session-refs", `pi.${ID_C}.`);
+        assert.ok(result.text.startsWith(`${token} ${prefix}`));
         assert.ok(result.text.endsWith(".md"));
         assert.deepEqual(result.images, images);
         const repeated = (await env.call("input", { text: token })) as {

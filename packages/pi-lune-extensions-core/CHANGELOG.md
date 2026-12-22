@@ -29,6 +29,12 @@ All notable changes are documented here using
   prefix, and preview headers use uppercase muted labels (`PREVIEW` / `PREVIEW · UNSAVED`). Footer
   key hints pair body-text keys with muted actions and drop to shorter tiers on narrow terminals.
 
+### Fixed
+
+- **Session references open correctly in Pi 1.11.** Core now sends the transcript’s absolute
+  path without a leading `@`, which Pi’s file tools treat as part of the filename. The
+  `@` and `@@` completion shortcuts are unchanged.
+
 ## [0.2.1] - 2026-11-28
 
 ### Changed

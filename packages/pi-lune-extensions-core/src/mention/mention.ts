@@ -85,7 +85,7 @@ export function replaceMentions(
     return result + text.slice(offset);
 }
 
-/** Pi's `@` file reference, quoted like its own completion when the path has whitespace. */
+/** Pi treats a leading `@` as part of the filename once the prompt is submitted. */
 export function fileReference(path: string): string {
-    return /\s/u.test(path) ? `@"${path}"` : `@${path}`;
+    return /\s/u.test(path) ? `"${path}"` : path;
 }

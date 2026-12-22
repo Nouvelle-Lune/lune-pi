@@ -118,6 +118,9 @@ All notable changes are documented here using
   from `narrative` to another choice left the earlier tool calls stacked together, with
   their thinking blocks and messages all below them. Each call now returns to its place
   after the thinking or message it followed.
+- **Links in regular mode lose their permanent underline.** Starting with Pi 1.10, Markdown
+  links stayed underlined even when the pointer was elsewhere. Links remain clickable, and
+  fullscreen mode still underlines only the hovered link.
 
 ## [0.2.0] - 2026-11-28
 
