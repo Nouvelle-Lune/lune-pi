@@ -16,7 +16,7 @@ const integer = (initial: number, minimum: number, maximum: number) =>
     Type.Integer({ default: initial, minimum, maximum });
 
 const properties = {
-    mode: choice(["on", "compact", "narrative", "off"] as const, "narrative"),
+    mode: choice(["on", "narrative", "off"] as const, "narrative"),
     palette: choice(["inherit", ...paletteNames] as const, "inherit"),
     paletteBackground: Type.Boolean({ default: false }),
     excludeRenderers: Type.Array(Type.String({ minLength: 1 }), { default: [], uniqueItems: true }),
@@ -68,4 +68,9 @@ export const themeSettings = defineSettings({
     id: "pi-core-theme",
     // Default-off: installing the package must not change Pi's appearance until it is enabled.
     schema: object({ enabled: Type.Boolean({ default: false }), ...properties }),
+    migrations: [
+        // 1 → 2: narrative replaced the compact tool display.
+        (overrides) =>
+            overrides.mode === "compact" ? { ...overrides, mode: "narrative" } : overrides,
+    ],
 });

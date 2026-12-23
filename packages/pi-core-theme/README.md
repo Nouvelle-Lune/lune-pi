@@ -27,7 +27,7 @@ Open `/lune-core-settings core-theme` and turn **Core theme** on in the **Theme*
 ## What it does
 
 - **Starts with a little moonlight.** A pixel crescent sits beside the Lune wordmark, versions and configured shortcuts. The header reflows for narrow terminals, and Pi's tool-output toggle reveals the longer help.
-- **Keeps tool activity readable.** Individual cards, call trees and compact tool rounds share the same status marks. Collapsed cards take one heading row; expanded cards show arguments and output.
+- **Keeps tool activity readable.** The work between two replies reads as one row per kind of action, such as `Read 3 files`. Edits keep their own heading and diff, and opened cards show arguments and output.
 - **Shows the actual change.** Edit and write results use rich diffs with syntax highlighting and inline changes. Automatic layout switches between split and unified views with the terminal width.
 - **Follows work as it happens.** Tool groups show their latest calls, expanded cards follow the newest output lines, and thinking updates without keeping everything expanded.
 - **Opens longer output when you need it.** Fullscreen interactions let you expand cards and open hidden output in a separate browser with scrolling and copy controls.
@@ -81,7 +81,7 @@ Turning **Core theme** off restores Pi's native header, tool rendering, precedin
 
 ## Theme settings
 
-The Theme tab groups options under **Style**, **Diff** and **UI**. Choose individual cards, compact tool rounds, a narrative row per kind of action or native tools; adjust preview sizes and diff layouts; and select the palette you want.
+The Theme tab groups options under **Style**, **Diff** and **UI**. Choose a narrative row per kind of action, the legacy individual cards or native tools; adjust preview sizes and diff layouts; and select the palette you want.
 
 `Ctrl+G` switches global/project scope and `Ctrl+R` removes the selected override. The startup header reads global settings; the rest of the theme also follows trusted-project overrides.
 

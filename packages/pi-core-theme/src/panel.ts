@@ -7,7 +7,6 @@ import { renderEditDiffResult } from "./renderer/tool/diff/diff-edit-render.ts";
 import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config/config.ts";
-import { CallList } from "./ui/call-list.ts";
 import { Disclosure } from "./ui/disclosure.ts";
 import { renderToolLine } from "./renderer/tool/presentation.ts";
 import { changeCounts, changeTitle } from "./renderer/narrative.ts";
@@ -54,128 +53,119 @@ export function createThemePanel(header: HeaderOptions) {
             field("mode", {
                 label: "Style · Tool display",
                 description:
-                    "On shows individual cards and groups; compact summarizes tool rounds; narrative tells the work between the replies as one row per kind of action, with each change under its own heading; off restores native Pi rendering. Requires Core theme to be enabled.",
+                    "Narrative tells the work between the replies as one row per kind of action, with each change under its own heading; on is the legacy display of individual cards and groups; off restores native Pi rendering. Requires Core theme to be enabled.",
                 choices: [
-                    { value: "on", label: "on", description: "Lune cards and rich diffs" },
-                    { value: "compact", label: "compact", description: "Collapsed tool rounds" },
                     {
                         value: "narrative",
                         label: "narrative",
                         description: "One row per kind of action, and change summaries",
+                    },
+                    {
+                        value: "on",
+                        label: "on",
+                        description: "Legacy: one Lune card per call; a later release removes it",
                     },
                     { value: "off", label: "off", description: "Native Pi tools" },
                 ],
                 preview: ({ value, theme }) => ({
                     invalidate() {},
                     render: (width) =>
-                        value === "compact"
+                        value === "narrative"
                             ? [
-                                  new CallList().renderHeader(
+                                  new Disclosure().render(
                                       theme,
                                       width,
-                                      "tools",
-                                      ["done", "done", "done"],
+                                      0,
                                       false,
+                                      thoughtRow(
+                                          theme,
+                                          { elapsedMs: 4200, about: "Find the greeting" },
+                                          leadRoom(width, SHOW_MORE),
+                                      ),
+                                      SHOW_MORE,
+                                      "right",
+                                  ),
+                                  ...ledgerRows([
+                                      { name: "read", status: "done", summary: "src/greet.ts" },
+                                      { name: "read", status: "done", summary: "src/app.ts" },
+                                      { name: "bash", status: "done", summary: "npm test" },
+                                  ]).map((row) => ledgerLine(theme, row, width)),
+                                  new Disclosure().render(
+                                      theme,
+                                      width,
+                                      3,
                                       false,
-                                      " ",
+                                      changeTitle(
+                                          theme,
+                                          {
+                                              status: "done",
+                                              verb: "Update",
+                                              stage: "edit",
+                                              path: "src/greet.ts",
+                                          },
+                                          leadRoom(width, SHOW_MORE),
+                                      ),
+                                      SHOW_MORE,
+                                      "right",
+                                  ),
+                                  truncateToWidth(
+                                      `${spineRail(theme)}${theme.fg("dim", CHANGE_LEAD)}${changeCounts(theme, 1, 1)}`,
+                                      width,
+                                      "",
                                   ),
                               ]
-                            : value === "narrative"
+                            : value === "off"
                               ? [
+                                    theme.bg(
+                                        "toolSuccessBg",
+                                        theme.fg("toolTitle", "read src/greet.ts"),
+                                    ),
+                                    theme.fg(
+                                        "toolOutput",
+                                        "export function greet(name: string) { … }",
+                                    ),
+                                ].map((line) => truncateToWidth(line, width, ""))
+                              : [
                                     new Disclosure().render(
                                         theme,
                                         width,
                                         0,
                                         false,
-                                        thoughtRow(
-                                            theme,
-                                            { elapsedMs: 4200, about: "Find the greeting" },
-                                            leadRoom(width, SHOW_MORE),
-                                        ),
-                                        SHOW_MORE,
-                                        "right",
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "read",
+                                            summary: "src/greet.ts",
+                                            status: "done",
+                                            durationMs: 8,
+                                            detail: "12 lines",
+                                        })}`,
                                     ),
-                                    ...ledgerRows([
-                                        { name: "read", status: "done", summary: "src/greet.ts" },
-                                        { name: "read", status: "done", summary: "src/app.ts" },
-                                        { name: "bash", status: "done", summary: "npm test" },
-                                    ]).map((row) => ledgerLine(theme, row, width)),
                                     new Disclosure().render(
                                         theme,
                                         width,
-                                        3,
+                                        1,
                                         false,
-                                        changeTitle(
-                                            theme,
-                                            {
-                                                status: "done",
-                                                verb: "Update",
-                                                stage: "edit",
-                                                path: "src/greet.ts",
-                                            },
-                                            leadRoom(width, SHOW_MORE),
-                                        ),
-                                        SHOW_MORE,
-                                        "right",
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "edit",
+                                            summary: "src/greet.ts",
+                                            status: "done",
+                                            durationMs: 12,
+                                            detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
+                                        })}`,
                                     ),
-                                    truncateToWidth(
-                                        `${spineRail(theme)}${theme.fg("dim", CHANGE_LEAD)}${changeCounts(theme, 1, 1)}`,
+                                    new Disclosure().render(
+                                        theme,
                                         width,
-                                        "",
+                                        2,
+                                        false,
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "bash",
+                                            summary: "npm test",
+                                            status: "done",
+                                            durationMs: 842,
+                                            detail: "24 lines",
+                                        })}`,
                                     ),
-                                ]
-                              : value === "off"
-                                ? [
-                                      theme.bg(
-                                          "toolSuccessBg",
-                                          theme.fg("toolTitle", "read src/greet.ts"),
-                                      ),
-                                      theme.fg(
-                                          "toolOutput",
-                                          "export function greet(name: string) { … }",
-                                      ),
-                                  ].map((line) => truncateToWidth(line, width, ""))
-                                : [
-                                      new Disclosure().render(
-                                          theme,
-                                          width,
-                                          0,
-                                          false,
-                                          ` ${renderToolLine(theme, width, {
-                                              name: "read",
-                                              summary: "src/greet.ts",
-                                              status: "done",
-                                              durationMs: 8,
-                                              detail: "12 lines",
-                                          })}`,
-                                      ),
-                                      new Disclosure().render(
-                                          theme,
-                                          width,
-                                          1,
-                                          false,
-                                          ` ${renderToolLine(theme, width, {
-                                              name: "edit",
-                                              summary: "src/greet.ts",
-                                              status: "done",
-                                              durationMs: 12,
-                                              detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
-                                          })}`,
-                                      ),
-                                      new Disclosure().render(
-                                          theme,
-                                          width,
-                                          2,
-                                          false,
-                                          ` ${renderToolLine(theme, width, {
-                                              name: "bash",
-                                              summary: "npm test",
-                                              status: "done",
-                                              durationMs: 842,
-                                              detail: "24 lines",
-                                          })}`,
-                                      ),
-                                  ],
+                                ],
                 }),
             }),
             field("palette", {

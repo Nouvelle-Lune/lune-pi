@@ -96,5 +96,5 @@ test("persisted theme is reapplied by real Pi reload and session replacement", a
     await runtime.newSession();
     assert.deepEqual(errors, []);
     assert.equal(typeof headers.at(-1), "function");
-    assert.deepEqual(await files.readScope("global"), { enabled: true });
+    assert.deepEqual(await files.readScope("global"), { $version: 2, enabled: true });
 });

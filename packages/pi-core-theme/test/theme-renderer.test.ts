@@ -102,7 +102,7 @@ type StatusCall =
     | { method: "setWorkingIndicator"; args: [{ frames: string[] }?] };
 function fixture(
     t: TestContext,
-    mode: "on" | "compact" | "narrative" = "on",
+    mode: "on" | "narrative" = "on",
     nativeMouse = false,
     options: FixtureOptions = {},
 ) {
@@ -390,60 +390,58 @@ function clickDisclosure(component: Component) {
     click(component, row, column);
 }
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} collapsed cards open only from hints and every expanded panel closes from content`, (t) => {
-        const runtime = fixture(t, mode);
-        for (const name of [
-            "read",
-            "bash",
-            "powershell",
-            "grep",
-            "find",
-            "ls",
-            "edit",
-            "write",
-            "codemode",
-            "multi_tool_use.parallel",
-            "mcp__server__tool",
-        ]) {
-            const args =
-                name === "codemode"
-                    ? { code: "text(1);" }
-                    : name === "write"
-                      ? { path: "file.ts", content: "after\n" }
-                      : { path: "file.ts", command: "echo done", pattern: "value" };
-            const details =
-                name === "edit"
-                    ? { diff: "-1 before\n+1 after" }
-                    : name === "write"
-                      ? {
-                            luneThemeWrite: {
-                                previousContent: "before\n",
-                                fileExistedBeforeWrite: true,
-                            },
-                        }
-                      : undefined;
-            const card = runtime.add(name, args, {
-                content: [{ type: "text", text: "first line\nsecond line" }],
-                details,
-            });
-            const target = runtime.target(card);
-            const collapsed = output(target);
-            assert.equal((collapsed.match(/\[\+\] more/g) ?? []).length, 1, name);
-            assert.doesNotMatch(collapsed, /▸ expand|\[preview\]/);
-            click(target, 0, 0);
-            click(card, 1, 1);
-            click(target, target.render(120).length - 1, 20);
-            assert.equal(output(target), collapsed, name);
-            clickDisclosure(target);
-            const expanded = output(target);
-            assert.match(expanded, name === "codemode" ? SCRIPT_LABEL : INPUT_LABEL);
-            assert.doesNotMatch(expanded, /Collapse|\[\+\] more|\[preview\]|↳/);
-            click(target, 3, 1);
-            assert.equal(output(target), collapsed, name);
-        }
-    });
-}
+test("collapsed cards open only from hints and every expanded panel closes from content", (t) => {
+    const runtime = fixture(t);
+    for (const name of [
+        "read",
+        "bash",
+        "powershell",
+        "grep",
+        "find",
+        "ls",
+        "edit",
+        "write",
+        "codemode",
+        "multi_tool_use.parallel",
+        "mcp__server__tool",
+    ]) {
+        const args =
+            name === "codemode"
+                ? { code: "text(1);" }
+                : name === "write"
+                  ? { path: "file.ts", content: "after\n" }
+                  : { path: "file.ts", command: "echo done", pattern: "value" };
+        const details =
+            name === "edit"
+                ? { diff: "-1 before\n+1 after" }
+                : name === "write"
+                  ? {
+                        luneThemeWrite: {
+                            previousContent: "before\n",
+                            fileExistedBeforeWrite: true,
+                        },
+                    }
+                  : undefined;
+        const card = runtime.add(name, args, {
+            content: [{ type: "text", text: "first line\nsecond line" }],
+            details,
+        });
+        const target = runtime.target(card);
+        const collapsed = output(target);
+        assert.equal((collapsed.match(/\[\+\] more/g) ?? []).length, 1, name);
+        assert.doesNotMatch(collapsed, /▸ expand|\[preview\]/);
+        click(target, 0, 0);
+        click(card, 1, 1);
+        click(target, target.render(120).length - 1, 20);
+        assert.equal(output(target), collapsed, name);
+        clickDisclosure(target);
+        const expanded = output(target);
+        assert.match(expanded, name === "codemode" ? SCRIPT_LABEL : INPUT_LABEL);
+        assert.doesNotMatch(expanded, /Collapse|\[\+\] more|\[preview\]|↳/);
+        click(target, 3, 1);
+        assert.equal(output(target), collapsed, name);
+    }
+});
 
 test("expanded card backgrounds survive clipped summaries, syntax resets and nested diff backgrounds", (t) => {
     const assertBackground = (row: string, skipSpine = false) => {
@@ -477,58 +475,51 @@ test("expanded card backgrounds survive clipped summaries, syntax resets and nes
             }
         }
     };
-    for (const mode of ["on", "compact"] as const) {
-        const runtime = fixture(t, mode);
-        const calls = [
-            {
-                name: "read",
-                args: { path: "deep/".repeat(30) + "source.ts" },
-                status: "ok",
-                durationMs: 82,
-            },
-        ];
-        for (const name of ["bash", "read", "codemode", "multi_tool_use.parallel"]) {
-            const args =
-                name === "codemode"
-                    ? {
-                          code: `text(await tools.read({ path: '${"deep/".repeat(30)}source.ts' }));`,
-                      }
-                    : name === "multi_tool_use.parallel"
-                      ? { tool_uses: [{ recipient_name: "read", parameters: calls[0]!.args }] }
-                      : {
-                            path: calls[0]!.args.path,
-                            command: `python3 -c '${"print(123); ".repeat(30)}'`,
-                        };
-            const card = runtime.add(name, args, {
-                content: [{ type: "text", text: "output ".repeat(100) }],
-                details:
-                    name === "codemode" || name === "multi_tool_use.parallel"
-                        ? { calls }
-                        : undefined,
-            });
-            const target = runtime.target(card);
-            clickDisclosure(target);
-            const rendered = target.render(78);
-            assert.ok(
-                rendered.some((row) => row.includes("…")),
-                "The scenario includes actual clipping",
-            );
-            for (const row of rendered.filter((line) =>
-                stripVTControlCharacters(line).includes("│"),
-            ))
-                assertBackground(row, true);
-        }
-        for (const hovered of [false, true])
-            assertBackground(
-                framedRow(
-                    runtime.theme,
-                    `clipped…\x1b[0m tail ${runtime.theme.bg("toolErrorBg", "nested diff")} restored`,
-                    78,
-                    hovered,
-                ),
-            );
-        runtime.mounted.dispose();
+    const runtime = fixture(t);
+    const calls = [
+        {
+            name: "read",
+            args: { path: "deep/".repeat(30) + "source.ts" },
+            status: "ok",
+            durationMs: 82,
+        },
+    ];
+    for (const name of ["bash", "read", "codemode", "multi_tool_use.parallel"]) {
+        const args =
+            name === "codemode"
+                ? {
+                      code: `text(await tools.read({ path: '${"deep/".repeat(30)}source.ts' }));`,
+                  }
+                : name === "multi_tool_use.parallel"
+                  ? { tool_uses: [{ recipient_name: "read", parameters: calls[0]!.args }] }
+                  : {
+                        path: calls[0]!.args.path,
+                        command: `python3 -c '${"print(123); ".repeat(30)}'`,
+                    };
+        const card = runtime.add(name, args, {
+            content: [{ type: "text", text: "output ".repeat(100) }],
+            details:
+                name === "codemode" || name === "multi_tool_use.parallel" ? { calls } : undefined,
+        });
+        const target = runtime.target(card);
+        clickDisclosure(target);
+        const rendered = target.render(78);
+        assert.ok(
+            rendered.some((row) => row.includes("…")),
+            "The scenario includes actual clipping",
+        );
+        for (const row of rendered.filter((line) => stripVTControlCharacters(line).includes("│")))
+            assertBackground(row, true);
     }
+    for (const hovered of [false, true])
+        assertBackground(
+            framedRow(
+                runtime.theme,
+                `clipped…\x1b[0m tail ${runtime.theme.bg("toolErrorBg", "nested diff")} restored`,
+                78,
+                hovered,
+            ),
+        );
 });
 
 test("tool and composite headers use phase-specific status marks before and after expansion", (t) => {
@@ -798,7 +789,7 @@ test("call trees show five rows, overflow opens every call, and panel clicks clo
 });
 
 test("codemode replays a compact call ledger without nested write or edit diffs", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     const calls = Array.from({ length: 6 }, (_, index) => ({
         id: `nested-${index}`,
         name: index === 0 ? "write" : "edit",
@@ -821,7 +812,8 @@ test("codemode replays a compact call ledger without nested write or edit diffs"
             details: { calls, luneThemeNestedDiffs: calls },
         },
     );
-    assert.equal(runtime.target(card), card, "Compact mode keeps codemode as a single card");
+    runtime.add("read", { path: "neighbour.ts" }, undefined, false);
+    assert.equal(runtime.target(card), card, "A neighbouring call never groups codemode");
     const collapsed = output(card);
     assert.match(collapsed, /● codemode {2}6 calls · 1 failed +\[\+\] more/);
     assert.doesNotMatch(collapsed, /0 running|0 failed|\(|:|\[X\]/);
@@ -1249,387 +1241,375 @@ test("empty thinking has no disclosure and streamed text updates without rebuild
     assert.deepEqual(message, stateBefore, "Rendering never changes the model's thinking content");
 });
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} planned parallel calls follow actual execution and match same-name calls by arguments`, (t) => {
-        const runtime = fixture(t, mode);
-        const tool_uses = Array.from({ length: 8 }, (_, index) => ({
-            recipient_name: "read",
-            parameters: { path: `planned-${index}.ts` },
-        }));
-        const card = runtime.add(
-            "multi_tool_use.parallel",
-            { tool_uses },
+test("planned parallel calls follow actual execution and match same-name calls by arguments", (t) => {
+    const runtime = fixture(t);
+    const tool_uses = Array.from({ length: 8 }, (_, index) => ({
+        recipient_name: "read",
+        parameters: { path: `planned-${index}.ts` },
+    }));
+    const card = runtime.add(
+        "multi_tool_use.parallel",
+        { tool_uses },
+        { content: [], details: undefined },
+        true,
+        true,
+    );
+    assert.match(output(card), /planned-0\.ts/);
+    assert.doesNotMatch(output(card), /planned-7\.ts/);
+    runtime.emit("tool_execution_start", {
+        toolCallId: "tool-0",
+        toolName: "multi_tool_use.parallel",
+        args: { tool_uses },
+    });
+    runtime.emit("tool_execution_start", {
+        toolCallId: "child-7",
+        parentToolCallId: "tool-0",
+        toolName: "read",
+        args: { path: "planned-7.ts" },
+    });
+    assert.equal(
+        (output(card).match(/planned-7\.ts/g) ?? []).length,
+        1,
+        "A live call is not also attached to an unrelated same-name planned call",
+    );
+    runtime.emit("tool_execution_end", {
+        toolCallId: "child-7",
+        parentToolCallId: "tool-0",
+        isError: false,
+    });
+    runtime.emit("tool_execution_start", {
+        toolCallId: "child-0",
+        parentToolCallId: "tool-0",
+        toolName: "read",
+        args: { path: "planned-0.ts" },
+    });
+    assert.match(output(card), new RegExp(`${RUNNING_MARK} read {2}planned-0\\.ts`));
+    assert.doesNotMatch(output(card), /planned-7\.ts/);
+    clickDisclosure(card);
+    const actual = lines(card)
+        .filter((line) => /[├└]/.test(line) && /read /.test(line))
+        .join("\n");
+    assert.match(actual, /● read {2}planned-7\.ts/);
+    assert.match(actual, new RegExp(`${RUNNING_MARK} read {2}planned-0\\.ts`));
+    for (let index = 0; index < 8; index++)
+        assert.equal((actual.match(new RegExp(`planned-${index}\\.ts`, "g")) ?? []).length, 1);
+});
+
+test("precreated tool groups follow execution starts rather than their unstarted tail", (t) => {
+    const runtime = fixture(t);
+    const cards = Array.from({ length: 8 }, (_, index) =>
+        runtime.add(
+            "read",
+            { path: `queued-${index}.ts` },
             { content: [], details: undefined },
+            index === 0,
             true,
-            true,
-        );
-        assert.match(output(card), /planned-0\.ts/);
-        assert.doesNotMatch(output(card), /planned-7\.ts/);
+            false,
+        ),
+    );
+    const group = runtime.target(cards[0]!);
+    assert.match(output(group), /queued-0\.ts/);
+    assert.doesNotMatch(output(group), /queued-7\.ts/);
+    for (let index = 0; index < 8; index++) {
+        const card = cards[index]!;
+        card.markExecutionStarted();
         runtime.emit("tool_execution_start", {
-            toolCallId: "tool-0",
-            toolName: "multi_tool_use.parallel",
-            args: { tool_uses },
+            toolCallId: `tool-${index}`,
+            toolName: "read",
+            args: { path: `queued-${index}.ts` },
         });
+        assert.match(output(group), new RegExp(`${RUNNING_MARK} read {2}queued-${index}\\.ts`));
+        if (index < 7) assert.doesNotMatch(output(group), /queued-7\.ts/);
+        card.updateResult({ content: [], details: undefined, isError: false });
+        runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
+    }
+    clickDisclosure(group);
+    for (let index = 0; index < 8; index++)
+        assert.match(output(group), new RegExp(`● read {2}queued-${index}\\.ts`));
+});
+
+test("running codemode follows each new call beyond five and retains the complete expanded ledger", (t) => {
+    const runtime = fixture(t);
+    const card = runtime.add(
+        "codemode",
+        { code: "text(await tools.read({ path: 'step.ts' }));" },
+        { content: [], details: { calls: [] } },
+        true,
+        true,
+    );
+    runtime.emit("tool_execution_start", {
+        toolCallId: "tool-0",
+        toolName: "codemode",
+        args: {},
+    });
+    for (let index = 0; index < 8; index++) {
+        const id = `nested-${index}`;
         runtime.emit("tool_execution_start", {
-            toolCallId: "child-7",
+            toolCallId: id,
             parentToolCallId: "tool-0",
             toolName: "read",
-            args: { path: "planned-7.ts" },
+            args: { path: `step-${index}.ts` },
         });
-        assert.equal(
-            (output(card).match(/planned-7\.ts/g) ?? []).length,
-            1,
-            "A live call is not also attached to an unrelated same-name planned call",
-        );
+        const actual = output(card);
+        assert.match(actual, new RegExp(`${RUNNING_MARK} read {2}step-${index}\\.ts`));
+        if (index >= 5) assert.doesNotMatch(actual, /step-0\.ts/);
         runtime.emit("tool_execution_end", {
-            toolCallId: "child-7",
+            toolCallId: id,
             parentToolCallId: "tool-0",
             isError: false,
+            durationMs: 10,
         });
-        runtime.emit("tool_execution_start", {
-            toolCallId: "child-0",
-            parentToolCallId: "tool-0",
-            toolName: "read",
-            args: { path: "planned-0.ts" },
-        });
-        assert.match(output(card), new RegExp(`${RUNNING_MARK} read {2}planned-0\\.ts`));
-        assert.doesNotMatch(output(card), /planned-7\.ts/);
-        clickDisclosure(card);
-        const actual = lines(card)
-            .filter((line) => /[├└]/.test(line) && /read /.test(line))
-            .join("\n");
-        assert.match(actual, /● read {2}planned-7\.ts/);
-        assert.match(actual, new RegExp(`${RUNNING_MARK} read {2}planned-0\\.ts`));
-        for (let index = 0; index < 8; index++)
-            assert.equal((actual.match(new RegExp(`planned-${index}\\.ts`, "g")) ?? []).length, 1);
-    });
+    }
+    const callRows = (component: Component) =>
+        lines(component).filter((row) => /step-\d|more call/.test(row));
+    const running = callRows(card);
+    // The parent script is still running even though all eight nested calls settled.
+    assert.match(output(card), new RegExp(`${RUNNING_MARK} codemode {2}8 calls +\\[\\+\\] more`));
+    assert.match(output(card), /\[\+\] 3 more calls/);
+    clickDisclosure(card);
+    const expanded = output(card);
+    for (let index = 0; index < 8; index++)
+        assert.equal((expanded.match(new RegExp(`step-${index}\\.ts`, "g")) ?? []).length, 1);
+    click(card, 2, 95);
+    card.updateResult({ content: [], details: { calls: [] }, isError: false });
+    runtime.emit("tool_execution_end", { toolCallId: "tool-0", isError: false });
+    // Settling keeps the same calls in the same rows instead of jumping back to the first five.
+    const settled = callRows(card);
+    assert.deepEqual(settled, running);
+    assert.match(output(card), /● read {2}step-7\.ts/);
+    assert.doesNotMatch(output(card), /step-0\.ts/);
+    assert.match(output(card), /\[\+\] 3 more calls/);
+});
 
-    test(`${mode} precreated tool groups follow execution starts rather than their unstarted tail`, (t) => {
-        const runtime = fixture(t, mode);
-        const cards = Array.from({ length: 8 }, (_, index) =>
-            runtime.add(
-                "read",
-                { path: `queued-${index}.ts` },
-                { content: [], details: undefined },
-                index === 0,
-                true,
-                false,
-            ),
-        );
-        const group = runtime.target(cards[0]!);
-        assert.match(output(group), /queued-0\.ts/);
-        assert.doesNotMatch(output(group), /queued-7\.ts/);
-        for (let index = 0; index < 8; index++) {
-            const card = cards[index]!;
-            card.markExecutionStarted();
-            runtime.emit("tool_execution_start", {
-                toolCallId: `tool-${index}`,
-                toolName: "read",
-                args: { path: `queued-${index}.ts` },
-            });
-            assert.match(output(group), new RegExp(`${RUNNING_MARK} read {2}queued-${index}\\.ts`));
-            if (index < 7) assert.doesNotMatch(output(group), /queued-7\.ts/);
-            card.updateResult({ content: [], details: undefined, isError: false });
-            runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
-        }
-        clickDisclosure(group);
-        for (let index = 0; index < 8; index++)
-            assert.match(output(group), new RegExp(`● read {2}queued-${index}\\.ts`));
-    });
-
-    test(`${mode} running codemode follows each new call beyond five and retains the complete expanded ledger`, (t) => {
-        const runtime = fixture(t, mode);
+test("grouped tools keep the newest calls when they settle and show live output only after expansion", (t) => {
+    const runtime = fixture(t);
+    setConfig({ ...config, expandedOutputMaxLines: 3 });
+    const cards: ToolExecutionComponent[] = [];
+    for (let index = 0; index < 7; index++) {
         const card = runtime.add(
-            "codemode",
-            { code: "text(await tools.read({ path: 'step.ts' }));" },
-            { content: [], details: { calls: [] } },
-            true,
+            "bash",
+            { command: `echo step-${index}` },
+            { content: [], details: undefined },
+            index === 0,
             true,
         );
+        cards.push(card);
         runtime.emit("tool_execution_start", {
-            toolCallId: "tool-0",
-            toolName: "codemode",
+            toolCallId: `tool-${index}`,
+            toolName: "bash",
             args: {},
         });
-        for (let index = 0; index < 8; index++) {
-            const id = `nested-${index}`;
-            runtime.emit("tool_execution_start", {
-                toolCallId: id,
-                parentToolCallId: "tool-0",
-                toolName: "read",
-                args: { path: `step-${index}.ts` },
-            });
-            const actual = output(card);
-            assert.match(actual, new RegExp(`${RUNNING_MARK} read {2}step-${index}\\.ts`));
-            if (index >= 5) assert.doesNotMatch(actual, /step-0\.ts/);
-            runtime.emit("tool_execution_end", {
-                toolCallId: id,
-                parentToolCallId: "tool-0",
+        if (index < 6) {
+            card.updateResult({
+                content: [{ type: "text", text: `completed-${index}` }],
+                details: undefined,
                 isError: false,
-                durationMs: 10,
             });
+            runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
         }
-        const callRows = (component: Component) =>
-            lines(component).filter((row) => /step-\d|more call/.test(row));
-        const running = callRows(card);
-        // The parent script is still running even though all eight nested calls settled.
-        assert.match(
-            output(card),
-            new RegExp(`${RUNNING_MARK} codemode {2}8 calls +\\[\\+\\] more`),
-        );
-        assert.match(output(card), /\[\+\] 3 more calls/);
-        clickDisclosure(card);
-        const expanded = output(card);
-        for (let index = 0; index < 8; index++)
-            assert.equal((expanded.match(new RegExp(`step-${index}\\.ts`, "g")) ?? []).length, 1);
-        click(card, 2, 95);
-        card.updateResult({ content: [], details: { calls: [] }, isError: false });
-        runtime.emit("tool_execution_end", { toolCallId: "tool-0", isError: false });
-        // Settling keeps the same calls in the same rows instead of jumping back to the first five.
-        const settled = callRows(card);
-        assert.deepEqual(settled, running);
-        assert.match(output(card), /● read {2}step-7\.ts/);
-        assert.doesNotMatch(output(card), /step-0\.ts/);
-        assert.match(output(card), /\[\+\] 3 more calls/);
+    }
+    const last = cards.at(-1)!;
+    const group = runtime.target(last);
+    assert.match(output(group), /7 calls · 1 running +\[\+\] more/);
+    assert.match(output(group), new RegExp(`${RUNNING_MARK} bash {2}echo step-6`));
+    assert.doesNotMatch(output(group), /step-0/);
+    const partial = {
+        content: [
+            {
+                type: "text" as const,
+                text:
+                    Array.from({ length: 40 }, (_, index) => `earlier-group-${index}`).join("\n") +
+                    "\nlatest-group-token",
+            },
+        ],
+        details: undefined,
+    };
+    runtime.emit("tool_execution_update", {
+        toolCallId: "tool-6",
+        toolName: "bash",
+        partialResult: partial,
     });
+    last.updateResult({ ...partial, isError: false }, true);
+    assert.doesNotMatch(output(group), /latest-group-token/, "Collapsed groups show no output");
+    const running = lines(group);
+    clickDisclosure(group);
+    assert.match(output(group), /step-0/);
+    assert.match(output(group), /latest-group-token/);
+    assert.doesNotMatch(output(group), /earlier-group-0\b/);
+    const next = {
+        ...partial,
+        content: [
+            {
+                type: "text" as const,
+                text: partial.content[0]!.text + "\nexpanded-group-token",
+            },
+        ],
+    };
+    runtime.emit("tool_execution_update", {
+        toolCallId: "tool-6",
+        toolName: "bash",
+        partialResult: next,
+    });
+    last.updateResult({ ...next, isError: false }, true);
+    assert.match(output(group), /expanded-group-token/);
+    assert.doesNotMatch(output(group), /earlier-group-0\b/);
+    last.updateResult({
+        content: [{ type: "text", text: "completed-output" }],
+        details: undefined,
+        isError: false,
+    });
+    runtime.emit("tool_execution_end", { toolCallId: "tool-6", isError: false });
+    assert.match(output(group), /● bash {2}7 calls +\[-\] less\s*$/m);
+    click(group, 0, 100);
+    const settled = lines(group);
+    assert.equal(settled.length, running.length, "Settling keeps the collapsed row count");
+    assert.deepEqual(
+        settled.filter((row) => /echo step/.test(row)),
+        running.filter((row) => /echo step/.test(row)).map((row) => row.replace(/[◐◓◑◒]/, "●")),
+        "Settling keeps the same calls in the same rows",
+    );
+    const expected = group.render(120);
+    assert.equal(group.render(120), expected, "Completed groups reuse their rendered rows");
+});
 
-    test(`${mode} grouped tools keep the newest calls when they settle and show live output only after expansion`, (t) => {
-        const runtime = fixture(t, mode);
-        setConfig({ ...config, expandedOutputMaxLines: 3 });
-        const cards: ToolExecutionComponent[] = [];
-        for (let index = 0; index < 7; index++) {
-            const card = runtime.add(
-                "bash",
-                { command: `echo step-${index}` },
-                { content: [], details: undefined },
-                index === 0,
-                true,
-            );
-            cards.push(card);
-            runtime.emit("tool_execution_start", {
-                toolCallId: `tool-${index}`,
-                toolName: "bash",
-                args: {},
-            });
-            if (index < 6) {
-                card.updateResult({
-                    content: [{ type: "text", text: `completed-${index}` }],
-                    details: undefined,
-                    isError: false,
-                });
-                runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
-            }
-        }
-        const last = cards.at(-1)!;
-        const group = runtime.target(last);
-        assert.match(output(group), /7 calls · 1 running +\[\+\] more/);
-        assert.match(output(group), new RegExp(`${RUNNING_MARK} bash {2}echo step-6`));
-        assert.doesNotMatch(output(group), /step-0/);
-        const partial = {
-            content: [
-                {
-                    type: "text" as const,
-                    text:
-                        Array.from({ length: 40 }, (_, index) => `earlier-group-${index}`).join(
-                            "\n",
-                        ) + "\nlatest-group-token",
-                },
-            ],
+test("collapsed group keeps its height while children stream output and complete", (t) => {
+    const runtime = fixture(t);
+    const cards = [0, 1].map((index) => {
+        // Pi's bash reports an empty partial result as soon as it starts.
+        const card = runtime.add(
+            "bash",
+            { command: `sleep ${index}` },
+            { content: [], details: undefined },
+            index === 0,
+            true,
+        );
+        runtime.emit("tool_execution_start", {
+            toolCallId: `tool-${index}`,
+            toolName: "bash",
+            args: {},
+        });
+        return card;
+    });
+    const group = runtime.target(cards[1]!);
+    const update = (index: number, text?: string) => {
+        const partialResult = {
+            content: text === undefined ? [] : [{ type: "text" as const, text }],
             details: undefined,
         };
         runtime.emit("tool_execution_update", {
-            toolCallId: "tool-6",
+            toolCallId: `tool-${index}`,
             toolName: "bash",
-            partialResult: partial,
+            partialResult,
         });
-        last.updateResult({ ...partial, isError: false }, true);
-        assert.doesNotMatch(output(group), /latest-group-token/, "Collapsed groups show no output");
-        const running = lines(group);
-        clickDisclosure(group);
-        assert.match(output(group), /step-0/);
-        assert.match(output(group), /latest-group-token/);
-        assert.doesNotMatch(output(group), /earlier-group-0\b/);
-        const next = {
-            ...partial,
-            content: [
-                {
-                    type: "text" as const,
-                    text: partial.content[0]!.text + "\nexpanded-group-token",
-                },
-            ],
-        };
-        runtime.emit("tool_execution_update", {
-            toolCallId: "tool-6",
-            toolName: "bash",
-            partialResult: next,
-        });
-        last.updateResult({ ...next, isError: false }, true);
-        assert.match(output(group), /expanded-group-token/);
-        assert.doesNotMatch(output(group), /earlier-group-0\b/);
-        last.updateResult({
-            content: [{ type: "text", text: "completed-output" }],
+        cards[index]!.updateResult({ ...partialResult, isError: false }, true);
+    };
+    assert.match(output(group), /2 calls · 2 running/);
+    update(0);
+    update(1, "\n  \n");
+    // The header and one tree row per child; no output row for either blank result.
+    const actual = lines(group);
+    assert.equal(actual.length, 3, `Unexpected rows: ${actual.join("|")}`);
+    assert.match(actual[1]!, /├.*sleep 0/);
+    assert.match(actual[2]!, /└.*sleep 1/);
+    update(1, "visible-partial-token");
+    const rows = lines(group);
+    assert.equal(rows.length, 3, "Nonempty partial output adds no row to a collapsed group");
+    assert.doesNotMatch(output(group), /visible-partial-token/);
+    for (const index of [0, 1]) {
+        cards[index]!.updateResult({
+            content: [{ type: "text", text: "done" }],
             details: undefined,
             isError: false,
         });
-        runtime.emit("tool_execution_end", { toolCallId: "tool-6", isError: false });
-        assert.match(output(group), /● bash {2}7 calls +\[-\] less\s*$/m);
-        click(group, 0, 100);
-        const settled = lines(group);
-        assert.equal(settled.length, running.length, "Settling keeps the collapsed row count");
-        assert.deepEqual(
-            settled.filter((row) => /echo step/.test(row)),
-            running.filter((row) => /echo step/.test(row)).map((row) => row.replace(/[◐◓◑◒]/, "●")),
-            "Settling keeps the same calls in the same rows",
+        runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
+    }
+    assert.equal(lines(group).length, 3, "Completing keeps the collapsed group height");
+});
+
+test("standalone collapsed card keeps its height while streaming and expanded output follows the newest lines", (t) => {
+    const runtime = fixture(t);
+    setConfig({ ...config, expandedOutputMaxLines: 3 });
+    const partial = {
+        content: [
+            {
+                type: "text" as const,
+                text:
+                    Array.from({ length: 40 }, (_, index) => `earlier-output-${index}`).join("\n") +
+                    "\nlatest-output-token",
+            },
+        ],
+        details: undefined,
+    };
+    const card = runtime.add("bash", { command: "npm run build" }, partial, true, true);
+    const target = runtime.target(card);
+    const height = target.render(120).length;
+    assert.doesNotMatch(output(target), /latest-output-token/, "Collapsed cards hide output");
+    for (const step of ["one", "two", "three"]) {
+        card.updateResult(
+            {
+                content: [{ type: "text", text: `${step}\n`.repeat(30) + "tail" }],
+                details: undefined,
+                isError: false,
+            },
+            true,
         );
-        const expected = group.render(120);
-        assert.equal(group.render(120), expected, "Completed groups reuse their rendered rows");
-    });
+        assert.equal(target.render(120).length, height, `Height changed while streaming ${step}`);
+    }
+    card.updateResult({ ...partial, isError: false }, true);
+    clickDisclosure(target);
+    assert.match(output(target), /latest-output-token/);
+    assert.doesNotMatch(output(target), /earlier-output-0\b/);
+    const next = {
+        ...partial,
+        content: [
+            {
+                type: "text" as const,
+                text: partial.content[0]!.text + "\nexpanded-output-token",
+            },
+        ],
+    };
+    card.updateResult({ ...next, isError: false }, true);
+    assert.match(output(target), /expanded-output-token/);
+    card.updateResult({ ...next, isError: false });
+    assert.match(output(target), /earlier-output-0\b/);
+    click(target, 1, 1);
+    assert.equal(target.render(120).length, height, "Settling keeps the collapsed height");
+});
 
-    test(`${mode} collapsed group keeps its height while children stream output and complete`, (t) => {
-        const runtime = fixture(t, mode);
-        const cards = [0, 1].map((index) => {
-            // Pi's bash reports an empty partial result as soon as it starts.
-            const card = runtime.add(
-                "bash",
-                { command: `sleep ${index}` },
-                { content: [], details: undefined },
-                index === 0,
-                true,
-            );
-            runtime.emit("tool_execution_start", {
-                toolCallId: `tool-${index}`,
-                toolName: "bash",
-                args: {},
-            });
-            return card;
+test("collapsed call lists keep the same newest calls when seven tool calls settle", (t) => {
+    const runtime = fixture(t);
+    const cards = Array.from({ length: 7 }, (_, index) => {
+        const card = runtime.add(
+            "read",
+            { path: `list-${index}.ts` },
+            { content: [], details: undefined },
+            index === 0,
+            true,
+        );
+        runtime.emit("tool_execution_start", {
+            toolCallId: `tool-${index}`,
+            toolName: "read",
+            args: {},
         });
-        const group = runtime.target(cards[1]!);
-        const update = (index: number, text?: string) => {
-            const partialResult = {
-                content: text === undefined ? [] : [{ type: "text" as const, text }],
-                details: undefined,
-            };
-            runtime.emit("tool_execution_update", {
-                toolCallId: `tool-${index}`,
-                toolName: "bash",
-                partialResult,
-            });
-            cards[index]!.updateResult({ ...partialResult, isError: false }, true);
-        };
-        assert.match(output(group), /2 calls · 2 running/);
-        update(0);
-        update(1, "\n  \n");
-        // The header and one tree row per child; no output row for either blank result.
-        const actual = lines(group);
-        assert.equal(actual.length, 3, `Unexpected rows: ${actual.join("|")}`);
-        assert.match(actual[1]!, /├.*sleep 0/);
-        assert.match(actual[2]!, /└.*sleep 1/);
-        update(1, "visible-partial-token");
-        const rows = lines(group);
-        assert.equal(rows.length, 3, "Nonempty partial output adds no row to a collapsed group");
-        assert.doesNotMatch(output(group), /visible-partial-token/);
-        for (const index of [0, 1]) {
-            cards[index]!.updateResult({
-                content: [{ type: "text", text: "done" }],
-                details: undefined,
-                isError: false,
-            });
-            runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
-        }
-        assert.equal(lines(group).length, 3, "Completing keeps the collapsed group height");
+        return card;
     });
-
-    test(`${mode} standalone collapsed card keeps its height while streaming and expanded output follows the newest lines`, (t) => {
-        const runtime = fixture(t, mode);
-        setConfig({ ...config, expandedOutputMaxLines: 3 });
-        const partial = {
-            content: [
-                {
-                    type: "text" as const,
-                    text:
-                        Array.from({ length: 40 }, (_, index) => `earlier-output-${index}`).join(
-                            "\n",
-                        ) + "\nlatest-output-token",
-                },
-            ],
+    const group = runtime.target(cards[6]!);
+    const callRows = () => lines(group).filter((row) => /list-\d|more call/.test(row));
+    for (const [index, card] of cards.entries()) {
+        card.updateResult({
+            content: [{ type: "text", text: "ok" }],
             details: undefined,
-        };
-        const card = runtime.add("bash", { command: "npm run build" }, partial, true, true);
-        const target = runtime.target(card);
-        const height = target.render(120).length;
-        assert.doesNotMatch(output(target), /latest-output-token/, "Collapsed cards hide output");
-        for (const step of ["one", "two", "three"]) {
-            card.updateResult(
-                {
-                    content: [{ type: "text", text: `${step}\n`.repeat(30) + "tail" }],
-                    details: undefined,
-                    isError: false,
-                },
-                true,
-            );
-            assert.equal(
-                target.render(120).length,
-                height,
-                `Height changed while streaming ${step}`,
-            );
-        }
-        card.updateResult({ ...partial, isError: false }, true);
-        clickDisclosure(target);
-        assert.match(output(target), /latest-output-token/);
-        assert.doesNotMatch(output(target), /earlier-output-0\b/);
-        const next = {
-            ...partial,
-            content: [
-                {
-                    type: "text" as const,
-                    text: partial.content[0]!.text + "\nexpanded-output-token",
-                },
-            ],
-        };
-        card.updateResult({ ...next, isError: false }, true);
-        assert.match(output(target), /expanded-output-token/);
-        card.updateResult({ ...next, isError: false });
-        assert.match(output(target), /earlier-output-0\b/);
-        click(target, 1, 1);
-        assert.equal(target.render(120).length, height, "Settling keeps the collapsed height");
-    });
-
-    test(`${mode} collapsed call lists keep the same newest calls when seven tool calls settle`, (t) => {
-        const runtime = fixture(t, mode);
-        const cards = Array.from({ length: 7 }, (_, index) => {
-            const card = runtime.add(
-                "read",
-                { path: `list-${index}.ts` },
-                { content: [], details: undefined },
-                index === 0,
-                true,
-            );
-            runtime.emit("tool_execution_start", {
-                toolCallId: `tool-${index}`,
-                toolName: "read",
-                args: {},
-            });
-            return card;
+            isError: false,
         });
-        const group = runtime.target(cards[6]!);
-        const callRows = () => lines(group).filter((row) => /list-\d|more call/.test(row));
-        for (const [index, card] of cards.entries()) {
-            card.updateResult({
-                content: [{ type: "text", text: "ok" }],
-                details: undefined,
-                isError: false,
-            });
-            runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
-        }
-        const settled = callRows();
-        assert.equal(settled.length, 6, "Five calls and the overflow row");
-        assert.match(settled[0]!, /list-2\.ts/);
-        assert.match(settled[4]!, /list-6\.ts/);
-        assert.match(settled[5]!, /\[\+\] 2 more calls/);
-    });
-}
+        runtime.emit("tool_execution_end", { toolCallId: `tool-${index}`, isError: false });
+    }
+    const settled = callRows();
+    assert.equal(settled.length, 6, "Five calls and the overflow row");
+    assert.match(settled[0]!, /list-2\.ts/);
+    assert.match(settled[4]!, /list-6\.ts/);
+    assert.match(settled[5]!, /\[\+\] 2 more calls/);
+});
 
-// Compact mode wraps a single tool in a group, so standalone failures are checked in on mode only.
 test(`on failed standalone collapsed card carries the error on its heading without growing`, (t) => {
     const runtime = fixture(t, "on");
     const partial = {
@@ -1690,7 +1670,7 @@ test(`on failed collapsed card clips a very long error so the command stays visi
 
 for (const name of ["codemode", "multi_tool_use.parallel"]) {
     test(`${name} headings inherit a shared stage and use toolTitle for mixed or empty lists`, (t) => {
-        const runtime = fixture(t, "compact");
+        const runtime = fixture(t);
         enableBoldStyling(t, runtime.theme);
         const sharedStage = stageText(runtime.theme, "read", name);
         const toolTitle = runtime.theme.fg("toolTitle", name);
@@ -1729,8 +1709,9 @@ for (const name of ["codemode", "multi_tool_use.parallel"]) {
     });
 
     test(`${name} nested partial events repaint output and expose all hidden lines`, async (t) => {
-        const runtime = fixture(t, "compact");
+        const runtime = fixture(t);
         const card = runtime.add(name, {}, { content: [], details: { calls: [] } }, true, true);
+        runtime.add("read", { path: "neighbour.ts" }, undefined, false);
         assert.equal(
             runtime.target(card),
             card,
@@ -2041,174 +2022,168 @@ test("codemode shows live nested calls despite empty or stale partial metadata a
     assert.match(output(card), /● bash {2}npm run build · 90ms/);
 });
 
-for (const mode of ["on", "compact"] as const) {
-    const helperOutput = "Script completed\nWall time 0.1 seconds\nOutput:\nread, bash, edit";
+const helperOutput = "Script completed\nWall time 0.1 seconds\nOutput:\nread, bash, edit";
 
-    test(`${mode} codemode that makes no nested calls reports 0 calls while streaming and after completion`, (t) => {
-        const runtime = fixture(t, mode);
-        const card = runtime.stream("codemode");
-        card.updateArgs({ code: "text(ALL_TOOLS.join(', '));" });
-        card.setArgsComplete();
-        card.markExecutionStarted();
-        runtime.emit("tool_execution_start", {
-            toolCallId: "tool-0",
-            toolName: "codemode",
-            args: {},
-        });
-        card.updateResult({ content: [], details: { calls: [] }, isError: false }, true);
-        const running = output(card);
-        assert.match(running, new RegExp(`${RUNNING_MARK} codemode {2}0 calls`));
-        assert.doesNotMatch(running, /1 call/);
-        card.updateResult({
+test("codemode that makes no nested calls reports 0 calls while streaming and after completion", (t) => {
+    const runtime = fixture(t);
+    const card = runtime.stream("codemode");
+    card.updateArgs({ code: "text(ALL_TOOLS.join(', '));" });
+    card.setArgsComplete();
+    card.markExecutionStarted();
+    runtime.emit("tool_execution_start", {
+        toolCallId: "tool-0",
+        toolName: "codemode",
+        args: {},
+    });
+    card.updateResult({ content: [], details: { calls: [] }, isError: false }, true);
+    const running = output(card);
+    assert.match(running, new RegExp(`${RUNNING_MARK} codemode {2}0 calls`));
+    assert.doesNotMatch(running, /1 call/);
+    card.updateResult({
+        content: [{ type: "text", text: helperOutput }],
+        details: { calls: [] },
+        isError: false,
+    });
+    runtime.emit("tool_execution_end", { toolCallId: "tool-0", isError: false });
+    const finished = output(card);
+    assert.match(finished, /● codemode {2}0 calls/);
+    assert.doesNotMatch(finished, /1 call|running/);
+    assert.equal(
+        lines(card).filter((row) => row.trim()).length,
+        1,
+        "No call row exists under the heading",
+    );
+});
+
+test("replayed codemode with no nested calls reports 0 calls and with one nested call shows exactly one row", (t) => {
+    const runtime = fixture(t);
+    const empty = runtime.add(
+        "codemode",
+        { code: "text(ALL_TOOLS.join(', '));" },
+        { content: [{ type: "text", text: helperOutput }], details: { calls: [] } },
+    );
+    const emptyOutput = output(empty);
+    assert.match(emptyOutput, /● codemode {2}0 calls/);
+    assert.doesNotMatch(emptyOutput, /1 call/);
+
+    const single = runtime.add(
+        "codemode",
+        { code: "text(await tools.bash({ command: 'ls' }));" },
+        {
             content: [{ type: "text", text: helperOutput }],
-            details: { calls: [] },
-            isError: false,
-        });
-        runtime.emit("tool_execution_end", { toolCallId: "tool-0", isError: false });
-        const finished = output(card);
-        assert.match(finished, /● codemode {2}0 calls/);
-        assert.doesNotMatch(finished, /1 call|running/);
-        assert.equal(
-            lines(card).filter((row) => row.trim()).length,
-            1,
-            "No call row exists under the heading",
-        );
-    });
-
-    test(`${mode} replayed codemode with no nested calls reports 0 calls and with one nested call shows exactly one row`, (t) => {
-        const runtime = fixture(t, mode);
-        const empty = runtime.add(
-            "codemode",
-            { code: "text(ALL_TOOLS.join(', '));" },
-            { content: [{ type: "text", text: helperOutput }], details: { calls: [] } },
-        );
-        const emptyOutput = output(empty);
-        assert.match(emptyOutput, /● codemode {2}0 calls/);
-        assert.doesNotMatch(emptyOutput, /1 call/);
-
-        const single = runtime.add(
-            "codemode",
-            { code: "text(await tools.bash({ command: 'ls' }));" },
-            {
-                content: [{ type: "text", text: helperOutput }],
-                details: {
-                    calls: [
-                        {
-                            id: "tool-0/1",
-                            name: "bash",
-                            args: '{"command":"ls"}',
-                            status: "ok",
-                            durationMs: 12,
-                        },
-                    ],
-                },
-            },
-        );
-        const singleLines = lines(single);
-        assert.match(output(single), /● codemode {2}1 call\b/);
-        assert.doesNotMatch(output(single), /1 calls|0 calls/);
-        const rows = singleLines.filter((row) => /[├└] /.test(row));
-        assert.equal(rows.length, 1);
-        assert.match(rows[0]!, /└ ● bash {2}ls/);
-    });
-}
-
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} streaming codemode keeps its collapsed card script-free and only adds call rows`, (t) => {
-        const runtime = fixture(t, mode);
-        const parent = "tool-0";
-        const script = [
-            "const listing = await tools.bash({ command: 'ls -la' });",
-            "const source = await tools.read({ path: 'src/index.ts' });",
-            "text(listing + source);",
-        ].join("\n");
-        // Raw code or the empty-script placeholder would flash before the call tree replaces it.
-        const scriptPreview = /const |tools\.|text\(|Preparing script/;
-        // Status marks and durations change in place; the call name and summary identify the row.
-        const callLabel = (row: string) =>
-            row.replace(/^(?: │ )?\s*[├└] \S /, "").replace(/ · \d+ms$/, "");
-        const card = runtime.stream("codemode");
-        const frames: string[][] = [];
-        const capture = () => {
-            const rows = lines(card);
-            const previous = frames.at(-1) ?? [];
-            assert.doesNotMatch(
-                rows.join("\n"),
-                scriptPreview,
-                "The collapsed card never previews the script",
-            );
-            assert.ok(
-                rows.length >= previous.length,
-                `The card shrank from ${previous.length} to ${rows.length} rows`,
-            );
-            assert.match(rows[1]!, /codemode/);
-            for (const [index, row] of previous.entries())
-                if (index >= 2)
-                    assert.equal(callLabel(rows[index]!), callLabel(row), `Row ${index} moved`);
-            frames.push(rows);
-            return rows;
-        };
-        capture();
-        // The first update can arrive before any code has streamed.
-        for (const code of ["", "const lis", script.slice(0, 70), script]) {
-            card.updateArgs({ code });
-            capture();
-        }
-        card.setArgsComplete();
-        card.markExecutionStarted();
-        runtime.emit("tool_execution_start", {
-            toolCallId: parent,
-            toolName: "codemode",
-            args: { code: script },
-        });
-        assert.equal(capture().length, 2, "Only the heading follows the leading spacer");
-        const nested = [
-            { id: "nested-bash", name: "bash", args: { command: "ls -la" } },
-            { id: "nested-read", name: "read", args: { path: "src/index.ts" } },
-        ];
-        for (const call of nested) {
-            runtime.emit("tool_execution_start", {
-                toolCallId: call.id,
-                parentToolCallId: parent,
-                toolName: call.name,
-                args: call.args,
-            });
-            capture();
-            runtime.emit("tool_execution_end", {
-                toolCallId: call.id,
-                parentToolCallId: parent,
-                isError: false,
-                durationMs: 20,
-            });
-            capture();
-        }
-        card.updateResult({
-            content: [
-                { type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\ndone" },
-            ],
             details: {
-                calls: nested.map((call) => ({
-                    name: call.name,
-                    args: JSON.stringify(call.args),
-                    status: "done",
-                })),
+                calls: [
+                    {
+                        id: "tool-0/1",
+                        name: "bash",
+                        args: '{"command":"ls"}',
+                        status: "ok",
+                        durationMs: 12,
+                    },
+                ],
             },
-            isError: false,
-        });
-        runtime.emit("tool_execution_end", { toolCallId: parent, isError: false });
-        const actual = capture().slice(2).map(callLabel);
-        const expected = ["bash  ls -la", "read  src/index.ts"];
-        assert.deepEqual(actual, expected);
-        card.setExpanded(true);
-        const expanded = output(card);
-        assert.match(expanded, SCRIPT_LABEL);
-        for (const row of script.split("\n")) assert.ok(expanded.includes(row), row);
+        },
+    );
+    const singleLines = lines(single);
+    assert.match(output(single), /● codemode {2}1 call\b/);
+    assert.doesNotMatch(output(single), /1 calls|0 calls/);
+    const rows = singleLines.filter((row) => /[├└] /.test(row));
+    assert.equal(rows.length, 1);
+    assert.match(rows[0]!, /└ ● bash {2}ls/);
+});
+
+test("streaming codemode keeps its collapsed card script-free and only adds call rows", (t) => {
+    const runtime = fixture(t);
+    const parent = "tool-0";
+    const script = [
+        "const listing = await tools.bash({ command: 'ls -la' });",
+        "const source = await tools.read({ path: 'src/index.ts' });",
+        "text(listing + source);",
+    ].join("\n");
+    // Raw code or the empty-script placeholder would flash before the call tree replaces it.
+    const scriptPreview = /const |tools\.|text\(|Preparing script/;
+    // Status marks and durations change in place; the call name and summary identify the row.
+    const callLabel = (row: string) =>
+        row.replace(/^(?: │ )?\s*[├└] \S /, "").replace(/ · \d+ms$/, "");
+    const card = runtime.stream("codemode");
+    const frames: string[][] = [];
+    const capture = () => {
+        const rows = lines(card);
+        const previous = frames.at(-1) ?? [];
+        assert.doesNotMatch(
+            rows.join("\n"),
+            scriptPreview,
+            "The collapsed card never previews the script",
+        );
+        assert.ok(
+            rows.length >= previous.length,
+            `The card shrank from ${previous.length} to ${rows.length} rows`,
+        );
+        assert.match(rows[1]!, /codemode/);
+        for (const [index, row] of previous.entries())
+            if (index >= 2)
+                assert.equal(callLabel(rows[index]!), callLabel(row), `Row ${index} moved`);
+        frames.push(rows);
+        return rows;
+    };
+    capture();
+    // The first update can arrive before any code has streamed.
+    for (const code of ["", "const lis", script.slice(0, 70), script]) {
+        card.updateArgs({ code });
+        capture();
+    }
+    card.setArgsComplete();
+    card.markExecutionStarted();
+    runtime.emit("tool_execution_start", {
+        toolCallId: parent,
+        toolName: "codemode",
+        args: { code: script },
     });
-}
+    assert.equal(capture().length, 2, "Only the heading follows the leading spacer");
+    const nested = [
+        { id: "nested-bash", name: "bash", args: { command: "ls -la" } },
+        { id: "nested-read", name: "read", args: { path: "src/index.ts" } },
+    ];
+    for (const call of nested) {
+        runtime.emit("tool_execution_start", {
+            toolCallId: call.id,
+            parentToolCallId: parent,
+            toolName: call.name,
+            args: call.args,
+        });
+        capture();
+        runtime.emit("tool_execution_end", {
+            toolCallId: call.id,
+            parentToolCallId: parent,
+            isError: false,
+            durationMs: 20,
+        });
+        capture();
+    }
+    card.updateResult({
+        content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\ndone" }],
+        details: {
+            calls: nested.map((call) => ({
+                name: call.name,
+                args: JSON.stringify(call.args),
+                status: "done",
+            })),
+        },
+        isError: false,
+    });
+    runtime.emit("tool_execution_end", { toolCallId: parent, isError: false });
+    const actual = capture().slice(2).map(callLabel);
+    const expected = ["bash  ls -la", "read  src/index.ts"];
+    assert.deepEqual(actual, expected);
+    card.setExpanded(true);
+    const expanded = output(card);
+    assert.match(expanded, SCRIPT_LABEL);
+    for (const row of script.split("\n")) assert.ok(expanded.includes(row), row);
+});
 
 test("expanded tool and group hidden rows open wrapped output and scrolling reaches its final line", async (t) => {
-    for (const mode of ["on", "compact"] as const) {
-        const runtime = fixture(t, mode);
+    for (const grouped of [false, true]) {
+        const runtime = fixture(t);
         setConfig({ ...config, expandedOutputMaxLines: 3 });
         const content = [
             ...Array.from(
@@ -2222,8 +2197,9 @@ test("expanded tool and group hidden rows open wrapped output and scrolling reac
             { path: "large.log" },
             { content: [{ type: "text", text: content }], details: undefined },
         );
-        if (mode === "compact") runtime.add("bash", { command: "echo other" }, undefined, false);
+        if (grouped) runtime.add("bash", { command: "echo other" }, undefined, false);
         const target = runtime.target(card);
+        assert.equal(target !== card, grouped);
         clickDisclosure(target);
         assert.doesNotMatch(output(target), /output-6999/);
         const rendered = lines(target);
@@ -2380,14 +2356,16 @@ test("native fullscreen motion clears disclosure hover after leaving a hint or t
 });
 
 test("native fullscreen clicks open a grouped output browser, its keys scroll, and content clicks close the group", async (t) => {
-    const runtime = fixture(t, "compact", true);
+    const runtime = fixture(t, "on", true);
     setConfig({ ...config, expandedOutputMaxLines: 3 });
     const text = Array.from({ length: 100 }, (_, index) => `native-row-${index}`).join("\n");
-    runtime.add(
+    const card = runtime.add(
         "read",
         { path: "native.log" },
         { content: [{ type: "text", text }], details: undefined },
     );
+    runtime.add("bash", { command: "echo other" }, undefined, false);
+    assert.notEqual(runtime.target(card), card, "The two calls form one group");
     assert.ok(runtime.tui instanceof TuiAltScreen);
     const native = runtime.tui;
     const sendClick = (label: string) => {
@@ -3290,7 +3268,7 @@ test("renderToolLine marks failed, waiting, and cancelled calls via statusMark o
 });
 
 test("grouped staged tools color the group header with their stage color while mixed groups use toolTitle", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     enableBoldStyling(t, runtime.theme);
     const bashA = runtime.add("bash", { command: "echo a" });
     runtime.add("bash", { command: "echo b" }, undefined, false);
@@ -3314,7 +3292,7 @@ test("grouped staged tools color the group header with their stage color while m
 });
 
 test("different tools with a shared read stage render a bold read-colored group label", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     enableBoldStyling(t, runtime.theme);
     const first = runtime.add("read", { path: "alpha.ts" });
     runtime.add("subagent_status", { runId: "run-1" }, undefined, false);
@@ -3359,7 +3337,7 @@ test("a standalone tool name is bold while the same name in a group is regular w
 });
 
 test("expanded ToolGroup uses one continuous outer frame, body colors for args/output, and accurate child hit testing", async (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     setConfig({ ...config, expandedOutputMaxLines: 2 });
     const longOutput = Array.from({ length: 10 }, (_, index) => `group-out-${index}`).join("\n");
     const first = runtime.add(
@@ -4372,7 +4350,7 @@ test("a narrative write past the expanded limit opens with a more-diff-lines row
     assert.match(output(card), /\[\+\] \d+ more diff lines/);
 });
 
-function thinkingFixture(t: TestContext, mode: "on" | "compact" | "narrative", elapsed: number) {
+function thinkingFixture(t: TestContext, mode: "on" | "narrative", elapsed: number) {
     const runtime = fixture(t, mode);
     let now = 1_000_000;
     t.mock.method(Date, "now", () => now);
@@ -4422,15 +4400,13 @@ test("narrative settled thinking folds to a Thought heading naming its first lin
     assert.match(output(assistant), /✻ Thought for 4\.2s \(first line\) +\[-\] less/);
 });
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} settled thinking keeps the Thinking heading and preview rows`, (t) => {
-        const { assistant } = thinkingFixture(t, mode, 4200);
-        const text = output(assistant);
-        assert.match(text, /Thinking · 4\.2s/);
-        assert.match(text, /third line/);
-        assert.doesNotMatch(text, /Thought for/);
-    });
-}
+test("settled thinking keeps the Thinking heading and preview rows", (t) => {
+    const { assistant } = thinkingFixture(t, "on", 4200);
+    const text = output(assistant);
+    assert.match(text, /Thinking · 4\.2s/);
+    assert.match(text, /third line/);
+    assert.doesNotMatch(text, /Thought for/);
+});
 
 // ---------------------------------------------------------------------------------------------
 // Narrative turns: one Thought heading and one digest across a turn's wordless messages
@@ -5044,19 +5020,17 @@ test("narrative hands the working status back when the renderer is disposed mid-
     assert.equal(runtime.statusCalls.length, before, "the timer is gone");
 });
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} mode leaves Pi's working status alone`, (t) => {
-        const runtime = fixture(t, mode);
-        const clock = turnClock(t);
-        mockFrames(t);
-        startTurn(runtime);
-        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-        advanceFrames(t, clock, 5000);
-        runtime.emit("agent_end", {});
-        runtime.mounted.dispose();
-        assert.deepEqual(runtime.statusCalls, []);
-    });
-}
+test("on mode leaves Pi's working status alone", (t) => {
+    const runtime = fixture(t);
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    advanceFrames(t, clock, 5000);
+    runtime.emit("agent_end", {});
+    runtime.mounted.dispose();
+    assert.deepEqual(runtime.statusCalls, []);
+});
 
 test("narrative turns run without error when Pi's ui lacks the working status methods", (t) => {
     const runtime = fixture(t, "narrative", false, { withoutWorkingStatus: true });
@@ -5210,17 +5184,15 @@ test("narrative joins calls added after a wordless message to the previous diges
     assert.equal(digestRows(runtime).length, 1);
 });
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} keeps one Thinking heading per message across a multi-message turn`, (t) => {
-        const runtime = fixture(t, mode);
-        const clock = turnClock(t);
-        for (const name of ["one", "two", "three"])
-            addStep(runtime, clock, { thought: `plan ${name}`, command: name, elapsed: 1000 });
-        const actual = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
-        assert.equal(actual.length, 3, chatRows(runtime).join("\n"));
-        assert.equal(thoughtRows(runtime).length, 0);
-    });
-}
+test("keeps one Thinking heading per message across a multi-message turn", (t) => {
+    const runtime = fixture(t);
+    const clock = turnClock(t);
+    for (const name of ["one", "two", "three"])
+        addStep(runtime, clock, { thought: `plan ${name}`, command: name, elapsed: 1000 });
+    const actual = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
+    assert.equal(actual.length, 3, chatRows(runtime).join("\n"));
+    assert.equal(thoughtRows(runtime).length, 0);
+});
 
 // ---------------------------------------------------------------------------------------------
 // Notices on the narrative spine
@@ -5722,7 +5694,7 @@ test("a failed narrative edit tells its error without the path its heading names
     assert.ok(!rows[1]!.includes("src/a.ts"), rows[1]);
 });
 
-type SwitchMode = "on" | "compact" | "narrative" | "off";
+type SwitchMode = "on" | "narrative" | "off";
 const flushRefresh = () => new Promise((resolve) => setTimeout(resolve, 5));
 const kinds = (runtime: TurnFixture) =>
     runtime.chat.children.map((child) => child.constructor.name);
@@ -5807,7 +5779,7 @@ const interleaved = [
     "AssistantMessageComponent",
 ];
 
-for (const target of ["on", "off", "compact"] as const) {
+for (const target of ["on", "off"] as const) {
     test(`a live narrative turn switched to ${target} renders like a turn that began in ${target}`, async (t) => {
         const fresh = playLiveTurn(t, target);
         await flushRefresh();
@@ -6026,21 +5998,19 @@ test("a turn without calls closes on a plain end, apart from the work of the tur
     assert.deepEqual(closingRows(reply), [" ╰─"]);
 });
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} closes a turn on a plain end, and switching to narrative traces it`, async (t) => {
-        const runtime = fixture(t, mode);
-        const reply = addAssistant(runtime, traceCalls(runtime));
-        await flushRefresh();
-        assert.deepEqual(closingRows(reply), [" ╰─"]);
-        await switchMode(runtime, runtime.mounted, "narrative");
-        assert.match(closingRows(reply)[0]!, TRACE_ROW, chatRows(runtime).join("\n"));
-        await switchMode(runtime, runtime.mounted, mode);
-        assert.deepEqual(closingRows(reply), [" ╰─"]);
-    });
-}
+test("on closes a turn on a plain end, and switching to narrative traces it", async (t) => {
+    const runtime = fixture(t);
+    const reply = addAssistant(runtime, traceCalls(runtime));
+    await flushRefresh();
+    assert.deepEqual(closingRows(reply), [" ╰─"]);
+    await switchMode(runtime, runtime.mounted, "narrative");
+    assert.match(closingRows(reply)[0]!, TRACE_ROW, chatRows(runtime).join("\n"));
+    await switchMode(runtime, runtime.mounted, "on");
+    assert.deepEqual(closingRows(reply), [" ╰─"]);
+});
 
 /** A reply that follows a round of calls and is still streaming. */
-const streamReply = (t: TestContext, mode: "on" | "compact" | "narrative", thought: string) => {
+const streamReply = (t: TestContext, mode: "on" | "narrative", thought: string) => {
     const runtime = fixture(t, mode);
     addUser(runtime);
     addCalling(runtime, ["bash"]);
@@ -6071,13 +6041,11 @@ for (const thought of ["", "wrap up"]) {
     });
 }
 
-for (const mode of ["on", "compact"] as const) {
-    test(`${mode} ends the rail above a reply while it is still streaming`, (t) => {
-        const { reply } = streamReply(t, mode, "");
-        assert.deepEqual(closingRows(reply), [" ╰─"]);
-        assert.ok(proseRow(reply).startsWith("   "), proseRow(reply));
-    });
-}
+test("ends the rail above a reply while it is still streaming", (t) => {
+    const { reply } = streamReply(t, "on", "");
+    assert.deepEqual(closingRows(reply), [" ╰─"]);
+    assert.ok(proseRow(reply).startsWith("   "), proseRow(reply));
+});
 
 /** A rail cell that has faded from the accent toward the border by `fade`. */
 const fadedRail = (theme: Theme, fade: number, glyph = "│") =>
@@ -6092,9 +6060,9 @@ function assertRail(rows: readonly string[], expected: readonly string[]) {
     });
 }
 
-for (const mode of ["on", "narrative", "compact"] as const) {
+for (const mode of ["on", "narrative"] as const) {
     test(`${mode} fades the rail beside a message and its gap, and leaves later rails plain`, (t) => {
-        const runtime = fixture(t, mode as "on");
+        const runtime = fixture(t, mode);
         const clock = turnClock(t);
         const { theme } = runtime;
         sendMessage(runtime, "one\ntwo\nthree");

@@ -126,12 +126,10 @@ const composite = (item: ToolInternals) =>
     Array.isArray(item.args.tool_uses);
 const groupable = (value: Component) =>
     owned(value) && (narrative() ? !isFileEdit(tool(value).toolName) : !composite(tool(value)));
-// Compact and narrative transcripts summarize every tool round, even a single call.
 /** A call that leaves its command running, whether it asked to or its result says so. */
 const inBackground = (args: Record<string, unknown> | undefined, details: unknown) =>
     args?.mode === "background" ||
     (details as { background?: unknown } | undefined)?.background === true;
-const groupsSingleCalls = () => config.mode === "compact" || narrative();
 const revision = (item: ToolInternals) =>
     (item.rendererState.luneCard as { revision?: number } | undefined)?.revision;
 const cardStart = (item: ToolInternals) =>
@@ -1207,7 +1205,8 @@ export function installTranscriptGroups(
         let crossed: Component[] = [];
         let span: Component[] = [];
         const flush = () => {
-            if (run.length < 2 && !groupsSingleCalls()) children.push(...run);
+            // A narrative transcript tells every round as rows, even a single call.
+            if (run.length < 2 && !narrative()) children.push(...run);
             else if (run.length) {
                 const group = previousGroups.get(run[0]!) ?? new ToolGroup();
                 previousGroups.set(run[0]!, group);
@@ -1397,7 +1396,7 @@ export function installTranscriptGroups(
                     round.group.follow([...round.between, component]);
                     round.group.addTool(component);
                 } else if (previous && groupable(previous)) groupChildren(this);
-                else if (groupsSingleCalls()) groupChildren(this);
+                else if (narrative()) groupChildren(this);
             }
             syncSpine(this);
             reopen(tool(component));

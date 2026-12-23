@@ -49,7 +49,7 @@ type UiHost = {
 };
 
 // Color assertions compare against the same theme instance, so truecolor keeps tones from quantizing together.
-function fixture(t: TestContext, mode: "on" | "compact" = "on") {
+function fixture(t: TestContext) {
     const previousConfig = { ...config, excludeRenderers: [...config.excludeRenderers] };
     const previousRegistry = Object.getOwnPropertyDescriptor(globalThis, LUNE_TOOL_PRESENTERS);
     const previousColorTerm = process.env.COLORTERM;
@@ -57,7 +57,7 @@ function fixture(t: TestContext, mode: "on" | "compact" = "on") {
     initTheme("dark");
     const theme = getThemeByName("dark")!;
     setThemeInstance(theme);
-    setConfig({ ...DEFAULT_CONFIG, mode, editDiffCollapsedLines: 0 });
+    setConfig({ ...DEFAULT_CONFIG, mode: "on", editDiffCollapsedLines: 0 });
 
     const chat = new Container();
     const widgets = new Map<string, Component>();
@@ -684,7 +684,7 @@ test("a full output longer than the whole preview adds the browser row without b
 });
 
 test("a waiting child presenter drives the tool group header and keeps child overrides", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     t.after(
         registerToolPresenter("read", {
             version: 1,
@@ -741,7 +741,7 @@ test("a waiting child presenter drives the tool group header and keeps child ove
 });
 
 test("a child presenter stage participates in group heading inheritance", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     enableBoldStyling(t, runtime.theme);
     const first = runtime.add("read", { path: "alpha.ts" });
     runtime.add("grep", { pattern: "beta" }, undefined, false);
@@ -763,7 +763,7 @@ test("a child presenter stage participates in group heading inheritance", (t) =>
 });
 
 test("a nested presenter changes the composite heading stage without a new result", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     enableBoldStyling(t, runtime.theme);
     const name = "codemode";
     const card = runtime.add(
@@ -797,7 +797,7 @@ test("a nested presenter changes the composite heading stage without a new resul
 });
 
 test("the tool group cache invalidates when a presenter is registered, replaced, or released", (t) => {
-    const runtime = fixture(t, "compact");
+    const runtime = fixture(t);
     const first = runtime.add("read", { path: "alpha.ts" });
     runtime.add("read", { path: "beta.ts" }, undefined, false);
     const group = runtime.target(first);

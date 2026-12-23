@@ -3,7 +3,6 @@ import { Value } from "typebox/value";
 import { themeSchema } from "../settings.ts";
 
 export type Config = Static<typeof themeSchema>;
-export type CompactStyleMode = Config["mode"];
 export type DiffViewMode = Config["diffViewMode"];
 export type DiffIndicatorMode = Config["diffIndicatorMode"];
 export type ToolDisplayConfig = Pick<
