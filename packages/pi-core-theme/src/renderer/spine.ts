@@ -82,7 +82,7 @@ export class SpineGap extends Spacer {
         this.joined = joined;
     }
 
-    override render(width: number): string[] {
+    override render(width: number): ReturnType<Spacer["render"]> {
         if (width <= 0 || !this.joined()) return super.render(width);
         return [truncateToWidth(spineRail(this.getTheme()), width, "")];
     }
@@ -99,6 +99,13 @@ export class SpineProse implements Component {
     private readonly getTheme: () => Theme;
     private readonly mode: () => SpineProseMode;
     private readonly innerPad: number;
+    private cached?: {
+        source: readonly string[];
+        width: number;
+        mode: SpineProseMode;
+        colors: Theme["colors"];
+        rows: string[];
+    };
 
     constructor(
         inner: Component,
@@ -118,6 +125,7 @@ export class SpineProse implements Component {
     }
 
     invalidate(): void {
+        this.cached = undefined;
         this.inner.invalidate();
     }
 
@@ -129,6 +137,15 @@ export class SpineProse implements Component {
         if (!lines.length) return [];
         const theme = this.getTheme();
         const currentMode = this.mode();
+        // Pi reuses unchanged Markdown arrays. Keep the guttered rows stable for its parent too.
+        const cached = this.cached;
+        if (
+            cached?.source === lines &&
+            cached.width === width &&
+            cached.mode === currentMode &&
+            cached.colors === theme.colors
+        )
+            return cached.rows;
         const first =
             currentMode === "standalone"
                 ? this.innerPad
@@ -145,9 +162,11 @@ export class SpineProse implements Component {
                     ? ` ${theme.fg("border", "│")}`
                     : spineRail(theme)
                 : " ".repeat(gutter);
-        return lines.map((line, index) =>
+        const rows = lines.map((line, index) =>
             truncateToWidth(`${index === 0 ? first : rest}${line}`, width, ""),
         );
+        this.cached = { source: lines, width, mode: currentMode, colors: theme.colors, rows };
+        return rows;
     }
 
     handleMouse(event: TuiMouseEvent) {

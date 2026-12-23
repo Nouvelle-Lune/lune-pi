@@ -20,10 +20,7 @@ export function shouldHighlightCodeBlock(code: string): boolean {
     return code.length <= MAX_HL_CHARS;
 }
 export function resolveLanguageFromPath(rawPath: string | undefined): string | undefined {
-    if (!rawPath || !rawPath.trim()) {
-        return undefined;
-    }
-    const normalizedPath = rawPath.replace(/^@/, "").trim();
+    const normalizedPath = rawPath?.trim();
     if (!normalizedPath) {
         return undefined;
     }

@@ -3594,6 +3594,17 @@ test("a live user message shows the time it was built, flush right from width 64
     assert.match(lines(message, 63)[0]!, /^ ╭─ YOU ❯ hello +$/);
 });
 
+test("a cached message gains its date when the session crosses local midnight", (t) => {
+    sendClock(t);
+    const runtime = fixture(t);
+    const message = new UserMessageComponent("overnight", getMarkdownTheme());
+    runtime.chat.addChild(message);
+    const day = SENT_NOW.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    assert.ok(!lines(message, 80)[0]!.includes(day));
+    t.mock.timers.setTime(new Date(2026, 11, 23).getTime());
+    assert.ok(lines(message, 80)[0]!.endsWith(`  ${day} 14:32 `));
+});
+
 test("a replayed user message from an older day shows its date before its time", (t) => {
     sendClock(t);
     const runtime = fixture(t);
@@ -3902,6 +3913,31 @@ test("SpineTracker updates revision only when turn roles change", () => {
         false,
     );
     assert.equal(tracker.revision, rev1);
+});
+
+test("unchanged Markdown keeps its rendered spine rows while content, layout and color changes repaint", () => {
+    initTheme("dark");
+    let theme = getThemeByName("dark")!;
+    let mode: "rail" | "standalone" = "rail";
+    const body = new Markdown("one line of prose", 0, 0, getMarkdownTheme());
+    const prose = new SpineProse(
+        body,
+        () => theme,
+        () => mode,
+        0,
+    );
+    const initial = prose.render(48);
+    assert.equal(prose.render(48), initial);
+    assert.ok(prose.render(12).length > initial.length);
+    body.setText("updated");
+    assert.match(stripVTControlCharacters(prose.render(48)[0]!), /updated/);
+    mode = "standalone";
+    const standalone = prose.render(48);
+    assert.ok(standalone[0]!.startsWith(spineMoon(theme)));
+    theme = getThemeByName("light")!;
+    assert.ok(prose.render(48)[0]!.startsWith(spineMoon(theme)));
+    prose.invalidate();
+    assert.match(stripVTControlCharacters(prose.render(48)[0]!), /updated/);
 });
 
 test("Lunar Spine rails, connectors, and non-hovered framedRow left bar use border color instead of borderMuted", () => {

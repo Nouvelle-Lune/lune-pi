@@ -1,4 +1,8 @@
-import type { ExtensionAPI, MarkdownTransformer } from "@earendil-works/pi-coding-agent";
+import {
+    SettingsManager,
+    type ExtensionAPI,
+    type MarkdownTransformContext,
+} from "@earendil-works/pi-coding-agent";
 import { render as renderMermaid, sourceBox } from "grok-mermaid";
 import { fileHref, hyperlinksEnabled, replaceLinks, webHref } from "../utils/links.ts";
 
@@ -22,13 +26,22 @@ const admonitions: Record<string, string> = {
 };
 const protectedInline = /(`+).*?\1|!?\[[^\]]*\]\([^\n]*?\)|<https?:\/\/[^>]+>/g;
 const linkTarget = (text: string, href: string) => `[${text}](${href})`;
+
+interface FileLinks {
+    cwd: string;
+    native: boolean;
+}
+
+// Pi's Markdown resolver handles line numbers and #L ranges, but not section anchors or :start-end.
+const extendedLocation = /#(?!L\d+(?:-L?\d+)?$)|:\d+-\d+$/;
 /**
  * Code and existing links keep their text. With OSC 8 links, a code span that is one HTTP(S) URL
  * or names an existing path becomes its link text, and a link to a local path gets a file URL that
  * terminals can open.
  */
-function linkProtected(segment: string, cwd: string | undefined): string {
-    if (cwd === undefined) return segment;
+function linkProtected(segment: string, links: FileLinks | undefined): string {
+    if (!links) return segment;
+    const { cwd } = links;
     const code = /^(`+)(.*?)\1$/.exec(segment)?.[2]?.trim();
     if (code !== undefined) {
         // The whole span must be one URL or name an existing path; command arguments are never scanned.
@@ -40,10 +53,12 @@ function linkProtected(segment: string, cwd: string | undefined): string {
     const link = /^(\[[^\]]*\]\()<?([^\s<>()]+)>?((?:\s[^)]*)?\))$/.exec(segment);
     // `name:<digits>` is a path location such as `README.md:12`, not a URL scheme.
     if (!link || /^[a-z][a-z\d+.-]*:(?!\d)/i.test(link[2]!)) return segment;
+    // Preserve the authored target for markdown.showLinkUrls and let Pi resolve it once.
+    if (links.native && !extendedLocation.test(link[2]!)) return segment;
     const href = fileHref(link[2]!, cwd);
     return href ? `${link[1]}<${href}>${link[3]}` : segment;
 }
-function prose(value: string, cwd: string | undefined): string {
+function prose(value: string, links: FileLinks | undefined): string {
     const convert = (text: string) => {
         text = text.replace(/[①-⑳]/g, (character) => `(${character.codePointAt(0)! - 0x2460 + 1})`);
         return replaceLinks(text, linkTarget);
@@ -51,7 +66,7 @@ function prose(value: string, cwd: string | undefined): string {
     let start = 0;
     const parts: string[] = [];
     for (const match of value.matchAll(protectedInline)) {
-        parts.push(convert(value.slice(start, match.index)), linkProtected(match[0], cwd));
+        parts.push(convert(value.slice(start, match.index)), linkProtected(match[0], links));
         start = match.index + match[0].length;
     }
     parts.push(convert(value.slice(start)));
@@ -87,10 +102,13 @@ export function clearMarkdownCache() {
 }
 
 /** Code, existing links and streaming-incomplete structures must never be rewritten as prose. */
-export const transformMarkdown: MarkdownTransformer = (markdown, context) => {
-    if (context.messageType === "assistant-thinking") return markdown;
-    // Paths resolve from Pi's working directory, like its native tools.
-    const cwd = hyperlinksEnabled() ? process.cwd() : undefined;
+export function transformMarkdown(
+    markdown: string,
+    context: MarkdownTransformContext,
+    files: FileLinks = { cwd: process.cwd(), native: false },
+): string {
+    if (context.isStreaming || context.messageType === "assistant-thinking") return markdown;
+    const links = hyperlinksEnabled() ? files : undefined;
     const lines = markdown.split("\n");
     const output: string[] = [];
     for (let index = 0; index < lines.length; index++) {
@@ -106,7 +124,7 @@ export const transformMarkdown: MarkdownTransformer = (markdown, context) => {
             let end = index + 1;
             while (end < lines.length && !closing.test(lines[end]!)) end++;
             const closed = end < lines.length;
-            if (closed && dialects[label.toLowerCase()] && !context.isStreaming) {
+            if (closed && dialects[label.toLowerCase()]) {
                 const source = lines
                     .slice(index + 1, end)
                     .map((entry) => (entry.startsWith(prefix) ? entry.slice(prefix.length) : entry))
@@ -119,23 +137,22 @@ export const transformMarkdown: MarkdownTransformer = (markdown, context) => {
             index = closed ? end : lines.length;
             continue;
         }
-        if (context.isStreaming) {
-            output.push(line);
-            continue;
-        }
         const alert = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i.exec(line);
         if (alert) {
             const name = alert[1]!.toUpperCase();
             output.push(
-                `> **${admonitions[name]} ${name}**${alert[2] ? ` ${prose(alert[2], cwd)}` : ""}`,
+                `> **${admonitions[name]} ${name}**${alert[2] ? ` ${prose(alert[2], links)}` : ""}`,
             );
-        } else output.push(prose(line, cwd));
+        } else output.push(prose(line, links));
     }
     return output.join("\n");
-};
+}
 
-export default function markdownEnhance(pi: ExtensionAPI, isEnabled: () => boolean) {
-    pi.registerMarkdownTransformer((markdown, context) =>
-        isEnabled() ? transformMarkdown(markdown, context) : markdown,
-    );
+export default function markdownEnhance(pi: ExtensionAPI, sessionCwd: () => string | undefined) {
+    // Pi introduced its session-relative file resolver together with the link URL setting.
+    const native = "getShowLinkUrls" in SettingsManager.prototype;
+    pi.registerMarkdownTransformer((markdown, context) => {
+        const cwd = sessionCwd();
+        return cwd === undefined ? markdown : transformMarkdown(markdown, context, { cwd, native });
+    });
 }

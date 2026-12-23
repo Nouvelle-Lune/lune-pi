@@ -17,9 +17,21 @@ const MIN_SCREEN_ROWS = 16;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 /** What a container last drew, which Pi keeps private; it tells the rows of each child. */
-interface DrawnRows {
-    readonly children: readonly Component[];
-    readonly parts: readonly (readonly string[])[];
+type DrawnRows = { readonly children: readonly Component[] } & (
+    | { readonly parts: readonly (readonly string[])[] }
+    | {
+          readonly entries: readonly (
+              | { kind: "lines"; lines: readonly string[] }
+              | { kind: "nested"; childLines: { height: number } }
+          )[];
+      }
+);
+
+// Pi 1.11 keeps nested containers unjoined. Measuring a pin must not flatten the transcript.
+function childHeight(rows: DrawnRows, index: number): number {
+    if ("parts" in rows) return rows.parts[index]!.length;
+    const entry = rows.entries[index]!;
+    return entry.kind === "lines" ? entry.lines.length : entry.childLines.height;
 }
 
 /** The message whose turn is at the top of the screen, and the room left before the next one. */
@@ -41,23 +53,24 @@ function isUserMessage(component: Component): component is UserMessageComponent 
  * long. The rows are counted from the end, where the reader mostly is.
  */
 function messageAbove(document: Component | undefined, height: number, top: number) {
+    if (top <= 0) return undefined;
     const page = drawnRows(document);
+    if (!page) return undefined;
     let end = height;
     let next = Infinity;
-    for (let index = (page?.children.length ?? 0) - 1; index >= 0; index--) {
-        const part = page!.children[index]!;
-        const chat =
-            part instanceof Container && part.children.some(isUserMessage)
-                ? drawnRows(part)
-                : undefined;
-        for (let at = (chat?.children.length ?? 0) - 1; at >= 0; at--) {
-            const child = chat!.children[at]!;
-            end -= chat!.parts[at]!.length;
+    for (let index = page.children.length - 1; index >= 0; index--) {
+        const part = page.children[index]!;
+        const chat = part instanceof Container ? drawnRows(part) : undefined;
+        let row = end;
+        end -= childHeight(page, index);
+        if (!chat) continue;
+        for (let at = chat.children.length - 1; at >= 0; at--) {
+            const child = chat.children[at]!;
+            row -= childHeight(chat, at);
             if (!isUserMessage(child)) continue;
-            if (end < top) return { message: child, room: next - top } satisfies Pin;
-            next = end;
+            if (row < top) return { message: child, room: next - top } satisfies Pin;
+            next = row;
         }
-        if (!chat) end -= page!.parts[index]!.length;
     }
     return undefined;
 }

@@ -51,7 +51,9 @@ export function registerTheme(
         () => enabledInTui && config.mode !== "off",
     );
     if (typeof pi.registerMarkdownTransformer === "function")
-        markdownEnhance(pi, () => enabledInTui);
+        markdownEnhance(pi, () =>
+            enabledInTui ? currentContext?.sessionManager.getCwd() : undefined,
+        );
     contextInspector(pi, async (ctx) => (await settings.view(ctx)).get("enabled"));
     const unmount = () => {
         const previous = release;

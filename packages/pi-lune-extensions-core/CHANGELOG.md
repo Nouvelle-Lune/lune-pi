@@ -37,6 +37,8 @@ All notable changes are documented here using
 - **Session references open correctly in Pi 1.11.** Core now sends the transcript’s absolute
   path without a leading `@`, which Pi’s file tools treat as part of the filename. The
   `@` and `@@` completion shortcuts are unchanged.
+- **File completion continues inside folders starting with `@`.** After choosing a folder such
+  as `@types/`, keep typing to complete its files. Typing `@@feat/x` still searches sessions.
 
 ## [0.2.1] - 2026-11-28
 

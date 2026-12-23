@@ -130,6 +130,7 @@ class LuneUserBand implements Component {
     private readonly markdown: Markdown;
     private readonly disclosure = new Disclosure();
     private folds = false;
+    private clock?: { text: string; until: number };
     private cached: { key: readonly unknown[]; lines: string[] } | undefined;
     private pinned: { key: readonly unknown[]; lines: string[] } | undefined;
 
@@ -163,6 +164,15 @@ class LuneUserBand implements Component {
         this.markdown.invalidate();
     }
 
+    /** Locale formatting is expensive across a long transcript. Only midnight changes a label. */
+    private timeLabel(): string {
+        const { sent } = this.state;
+        if (!sent) return "";
+        if (!this.clock || Date.now() >= this.clock.until)
+            this.clock = { text: sentLabel(sent), until: new Date().setHours(24, 0, 0, 0) };
+        return this.clock.text;
+    }
+
     render(width: number): readonly string[] {
         if (width <= 0) return [];
 
@@ -174,7 +184,7 @@ class LuneUserBand implements Component {
             this.state.expanded,
             hover.has(this.state),
             spine.joins(this.message),
-            this.state.sent && sentLabel(this.state.sent),
+            this.timeLabel(),
         ];
 
         if (this.cached?.key.every((value, index) => value === key[index])) {
@@ -196,7 +206,7 @@ class LuneUserBand implements Component {
         if (width <= 0) return [];
 
         const theme = this.host.context.ui.theme;
-        const key = [width, theme.colors, this.state.sent && sentLabel(this.state.sent)];
+        const key = [width, theme.colors, this.timeLabel()];
 
         if (!this.pinned?.key.every((value, index) => value === key[index])) {
             const { lines: all, compose } = this.layOut(theme, width, "  ", "");
@@ -226,8 +236,8 @@ class LuneUserBand implements Component {
         const head = ` ${lead} ${mark} `;
         const gutter = visibleWidth(head);
         const rail = fitRow(beside, gutter);
-        const { sent } = this.state;
-        const time = sent && width >= TIME_MIN_WIDTH ? theme.fg("dim", sentLabel(sent)) : "";
+        const label = width >= TIME_MIN_WIDTH ? this.timeLabel() : "";
+        const time = label ? theme.fg("dim", label) : "";
         const room = width - gutter - RIGHT_MARGIN;
         const inner = Math.max(1, room - (time ? visibleWidth(TIME_GAP + time) : 0));
         const rendered = this.markdown.render(inner);

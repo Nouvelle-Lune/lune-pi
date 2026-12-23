@@ -120,6 +120,25 @@ describe("dock status source", () => {
         assert.equal(actual, 111);
     });
 
+    it("reuses the session snapshot on idle frames and notices appends even after branching back", (t) => {
+        const { session, ctx, collect } = createSource();
+        const manager = session.sessionManager;
+        const root = manager.appendMessage(assistantMessage(createUsage({ input: 5 })));
+        const entries = t.mock.method(manager, "getEntries");
+        const context = t.mock.method(ctx, "getContextUsage");
+        assert.equal(collect().usage.input, 5);
+        assert.equal(collect().usage.input, 5);
+        assert.equal(entries.mock.callCount(), 1);
+        assert.equal(context.mock.callCount(), 1);
+
+        manager.appendMessage(assistantMessage(createUsage({ input: 7 })));
+        manager.branch(root);
+        assert.equal(collect().usage.input, 12);
+        session.model = { ...session.model!, contextWindow: 64_000 };
+        session.contextUsage = { tokens: 32000, percent: 50, contextWindow: 64_000 };
+        assert.equal(collect().context.window, 64_000);
+    });
+
     it("updates the totals when the session grows", () => {
         const { session, collect } = createSource();
         session.sessionManager.appendMessage(assistantMessage(createUsage({ input: 5, cost: 1 })));
