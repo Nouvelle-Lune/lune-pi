@@ -1078,7 +1078,11 @@ export function installTranscriptGroups(
         lifted.delete(this);
         if (bridges) {
             const bridged = [...lines];
-            bridged[0] = truncateToWidth(spineRail(context.ui.theme), width, "");
+            bridged[0] = truncateToWidth(
+                spineRail(context.ui.theme, spine.gapFade(this)),
+                width,
+                "",
+            );
             return bridged;
         }
         return lines;

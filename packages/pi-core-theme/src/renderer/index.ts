@@ -189,7 +189,9 @@ export function createThemeRendererHost(
                 changeFiles: groups.changeFiles,
                 spineRevision: groups.spineRevision,
             };
-            let rendererPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;
+            const policyKey = () =>
+                [config.mode, config.imagePlaceholders, ...config.excludeRenderers].join("\0");
+            let rendererPolicy = policyKey();
             const syncMouse = () => {
                 if (tui?.mode !== "fullscreen") return;
                 const enabled = config.fullscreenMouse;
@@ -378,7 +380,7 @@ export function createThemeRendererHost(
                 update() {
                     syncMouse();
                     syncAnimation();
-                    const nextPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;
+                    const nextPolicy = policyKey();
                     if (nextPolicy !== rendererPolicy) {
                         rendererPolicy = nextPolicy;
                         refresh();

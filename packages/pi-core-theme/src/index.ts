@@ -12,6 +12,7 @@ import { setTerminalColors, type TerminalWriter } from "./terminal-background.ts
 import { createThemeRendererHost } from "./renderer/index.ts";
 import markdownEnhance, { clearMarkdownCache } from "./renderer/markdown-enhance.ts";
 import { shikiHighlightCache } from "./renderer/tool/diff/shiki-highlight.ts";
+import { sessionImages } from "./ui/image-placeholders.ts";
 import { installPromptEditor } from "./ui/prompt-editor.ts";
 import contextInspector from "./feature/context.ts";
 import {
@@ -64,6 +65,7 @@ export function registerTheme(
         unmount();
         if (disposed || view.signal.aborted || context.mode !== "tui") return;
         currentContext = context;
+        sessionImages.clear();
         // The header and palette already on screen came from the startup swap or the previous
         // instance; apply() only changes them if settings disagree.
         const adopted = handoff?.adopt() ?? {};

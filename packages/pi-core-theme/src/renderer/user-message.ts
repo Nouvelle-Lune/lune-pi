@@ -6,6 +6,7 @@ import {
     type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
+    hyperlink,
     Markdown,
     stripTerminalSequences,
     truncateToWidth,
@@ -19,8 +20,10 @@ import { config } from "../config/config.ts";
 import { Disclosure } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
-import { inkText, SHOW_LESS, SHOW_MORE } from "../ui/style.ts";
-import { spineRail, type SpineTracker } from "./spine.ts";
+import { sessionImages } from "../ui/image-placeholders.ts";
+import { inkText, SHOW_LESS, SHOW_MORE, stageText } from "../ui/style.ts";
+import { fileHref, hyperlinksEnabled } from "../utils/links.ts";
+import { railFade, railText, spineRail, type SpineTracker } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 
 /** Below this width the `YOU ❯` mark would crowd out the message, so it shrinks to `❯`. */
@@ -30,6 +33,8 @@ const COMPACT_MARK = "❯";
 /** Where the spine starts, or where a message sent mid-turn joins it. */
 const OPENS = "╭─";
 const JOINS = "├─";
+/** The rail beside a count of folded lines. */
+const FOLDED_RAIL = "┊";
 /** Kept clear on the right, where Pi draws its scrollbar. */
 const RIGHT_MARGIN = 1;
 /** Below this width the message needs the columns its time would take. */
@@ -53,6 +58,15 @@ interface UserMessageInternals extends Component {
     rebuild(): void;
     /** Absent in Pi, whose own messages never fold. */
     setExpanded?(expanded: boolean): void;
+}
+
+/** Draws the images of a rendered line in the hue of the row that reads them, linked to the file. */
+function paintImages(theme: Theme, line: string, cwd: string): string {
+    return sessionImages.paintSent(line, (label, path) => {
+        const text = stageText(theme, "read", label);
+        const href = hyperlinksEnabled() ? fileHref(path, cwd) : undefined;
+        return href ? hyperlink(text, href) : text;
+    });
 }
 
 /** Pads a row to exactly `width` columns, so a long Markdown line never widens the band. */
@@ -119,9 +133,9 @@ interface BandHost {
 }
 
 /**
- * One user message as the head of its turn: ` ╭─ YOU ❯ ` opens the spine, whose rail runs down
- * beside the Markdown and on into the reply. The theme is read on every render, so a palette
- * switch repaints the band in place.
+ * One user message as the head of its turn: ` ╭─ YOU ❯ ` opens the spine in the accent, and its
+ * rail runs down beside the Markdown, fading into the rail of the reply. The theme is read on every
+ * render, so a palette switch repaints the band in place.
  */
 class LuneUserBand implements Component {
     private readonly host: BandHost;
@@ -141,7 +155,7 @@ class LuneUserBand implements Component {
         this.state = state;
         // No Markdown padding: the band owns the gutter and the right margin.
         this.markdown = new Markdown(
-            message.text,
+            config.imagePlaceholders ? sessionImages.collapseSent(message.text) : message.text,
             0,
             0,
             message.markdownTheme,
@@ -209,7 +223,7 @@ class LuneUserBand implements Component {
         const key = [width, theme.colors, this.timeLabel()];
 
         if (!this.pinned?.key.every((value, index) => value === key[index])) {
-            const { lines: all, compose } = this.layOut(theme, width, "  ", "");
+            const { lines: all, gutter, compose } = this.layOut(theme, width, "  ");
             const text = all.filter((line) => stripTerminalSequences(line).trim());
             // A message of images alone still pins its mark and its time.
             const told = text.length > 0 ? text : [""];
@@ -218,10 +232,16 @@ class LuneUserBand implements Component {
             const more = hidden
                 ? [theme.fg("dim", `+${hidden} ${hidden === 1 ? "line" : "lines"}`)]
                 : [];
-            const rows = compose([...shown, ...more]).map((row) => fitRow(row, width));
+            const rows = compose([...shown, ...more], () => "").map((row) => fitRow(row, width));
+            // The edge is lit below the mark, where the rail of the message would stand.
+            const lit = Math.min(gutter, width);
             this.pinned = {
                 key,
-                lines: [...rows, theme.fg("border", PINNED_EDGE.repeat(width))],
+                lines: [
+                    ...rows,
+                    theme.fg("accent", PINNED_EDGE.repeat(lit)) +
+                        theme.fg("border", PINNED_EDGE.repeat(width - lit)),
+                ],
             };
         }
 
@@ -229,38 +249,44 @@ class LuneUserBand implements Component {
     }
 
     /** The lines of the message, and how they stand beside its mark and its time. */
-    private layOut(theme: Theme, width: number, lead: string, beside: string) {
+    private layOut(theme: Theme, width: number, lead: string) {
         const mark = theme.bold(
             theme.fg("accent", width >= WIDE_MIN_WIDTH ? WIDE_MARK : COMPACT_MARK),
         );
         const head = ` ${lead} ${mark} `;
         const gutter = visibleWidth(head);
-        const rail = fitRow(beside, gutter);
         const label = width >= TIME_MIN_WIDTH ? this.timeLabel() : "";
         const time = label ? theme.fg("dim", label) : "";
         const room = width - gutter - RIGHT_MARGIN;
         const inner = Math.max(1, room - (time ? visibleWidth(TIME_GAP + time) : 0));
-        const rendered = this.markdown.render(inner);
-        const compose = (lines: readonly string[]): string[] =>
+        const { cwd } = this.host.context;
+        const rendered = this.markdown.render(inner).map((line) => paintImages(theme, line, cwd));
+        /** `beside` draws what stands left of each row after the first. */
+        const compose = (lines: readonly string[], beside: (row: number) => string): string[] =>
             lines.map((line, index) =>
                 index === 0
                     ? `${head}${time ? `${fitRow(line, inner)}${TIME_GAP}${time}` : line}`
-                    : `${rail}${line}`,
+                    : `${fitRow(beside(index), gutter)}${line}`,
             );
 
-        return { lines: rendered.length > 0 ? rendered : [""], rail, compose };
+        return { lines: rendered.length > 0 ? rendered : [""], gutter, compose };
     }
 
     private build(theme: Theme, width: number): string[] {
-        const lead = theme.fg("border", this.host.spine.joins(this.message) ? JOINS : OPENS);
-        const { lines, rail, compose } = this.layOut(theme, width, lead, spineRail(theme));
+        const { spine } = this.host;
+        const lead = railText(theme, spine.joins(this.message) ? JOINS : OPENS, 0);
+        const { lines, gutter, compose } = this.layOut(theme, width, lead);
         this.folds = lines.length > FOLD_OVER;
         const shown = this.folds && !this.state.expanded ? lines.slice(0, FOLDED_LINES) : lines;
-        const rows = compose(shown);
+        const height = shown.length + (this.folds ? 1 : 0);
+        const rows = compose(shown, (row) => spineRail(theme, railFade(row, height)));
+        spine.drew(this.message, height);
 
         this.disclosure.reset();
         if (this.folds) {
             const hidden = lines.length - shown.length;
+            const fade = railFade(shown.length, height);
+            const rail = fitRow(spineRail(theme, fade, hidden ? FOLDED_RAIL : undefined), gutter);
 
             rows.push(
                 this.disclosure.render(

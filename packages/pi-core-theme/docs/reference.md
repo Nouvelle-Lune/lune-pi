@@ -49,9 +49,12 @@ The same **Theme** tab configures:
   indicators, wrapping and collapsed edit/write preview limits.
 - **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
   interactions. A user message opens its turn as `╭─ YOU ❯` (`❯` on narrow terminals), with the time
-  it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. One sent while
+  it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. Its rail starts
+  in the accent color and fades into the grey rail of the reply. Absolute image paths outside code
+  show as `[Image #n]`, by the same number as in the input box and the tool rows, unless
+  **UI · Image placeholders** is off. One sent while
   the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display. A message of more
-  than 12 lines folds to its first 8. In fullscreen, the message of the turn at the top of the
+  than 12 lines folds to its first 8, beside a dotted rail. In fullscreen, the message of the turn at the top of the
   screen stays there in up to three rows of its own once it scrolled off; screens under 16 rows and
   regular mode pin nothing. Assistant turns connect
   thinking, tool calls, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)

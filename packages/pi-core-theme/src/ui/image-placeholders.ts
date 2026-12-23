@@ -5,7 +5,33 @@ import { fileURLToPath } from "node:url";
 
 /** The image types Pi's read tool shows the model. */
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+const placeholder = (number: number) => `[Image #${number}]`;
 const PLACEHOLDER = /\[Image #(\d+)\]/g;
+/**
+ * A placeholder on its way through Markdown, which would read `[Image #1]: text` as a link
+ * definition and drop it. The no-break space keeps it on one line.
+ */
+const sentToken = (number: number) => `⟦Image\u00a0#${number}⟧`;
+const SENT_TOKEN = /⟦Image\u00a0#(\d+)⟧/g;
+const TOKENS_ALONE = `(?:${SENT_TOKEN.source}[ \\t]*)+`;
+/** A line of images only, right above another one. */
+const IMAGES_ABOVE_IMAGES = new RegExp(`^(${TOKENS_ALONE})\\n(?=${TOKENS_ALONE}$)`, "gm");
+const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const CODE_SPAN_OR_PROSE = /(`+).*?\1|[^`]+/g;
+const EXTENSIONS = [...IMAGE_EXTENSIONS].map((extension) => extension.slice(1)).join("|");
+const ROOT = String.raw`(?:file://|~/|/|[A-Za-z]:[\\/])`;
+/**
+ * An absolute image path in prose: quoted, or one word with its spaces escaped. Text in a script
+ * without spaces may touch it, but not ASCII, which would make it part of a link, code or a longer
+ * path.
+ */
+const IMAGE_IN_PROSE = new RegExp(
+    String.raw`(?<![!-~])(?:(["'])(${ROOT}(?:(?!\1).)*?\.(?:${EXTENSIONS}))\1` +
+        String.raw`|(${ROOT}(?:\\.|[^\s\\"'${"`"}])*?\.(?:${EXTENSIONS})))(?![\w/\\-]|\.\w)`,
+    "gi",
+);
+/** Two paths pasted without a space between them name no file. */
+const RUN_TOGETHER = new RegExp(`\\.(?:${EXTENSIONS})[\\\\/]`, "i");
 /** A backslash escapes the next character in a terminal-quoted path, except in Windows paths. */
 const BACKSLASH_ESCAPES = process.platform !== "win32";
 
@@ -19,8 +45,8 @@ interface PathItem {
     image: boolean;
 }
 
-/** Resolves an absolute, `~/` or `file://` path to an existing file or directory. */
-function resolvePath(written: string, start: number, end: number): PathItem | undefined {
+/** The absolute path that an absolute, `~/` or `file://` path names. */
+function absolutePath(written: string): string | undefined {
     let path = written;
     if (path.startsWith("file://")) {
         try {
@@ -31,10 +57,18 @@ function resolvePath(written: string, start: number, end: number): PathItem | un
     } else if (path === "~" || path.startsWith("~/")) {
         path = join(homedir(), path.slice(1));
     }
-    if (!isAbsolute(path)) return undefined;
+    return isAbsolute(path) ? path : undefined;
+}
+
+const isImagePath = (path: string) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase());
+
+/** Resolves a path to an existing file or directory. */
+function resolvePath(written: string, start: number, end: number): PathItem | undefined {
+    const path = absolutePath(written);
+    if (!path) return undefined;
     const stats = statSync(path, { throwIfNoEntry: false });
     if (!stats) return undefined;
-    const image = stats.isFile() && IMAGE_EXTENSIONS.has(extname(path).toLowerCase());
+    const image = stats.isFile() && isImagePath(path);
     return { start, end, path, image };
 }
 
@@ -95,8 +129,8 @@ function pathsByWord(text: string): PathItem[] | undefined {
 }
 
 /**
- * Numbers the images pasted into one editor. Numbers are never reused, so a placeholder kept in
- * prompt history still resolves to its own image.
+ * Numbers the images of one session. Numbers are never reused, so a placeholder kept in prompt
+ * history still resolves to its own image.
  */
 export class ImagePlaceholders {
     private readonly paths = new Map<number, string>();
@@ -114,14 +148,14 @@ export class ImagePlaceholders {
         let last = 0;
         for (const { start, end, path, image } of items) {
             if (!image) continue;
-            collapsed += `${text.slice(last, start)}[Image #${this.numberFor(path)}]`;
+            collapsed += `${text.slice(last, start)}${placeholder(this.numberFor(path))}`;
             last = end;
         }
         return collapsed + text.slice(last);
     }
 
     /** Replaces the paths of images numbered before; new paths stay as written. */
-    collapseKnown(text: string): string {
+    collapseKnown(text: string, show = placeholder): string {
         if (this.numbers.size === 0) return text;
         // Longest first, so a path is never cut short by another that it begins with.
         const known = [...this.numbers.keys()].sort((a, b) => b.length - a.length);
@@ -129,15 +163,75 @@ export class ImagePlaceholders {
             `(?<![\\w/])(?:${known.map(escapeRegExp).join("|")})(?![\\w/]|\\.\\w)`,
             "g",
         );
-        return text.replace(pattern, (path) => `[Image #${this.numbers.get(path)}]`);
+        return text.replace(pattern, (path) => show(this.numbers.get(path)!));
     }
 
     /** Replaces placeholders with their paths; a number that names no image stays as typed. */
     expand(text: string): string {
         return text.replace(
             PLACEHOLDER,
-            (placeholder, number: string) => this.paths.get(Number(number)) ?? placeholder,
+            (written, number: string) => this.paths.get(Number(number)) ?? written,
         );
+    }
+
+    /**
+     * Replaces the image paths of a sent message, wherever they stand in its prose, with tokens
+     * for `paintSent`. Images on lines right below each other share one line. A pasted image is a
+     * temporary file, often gone when its session reopens, so a path counts by its name alone.
+     * Code keeps its paths.
+     */
+    collapseSent(text: string): string {
+        let fence: string | undefined;
+        const lines = text.split("\n").map((line) => {
+            const [, mark, info = ""] = CODE_FENCE.exec(line) ?? [];
+            if (fence) {
+                if (mark?.startsWith(fence) && !info.trim()) fence = undefined;
+                return line;
+            }
+            fence = mark;
+            return mark ? line : this.collapseProse(line);
+        });
+        return lines.join("\n").replace(IMAGES_ABOVE_IMAGES, "$1 ");
+    }
+
+    private collapseProse(line: string): string {
+        const token = (path: string) => sentToken(this.numberFor(path));
+        // Only an existing file tells a path with spaces from a sentence that starts with a path.
+        const written = line.trim();
+        const whole = isImagePath(written) ? resolvePath(written, 0, written.length) : undefined;
+        if (whole?.image) return token(whole.path);
+        const collapse = (prose: string) =>
+            this.collapseKnown(prose, sentToken).replace(
+                IMAGE_IN_PROSE,
+                (match, _quote: string | undefined, quoted: string | undefined, word: string) => {
+                    const path = absolutePath(
+                        quoted ?? (BACKSLASH_ESCAPES ? word.replace(/\\(.)/g, "$1") : word),
+                    );
+                    return path && !RUN_TOGETHER.test(path) ? token(path) : match;
+                },
+            );
+        return line.replace(CODE_SPAN_OR_PROSE, (part) =>
+            part.startsWith("`") ? part : collapse(part),
+        );
+    }
+
+    /** Draws the tokens `collapseSent` left in a rendered line. */
+    paintSent(line: string, paint: (label: string, path: string) => string): string {
+        return line.replace(SENT_TOKEN, (token, number: string) => {
+            const path = this.paths.get(Number(number));
+            return path === undefined ? token : paint(placeholder(Number(number)), path);
+        });
+    }
+
+    /** What an image already numbered goes by. */
+    label(path: string): string | undefined {
+        const number = this.numbers.get(path);
+        return number === undefined ? undefined : placeholder(number);
+    }
+
+    clear(): void {
+        this.paths.clear();
+        this.numbers.clear();
     }
 
     private numberFor(path: string): number {
@@ -149,3 +243,7 @@ export class ImagePlaceholders {
         return number;
     }
 }
+
+// Pi owns one interactive transcript per process, so its input box, sent messages and tool rows
+// call an image by the same number.
+export const sessionImages = new ImagePlaceholders();

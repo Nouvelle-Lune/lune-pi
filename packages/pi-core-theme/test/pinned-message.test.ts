@@ -154,6 +154,12 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
         await settle();
     };
     return {
+        theme,
+        /** The screen as drawn, escapes included. */
+        painted: () => {
+            assert.ok(current instanceof TuiAltScreen);
+            return current.getScreenLines().join("\n");
+        },
         say,
         reply,
         rows,
@@ -192,6 +198,19 @@ test("a message that scrolled off is pinned above the transcript and covers none
         rows.slice(2, -DOCK_ROWS),
         Array.from({ length: 20 - DOCK_ROWS - 2 }, (_, index) => `answer line ${16 + index}`),
     );
+});
+
+test("the edge of a pinned message is lit under the gutter only", async (t) => {
+    const pi = screen(t);
+    await pi.say("first question");
+    await pi.reply("answer", 30);
+
+    // The text of the message starts after ` `, two blank cells and `YOU ❯ `.
+    const gutter = "    YOU ❯ ".length;
+    const edge =
+        pi.theme.fg("accent", "▔".repeat(gutter)) +
+        pi.theme.fg("border", "▔".repeat(WIDTH - gutter));
+    assert.ok(pi.painted().includes(edge), JSON.stringify(pi.painted().split("\n")[1]));
 });
 
 test("the pinned message is the nearest one above the screen and leaves at the top", async (t) => {

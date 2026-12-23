@@ -51,26 +51,28 @@ All notable changes are documented here using
   show `Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.
 - **Your message stays at the top of the screen.** In fullscreen, a user message that scrolls off
-  the top keeps its place there, with a thin line under it, for as long as its turn is on screen.
-  Scrolling back into an older turn shows that turn's message, the next message pushes it out on
+  the top keeps its place there, with a thin line under it that is lit below `YOU ❯`, for as long
+  as its turn is on screen. Scrolling back into an older turn shows that turn's message, the next message pushes it out on
   its way up, and nothing is pinned when no message is above the screen. It takes up to three rows
   of its own, so it covers no text; a longer message ends in a count such as `+23 lines`. Screens
   under 16 rows and regular mode, where the terminal does the scrolling, pin nothing.
-- **Long user messages fold.** A message of more than 12 lines shows its first 8 and `+18 lines`.
-  `[+] more`, or Pi's tool-output toggle, opens the rest.
+- **Long user messages fold.** A message of more than 12 lines shows its first 8 and `+18 lines`
+  beside a dotted rail. `[+] more`, or Pi's tool-output toggle, opens the rest.
 - **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
   frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
   and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is
   active in `ruled` or `boxed` style, the bottom border connects seamlessly into the Dock deck
   without duplicate horizontal rules. It is skipped when another extension already provides the
   editor.
-- **Image placeholders in the input box.** A pasted image shows as `[Image #1]`, `[Image #2]`
-  and so on, not as its long file path. This works for images pasted with Ctrl+V or with the
-  terminal's own paste, image files dragged into the terminal, and image files copied in
-  Finder. Other files keep their paths. The prompt still sends the paths, so the model reads
-  the images as before. Bash commands (`!`) keep the paths as written. Turn
-  **UI · Image placeholders** (`imagePlaceholders`) off to see the paths in the input box;
-  placeholders already in the input box still send their paths.
+- **Image placeholders.** An image shows as `[Image #1]`, `[Image #2]` and so on, not as its long
+  file path. In the input box this works for images pasted with Ctrl+V or with the terminal's own
+  paste, image files dragged into the terminal, and image files copied in Finder. The sent message
+  and the tool rows that read the image use the same number, also after a session reopens. In a
+  sent message, any absolute image path outside code gets a number, links to its file, and
+  images on lines below each other share one line. Other files keep their paths, and so do bash
+  commands (`!`). The model still gets the paths. Turn **UI · Image placeholders**
+  (`imagePlaceholders`) off to see the paths; placeholders already in the input box still send
+  theirs.
 - **Structured tool presenters.** Extensions can register headings and structured bodies through
   `LUNE_TOOL_PRESENTERS`. An expanded tool card shows its body once as partial and final results
   arrive.
@@ -102,7 +104,8 @@ All notable changes are documented here using
   theme roles.
 - **Lunar Spine transcript layout and `YOU ❯` messages.** A user message opens its turn's spine as
   `╭─ YOU ❯`, on the terminal's own background and with the time it was sent on the right, and
-  keeps Pi's OSC 133 prompt zones and Markdown links. The rail runs from it down into the reply.
+  keeps Pi's OSC 133 prompt zones and Markdown links. The rail starts in the accent color, so your
+  message stands out while you scroll, and fades to grey on its way down into the reply.
   In the `narrative` tool display, a message sent while the agent works joins the turn as
   `├─ YOU ❯`, so the turn keeps one thought heading and one closing total. Assistant turns connect
   thinking, tool rows, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -202,4 +202,101 @@ test("expand leaves a number that names no image as typed", () => {
     const images = new ImagePlaceholders();
     images.collapse(files.a);
     assert.equal(images.expand("see [Image #9] and [Image #1]"), `see [Image #9] and ${files.a}`);
+});
+
+/** A sent message as drawn, with each image shown by its name. */
+const sent = (images: ImagePlaceholders, text: string) =>
+    images.paintSent(images.collapseSent(text), (label) => label);
+
+test("collapseSent names absolute image paths anywhere in prose, existing or not", () => {
+    const images = new ImagePlaceholders();
+    const actual = sent(
+        images,
+        `see /gone/a.png, then (~/gone/b.JPeg and file:///gone/c.webp) or /gone/d.GIF.`,
+    );
+    assert.equal(actual, "see [Image #1], then (~/gone/b.JPeg and [Image #2]) or [Image #3].");
+    assert.equal(sent(images, "/gone/e.bmp: explain"), "[Image #4]: explain");
+    assert.equal(sent(images, "open ~/gone/b.jpg"), "open [Image #5]");
+    assert.equal(images.label(join(homedir(), "gone/b.jpg")), "[Image #5]");
+});
+
+test("collapseSent reads quoted paths and escaped spaces", () => {
+    const actual = sent(
+        new ImagePlaceholders(),
+        `a "/gone/a.png" b '/gone/b.jpg' c /gone/My\\ Pics/c.gif`,
+    );
+    assert.equal(actual, "a [Image #1] b [Image #2] c [Image #3]");
+});
+
+for (const [name, text, expected] of [
+    [
+        "quoted paths with spaces in prose",
+        `a "/gone/My Pics/a.png" b '/gone/My Pics/b.jpg' c`,
+        "a [Image #1] b [Image #2] c",
+    ],
+    ["a double quoted line with spaces", `"/gone/My Pics/a.png"`, "[Image #1]"],
+    ["a single quoted line with spaces", `'/gone/My Pics/a.png'`, "[Image #1]"],
+    ["a path touched by Chinese text", "看看/gone/a.png这个图", "看看[Image #1]这个图"],
+    ["a path before Chinese punctuation", "/gone/a.png，不对", "[Image #1]，不对"],
+    [
+        "only the first of two paths joined by a comma",
+        "/gone/b.png,/gone/c.png",
+        "[Image #1],/gone/c.png",
+    ],
+] as const) {
+    test(`collapseSent names ${name}`, () => {
+        assert.equal(sent(new ImagePlaceholders(), text), expected);
+    });
+}
+
+test("collapseSent takes unescaped spaces only in a line that is one existing image", () => {
+    const images = new ImagePlaceholders();
+    assert.equal(sent(images, `  ${files.a}  `), "[Image #1]");
+    for (const text of [join(root, "No Such", "x y.png"), `look at ${files.a}`]) {
+        assert.equal(sent(new ImagePlaceholders(), text), text);
+    }
+});
+
+for (const [name, text] of [
+    ["a relative path", "see shots/a.png and ./b.png"],
+    ["a non-image path", "see /gone/a.txt and /gone/a.pngx"],
+    ["a longer file name that only contains .png", "see /gone/a.png.bak"],
+    ["two paths run together", "see /gone/x.png/gone/y.png"],
+    ["a typed placeholder", "see [Image #9]"],
+    ["a Markdown link target", "[x](/gone/a.png)"],
+    ["a path alone in inline code", "open `/gone/a.png` now"],
+    ["a path after a command in inline code", "run `cat /gone/a.png` now"],
+] as const) {
+    test(`collapseSent keeps ${name} as written`, () => {
+        assert.equal(sent(new ImagePlaceholders(), text), text);
+    });
+}
+
+for (const fence of ["```", "~~~"]) {
+    test(`collapseSent keeps paths inside a ${fence} block and names those after it`, () => {
+        const block = `${fence}sh\ncat /gone/a.png\n/gone/b.png\n${fence}`;
+        const actual = sent(new ImagePlaceholders(), `${block}\n/gone/c.png`);
+        assert.equal(actual, `${block}\n[Image #1]`);
+    });
+}
+
+test("collapseSent joins images on adjacent lines and keeps other line breaks", () => {
+    const actual = sent(
+        new ImagePlaceholders(),
+        "/gone/a.png\n/gone/b.png\n/gone/c.png\n\n/gone/d.png\nwhy?",
+    );
+    assert.equal(actual, "[Image #1] [Image #2] [Image #3]\n\n[Image #4]\nwhy?");
+});
+
+test("collapseSent shares numbers with the input box, and clear starts them over", () => {
+    const images = new ImagePlaceholders();
+    images.collapse(files.b);
+    assert.equal(sent(images, `/gone/a.png vs ${files.b}`), "[Image #2] vs [Image #1]");
+    assert.equal(images.label(files.b), "[Image #1]");
+    assert.equal(images.label("/gone/never.png"), undefined);
+
+    images.clear();
+
+    assert.equal(images.label(files.b), undefined);
+    assert.equal(images.collapse(files.a), "[Image #1]");
 });

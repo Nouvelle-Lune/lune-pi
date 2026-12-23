@@ -491,20 +491,20 @@ export function installThinking(
             connector.foot = foot;
             return connector;
         };
-        const parts: Component[] =
-            visible || message.content[activeIndex]?.type === "thinking"
-                ? [
-                      ending(() =>
-                          !spine.role(this).continued
-                              ? spine.role(this).asked
-                                  ? "rail"
-                                  : "blank"
-                              : hasThinking || hasToolCalls || unfinished()
-                                ? "rail"
-                                : "end",
-                      ),
-                  ]
-                : [];
+        const parts: Component[] = [];
+        if (visible || message.content[activeIndex]?.type === "thinking") {
+            const opening = ending(() =>
+                !spine.role(this).continued
+                    ? spine.role(this).asked
+                        ? "rail"
+                        : "blank"
+                    : hasThinking || hasToolCalls || unfinished()
+                      ? "rail"
+                      : "end",
+            );
+            opening.fade = () => spine.gapFade(this);
+            parts.push(opening);
+        }
         let byStart = cards.get(this);
         if (!byStart) {
             byStart = new Map();
