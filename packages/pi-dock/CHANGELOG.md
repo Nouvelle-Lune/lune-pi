@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Radius billing beside the session cost.** The dock shows `(sub)` for membership credits
+  or `(payg)` for pay-as-you-go credits when the latest successful response reports the
+  selected model's credit pool.
+
 ### Changed
 
 - **Idle modules step aside.** A module with nothing to tell, such as Ask without a question, stays
@@ -31,6 +37,8 @@
 - **Telemetry tray on the palette's raised surface.** The attached deck's tray now paints with Lune
   Core Theme's `surfaceRaised` token when the theme is loaded, so it follows every palette, and keeps
   Pi's `userMessageBg` otherwise. The focus pill and the status markers are unchanged.
+- **Faster redraws in long sessions.** The dock reuses usage totals and context estimates
+  while the session, branch, entry count and selected model stay the same.
 
 ## [0.2.0] - 2026-11-28
 

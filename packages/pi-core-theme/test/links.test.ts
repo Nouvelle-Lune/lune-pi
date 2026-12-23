@@ -289,6 +289,32 @@ test("transformMarkdown links complete inline code paths with spaces and parenth
     assert.equal(actual, expected);
 });
 
+test("native file links keep their original targets for Pi's URL display", (t) => {
+    hyperlinks(t, true);
+    const { dir, url } = workspace(t);
+    inDirectory(t, dir);
+    const source = "[source](src/a.ts:12:3) [lines](src/a.ts#L2-L5) [missing](missing.ts)";
+    const actual = transformMarkdown(
+        source + " [intro](README.md#intro) [range](src/a.ts:3-7)",
+        { messageType: "assistant", isStreaming: false, availableWidth: 100 },
+        { cwd: dir, native: true },
+    );
+    assert.equal(actual, source + ` [intro](<${url("README.md")}>) [range](<${url("src/a.ts")}>)`);
+});
+
+test("inline code resolves literal @ and Unicode spaces against the session directory", (t) => {
+    hyperlinks(t, true);
+    const { dir, url } = workspace(t);
+    const file = "@team　notes.ts";
+    writeFileSync(join(dir, file), "export {};\n");
+    const actual = transformMarkdown(
+        `Open \`${file}\` or [source](src/a.ts:1).`,
+        { messageType: "user", isStreaming: false, availableWidth: 100 },
+        { cwd: dir, native: true },
+    );
+    assert.equal(actual, `Open [\`${file}\`](<${url(file)}>) or [source](src/a.ts:1).`);
+});
+
 test("transformMarkdown preserves an explicit Markdown link to a missing path", (t) => {
     hyperlinks(t, true);
     const { dir } = workspace(t);

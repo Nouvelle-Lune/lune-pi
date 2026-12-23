@@ -127,6 +127,9 @@ All notable changes are documented here using
 - **Activity and record headings.** Activity headings inherit a stage shared by their entries.
   Extensions can set the stage on an activity or an individual entry. Record headings display
   stage colors in bold.
+- **Long conversations reuse finished rows.** Streaming responses leave unchanged Markdown
+  and message timestamps in place. The theme also skips Markdown transformations until the
+  response finishes.
 
 ### Fixed
 
@@ -140,6 +143,10 @@ All notable changes are documented here using
 - **Links in regular mode lose their permanent underline.** Starting with Pi 1.10, Markdown
   links stayed underlined even when the pointer was elsewhere. Links remain clickable, and
   fullscreen mode still underlines only the hovered link.
+- **Fullscreen starts with Pi 1.11.** Pinned messages now measure nested transcript rows
+  without joining the whole conversation. Scrolling still pins the nearest earlier question.
+- **Markdown links respect Pi's Show link URLs setting.** On Pi 1.11, regular file links
+  keep the target you wrote. Inline code and section links use the session directory.
 
 ## [0.2.0] - 2026-11-28
 

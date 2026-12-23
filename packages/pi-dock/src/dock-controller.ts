@@ -1,5 +1,7 @@
 import {
     CustomEditor,
+    type AfterProviderResponseEvent,
+    type BeforeProviderRequestEvent,
     type ExtensionContext,
     type ReadonlyFooterDataProvider,
     type Theme,
@@ -140,6 +142,8 @@ export class DockController {
     private ticker: ReturnType<typeof setInterval> | undefined;
     private readonly registry: DockRegistry;
     private readonly statusSource: DockStatusSource;
+    private requestModel: ExtensionContext["model"];
+    private billing?: { provider: string; id: string; label: "(sub)" | "(payg)" };
 
     constructor(
         registry: DockRegistry = getDockRegistry(),
@@ -152,16 +156,51 @@ export class DockController {
     /** Undefined once detached: the widget may render one last frame after its footer data is gone. */
     collectStatus(): DockStatus | undefined {
         if (!this.ctx || !this.footerData) return undefined;
-        return this.statusSource.collect(this.ctx, this.footerData);
+        const status = this.statusSource.collect(this.ctx, this.footerData);
+        const model = this.ctx.model;
+        if (
+            this.billing &&
+            model?.api === "pi-messages" &&
+            this.billing.provider === model.provider &&
+            this.billing.id === model.id
+        )
+            status.billing = this.billing.label;
+        return status;
+    }
+
+    private attachedTo(ctx: ExtensionContext): boolean {
+        return (
+            this.ctx?.ui === ctx.ui &&
+            this.ctx.sessionManager.getSessionId() === ctx.sessionManager.getSessionId()
+        );
+    }
+
+    observeProvider(
+        event: BeforeProviderRequestEvent | AfterProviderResponseEvent,
+        ctx: ExtensionContext,
+    ): void {
+        if (!this.attachedTo(ctx)) return;
+        if (event.type === "before_provider_request") {
+            // The response event carries no model and the user can switch models mid-request.
+            this.requestModel = ctx.model;
+            return;
+        }
+        if (event.status < 200 || event.status >= 300) return;
+        const model = this.requestModel;
+        const pool = event.headers["x-radius-credit-pool"];
+        this.billing =
+            model?.api === "pi-messages" && (pool === "plan" || pool === "payg")
+                ? {
+                      provider: model.provider,
+                      id: model.id,
+                      label: pool === "plan" ? "(sub)" : "(payg)",
+                  }
+                : undefined;
+        this.tui?.requestRender();
     }
 
     observeMessage(event: DockMessageEvent, ctx: ExtensionContext): void {
-        if (
-            !this.ctx ||
-            this.ctx.ui !== ctx.ui ||
-            this.ctx.sessionManager.getSessionId() !== ctx.sessionManager.getSessionId()
-        )
-            return;
+        if (!this.attachedTo(ctx)) return;
         if (this.statusSource.observeMessage(event, ctx)) this.tui?.requestRender();
     }
 
@@ -215,6 +254,8 @@ export class DockController {
         this.generation++;
         this.queuedGeneration = undefined;
         this.withdrawDeck();
+        this.requestModel = undefined;
+        this.billing = undefined;
         this.statusSource.resetTokenSpeed();
         this.unsubscribeInput?.();
         this.unsubscribeInput = undefined;

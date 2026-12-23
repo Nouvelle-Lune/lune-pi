@@ -62,6 +62,9 @@ export function createMentionAutocomplete(
     // The editor passes back the item objects it received, so membership marks session rows.
     const sessionRows = new WeakSet<AutocompleteItem>();
     const sessionKeywords = sessionQuery(current.triggerCharacters ?? []);
+    // Pi restores the file trigger for follow-up completions, so an accepted @scope/
+    // looks like @@scope/. A manually typed @@feat/x must still search sessions.
+    let directory: { line: number; before: string; path: string } | undefined;
     const sessionItems = (
         sessions: readonly LocalSession[],
         matches: readonly LocalSession[],
@@ -89,6 +92,15 @@ export function createMentionAutocomplete(
 
         async getSuggestions(lines, cursorLine, cursorCol, request) {
             const before = (lines[cursorLine] ?? "").slice(0, cursorCol);
+            const prefix = AT_WORD.exec(before)?.[1];
+            if (
+                directory &&
+                cursorLine === directory.line &&
+                prefix?.startsWith(directory.path) &&
+                before === directory.before + prefix
+            )
+                return current.getSuggestions(lines, cursorLine, cursorCol, request);
+            directory = undefined;
             const keywords = sessionKeywords.exec(before)?.[1];
             if (keywords) {
                 await options.catalog.whenLoaded(request.signal);
@@ -101,7 +113,6 @@ export function createMentionAutocomplete(
                 const items = sessionItems(sessions, matches, SESSION_LIST_ROWS);
                 return items.length > 0 ? { items, prefix: keywords } : null;
             }
-            const prefix = AT_WORD.exec(before)?.[1];
             if (!prefix) return current.getSuggestions(lines, cursorLine, cursorCol, request);
             const query = prefix.slice(1);
             // A folder in the query names a path.
@@ -115,11 +126,19 @@ export function createMentionAutocomplete(
         },
 
         applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
-            if (!sessionRows.has(item)) {
-                return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
-            }
             const line = lines[cursorLine] ?? "";
             const start = cursorCol - prefix.length;
+            directory = undefined;
+            if (!sessionRows.has(item)) {
+                const result = current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+                if (item.value.startsWith(SESSION_TRIGGER) && item.label.endsWith("/"))
+                    directory = {
+                        line: cursorLine,
+                        before: line.slice(0, start),
+                        path: item.value,
+                    };
+                return result;
+            }
             const inserted = `${item.value} `;
             const next = [...lines];
             next[cursorLine] = line.slice(0, start) + inserted + line.slice(cursorCol);

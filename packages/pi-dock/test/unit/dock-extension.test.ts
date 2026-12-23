@@ -18,6 +18,7 @@ import {
     assistantMessage,
     createAgentFixture,
     createMainEditor,
+    createModel,
     createSessionContext,
     createUsage,
     identityTheme,
@@ -148,6 +149,59 @@ function registerContribution(
     });
     t.after(release);
 }
+
+describe("Radius billing in the dock", () => {
+    it("shows the latest successful pool next to the cost, including at zero cost", async (t) => {
+        const f = await loadExtension(t, { global: { style: "compact" } });
+        f.session.model = createModel({ provider: "radius", api: "pi-messages", id: "first" });
+        await f.start();
+        const row = () => f.render(140).join("\n");
+        const response = (status: number, pool?: string) =>
+            f.emit("after_provider_response", {
+                status,
+                headers: pool ? { "x-radius-credit-pool": pool } : {},
+            });
+
+        assert.doesNotMatch(row(), /\(sub\)|\(payg\)/);
+        await f.emit("before_provider_request");
+        await response(200, "plan");
+        assert.match(row(), /\$0\.000 \(sub\)/);
+        await f.emit("before_provider_request");
+        await response(429, "payg");
+        assert.match(row(), /\(sub\)/);
+        await response(201, "payg");
+        assert.match(row(), /\$0\.000 \(payg\)/);
+        await f.emit("before_provider_request");
+        await response(200);
+        assert.doesNotMatch(row(), /\(sub\)|\(payg\)/);
+    });
+
+    it("keeps responses with their request model and clears the pool on other APIs", async (t) => {
+        const f = await loadExtension(t);
+        const first = createModel({ provider: "radius", api: "pi-messages", id: "first" });
+        f.session.model = first;
+        await f.start();
+        const row = () => f.render(140).join("\n");
+        const response = () =>
+            f.emit("after_provider_response", {
+                status: 200,
+                headers: { "x-radius-credit-pool": "payg" },
+            });
+        await f.emit("before_provider_request");
+        f.session.model = { ...first, id: "second" };
+        await response();
+        assert.doesNotMatch(row(), /\(payg\)/);
+        f.session.model = first;
+        assert.match(row(), /\(payg\)/);
+
+        f.session.model = createModel({ api: "anthropic-messages" });
+        await f.emit("before_provider_request");
+        await response();
+        assert.doesNotMatch(row(), /\(payg\)/);
+        f.session.model = first;
+        assert.doesNotMatch(row(), /\(payg\)/);
+    });
+});
 
 describe("dock extension startup", () => {
     it("attaches the dock when it is enabled", async (t) => {

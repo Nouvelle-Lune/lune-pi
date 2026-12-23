@@ -3,6 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import {
     getAgentDir,
     getLastAssistantUsage,
+    SessionManager,
     SettingsManager,
     type ExtensionContext,
     type MessageEndEvent,
@@ -98,6 +99,7 @@ export interface DockStatus {
     showProvider: boolean;
     tokenSpeed: DockTokenSpeed;
     usage: DockUsage;
+    billing?: "(sub)" | "(payg)";
     /** Pi reports no tokens or share until the first response after a compaction. */
     context: { tokens: number | null; percent: number | null; window: number };
     autoCompact: boolean;
@@ -123,6 +125,10 @@ function formatTokens(count: number): string {
 /** Whole percent once the decimal would no longer fit, so 100% costs no extra column. */
 function formatPercent(percent: number): string {
     return percent >= 99.95 ? `${Math.round(percent)}%` : `${percent.toFixed(1)}%`;
+}
+
+function renderCost({ usage, billing }: DockStatus, theme: Theme): string {
+    return theme.fg("muted", formatCost(usage.cost) + (billing ? ` ${billing}` : ""));
 }
 
 /** Spends fewer decimals as the amount grows so the text never outgrows its slot. */
@@ -197,7 +203,14 @@ function readAutoCompact(ctx: ExtensionContext): boolean {
 
 /** Reads the statistics Pi publishes to extensions; the dock replaces Pi's footer, so it must show them. */
 export class DockStatusSource {
-    private usage: { key: string; value: DockUsage } | undefined;
+    private stats?: {
+        sessionId: string;
+        leaf: string | null;
+        count: number;
+        model: ExtensionContext["model"];
+        usage: DockUsage;
+        contextUsage: ReturnType<ExtensionContext["getContextUsage"]>;
+    };
     private autoCompact: { ctx: ExtensionContext; value: boolean } | undefined;
     private readonly readAutoCompact: (ctx: ExtensionContext) => boolean;
     private readonly now: () => number;
@@ -294,7 +307,7 @@ export class DockStatusSource {
     collect(ctx: ExtensionContext, footerData: ReadonlyFooterDataProvider): DockStatus {
         const model = ctx.model;
         const level = ctx.thinkingLevel ?? "off";
-        const contextUsage = ctx.getContextUsage();
+        const { usage, contextUsage } = this.sessionStats(ctx);
         const statuses = [...footerData.getExtensionStatuses()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([, text]) =>
@@ -315,7 +328,7 @@ export class DockStatusSource {
             },
             showProvider: footerData.getAvailableProviderCount() > 1,
             tokenSpeed: this.collectTokenSpeed(ctx),
-            usage: this.collectUsage(ctx),
+            usage,
             context: {
                 tokens: contextUsage?.tokens ?? null,
                 percent: contextUsage?.percent ?? null,
@@ -326,12 +339,36 @@ export class DockStatusSource {
         };
     }
 
-    /** The scan is linear in the session and runs every frame; entries are append-only and each append moves the leaf. */
-    private collectUsage(ctx: ExtensionContext): DockUsage {
-        const entries = ctx.sessionManager.getEntries();
-        const key = `${ctx.sessionManager.getSessionId()}\0${ctx.sessionManager.getLeafId()}\0${entries.length}`;
-        if (this.usage?.key !== key) this.usage = { key, value: summarizeUsage(entries) };
-        return this.usage.value;
+    /** Both getEntries and the context projection walk the transcript. Pi can count entries without copying them. */
+    private sessionStats(ctx: ExtensionContext) {
+        const manager = ctx.sessionManager;
+        const sessionId = manager.getSessionId();
+        const leaf = manager.getLeafId();
+        const model = ctx.model;
+        // The read-only extension interface exposes the entries, but only SessionManager has a count.
+        const snapshot =
+            manager instanceof SessionManager ? manager.getEntryCount() : manager.getEntries();
+        const count = typeof snapshot === "number" ? snapshot : snapshot.length;
+        const previous = this.stats;
+        // Branching back can leave the same leaf with more billable entries on other branches.
+        if (
+            leaf !== null &&
+            previous &&
+            previous.sessionId === sessionId &&
+            previous.leaf === leaf &&
+            previous.count === count &&
+            previous.model === model
+        )
+            return previous;
+        this.stats = {
+            sessionId,
+            leaf,
+            count,
+            model,
+            usage: summarizeUsage(typeof snapshot === "number" ? manager.getEntries() : snapshot),
+            contextUsage: ctx.getContextUsage(),
+        };
+        return this.stats;
     }
 
     /** Settings files are read once per session context, not per frame. */
@@ -477,9 +514,9 @@ function statSlots(status: DockStatus): StatSlot[] {
         },
         {
             keep: 4,
-            width: COST_WIDTH,
-            hasData: ({ usage }) => usage.cost > 0,
-            render: ({ usage }, theme) => theme.fg("muted", formatCost(usage.cost)),
+            width: COST_WIDTH + (status.billing ? visibleWidth(" (payg)") : 0),
+            hasData: ({ usage, billing }) => usage.cost > 0 || !!billing,
+            render: renderCost,
         },
         {
             keep: 7,
@@ -680,7 +717,7 @@ function borderStats(status: DockStatus, theme: Theme): BorderStat[] {
             keep: 4,
             text: theme.fg("muted", `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)}`),
         });
-    if (usage.cost > 0) stats.push({ keep: 5, text: theme.fg("muted", formatCost(usage.cost)) });
+    if (usage.cost > 0 || status.billing) stats.push({ keep: 5, text: renderCost(status, theme) });
     const { tokens, percent, window } = context;
     stats.push({
         keep: 9,
