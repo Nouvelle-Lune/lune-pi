@@ -88,7 +88,9 @@ All notable changes are documented here using
   has one, so an extension can update a live tool row for that exact call without replacing Core
   Theme's own status, summary or layout.
 - **Narrative tool display by default.** With Core theme enabled, **Style · Tool display** now
-  starts in `narrative` mode when no choice has been saved. Existing saved choices are kept.
+  starts in `narrative` mode when no choice has been saved. A saved `on` or `off` is kept.
+- **The `on` tool display is now legacy.** It still works, but new display features only come to
+  `narrative`, and a later release removes `on`.
 - **Lune Core Night and Day.** Lune Core Dark and Light are now Lune Core Night and Lune Core
   Day: a black or cool moon-white canvas, neutral surfaces and a neutral prompt border, with
   blue kept for the crescent, focus and links. Header keys and the tagline are neutral too.
@@ -133,6 +135,13 @@ All notable changes are documented here using
 - **Long conversations reuse finished rows.** Streaming responses leave unchanged Markdown
   and message timestamps in place. The theme also skips Markdown transformations until the
   response finishes.
+
+### Removed
+
+- **Compact tool display.** **Style · Tool display** no longer offers `compact`, since `narrative`
+  sums up each round of tool calls better. A saved `compact` becomes `narrative` on the next
+  start. This upgrades every saved Theme settings file, and Core Theme 0.2.0 rejects upgraded
+  files: to go back to it, remove `lune-settings/pi-core-theme.json` first.
 
 ### Fixed
 

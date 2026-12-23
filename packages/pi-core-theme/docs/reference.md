@@ -33,8 +33,8 @@ as those lists, respects quiet startup, and is hidden when no agents are loaded.
 
 The same **Theme** tab configures:
 
-- **Style:** `on` for individual cards and groups, `compact` for collapsed tool rounds,
-  `narrative` for one row per kind of action between the replies, or `off` for native Pi
+- **Style:** `narrative` for one row per kind of action between the replies, `on` for the
+  legacy individual cards and groups, which a later release removes, or `off` for native Pi
   tools; tool exclusions and width-aware summaries. A narrative row sits on the spine and
   reads like `● Read 3 files   greet.ts, app.ts ×2, +1`: its mark takes the color of its stage, the
   names of failed calls turn red, and failed, waiting or running counts stand on the right.

@@ -429,7 +429,7 @@ test("the settings panel offers narrative as a mode choice with a preview", () =
     assert.ok(mode, "mode field exists");
     assert.deepEqual(
         mode.choices.map((choice) => choice.value),
-        ["on", "compact", "narrative", "off"],
+        ["narrative", "on", "off"],
     );
     const rows = mode
         .preview({ value: "narrative", values: {}, scope: "global", theme: theme() })
