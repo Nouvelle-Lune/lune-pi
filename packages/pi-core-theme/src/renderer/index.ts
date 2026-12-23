@@ -27,6 +27,7 @@ import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } fro
 import { installThinking } from "./thinking.ts";
 import { installUserMessages } from "./user-message.ts";
 import { installPinnedMessage } from "./pinned-message.ts";
+import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
@@ -153,6 +154,7 @@ export function createThemeRendererHost(
                 if (!disposed) tui?.requestRender();
             };
             const spine = new SpineTracker();
+            const skills = new SkillCatalog(() => pi.getCommands());
             // Pi still counts the agent busy a moment after agent_end, so the turn is followed here.
             let turnStart: number | undefined;
             const groups = installTranscriptGroups(
@@ -163,6 +165,7 @@ export function createThemeRendererHost(
                 spine,
                 activity,
                 { running: () => turnStart !== undefined, thought: () => thinking.live() },
+                skills,
             );
             const thinking = installThinking(
                 current,
@@ -178,7 +181,7 @@ export function createThemeRendererHost(
                 () => turnStart,
             );
             const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
-            const pinnedMessage = installPinnedMessage(() => tui, userMessages.renderPinned);
+            const pinnedMessage = installPinnedMessage(() => tui, userMessages);
             controls = {
                 activity,
                 toggleTool: groups.toggleTool,
@@ -259,6 +262,7 @@ export function createThemeRendererHost(
             };
             const refresh = () => {
                 if (disposed) return;
+                skills.refresh();
                 refreshToolRenderers(tui, resolve, true);
                 groups.refresh();
                 thinking.refresh();
@@ -360,6 +364,7 @@ export function createThemeRendererHost(
             subscriptions.push(
                 pi.on("agent_start", () => {
                     turnStart = Date.now();
+                    skills.refresh();
                     syncAnimation(true);
                 }),
             );

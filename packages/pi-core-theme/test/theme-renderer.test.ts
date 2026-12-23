@@ -22,6 +22,8 @@ import {
     type ExtensionToolContext,
     type ToolDefinition,
     type ToolRenderers,
+    SkillInvocationMessageComponent,
+    type SlashCommandInfo,
 } from "@earendil-works/pi-coding-agent";
 import {
     Container,
@@ -59,7 +61,14 @@ import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { attentionCounts, renderToolLine } from "../src/renderer/tool/presentation.ts";
 import { parseColor } from "@earendil-works/pi-tui";
-import { hoverText, inkText, SHOW_LESS, SHOW_MORE, stageText } from "../src/ui/style.ts";
+import {
+    hoverText,
+    inkText,
+    moonlightColor,
+    SHOW_LESS,
+    SHOW_MORE,
+    stageText,
+} from "../src/ui/style.ts";
 import { CHANGE_LEAD, framedRow } from "../src/renderer/cards.ts";
 import { changeFiles, phrase } from "../src/renderer/narrative.ts";
 import {
@@ -96,6 +105,8 @@ interface FixtureOptions {
     /** Builds a ui without Pi's working-status methods, as an older Pi has. */
     withoutWorkingStatus?: boolean;
     columns?: number;
+    /** Pi's slash commands, which list the skills it has loaded. */
+    commands?: SlashCommandInfo[];
 }
 type StatusCall =
     | { method: "setWorkingMessage"; args: [string?] }
@@ -134,6 +145,7 @@ function fixture(
             listeners.set(name, values);
             return () => values.delete(listener);
         },
+        getCommands: () => [...(options.commands ?? [])],
     } as unknown as ExtensionAPI;
     let terminalInput: ((data: string) => void) | undefined;
     let outputPanel: Component | undefined;
@@ -6235,4 +6247,197 @@ test("switching image placeholders redraws messages and tool rows already on scr
             assert.equal(row.includes("shot.png"), !enabled, row);
         }
     }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Narrative skills: rows for the reads that load them, and `/skill:name` messages
+// ---------------------------------------------------------------------------------------------
+const loadedSkill = (name: string, path: string, description: string) =>
+    ({
+        name: `skill:${name}`,
+        description,
+        source: "skill",
+        sourceInfo: { path },
+    }) as SlashCommandInfo;
+
+test("narrative tells the reads that load skills on a row apart from the files read", (t) => {
+    const runtime = fixture(t, "narrative", false, {
+        commands: [loadedSkill("ship", "/skills/release/guide.md", "Ship a release")],
+    });
+    runtime.add("read", { path: "/skills/commit/SKILL.md" });
+    runtime.add("read", { path: "a.ts" }, undefined, false);
+    const last = runtime.add("read", { path: "/skills/release/guide.md" }, undefined, false);
+    const group = runtime.target(last);
+
+    const rows = lines(group);
+    assert.equal(rows.length, 2, rows.join("\n"));
+    assert.match(rows[0]!, /^ ╭─ SKILL ✦ commit, ship +\[\+\] more$/);
+    assert.match(rows[1]!, /^ ● Read 1 file {2,}a\.ts$/);
+
+    clickLabel(group, SHOW_MORE);
+    const opened = lines(group);
+    assert.match(opened[0]!, /^ ╭─ SKILL ✦ commit +\[-\] less$/);
+    assert.match(opened[2]!, /^ ├─ SKILL ✦ ship {2}Ship a release$/);
+});
+
+test("a skill row under a message branches off its spine, and codemode's skill reads count", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.chat.addChild(new UserMessageComponent("go", getMarkdownTheme()));
+    const calls = [
+        { id: "n0", name: "read", args: { path: "/skills/commit/SKILL.md" }, status: "done" },
+        { id: "n1", name: "read", args: { path: "a.ts" }, status: "done" },
+    ];
+    const card = runtime.add(
+        "codemode",
+        { code: "text('script');" },
+        { content: [{ type: "text", text: "done" }], details: { calls } },
+        false,
+    );
+    const rows = lines(runtime.target(card));
+    assert.match(rows[0]!, /^ ├─ SKILL ✦ commit/);
+    assert.match(rows[1]!, /● Read 1 file {2,}a\.ts$/);
+});
+
+test("skills Pi loads after the session started are recognized from the next turn", (t) => {
+    const commands: SlashCommandInfo[] = [];
+    const runtime = fixture(t, "narrative", false, { commands });
+    const read = () =>
+        lines(
+            runtime.target(runtime.add("read", { path: "/skills/late.md" }, undefined, false)),
+        ).join("\n");
+    assert.doesNotMatch(read(), /SKILL/);
+
+    commands.push(loadedSkill("late", "/skills/late.md", "Added by an extension"));
+    startTurn(runtime);
+    runtime.chat.addChild(new UserMessageComponent("again", getMarkdownTheme()));
+    assert.match(read(), /SKILL ✦ late/);
+});
+
+test("a turn's trace lights a skill's call in moonlight and counts it", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    const opening = addCalling(runtime, ["read", "read"]);
+    runtime.add("read", { path: "/skills/commit/SKILL.md" }, undefined, false);
+    runtime.add("read", { path: "a.ts" }, undefined, false);
+    const reply = addAssistant(runtime, replyTo(opening));
+
+    assert.match(closingRows(reply)[0]!, /^ ╰─━{2}─+ 2 calls$/);
+    const paint = runtime.theme;
+    const traced = paint.style("━", { fg: moonlightColor(paint) }) + stageText(paint, "read", "━");
+    assert.ok(reply.render(120).some((row) => row.includes(traced)));
+});
+
+/** A `/skill:name` message as Pi mounts it: its box, then the words sent with it, if any. */
+const invokeSkill = (runtime: TurnFixture, name: string, words?: string) => {
+    if (runtime.chat.children.length > 0) runtime.chat.addChild(new Spacer(1));
+    const skill = new SkillInvocationMessageComponent(
+        {
+            name,
+            location: `/skills/${name}/SKILL.md`,
+            content: "Follow the steps.",
+            userMessage: words,
+        },
+        getMarkdownTheme(),
+        1,
+        [],
+    );
+    runtime.chat.addChild(skill);
+    if (words) sendMessage(runtime, words);
+    return skill;
+};
+/** The chat's rows with what is right of the text trimmed. */
+const trimmedRows = (runtime: TurnFixture) => chatRows(runtime).map((row) => row.trimEnd());
+
+test("narrative heads a turn with its /skill call and runs the words on below it", (t) => {
+    sendClock(t);
+    const runtime = fixture(t, "narrative");
+    invokeSkill(runtime, "commit", "only the docs");
+
+    const rows = trimmedRows(runtime).filter((row) => row !== "");
+    assert.match(rows[0]!, /^ ╭─ YOU ❯ ✦ commit +14:32$/);
+    assert.match(rows[1]!, /^ │ {8}only the docs$/);
+    assert.equal(rows.length, 2, rows.join("\n"));
+    assert.equal(chatRows(runtime).length, 2, "no blank row between, and no box");
+});
+
+test("a /skill without words is a turn of its own, apart from the next message", (t) => {
+    const runtime = fixture(t, "narrative");
+    invokeSkill(runtime, "commit");
+    sendMessage(runtime, "unrelated");
+
+    const rows = trimmedRows(runtime);
+    assert.match(rows[0]!, /^ ╭─ YOU ❯ ✦ commit/);
+    assert.match(rows[rowOf(rows, "unrelated")]!, /^ ╭─ YOU ❯ unrelated/);
+});
+
+test("a /skill sent mid-turn joins the turn, which keeps one closing trace", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan one", command: "a", elapsed: 1000 });
+    invokeSkill(runtime, "commit", "steer it");
+    addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    runtime.emit("agent_end", {});
+
+    const rows = trimmedRows(runtime);
+    const at = rowOf(rows, "✦ commit");
+    assert.match(rows[at]!, /^ ├─ YOU ❯ ✦ commit/);
+    assert.equal(rows[at - 1], " │", "the rail runs through Pi's gap");
+    assert.match(rows[at + 1]!, /^ │ +steer it$/);
+    assert.equal(thoughtRows(runtime).length, 1, rows.join("\n"));
+    assert.equal(rows.filter((row) => row.startsWith(" ╰─")).length, 1, rows.join("\n"));
+    assert.ok(
+        rows.some((row) => /╰─.* 2 calls/.test(row)),
+        rows.join("\n"),
+    );
+});
+
+test("a click on a /skill name or hint, or Pi's expand toggle, opens and closes its text", (t) => {
+    const runtime = fixture(t, "narrative");
+    const skill = invokeSkill(runtime, "commit");
+    const collapsed = lines(skill);
+    assert.equal(collapsed.length, 1);
+    const clickName = () => click(skill, 0, collapsed[0]!.indexOf("commit"));
+
+    assert.equal(click(skill, 0, 100)?.handled ?? false, false);
+    assert.equal(clickName()?.handled, true);
+    const opened = lines(skill).map((row) => row.trimEnd());
+    assert.match(opened[1]!, /^ │ +Follow the steps\.$/);
+    assert.match(opened.at(-1)!, /^ │ +\[-\] less$/);
+    clickName();
+    assert.deepEqual(lines(skill), collapsed);
+
+    skill.setExpanded(true);
+    assert.match(output(skill), /Follow the steps\./);
+    clickLabel(skill, SHOW_LESS);
+    assert.deepEqual(lines(skill), collapsed);
+});
+
+test("outside narrative a /skill keeps Pi's box and blank row, and dispose unhooks it", (t) => {
+    const prototype = SkillInvocationMessageComponent.prototype;
+    // Private in Pi's types; the theme hooks it to note when a message was built.
+    const internals = prototype as unknown as { updateDisplay: unknown };
+    const hooks = () => [
+        prototype.render,
+        prototype.handleMouse,
+        prototype.invalidate,
+        internals.updateDisplay,
+    ];
+    const native = hooks();
+    const runtime = fixture(t, "narrative");
+    invokeSkill(runtime, "commit", "only the docs");
+    assert.match(chatRows(runtime)[0]!, /YOU ❯ ✦ commit/);
+
+    setConfig({ ...config, mode: "on" });
+    runtime.mounted.update();
+    const rows = trimmedRows(runtime);
+    const box = rowOf(rows, "[skill] commit");
+    const words = rowOf(rows, "only the docs");
+    assert.match(rows[words]!, /^ ╭─ YOU ❯ only the docs/);
+    assert.equal(rows[words - 1], "", rows.join("\n"));
+    assert.ok(words - box > 2, "Pi's box padding and gap stand between");
+
+    runtime.mounted.dispose();
+    assert.deepEqual(hooks(), native);
 });

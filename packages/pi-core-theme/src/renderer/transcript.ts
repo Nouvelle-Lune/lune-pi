@@ -49,7 +49,8 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { baseName, digestLine, isFileEdit, narrative, wordless } from "./narrative.ts";
+import { baseName, digestLine, isFileEdit, narrative, SKILLS, wordless } from "./narrative.ts";
+import { SkillCatalog } from "./skill.ts";
 import { liveThoughtRow } from "./spine-row.ts";
 import { activityCalls } from "./activity-card.ts";
 import {
@@ -74,7 +75,7 @@ import {
     type SpineSlot,
 } from "./spine.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
-import type { TurnWork } from "./turn-trace.ts";
+import type { TraceStage, TurnWork } from "./turn-trace.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -227,6 +228,7 @@ export function installTranscriptGroups(
     spine: SpineTracker = new SpineTracker(),
     activity: ToolActivity = new ToolActivity(),
     turn: TurnState = IDLE,
+    skills: SkillCatalog = new SkillCatalog(() => []),
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -841,6 +843,11 @@ export function installTranscriptGroups(
             const rowWidth = Math.max(1, hint ? leadRoom(safeWidth, hint) : safeWidth);
             const lines: string[] = [];
             const drawn = new Set<Component>();
+            const { continued, asked } = spine.role(this);
+            const place = () => ({
+                opens: !continued && !asked && !lines.length,
+                listed: this.listed,
+            });
             for (const { row, notice } of rows) {
                 if (notice) {
                     // One notice can report on several subjects, and draws them all.
@@ -849,7 +856,7 @@ export function installTranscriptGroups(
                     this.placeNotice(notice, width, lines.length ? rail : lead, lines);
                     continue;
                 }
-                const line = ledgerLine(palette, row, rowWidth);
+                const line = ledgerLine(palette, row, rowWidth, place());
                 lines.push(
                     lines.length || !hint
                         ? line
@@ -868,7 +875,7 @@ export function installTranscriptGroups(
             }
             const now = liveRow(told.filter(({ live }) => live).map(({ call }) => call));
             const thought = thinking?.thought;
-            if (now) lines.push(ledgerLine(palette, now, safeWidth));
+            if (now) lines.push(ledgerLine(palette, now, safeWidth, place()));
             else if (thinking)
                 lines.push(
                     liveThoughtRow(
@@ -1019,13 +1026,17 @@ export function installTranscriptGroups(
         const brief = args && toolBrief(name, args, context.cwd);
         if (call.id && (brief || own)) names.set(call.id, brief || own);
         for (const { id, label } of heading?.subjects ?? []) if (label) names.set(id, label);
+        const skill = args && skills.called(name, args, context.cwd);
+        const written = skill?.name ?? heading?.summary;
         return {
             ...rest,
             name,
+            phrase: skill && SKILLS,
+            about: skill?.description,
             stage: call.stage ?? heading?.stage,
-            summary: heading?.summary ?? own,
+            summary: written ?? own,
             // A summary its owner wrote is already the name to tell the call by.
-            brief: heading?.summary === undefined ? brief : undefined,
+            brief: written === undefined ? brief : undefined,
             detail: heading?.detail || undefined,
             subjects: heading?.subjects?.map((subject) => ({
                 ...subject,
@@ -1183,11 +1194,14 @@ export function installTranscriptGroups(
         spine.sync(parent, isToolGroup, groupable);
         parent.children.forEach((child, index) => {
             const gap = parent.children[index - 1];
-            if (!spine.joins(child) || !(gap instanceof Spacer) || gap instanceof SpineGap) return;
-            parent.children[index - 1] = new SpineGap(
-                () => context.ui.theme,
-                () => active && spine.joins(child),
-            );
+            if (!(gap instanceof Spacer) || gap instanceof SpineGap) return;
+            const kind = () => {
+                if (!active) return "blank";
+                if (spine.skillOf(child)) return "closed";
+                return spine.joins(child) ? "rail" : "blank";
+            };
+            if (kind() !== "blank")
+                parent.children[index - 1] = new SpineGap(() => context.ui.theme, kind);
         });
     };
     const groupChildren = (parent: Container) => {
@@ -1320,7 +1334,7 @@ export function installTranscriptGroups(
     ): TurnWork | undefined => {
         let first = place.at;
         while (first > 0 && !spine.opens(place.siblings[first]!)) first--;
-        const steps: { stage?: Stage; failed: boolean; ids: readonly string[] }[] = [];
+        const steps: { stage?: TraceStage; failed: boolean; ids: readonly string[] }[] = [];
         const files = new Set<string>();
         const lines = { added: 0, removed: 0 };
         let counted = true;
@@ -1341,8 +1355,9 @@ export function installTranscriptGroups(
                         if (step) step.failed = true;
                         continue;
                     }
+                    const work = call.stage ?? (call.background ? "run" : toolStage(call.name));
                     steps.push({
-                        stage: call.stage ?? (call.background ? "run" : toolStage(call.name)),
+                        stage: call.phrase === SKILLS ? "skill" : work,
                         failed: call.status === "failed",
                         ids,
                     });

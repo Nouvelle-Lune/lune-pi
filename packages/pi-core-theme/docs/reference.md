@@ -39,8 +39,12 @@ The same **Theme** tab configures:
   reads like `● Read 3 files   greet.ts, app.ts ×2, +1`: its mark takes the color of its stage, the
   names of failed calls turn red, and failed, waiting or running counts stand on the right.
   Everything about a background shell or a subagent, from its start to its closing notice, shares
-  one row under its label. `[+] more` on the first row lists each call and notice in the order it
-  came. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
+  one row under its label. A read that loads a skill is told apart from the files read, as
+  `├─ SKILL ✦ commit, test-writer`: the lead stays grey while the skill loads, then rises from the
+  accent color to moonlight, and `SKILL ✕` marks one that failed. Reading any `SKILL.md` counts, as
+  in Pi's own cards; a skill Pi has loaded goes by its own name, any other by its folder.
+  `[+] more` on the first row lists each call and notice in the order it
+  came, with what each loaded skill is for. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
   keep their own heading and diff. A settled thought shows only its `Thought for 12.4s` heading. The row
   that closes a turn shows a colored cell for each call and the turn's totals, such as
   `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`; a narrow terminal keeps
@@ -53,7 +57,9 @@ The same **Theme** tab configures:
   in the accent color and fades into the grey rail of the reply. Absolute image paths outside code
   show as `[Image #n]`, by the same number as in the input box and the tool rows, unless
   **UI · Image placeholders** is off. One sent while
-  the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display. A message of more
+  the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display. There a skill called
+  with `/skill:name` heads the message as `╭─ YOU ❯ ✦ name`, with your words below it; a click on
+  the name or Pi's tool-output toggle opens the skill's text beside the rail. A message of more
   than 12 lines folds to its first 8, beside a dotted rail. In fullscreen, the message of the turn at the top of the
   screen stays there in up to three rows of its own once it scrolled off; screens under 16 rows and
   regular mode pin nothing. Assistant turns connect

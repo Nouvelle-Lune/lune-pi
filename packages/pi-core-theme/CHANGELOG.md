@@ -50,6 +50,12 @@ All notable changes are documented here using
   by prose, and an open turn keeps its rail beside the prose until it closes. Reopened sessions
   show `Thought` without a time, since Pi does not save it.
   Pi's tool-output toggle still opens every card.
+- **Skills stand out in the narrative display.** A skill the agent loads reads
+  `├─ SKILL ✦ commit, test-writer` on the spine, lit from the accent color up to moonlight, instead
+  of hiding among the files read; `[+] more` says what each one is for, and one that could not load
+  reads `SKILL ✕`. A skill you call with `/skill:name` heads your message as `╭─ YOU ❯ ✦ commit`
+  with your words right below it, in place of Pi's `[skill]` box. Clicking the name, or Pi's
+  tool-output toggle, opens the skill's text.
 - **Your message stays at the top of the screen.** In fullscreen, a user message that scrolls off
   the top keeps its place there, with a thin line under it that is lit below `YOU ❯`, for as long
   as its turn is on screen. Scrolling back into an older turn shows that turn's message, the next message pushes it out on

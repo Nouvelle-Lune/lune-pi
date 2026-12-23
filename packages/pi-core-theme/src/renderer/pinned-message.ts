@@ -1,4 +1,3 @@
-import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import {
     Container,
     isViewportTUI,
@@ -36,7 +35,7 @@ function childHeight(rows: DrawnRows, index: number): number {
 
 /** The message whose turn is at the top of the screen, and the room left before the next one. */
 interface Pin {
-    readonly message: UserMessageComponent;
+    readonly message: Component;
     readonly room: number;
 }
 
@@ -44,15 +43,22 @@ function drawnRows(container: Component | undefined): DrawnRows | undefined {
     return (container as { childLines?: DrawnRows } | undefined)?.childLines;
 }
 
-function isUserMessage(component: Component): component is UserMessageComponent {
-    return component instanceof UserMessageComponent;
+/** How the messages of the user's are told from the rest of the transcript, and drawn pinned. */
+export interface PinnedMessages {
+    heads(component: Component): boolean;
+    renderPinned(message: Component, width: number): readonly string[];
 }
 
 /**
  * The last user message that starts above row `top` of the transcript, which is `height` rows
  * long. The rows are counted from the end, where the reader mostly is.
  */
-function messageAbove(document: Component | undefined, height: number, top: number) {
+function messageAbove(
+    document: Component | undefined,
+    height: number,
+    top: number,
+    heads: PinnedMessages["heads"],
+) {
     if (top <= 0) return undefined;
     const page = drawnRows(document);
     if (!page) return undefined;
@@ -67,7 +73,7 @@ function messageAbove(document: Component | undefined, height: number, top: numb
         for (let at = chat.children.length - 1; at >= 0; at--) {
             const child = chat.children[at]!;
             row -= childHeight(chat, at);
-            if (!isUserMessage(child)) continue;
+            if (!heads(child)) continue;
             if (row < top) return { message: child, room: next - top } satisfies Pin;
             next = row;
         }
@@ -84,7 +90,7 @@ function messageAbove(document: Component | undefined, height: number, top: numb
  */
 export function installPinnedMessage(
     getTui: () => TranscriptTui | undefined,
-    renderMessage: (message: UserMessageComponent, width: number) => readonly string[],
+    messages: PinnedMessages,
 ): {
     /** Takes its place again after Pi switched its screen mode, which rebuilds the layout. */
     sync(): void;
@@ -112,9 +118,9 @@ export function installPinnedMessage(
         const top = scroll.isFollowingEnd
             ? Math.max(0, contentHeight - scroll.viewportHeight - rows.length)
             : scroll.scrollTop;
-        const pin = messageAbove(scroll.children[0], contentHeight, top);
+        const pin = messageAbove(scroll.children[0], contentHeight, top, messages.heads);
         if (!pin) return [];
-        const lines = renderMessage(pin.message, width);
+        const lines = messages.renderPinned(pin.message, width);
         return pin.room < lines.length ? lines.slice(lines.length - pin.room) : lines;
     };
 
