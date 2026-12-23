@@ -50,18 +50,11 @@ export function webHref(value: string): string | undefined {
     return wholeUrl.test(value) && trimUrl(value) === value ? value : undefined;
 }
 
-/** Replace HTTP(S) URLs in plain text, leaving trailing punctuation outside the replacement. */
-export function replaceLinks(
-    value: string,
-    render: (text: string, href: string) => string,
-): string {
+/** Tool output is plain text, so Pi's Markdown autolinks do not apply. */
+export function linkText(value: string): string {
+    if (!hyperlinksEnabled()) return value;
     return value.replace(urlPattern, (match) => {
         const text = trimUrl(match);
-        return text ? render(text, text) + match.slice(text.length) : match;
+        return text ? hyperlink(text, text) + match.slice(text.length) : match;
     });
-}
-
-/** Plain text gains OSC 8 links only for HTTP(S) URLs. */
-export function linkText(value: string): string {
-    return hyperlinksEnabled() ? replaceLinks(value, hyperlink) : value;
 }

@@ -4,7 +4,7 @@ import {
     type MarkdownTransformContext,
 } from "@earendil-works/pi-coding-agent";
 import { render as renderMermaid, sourceBox } from "grok-mermaid";
-import { fileHref, hyperlinksEnabled, replaceLinks, webHref } from "../utils/links.ts";
+import { fileHref, hyperlinksEnabled, webHref } from "../utils/links.ts";
 
 const diagrams = new Map<string, ReturnType<typeof renderMermaid> | undefined>();
 const MAX_DIAGRAMS = 48;
@@ -24,21 +24,16 @@ const admonitions: Record<string, string> = {
     WARNING: "[!]",
     CAUTION: "[X]",
 };
-const protectedInline = /(`+).*?\1|!?\[[^\]]*\]\([^\n]*?\)|<https?:\/\/[^>]+>/g;
-const linkTarget = (text: string, href: string) => `[${text}](${href})`;
+const protectedInline = /(`+).*?\1|!?\[[^\]]*\](?:\([^\n]*?\)|\[[^\]]*\])|https?:\/\/[^\s<>`]+/gi;
+// Pi introduced session-relative file links with its link URL setting.
+const nativeFileLinks = "getShowLinkUrls" in SettingsManager.prototype;
 
 interface FileLinks {
     cwd: string;
     native: boolean;
 }
 
-// Pi's Markdown resolver handles line numbers and #L ranges, but not section anchors or :start-end.
-const extendedLocation = /#(?!L\d+(?:-L?\d+)?$)|:\d+-\d+$/;
-/**
- * Code and existing links keep their text. With OSC 8 links, a code span that is one HTTP(S) URL
- * or names an existing path becomes its link text, and a link to a local path gets a file URL that
- * terminals can open.
- */
+/** Pi renders code spans as plain code, even when the entire span names a file or URL. */
 function linkProtected(segment: string, links: FileLinks | undefined): string {
     if (!links) return segment;
     const { cwd } = links;
@@ -50,19 +45,18 @@ function linkProtected(segment: string, links: FileLinks | undefined): string {
             (/\/|\.[A-Za-z\d]+(?::[\d:-]+|#.*)?$/.test(code) && fileHref(code, cwd));
         return href ? `[${segment}](<${href}>)` : segment;
     }
+    // Older Pi sends relative hrefs directly to the terminal. Native resolution needs the original href.
+    if (links.native || !segment.startsWith("[")) return segment;
     const link = /^(\[[^\]]*\]\()<?([^\s<>()]+)>?((?:\s[^)]*)?\))$/.exec(segment);
     // `name:<digits>` is a path location such as `README.md:12`, not a URL scheme.
     if (!link || /^[a-z][a-z\d+.-]*:(?!\d)/i.test(link[2]!)) return segment;
-    // Preserve the authored target for markdown.showLinkUrls and let Pi resolve it once.
-    if (links.native && !extendedLocation.test(link[2]!)) return segment;
     const href = fileHref(link[2]!, cwd);
     return href ? `${link[1]}<${href}>${link[3]}` : segment;
 }
 function prose(value: string, links: FileLinks | undefined): string {
-    const convert = (text: string) => {
-        text = text.replace(/[①-⑳]/g, (character) => `(${character.codePointAt(0)! - 0x2460 + 1})`);
-        return replaceLinks(text, linkTarget);
-    };
+    if (!/[`①-⑳]/.test(value) && (!links || links.native || !value.includes("]("))) return value;
+    const convert = (text: string) =>
+        text.replace(/[①-⑳]/g, (character) => `(${character.codePointAt(0)! - 0x2460 + 1})`);
     let start = 0;
     const parts: string[] = [];
     for (const match of value.matchAll(protectedInline)) {
@@ -105,7 +99,7 @@ export function clearMarkdownCache() {
 export function transformMarkdown(
     markdown: string,
     context: MarkdownTransformContext,
-    files: FileLinks = { cwd: process.cwd(), native: false },
+    files: FileLinks = { cwd: process.cwd(), native: nativeFileLinks },
 ): string {
     if (context.isStreaming || context.messageType === "assistant-thinking") return markdown;
     const links = hyperlinksEnabled() ? files : undefined;
@@ -149,10 +143,10 @@ export function transformMarkdown(
 }
 
 export default function markdownEnhance(pi: ExtensionAPI, sessionCwd: () => string | undefined) {
-    // Pi introduced its session-relative file resolver together with the link URL setting.
-    const native = "getShowLinkUrls" in SettingsManager.prototype;
     pi.registerMarkdownTransformer((markdown, context) => {
         const cwd = sessionCwd();
-        return cwd === undefined ? markdown : transformMarkdown(markdown, context, { cwd, native });
+        return cwd === undefined
+            ? markdown
+            : transformMarkdown(markdown, context, { cwd, native: nativeFileLinks });
     });
 }

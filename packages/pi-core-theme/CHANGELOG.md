@@ -145,8 +145,8 @@ All notable changes are documented here using
   fullscreen mode still underlines only the hovered link.
 - **Fullscreen starts with Pi 1.11.** Pinned messages now measure nested transcript rows
   without joining the whole conversation. Scrolling still pins the nearest earlier question.
-- **Markdown links respect Pi's Show link URLs setting.** On Pi 1.11, regular file links
-  keep the target you wrote. Inline code and section links use the session directory.
+- **Pi handles bare URLs and Markdown file links.** On Pi 1.11, link targets stay as written
+  for session-relative paths and Show link URLs. Lune still links inline code and tool output.
 
 ## [0.2.0] - 2026-11-28
 
