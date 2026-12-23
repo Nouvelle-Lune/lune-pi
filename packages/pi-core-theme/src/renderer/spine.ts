@@ -8,6 +8,7 @@ import {
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     Container,
+    mixColors,
     Spacer,
     truncateToWidth,
     type Component,
@@ -28,8 +29,21 @@ export function spineMoon(theme: Theme): string {
     return ` ${theme.fg("accent", OPENING_MOON)} `;
 }
 
-export function spineRail(theme: Theme): string {
-    return ` ${theme.fg("border", "│")} `;
+/**
+ * How far the rail beside a user message has faded by row `index`: from the accent, 0, to the rail
+ * of the work below it, 1. The gap under the message is its row `rows`, one step short of that.
+ */
+export const railFade = (index: number, rows: number) => index / (rows + 1);
+
+export function railText(theme: Theme, text: string, fade = 1): string {
+    if (fade >= 1) return theme.fg("border", text);
+    if (fade <= 0) return theme.fg("accent", text);
+    const { accent, border } = theme.colors;
+    return theme.style(text, { fg: mixColors(accent, border, fade, "srgb") });
+}
+
+export function spineRail(theme: Theme, fade = 1, rail = "│"): string {
+    return ` ${railText(theme, rail, fade)} `;
 }
 
 export function spineStart(theme: Theme): string {
@@ -50,6 +64,8 @@ export class SpineConnector implements Component {
     collapse?: () => boolean;
     /** What the spine's end trails, once the turn it closes has something to tell. */
     foot?: (width: number) => string;
+    /** How far the rail has faded right under a user message; at rest everywhere else. */
+    fade?: () => number | undefined;
 
     constructor(getTheme: () => Theme, kind: () => SpineConnectorKind) {
         this.getTheme = getTheme;
@@ -66,7 +82,7 @@ export class SpineConnector implements Component {
         const line =
             current === "end"
                 ? `${spineEnd(theme)}${this.foot?.(Math.max(0, width - 1 - SPINE_GUTTER)) ?? ""}`
-                : spineRail(theme);
+                : spineRail(theme, this.fade?.());
         return [truncateToWidth(line, width, "")];
     }
 }
@@ -226,8 +242,8 @@ export function spineSlot(): SpineSlot | undefined {
 export interface SpineRole {
     /** True when an earlier thinking block or tool call in the same turn already opened the spine. */
     readonly continued: boolean;
-    /** True right under the user message whose rail runs down to this component. */
-    readonly asked: boolean;
+    /** The user message right above, whose rail runs down to this component. */
+    readonly asked?: Component;
 }
 
 /** The thinking run heading a narrative turn: the turn's first thought, which tells the rest. */
@@ -263,6 +279,7 @@ export class SpineTracker {
     private readonly roles = new WeakMap<Component, SpineRole>();
     private readonly leads = new WeakMap<Component, ThoughtLead | undefined>();
     private readonly joined = new WeakSet<Component>();
+    private readonly messageRows = new WeakMap<Component, number>();
     private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
     private version = 0;
 
@@ -271,7 +288,19 @@ export class SpineTracker {
     }
 
     role(component: Component): SpineRole {
-        return this.roles.get(component) ?? { continued: false, asked: false };
+        return this.roles.get(component) ?? { continued: false };
+    }
+
+    /** Tells the rows a user message takes, so the gap below it goes on fading its rail. */
+    drew(message: Component, rows: number): void {
+        this.messageRows.set(message, rows);
+    }
+
+    /** The fade of the gap between a user message and the component right under it. */
+    gapFade(component: Component): number | undefined {
+        const { asked } = this.role(component);
+        const rows = asked && this.messageRows.get(asked);
+        return rows && railFade(rows, rows);
     }
 
     /**
@@ -343,8 +372,8 @@ export class SpineTracker {
         let inTurn = false;
         // Whether the last turn row still waits on more: a notice arriving now sits inside it.
         let open = false;
-        // Whether a user message came last, whose rail runs on into what follows it.
-        let asked = false;
+        // The user message that came last, whose rail runs on into what follows it.
+        let asked: Component | undefined;
         let changed = false;
         const assign = (child: Component, continued: boolean) => {
             const previous = this.roles.get(child);
@@ -352,7 +381,7 @@ export class SpineTracker {
                 this.roles.set(child, { continued, asked });
                 changed = true;
             }
-            asked = false;
+            asked = undefined;
         };
         for (const child of parent.children) {
             if (child instanceof UserMessageComponent) {
@@ -361,10 +390,11 @@ export class SpineTracker {
                     inTurn = false;
                     open = false;
                 }
-                asked = true;
+                asked = child;
                 continue;
             }
             if (child instanceof AssistantMessageComponent) {
+                const above = asked;
                 assign(child, inTurn);
                 const internal = child as unknown as {
                     lastMessage?: AssistantMessage;
@@ -385,6 +415,9 @@ export class SpineTracker {
                 if (hasThinking || hasTools) inTurn = true;
                 else if (hasText && !hasTools) inTurn = false;
                 open = message ? !closesTurn(message) : hasTools;
+                // A message that only calls tools draws nothing, so its first call comes right
+                // under the user message.
+                if (hasTools && !hasThinking && !hasText) asked = above;
                 continue;
             }
             if (child instanceof ToolExecutionComponent || isToolGroup(child)) {
@@ -402,7 +435,7 @@ export class SpineTracker {
             if (child.constructor?.name?.includes("Summary")) {
                 inTurn = false;
                 open = false;
-                asked = false;
+                asked = undefined;
             }
         }
         if (changed) this.version++;

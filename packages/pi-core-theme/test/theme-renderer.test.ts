@@ -25,7 +25,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
     Container,
+    getCapabilities,
+    hyperlink,
     Markdown,
+    mixColors,
+    setCapabilities,
     Spacer,
     Text,
     TuiAltScreen,
@@ -49,6 +53,7 @@ import {
     commandSummary,
     fitSummary,
     toolBrief,
+    toolSummary,
 } from "../src/renderer/tool/summary.ts";
 import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
@@ -74,6 +79,7 @@ import {
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import { LUNE_THEME_RENDERER, type LuneThemeRenderer } from "../src/protocol.ts";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
@@ -81,6 +87,7 @@ import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-exe
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
 import { TURN_VERBS } from "../src/renderer/thinking-animation.ts";
 import { workingStatusWidth } from "../src/ui/prompt-editor.ts";
+import { sessionImages } from "../src/ui/image-placeholders.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
 
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
@@ -3537,9 +3544,9 @@ test("UserMessageComponent renders its turn's ╭─ YOU ❯ head, narrow fallba
     assert.match(widePlain[0]!, /^ ╭─ YOU ❯ first line +$/);
     assert.match(widePlain[1]!, /^ │ {8}second line +$/);
     assert.ok(wideRaw[0]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))));
-    assert.ok(wideRaw[0]!.includes(paletteTheme.fg("border", "╭─")));
+    assert.ok(wideRaw[0]!.includes(paletteTheme.fg("accent", "╭─")));
     assert.ok(wideRaw[0]!.includes(inkText(paletteTheme, "first line")));
-    assert.ok(wideRaw[1]!.includes(spineRail(paletteTheme)));
+    assert.ok(wideRaw[1]!.includes(fadedRail(paletteTheme, 1 / 3)));
     for (const row of wideRaw) assert.doesNotMatch(row, /\x1b\[48;/, "no painted background");
 
     // Narrow (< 24 columns) shrinks the mark to `❯`.
@@ -3647,7 +3654,7 @@ test("a user message of twelve rows shows whole and a longer one folds to eight"
     assert.equal(itemRows(long), 8);
     const folded = lines(long, 60);
     assert.equal(folded.length, 9);
-    assert.match(folded.at(-1)!, /^ │ +\+5 lines +\[\+\] more *$/);
+    assert.match(folded.at(-1)!, /^ ┊ +\+5 lines +\[\+\] more *$/);
 });
 
 test("Pi's host expansion opens a folded user message and folds it again", (t) => {
@@ -6071,3 +6078,193 @@ for (const mode of ["on", "compact"] as const) {
         assert.ok(proseRow(reply).startsWith("   "), proseRow(reply));
     });
 }
+
+/** A rail cell that has faded from the accent toward the border by `fade`. */
+const fadedRail = (theme: Theme, fade: number, glyph = "│") =>
+    ` ${theme.style(glyph, { fg: mixColors(theme.colors.accent, theme.colors.border, fade, "srgb") })} `;
+/** The chat as drawn, without Pi's prompt zone marks. */
+const paintedRows = (runtime: TurnFixture, width = 60) =>
+    runtime.chat.render(width).map((row) => row.replace(/\x1b\]133;[ABC]\x07/g, ""));
+
+function assertRail(rows: readonly string[], expected: readonly string[]) {
+    expected.forEach((rail, index) => {
+        assert.ok(rows[index]!.startsWith(rail), `row ${index}: ${JSON.stringify(rows[index])}`);
+    });
+}
+
+for (const mode of ["on", "narrative", "compact"] as const) {
+    test(`${mode} fades the rail beside a message and its gap, and leaves later rails plain`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        const clock = turnClock(t);
+        const { theme } = runtime;
+        sendMessage(runtime, "one\ntwo\nthree");
+        addStep(runtime, clock, {
+            thought: "thinky",
+            prose: "looking",
+            command: "a",
+            elapsed: 1000,
+        });
+
+        const rows = paintedRows(runtime);
+        const at = rows.findIndex((row) => stripVTControlCharacters(row).includes("YOU ❯"));
+        const thought = rows.findIndex((row) => /Though|Thinking/.test(row));
+        assertRail(rows.slice(at + 1), [
+            fadedRail(theme, 1 / 4),
+            fadedRail(theme, 2 / 4),
+            fadedRail(theme, 3 / 4),
+        ]);
+        assert.equal(thought, at + 4, "the gap is the only row between message and reply");
+        const later = rows.slice(thought + 1).filter((row) => row.includes("│"));
+        assert.ok(later.length > 0);
+        for (const row of later) assert.ok(row.startsWith(spineRail(theme)), JSON.stringify(row));
+    });
+}
+
+test("the gap above a reply that only calls a tool continues the fade of the message", (t) => {
+    const runtime = fixture(t);
+    sendMessage(runtime, "one\ntwo\nthree");
+    addAssistant(runtime, turnMessage([toolCallBlock("bare-call", "echo bare")]));
+    runtime.add("bash", { command: "echo bare" }, undefined, false);
+
+    const rows = paintedRows(runtime);
+    const card = rows.findIndex((row) => stripVTControlCharacters(row).includes("●"));
+    assertRail([rows[card - 1]!], [fadedRail(runtime.theme, 3 / 4)]);
+});
+
+test("a folded message dots the rail of its count row, and an opened one does not", (t) => {
+    const runtime = fixture(t);
+    const { theme } = runtime;
+    const message = numberedMessage(13);
+    runtime.chat.addChild(message);
+
+    // Eight message rows and the count row.
+    let rows = paintedRows(runtime);
+    const folded = rows.findIndex((row) => row.includes("+5 lines"));
+    assertRail(
+        [rows[folded - 1]!, rows[folded]!],
+        [fadedRail(theme, 7 / 10), fadedRail(theme, 8 / 10, "┊")],
+    );
+
+    hostExpand(runtime, true);
+    rows = paintedRows(runtime);
+    const opened = rows.findIndex((row) => row.includes("[-] less"));
+    assertRail([rows[opened]!], [fadedRail(theme, 13 / 15)]);
+});
+
+test("a message joining a turn right before its closing reply leaves the ╰─ plain", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    sendMessage(runtime, "steer it");
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    runtime.emit("agent_end", {});
+
+    const rows = paintedRows(runtime);
+    const at = rows.findIndex((row) => stripVTControlCharacters(row).includes("steer it"));
+    assert.ok(rows[at]!.includes(runtime.theme.fg("accent", "├─")), JSON.stringify(rows[at]));
+    assert.ok(rows[at + 1]!.startsWith(spineEnd(runtime.theme)), JSON.stringify(rows[at + 1]));
+});
+
+/** Numbers start over for the test, with real images and the given hyperlink support. */
+async function imageFixture(t: TestContext, hyperlinks = false) {
+    const folder = await mkdtemp(join(tmpdir(), "sent-images-"));
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    const image = join(folder, "shot.png");
+    await writeFile(image, "x");
+    const previous = getCapabilities();
+    setCapabilities({ ...previous, hyperlinks });
+    t.after(() => setCapabilities(previous));
+    sessionImages.clear();
+    t.after(() => sessionImages.clear());
+    return { image, runtime: fixture(t) };
+}
+
+test("a sent message names its images in the read color and links those that exist", async (t) => {
+    const { image, runtime } = await imageFixture(t, true);
+    const message = new UserMessageComponent(
+        `${image}: explain\nand /gone/b.png, not [Image #9]`,
+        getMarkdownTheme(),
+    );
+    runtime.chat.addChild(message);
+
+    const raw = message.render(80).join("\n");
+    const plain = lines(message, 80).join("\n");
+
+    assert.match(plain, /\[Image #1\]: explain/);
+    assert.match(plain, /and \[Image #2\], not \[Image #9\]/);
+    assert.doesNotMatch(plain, /[⟦⟧\u00a0]|shot\.png/);
+    const linked = hyperlink(
+        stageText(runtime.theme, "read", "[Image #1]"),
+        pathToFileURL(image).href,
+    );
+    assert.ok(raw.includes(linked), JSON.stringify(raw));
+    assert.ok(raw.includes(stageText(runtime.theme, "read", "[Image #2]")));
+    assert.equal(raw.split("\x1b]8;;file:").length - 1, 1, "a missing file is not linked");
+});
+
+test("a sent image is not linked on a terminal without hyperlinks", async (t) => {
+    const { image, runtime } = await imageFixture(t);
+    const message = new UserMessageComponent(image, getMarkdownTheme());
+    runtime.chat.addChild(message);
+
+    const raw = message.render(80).join("\n");
+
+    assert.ok(raw.includes(stageText(runtime.theme, "read", "[Image #1]")));
+    assert.ok(!raw.includes("\x1b]8;"));
+});
+
+test("an image name stays on one line at every width that has room for it", async (t) => {
+    const { runtime } = await imageFixture(t);
+    const message = new UserMessageComponent(
+        "please look closely at /gone/a.png and tell me",
+        getMarkdownTheme(),
+    );
+    runtime.chat.addChild(message);
+
+    for (let width = 24; width <= 48; width++) {
+        const rows = lines(message, width);
+        assert.ok(
+            rows.some((row) => row.includes("[Image #1]")),
+            `width ${width}: ${rows.join("\n")}`,
+        );
+    }
+});
+
+test("tool calls name a numbered image and keep the path of one nobody sent", async (t) => {
+    const { image, runtime } = await imageFixture(t);
+    runtime.chat.addChild(new UserMessageComponent(image, getMarkdownTheme()));
+    lines(runtime.chat);
+
+    const actual = [
+        toolBrief("read", { path: image }),
+        toolSummary("read", { path: image }, process.cwd()),
+        toolBrief("read", { path: "/gone/unsent.png" }),
+        toolSummary("read", { path: "/gone/unsent.png" }),
+    ];
+
+    assert.deepEqual(actual, ["[Image #1]", "[Image #1]", "unsent.png", "/gone/unsent.png"]);
+});
+
+test("switching image placeholders redraws messages and tool rows already on screen", async (t) => {
+    const { image, runtime } = await imageFixture(t);
+    runtime.chat.addChild(new UserMessageComponent(`see ${image}`, getMarkdownTheme()));
+    runtime.add("read", { path: image });
+    const show = async (imagePlaceholders: boolean) => {
+        setConfig({ ...config, imagePlaceholders });
+        runtime.mounted.update();
+        await flushRefresh();
+        const rows = lines(runtime.chat, 200);
+        return [
+            rows.find((row) => row.includes("YOU ❯"))!,
+            rows.find((row) => row.includes("● read"))!,
+        ];
+    };
+
+    for (const enabled of [true, false, true]) {
+        for (const row of await show(enabled)) {
+            assert.equal(row.includes("[Image #1]"), enabled, row);
+            assert.equal(row.includes("shot.png"), !enabled, row);
+        }
+    }
+});

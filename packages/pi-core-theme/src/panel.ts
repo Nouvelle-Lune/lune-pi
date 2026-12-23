@@ -310,7 +310,7 @@ export function createThemePanel(header: HeaderOptions) {
             field("imagePlaceholders", {
                 label: "UI · Image placeholders",
                 description:
-                    "Show pasted or dropped image files as [Image #n] in the input box. The prompt still sends the paths. Turn off to see the paths.",
+                    "Show image files as [Image #n] in the input box, sent messages and tool rows. The model still gets the paths. Turn off to see the paths.",
             }),
         ],
     });

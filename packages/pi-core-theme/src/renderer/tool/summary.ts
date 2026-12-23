@@ -1,5 +1,7 @@
 import { posix, win32 } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { config } from "../../config/config.ts";
+import { sessionImages } from "../../ui/image-placeholders.ts";
 import { fileHref, hyperlinksEnabled } from "../../utils/links.ts";
 import { sanitizeToolResultText } from "../../utils/tool-result-sanitize.ts";
 
@@ -231,13 +233,16 @@ export function commandName(command: string, depth = 0): string {
     }
     return name.join(" ") || commandSummary(command);
 }
+/** The name of an image the user sent, which its path would hide. */
+const imageName = (path: string) =>
+    config.imagePlaceholders ? sessionImages.label(path) : undefined;
 /** A call's name where a row tells several: a file without its folders, a pattern without its path. */
 export function toolBrief(name: string, args: Record<string, unknown>, cwd?: string): string {
     if (typeof args.command === "string") return commandName(args.command);
     const pattern = singleLine(args.pattern);
     if (pattern) return pattern;
     const path = singleLine(args.path ?? args.file_path);
-    return path.split(/[\\/]/).findLast(Boolean) ?? toolSummary(name, args, cwd);
+    return imageName(path) ?? path.split(/[\\/]/).findLast(Boolean) ?? toolSummary(name, args, cwd);
 }
 
 export function toolSummary(name: string, args: Record<string, unknown>, cwd?: string): string {
@@ -248,9 +253,10 @@ export function toolSummary(name: string, args: Record<string, unknown>, cwd?: s
         const api = posix.isAbsolute(path) ? posix : win32.isAbsolute(path) ? win32 : undefined;
         const relative = api && cwd && api.isAbsolute(cwd) ? api.relative(cwd, path) : path;
         const display =
-            relative && relative !== ".." && !relative.startsWith(`..${api?.sep}`)
+            imageName(path) ??
+            (relative && relative !== ".." && !relative.startsWith(`..${api?.sep}`)
                 ? relative
-                : path;
+                : path);
         const pattern = singleLine(args.pattern);
         return pattern ? `${pattern} · ${display}` : display;
     }

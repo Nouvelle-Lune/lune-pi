@@ -7,7 +7,7 @@ import {
     type ComposerFrameHost,
 } from "../protocol.ts";
 import { singleLine } from "../renderer/tool/summary.ts";
-import { ImagePlaceholders } from "./image-placeholders.ts";
+import { ImagePlaceholders, sessionImages } from "./image-placeholders.ts";
 import { paintRow, SEPARATOR, stageText, surface } from "./style.ts";
 
 /**
@@ -97,7 +97,11 @@ type EditorArguments = ConstructorParameters<typeof CustomEditor>;
 type SubmitHandler = NonNullable<CustomEditor["onSubmit"]>;
 
 /** Pi's options plus Lune's theme getter; the factory theme only carries borders and the select list. */
-type PromptEditorOptions = NonNullable<EditorArguments[3]> & { getTheme?: () => Theme };
+type PromptEditorOptions = NonNullable<EditorArguments[3]> & {
+    getTheme?: () => Theme;
+    /** Where pasted images get their numbers; an editor on its own numbers them from 1. */
+    images?: ImagePlaceholders;
+};
 
 /** The text of one whole bracketed paste, as Pi's terminal delivers it. */
 function pastedText(data: string): string | undefined {
@@ -120,7 +124,7 @@ export type CollapseImages = () => boolean;
  * The input rows keep the terminal background, like the rest of the transcript.
  */
 export class PromptEditor extends CustomEditor {
-    private readonly images = new ImagePlaceholders();
+    private readonly images: ImagePlaceholders;
     private readonly collapseImages: CollapseImages;
     private readonly getTheme: (() => Theme) | undefined;
 
@@ -131,12 +135,13 @@ export class PromptEditor extends CustomEditor {
         keybindings: EditorArguments[2],
         options?: PromptEditorOptions,
     ) {
-        const { getTheme, ...editorOptions } = options ?? {};
+        const { getTheme, images, ...editorOptions } = options ?? {};
         super(tui, theme, keybindings, {
             ...editorOptions,
             paddingX: Math.max(FRAME_PADDING, editorOptions.paddingX ?? 0),
         });
         this.collapseImages = collapseImages;
+        this.images = images ?? new ImagePlaceholders();
         this.getTheme = getTheme;
         // Enter submits through a private Editor method that expands only Pi's own paste markers,
         // and Pi assigns onSubmit after construction, so the handler is wrapped on assignment.
@@ -341,6 +346,7 @@ export function installPromptEditor(
         activeEditor = new PromptEditor(collapseImages, tui, theme, keybindings, {
             embedWorkingStatus: true,
             getTheme: () => ui.theme,
+            images: sessionImages,
         });
         return activeEditor;
     };

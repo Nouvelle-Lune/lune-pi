@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager } from "@earendil-works/pi-tui";
 import { createThemeExtension } from "../src/extension.ts";
+import { sessionImages } from "../src/ui/image-placeholders.ts";
 import { PromptEditor } from "../src/ui/prompt-editor.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
@@ -158,4 +159,26 @@ test("imagePlaceholders setting reaches the installed editor", async (t) => {
         await runtime.emit("session_shutdown");
     }
     assert.deepEqual(texts, { true: "[Image #1]", false: image });
+});
+
+test("the installed editor shares the session numbering, which a new mount starts over", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "theme-editor-session-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const first = join(dir, "first.png");
+    const second = join(dir, "second.png");
+    await writeFile(first, "x");
+    await writeFile(second, "x");
+    t.after(() => sessionImages.clear());
+    const runtime = await fixture(t);
+    await runtime.writeScope("global", { enabled: true, mode: "off" });
+    await runtime.emit("session_start");
+    (buildEditor(runtime.sets.at(-1)) as PromptEditor).insertTextAtCursor(first);
+    assert.equal(sessionImages.label(first), "[Image #1]");
+
+    await runtime.emit("session_start");
+    const editor = buildEditor(runtime.sets.at(-1)) as PromptEditor;
+    editor.insertTextAtCursor(second);
+
+    assert.equal(sessionImages.label(first), undefined);
+    assert.equal(editor.getText(), "[Image #1]");
 });
