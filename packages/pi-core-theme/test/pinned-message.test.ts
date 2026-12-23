@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import {
     getMarkdownTheme,
     initTheme,
+    SkillInvocationMessageComponent,
     UserMessageComponent,
     type ExtensionAPI,
     type ExtensionContext,
@@ -140,6 +141,17 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
         await settle();
         return component;
     };
+    /** A `/skill:name` message and the words sent with it, as Pi mounts them. */
+    const invoke = async (name: string, words: string) => {
+        const block = {
+            name,
+            location: `/skills/${name}/SKILL.md`,
+            content: "Follow the steps.",
+            userMessage: words,
+        };
+        chat.addChild(new SkillInvocationMessageComponent(block, getMarkdownTheme()));
+        await say(words);
+    };
     const reply = async (name: string, count: number) => {
         for (let line = 1; line <= count; line++) chat.addChild(text(`${name} line ${line}`));
         current.requestRender();
@@ -161,6 +173,7 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
             return current.getScreenLines().join("\n");
         },
         say,
+        invoke,
         reply,
         rows,
         pinned,
@@ -198,6 +211,17 @@ test("a message that scrolled off is pinned above the transcript and covers none
         rows.slice(2, -DOCK_ROWS),
         Array.from({ length: 20 - DOCK_ROWS - 2 }, (_, index) => `answer line ${16 + index}`),
     );
+});
+
+test("a scrolled off /skill message pins its name with its words below", async (t) => {
+    const pi = screen(t);
+    setConfig({ ...config, mode: "narrative" });
+    await pi.invoke("commit", "only the docs");
+    await pi.reply("answer", 30);
+
+    const [first, ...rest] = pi.pinned();
+    assert.match(first!, head("✦ commit"));
+    assert.deepEqual(rest, ["          only the docs"]);
 });
 
 test("the edge of a pinned message is lit under the gutter only", async (t) => {

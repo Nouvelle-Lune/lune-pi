@@ -4,7 +4,8 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { turnTrace, type TraceStep, type TurnWork } from "../src/renderer/turn-trace.ts";
-import { stageText, type Stage } from "../src/ui/style.ts";
+import { createPalette } from "../src/palette.ts";
+import { moonlightColor, stageText, type Stage } from "../src/ui/style.ts";
 
 function theme() {
     initTheme("dark");
@@ -79,4 +80,16 @@ test("a row too narrow for the trace tells the totals alone, and too narrow for 
     const totals = "3 calls";
     assert.equal(plain(turnTrace(theme(), work(calls), totals.length + 2)), ` ${totals}`);
     assert.equal(turnTrace(theme(), work(calls), totals.length), "");
+});
+
+test("a loaded skill's cell is lit in full moonlight and a failed one is red", () => {
+    const paint = createPalette("pi-core-dark", theme());
+    const calls: TraceStep[] = [
+        { stage: "skill", failed: false },
+        { stage: "skill", failed: true },
+    ];
+    const actual = turnTrace(paint, work(calls), 80);
+    const expected = paint.style("━", { fg: moonlightColor(paint) }) + paint.fg("error", "━");
+    assert.ok(actual.startsWith(expected), JSON.stringify(actual));
+    assert.match(plain(actual), /2 calls · 1 failed$/);
 });

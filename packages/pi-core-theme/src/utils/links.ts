@@ -25,6 +25,11 @@ export function hyperlinksEnabled(): boolean {
     return getCapabilities().hyperlinks;
 }
 
+/** The absolute path a tool means, with `~/` read as the home directory. */
+export function localPath(path: string, cwd: string): string {
+    return path.startsWith("~/") ? join(homedir(), path.slice(1)) : resolve(cwd, path);
+}
+
 /** A file URL for an explicit local reference to an existing file or directory. */
 export function fileHref(path: string, cwd: string): string | undefined {
     const target = path.replace(location, "");
@@ -37,9 +42,7 @@ export function fileHref(path: string, cwd: string): string | undefined {
         /[\u0000-\u001f\u007f]/.test(path)
     )
         return undefined;
-    const absolute = target.startsWith("~/")
-        ? join(homedir(), target.slice(1))
-        : resolve(cwd, target);
+    const absolute = localPath(target, cwd);
     return existsSync(absolute) ? pathToFileURL(absolute).href : undefined;
 }
 

@@ -2,6 +2,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneToolSubject } from "../protocol.ts";
 import {
+    FAILED_NODE,
     inkText,
     meta,
     stageNode,
@@ -10,8 +11,10 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { CALLS, phrase, type Phrase } from "./narrative.ts";
+import { CALLS, phrase, SKILLS, type Phrase } from "./narrative.ts";
+import { moonrise, SKILL_MARK } from "./skill.ts";
 import { spineRow } from "./spine-row.ts";
+import { SPINE_JOINS, SPINE_OPENS } from "./spine.ts";
 import { overallStatus, type CallStatus } from "./tool/activity.ts";
 import { attentionCounts, formatDuration, labelClip } from "./tool/presentation.ts";
 import { fitSummary } from "./tool/summary.ts";
@@ -41,6 +44,8 @@ export interface LedgerCall {
     subjects?: readonly LedgerSubject[];
     /** The stage its owner names; the tool's own stage otherwise. */
     stage?: Stage;
+    /** What its subject is for, told beside it only on a row of its own in an opened list. */
+    about?: string;
     /** Outcome metadata the call's owner reports, already styled; it trails the row. */
     detail?: string;
     /** A shell call that keeps its command running in the background. */
@@ -56,6 +61,14 @@ export interface LedgerRow {
     calls: LedgerCall[];
 }
 
+/** Where a row stands in its stretch, which changes how some rows read. */
+export interface RowPlace {
+    /** The row starts its turn's spine, with nothing above for it to branch off. */
+    readonly opens?: boolean;
+    /** The row belongs to an opened list, which tells each call by itself. */
+    readonly listed?: boolean;
+}
+
 /** Marks how many times a repeated name came in a summary, such as `a.ts ×2`. */
 export const REPEAT_MARK = "×";
 
@@ -63,6 +76,9 @@ export const REPEAT_MARK = "×";
 const MIN_NAMES = 6;
 /** One of several names keeps to this width, so a long one leaves room for the next. */
 const NAME_WIDTH = 36;
+/** Sets what a name is about apart from the name. */
+const ABOUT_GAP = "  ";
+const SKILL_LABEL = "SKILL";
 
 /** A call that has not settled: it runs or waits on someone. */
 export const isLive = (status: CallStatus) => status === "running" || status === "waiting";
@@ -218,10 +234,15 @@ function rowNames(row: LedgerRow, subjects: readonly LedgerSubject[]): Named[] {
  * Names joined within `width`, such as `a.ts ×2, b.ts, +3`; `+3` counts what did not fit. Among
  * names that worked, the ones that failed stand out, or the count that hides one does.
  */
-function fitNames(theme: Theme, names: readonly Named[], width: number): string {
+function fitNames(
+    theme: Theme,
+    names: readonly Named[],
+    width: number,
+    paint = (text: string) => theme.fg("muted", text),
+): string {
     const mixed = names.some(({ failed }) => !failed);
     const tint = (failed: boolean, text: string) =>
-        theme.fg(failed && mixed ? "error" : "muted", text);
+        failed && mixed ? theme.fg("error", text) : paint(text);
     const told = (shown: readonly Named[], limit: number) =>
         shown
             .map(({ name, count, failed }) => {
@@ -235,7 +256,8 @@ function fitNames(theme: Theme, names: readonly Named[], width: number): string 
         const hidden = names.slice(shown);
         const total = hidden.reduce((sum, { count }) => sum + count, 0);
         const failed = hidden.some((name) => name.failed);
-        return total ? `${theme.fg("muted", ", ")}${tint(failed, `+${total}`)}` : "";
+        const color = failed && mixed ? "error" : "muted";
+        return total ? `${theme.fg("muted", ", ")}${theme.fg(color, `+${total}`)}` : "";
     };
     for (let shown = names.length; shown > 1; shown--) {
         const text = `${told(names.slice(0, shown), NAME_WIDTH)}${rest(shown)}`;
@@ -294,10 +316,56 @@ function rowStatus(row: LedgerRow, subjects: readonly LedgerSubject[]): CallStat
     return first && statuses.every((status) => status === first) ? first : "done";
 }
 
+/**
+ * Skills told as a voice that joins the turn, ` ├─ SKILL ✦ commit, test-writer`: they steer the
+ * work rather than do any. The words stay grey until a skill has loaded, then rise into moonlight.
+ */
+function skillLine(theme: Theme, row: LedgerRow, width: number, place: RowPlace): string {
+    const status = rowStatus(row, []);
+    const loaded = status === "done";
+    const lead = place.opens ? SPINE_OPENS : SPINE_JOINS;
+    const [node, ...label] = loaded
+        ? moonrise(theme, [lead, SKILL_LABEL, SKILL_MARK])
+        : status === "failed"
+          ? [
+                theme.fg("accent", lead),
+                theme.bold(theme.fg("error", `${SKILL_LABEL} ${FAILED_NODE}`)),
+            ]
+          : [
+                theme.fg("border", lead),
+                theme.bold(theme.fg("muted", `${SKILL_LABEL} ${SKILL_MARK}`)),
+            ];
+    const paint = loaded
+        ? (text: string) => theme.bold(inkText(theme, text))
+        : (text: string) => theme.fg("muted", text);
+    const about = (place.listed && row.calls[0]?.about) || "";
+    return spineRow(
+        {
+            node: node!,
+            label: label.join(" "),
+            names: (room) => {
+                const told = fitNames(theme, rowNames(row, []), room, paint);
+                const spare = room - visibleWidth(told) - visibleWidth(ABOUT_GAP);
+                if (!about || spare < MIN_NAMES) return told;
+                return `${told}${ABOUT_GAP}${theme.fg("dim", fitSummary(about, spare, 0))}`;
+            },
+            right: rowMeta(theme, row, []),
+            spoken: true,
+        },
+        width,
+    );
+}
+
 /** One ledger row on the spine: ` ● Verb N noun  names`, with its outcome flush right. */
-export function ledgerLine(theme: Theme, row: LedgerRow, width: number): string {
+export function ledgerLine(
+    theme: Theme,
+    row: LedgerRow,
+    width: number,
+    place: RowPlace = {},
+): string {
     const { calls, live } = row;
     const kind = row.phrase;
+    if (kind === SKILLS) return skillLine(theme, row, width, place);
     const subjects = rowSubjects(calls);
     // The row takes the stage of its thread or the one its calls share; mixed calls stay ink.
     const stage =

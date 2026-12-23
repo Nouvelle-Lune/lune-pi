@@ -4,7 +4,8 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { activityCalls } from "../src/renderer/activity-card.ts";
-import { CALLS, toldPhrase } from "../src/renderer/narrative.ts";
+import { CALLS, SKILLS, toldPhrase } from "../src/renderer/narrative.ts";
+import { createPalette } from "../src/palette.ts";
 import {
     ledgerLine,
     ledgerRows,
@@ -12,7 +13,7 @@ import {
     REPEAT_MARK,
     type LedgerCall,
 } from "../src/renderer/ledger.ts";
-import { stageText, type Stage } from "../src/ui/style.ts";
+import { inkText, moonlightColor, stageText, type Stage } from "../src/ui/style.ts";
 
 function theme() {
     initTheme("dark");
@@ -432,4 +433,59 @@ test("names stay muted when every one failed, since the node and outcome tell it
         assert.ok(actual.includes(paint.fg("muted", name)), actual);
         assert.ok(!actual.includes(paint.fg("error", name)), actual);
     }
+});
+
+const skill = (name: string, extra: Partial<LedgerCall> = {}) =>
+    call("read", name, { phrase: SKILLS, ...extra });
+const skillRow = (calls: LedgerCall[], width = 100, place = {}) => {
+    const paint = createPalette("pi-core-dark", theme());
+    const [row] = ledgerRows(calls);
+    return { paint, painted: ledgerLine(paint, row!, width, place) };
+};
+
+test("loaded skills share a row whose lead rises from the accent to full moonlight", () => {
+    const { paint, painted } = skillRow([skill("commit"), skill("test-writer")]);
+    const bold = (char: string, fg: ReturnType<typeof moonlightColor>) =>
+        paint.style(char, { fg, bold: true });
+
+    assert.equal(plain(painted), " ├─ SKILL ✦ commit, test-writer");
+    assert.notDeepEqual(moonlightColor(paint), paint.colors.accent);
+    assert.ok(painted.startsWith(` ${bold("├", paint.colors.accent)}`), painted);
+    assert.ok(painted.includes(bold("✦", moonlightColor(paint))), painted);
+    assert.ok(painted.includes(paint.bold(inkText(paint, "commit"))), painted);
+    assert.equal(
+        plain(skillRow([skill("commit")], 100, { opens: true }).painted),
+        " ╭─ SKILL ✦ commit",
+    );
+});
+
+test("a loading skill stays grey, without the moonlight", () => {
+    const { paint, painted } = skillRow([skill("commit", { status: "running" })]);
+    assert.equal(plain(painted), " ├─ SKILL ✦ commit");
+    assert.ok(painted.startsWith(` ${paint.fg("border", "├─")} `), painted);
+    assert.ok(painted.includes(paint.bold(paint.fg("muted", "SKILL ✦"))), painted);
+    assert.ok(painted.includes(paint.fg("muted", "commit")), painted);
+});
+
+test("a failed skill turns its star into a cross on an accent lead, and one failure among loaded ones reddens its name", () => {
+    const failed = skill("deploy", { status: "failed" });
+    const alone = skillRow([failed]);
+    assert.match(plain(alone.painted), /^ ├─ SKILL ✕ deploy +failed$/);
+    assert.ok(alone.painted.startsWith(` ${alone.paint.fg("accent", "├─")} `), alone.painted);
+    assert.ok(alone.painted.includes(alone.paint.bold(alone.paint.fg("error", "SKILL ✕"))));
+    assert.ok(alone.painted.includes(alone.paint.fg("muted", "deploy")), alone.painted);
+
+    const mixed = skillRow([skill("commit"), failed]);
+    assert.match(plain(mixed.painted), /^ ├─ SKILL ✦ commit, deploy +1 failed$/);
+    assert.ok(mixed.painted.includes(mixed.paint.fg("error", "deploy")), mixed.painted);
+});
+
+test("only a listed skill row tells what the skill is for, cut to the width", () => {
+    const calls = [skill("commit", { about: "Commit the repository changes with a message" })];
+    assert.equal(plain(skillRow(calls).painted), " ├─ SKILL ✦ commit");
+
+    const { paint, painted } = skillRow(calls, 40, { listed: true });
+    assert.match(plain(painted), /^ ├─ SKILL ✦ commit {2}Commit the .*…$/);
+    assert.ok(visibleWidth(painted) <= 40, painted);
+    assert.ok(painted.includes(paint.fg("dim", plain(painted).split("commit  ")[1]!)), painted);
 });

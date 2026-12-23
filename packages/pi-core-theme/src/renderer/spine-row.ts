@@ -23,20 +23,26 @@ export interface SpineRow {
     readonly names?: (room: number) => string;
     /** Outcome metadata, flush right. */
     readonly right?: string;
+    /** The names follow the label as a voice's words do, out of the column other rows share. */
+    readonly spoken?: boolean;
 }
 
 /**
  * A step on the spine: ` ● Read 3 files     a, b, c        1 failed`. The names give way before the
  * label or the outcome; `width` is the whole row with its gutter, without any hint it trails.
  */
-export function spineRow({ node, label, names, right = "" }: SpineRow, width: number): string {
+export function spineRow(
+    { node, label, names, right = "", spoken = false }: SpineRow,
+    width: number,
+): string {
     const head = ` ${node} ${label}`;
     const labelWidth = visibleWidth(head) - SPINE_GUTTER;
-    const padding = width >= COLUMNS_FROM ? Math.max(0, LABEL_WIDTH - labelWidth) : 0;
+    const padding = width >= COLUMNS_FROM && !spoken ? Math.max(0, LABEL_WIDTH - labelWidth) : 0;
+    const between = " ".repeat(padding) + (spoken ? " " : GAP);
     const rightWidth = right ? visibleWidth(GAP) + visibleWidth(right) : 0;
-    const room = width - visibleWidth(head) - padding - visibleWidth(GAP) - rightWidth;
+    const room = width - visibleWidth(head) - visibleWidth(between) - rightWidth;
     const told = room > 0 ? (names?.(room) ?? "") : "";
-    const left = told ? `${head}${" ".repeat(padding)}${GAP}${told}` : head;
+    const left = told ? `${head}${between}${told}` : head;
     if (!right) return truncateToWidth(left, width, ELLIPSIS);
     const gap = width - visibleWidth(left) - visibleWidth(right);
     if (gap < visibleWidth(GAP)) return truncateToWidth(`${left}${GAP}${right}`, width, ELLIPSIS);

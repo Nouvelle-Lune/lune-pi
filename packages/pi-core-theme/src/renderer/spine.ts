@@ -1,8 +1,10 @@
 import {
     AssistantMessageComponent,
     CustomMessageComponent,
+    SkillInvocationMessageComponent,
     ToolExecutionComponent,
     UserMessageComponent,
+    type ParsedSkillBlock,
     type Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -21,6 +23,10 @@ import { runExtent } from "./thinking-content.ts";
 /** Three columns: leading space, rail or moon glyph, trailing space (` ◐ `, ` │ `, ` ╰─`, `   `). */
 export const SPINE_GUTTER = 3;
 export const SPINE_INDENT = "   ";
+
+/** Where a voice starts the spine, and where one joins it. */
+export const SPINE_OPENS = "╭─";
+export const SPINE_JOINS = "├─";
 
 /** Opens a turn, in the place its rail starts from. */
 export const OPENING_MOON = "◐";
@@ -87,19 +93,27 @@ export class SpineConnector implements Component {
     }
 }
 
-/** Pi's gap above a user message; the rail of a turn that the message joins runs on through it. */
+/** Pi's blank row, the rail of a turn running on through it, or no row at all. */
+export type SpineGapKind = "blank" | "rail" | "closed";
+
+/**
+ * Pi's gap above a user message. The rail of a turn that the message joins runs on through it, and
+ * it closes above words that go on from the skill they were sent with.
+ */
 export class SpineGap extends Spacer {
     private readonly getTheme: () => Theme;
-    private readonly joined: () => boolean;
+    private readonly kind: () => SpineGapKind;
 
-    constructor(getTheme: () => Theme, joined: () => boolean) {
+    constructor(getTheme: () => Theme, kind: () => SpineGapKind) {
         super(1);
         this.getTheme = getTheme;
-        this.joined = joined;
+        this.kind = kind;
     }
 
     override render(width: number): ReturnType<Spacer["render"]> {
-        if (width <= 0 || !this.joined()) return super.render(width);
+        const kind = this.kind();
+        if (kind === "closed") return [];
+        if (width <= 0 || kind === "blank") return super.render(width);
         return [truncateToWidth(spineRail(this.getTheme()), width, "")];
     }
 }
@@ -274,12 +288,27 @@ function closesTurn(message: AssistantMessage): boolean {
     return stopNotice(message) || !message.content.some((block) => block.type === "toolCall");
 }
 
+/** The skill a `/skill:name` message called; Pi keeps the field private. */
+export function calledSkill(message: SkillInvocationMessageComponent): ParsedSkillBlock {
+    return (message as unknown as { skillBlock: ParsedSkillBlock }).skillBlock;
+}
+
+/** Whether a component is the user speaking. Only a narrative transcript tells `/skill:name` so. */
+function asks(component: Component): boolean {
+    return (
+        component instanceof UserMessageComponent ||
+        (narrative() && component instanceof SkillInvocationMessageComponent)
+    );
+}
+
 /** Tracks opening vs continuation spine roles across a transcript container's children. */
 export class SpineTracker {
     private readonly roles = new WeakMap<Component, SpineRole>();
     private readonly leads = new WeakMap<Component, ThoughtLead | undefined>();
     private readonly joined = new WeakSet<Component>();
     private readonly messageRows = new WeakMap<Component, number>();
+    private readonly skills = new WeakMap<Component, SkillInvocationMessageComponent>();
+    private readonly words = new WeakMap<Component, UserMessageComponent>();
     private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
     private version = 0;
 
@@ -311,6 +340,21 @@ export class SpineTracker {
         return narrative() && this.joined.has(message);
     }
 
+    /** The `/skill:name` call a user message holds the words of, which is told right above it. */
+    skillOf(message: Component): SkillInvocationMessageComponent | undefined {
+        return narrative() ? this.skills.get(message) : undefined;
+    }
+
+    /** The words sent with a `/skill:name` call. */
+    wordsOf(skill: Component): UserMessageComponent | undefined {
+        return this.words.get(skill);
+    }
+
+    /** Whether a component is where a message of the user's starts. */
+    heads(component: Component): boolean {
+        return asks(component) && !this.skillOf(component);
+    }
+
     /** Whether a turn's spine starts at a component, rather than one that sits on no spine. */
     opens(component: Component): boolean {
         return this.roles.get(component)?.continued === false;
@@ -338,8 +382,19 @@ export class SpineTracker {
         let open = false;
         // Whether Pi cut the last message short, so the calls it left behind go nowhere.
         let cut = false;
+        // The skill just called, when Pi puts the words sent with it next.
+        let called: SkillInvocationMessageComponent | undefined;
         parent.children.forEach((child, index) => {
             this.places.set(child, { parent, index });
+            if (child instanceof UserMessageComponent) {
+                if (called) {
+                    this.skills.set(child, called);
+                    this.words.set(called, child);
+                } else this.skills.delete(child);
+            }
+            if (child instanceof SkillInvocationMessageComponent)
+                called = calledSkill(child).userMessage ? child : undefined;
+            else if (!(child instanceof Spacer)) called = undefined;
             if (child instanceof AssistantMessageComponent) {
                 this.leads.set(child, lead);
                 const message = (child as unknown as { lastMessage?: AssistantMessage })
@@ -350,7 +405,7 @@ export class SpineTracker {
                 open = !cut && !closesTurn(message);
             } else if (child instanceof ToolExecutionComponent || inRound(child)) {
                 open = !cut;
-            } else if (child instanceof UserMessageComponent) {
+            } else if (asks(child)) {
                 if (!open) lead = undefined;
                 if (this.joined.has(child) === open) return;
                 if (open) this.joined.add(child);
@@ -384,7 +439,7 @@ export class SpineTracker {
             asked = undefined;
         };
         for (const child of parent.children) {
-            if (child instanceof UserMessageComponent) {
+            if (asks(child)) {
                 // A message that joins a turn steers it instead of opening one.
                 if (!this.joins(child)) {
                     inTurn = false;

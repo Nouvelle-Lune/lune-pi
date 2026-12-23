@@ -27,7 +27,7 @@ export const RESULT_MARK = "⎿";
 // A running call waxes through the moon; settled calls are full or new moons.
 const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
 const DONE_MARK = "●";
-const FAILED_NODE = "✕";
+export const FAILED_NODE = "✕";
 
 // Running is neutral: stage hues name the action, and only outcomes get semantic color.
 function statusColor(status: CallStatus) {
@@ -84,7 +84,7 @@ const SURFACE_FALLBACK: Readonly<Record<Surface, ThemeBg>> = {
     surfaceRaised: "userMessageBg",
     surfaceActive: "selectedBg",
 };
-const CHROME_VARS = ["ink", "controlBorder"] as const;
+const CHROME_VARS = ["ink", "controlBorder", "phase5"] as const;
 type ChromeVar = (typeof CHROME_VARS)[number];
 type PaletteVar = Stage | Surface | ChromeVar;
 const paletteVars = new Map<string, Partial<Record<PaletteVar, Color>>>(
@@ -108,6 +108,11 @@ export function inkColor(theme: Theme): Color {
 
 export function inkText(theme: Theme, text: string): string {
     return theme.style(text, { fg: inkColor(theme) });
+}
+
+/** Full moonlight, the brightest phase of a palette's moon. */
+export function moonlightColor(theme: Theme): Color {
+    return paletteVar(theme, "phase5") ?? theme.colors.text;
 }
 
 export function controlBorderColor(theme: Theme): Color {

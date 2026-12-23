@@ -152,6 +152,8 @@ const THINGS = (...told: Parameters<typeof words>): Phrase => ({
     ...words(...told),
     distinct: true,
 });
+/** A read that loads a skill, which its row tells apart from the files read. */
+export const SKILLS: Phrase = THINGS("Loaded", "Loading", "skill");
 const QUESTIONS = (done: string, live: string) => words(done, live, "question");
 const NOTES = (done: string, live: string) => words(done, live, "memory note");
 /** A bash call that leaves its command running starts a shell rather than running a command. */
