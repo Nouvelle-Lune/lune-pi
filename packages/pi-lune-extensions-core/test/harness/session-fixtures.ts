@@ -91,11 +91,12 @@ export function sessionInfo(overrides: Partial<LocalSession> = {}): LocalSession
         path: "/sessions/s.jsonl",
         id: "01a14931-31bb-7000-8000-000000000001",
         cwd: "/work/project",
+        name: undefined,
         created: new Date("2026-01-01T00:00:00Z"),
         modified: new Date("2026-01-01T01:00:00Z"),
         messageCount: 2,
-        firstMessage: "first message",
-        allMessagesText: "first message",
+        firstRequest: "",
+        lastRequest: "",
         ...overrides,
     };
 }

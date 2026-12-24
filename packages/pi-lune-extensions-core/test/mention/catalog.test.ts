@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
 import { PiSessions } from "../../src/mention/pi.ts";
+import { SessionStore } from "../../src/mention/session-store.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
 const day = (n: number) => Date.parse(`2026-02-${String(n).padStart(2, "0")}T00:00:00.000Z`);
@@ -36,6 +37,21 @@ async function fixture(t: TestContext) {
 const silent = () => assert.fail("no background error");
 const ids = (sessions: readonly { id: string }[]) => sessions.map((session) => session.id);
 
+/** What the list shares with listAll, plus the requests; each fixture has a single prompt. */
+const listed = (sessions: Awaited<ReturnType<typeof SessionManager.listAll>>) =>
+    sessions.map(({ path, id, cwd, name, created, modified, messageCount, firstMessage }) => ({
+        source: "pi",
+        path,
+        id,
+        cwd,
+        name,
+        created,
+        modified,
+        messageCount,
+        firstRequest: firstMessage,
+        lastRequest: firstMessage,
+    }));
+
 test("a custom store lists the same sessions as SessionManager.listAll, newest activity first", async (t) => {
     const { customDir, write } = await fixture(t);
     await write(customDir, "sess-old-00000001", 3);
@@ -55,11 +71,33 @@ test("a custom store lists the same sessions as SessionManager.listAll, newest a
     const actual = await catalog.list();
 
     assert.deepEqual(ids(actual), ["sess-new-00000002", "sess-mid-00000003", "sess-old-00000001"]);
-    assert.deepEqual(
-        actual,
-        expected.map((session) => ({ ...session, source: "pi" })),
-    );
+    assert.deepEqual(actual, listed(expected));
     assert.equal(actual[0]!.name, "Named");
+    const texts = new Map<string, string>();
+    const signal = new AbortController().signal;
+    for (const file of await new PiSessions(customDir).list(signal)) {
+        texts.set(file.path, (await file.read(signal))!.text);
+    }
+    assert.deepEqual(
+        texts,
+        new Map(expected.map((session) => [session.path, session.allMessagesText])),
+    );
+});
+
+test("a Pi session keeps its first request and its newest telling one", async (t) => {
+    const { customDir, write } = await fixture(t);
+    await write(customDir, "sess-ask-00000001", 1, (file) => {
+        file.user("please rework the retry logic of the uploader");
+        file.assistant("an assistant answer that is long enough to tell");
+        file.user("commit it");
+    });
+    const catalog = new SessionCatalog(customDir, silent);
+    t.after(() => catalog.dispose());
+
+    const [actual] = await catalog.list();
+
+    assert.equal(actual!.firstRequest, "hello sess-ask-00000001");
+    assert.equal(actual!.lastRequest, "please rework the retry logic of the uploader");
 });
 
 test("a project folder of the default store lists every project, like listAll", async (t) => {
@@ -75,10 +113,7 @@ test("a project folder of the default store lists every project, like listAll", 
     const actual = await catalog.list();
 
     assert.deepEqual(ids(actual), ["proj-b-00000000002", "proj-a-00000000001"]);
-    assert.deepEqual(
-        actual,
-        expected.map((session) => ({ ...session, source: "pi" })),
-    );
+    assert.deepEqual(actual, listed(expected));
 });
 
 test("an empty session directory lists every project of the default store", async (t) => {
@@ -255,11 +290,13 @@ test("a background failure after dispose is not reported", async (t) => {
     assert.deepEqual(errors, []);
 });
 
+/** A session whose answer holds a word that its title does not. */
+const withNeedle = (file: SessionFile) => file.assistant("needle");
+
 test("each reload asks for the budget again, so a changed value applies to the next load", async (t) => {
     const { customDir, write } = await fixture(t);
-    await write(customDir, "sess-old-00000001", 1);
-    await write(customDir, "sess-mid-00000002", 2);
-    await write(customDir, "sess-new-00000003", 3);
+    await write(customDir, "sess-old-00000001", 1, withNeedle);
+    await write(customDir, "sess-new-00000002", 2, withNeedle);
     let budget = 64 * 1024 * 1024;
     let asked = 0;
     const catalog = new SessionCatalog(customDir, silent, async () => {
@@ -267,48 +304,63 @@ test("each reload asks for the budget again, so a changed value applies to the n
         return budget;
     });
     t.after(() => catalog.dispose());
+    const load = async () => ({
+        listed: ids(await catalog.reload()),
+        found: ids(catalog.search("needle", undefined)),
+    });
 
-    const roomy = await catalog.reload();
-    // Smaller than any entry: the first file over the budget ends the walk.
+    const roomy = await load();
+    // Smaller than any session's text.
     budget = 1;
-    const cramped = await catalog.reload();
+    const cramped = await load();
     budget = 64 * 1024 * 1024;
-    const restored = await catalog.reload();
+    const restored = await load();
 
-    assert.deepEqual(ids(roomy), ["sess-new-00000003", "sess-mid-00000002", "sess-old-00000001"]);
-    assert.deepEqual(ids(cramped), []);
-    assert.deepEqual(ids(restored), ids(roomy));
+    const all = ["sess-new-00000002", "sess-old-00000001"];
+    assert.deepEqual(roomy, { listed: all, found: all });
+    assert.deepEqual(cramped, { listed: all, found: [] });
+    assert.deepEqual(restored, { listed: all, found: all });
     assert.equal(asked, 3);
 });
 
-test("a changed text limit applies on reload and restores text from an unchanged session file", async (t) => {
-    const { customDir } = await fixture(t);
-    const file = new SessionFile("text-limit-000001", "/work/project");
-    file.user("abc😀def");
-    file.assistant("later searchable text");
-    await writeFile(
-        path.join(customDir, "2026-01-01T00-00-00-000Z_text-limit-000001.jsonl"),
-        file.jsonl(),
-    );
-    let limit = 4;
-    const catalog = new SessionCatalog(
-        customDir,
-        silent,
-        async () => 1024 * 1024,
-        async () => limit,
-    );
+test("search leaves out the running session and sessions without messages", async (t) => {
+    const { customDir, write } = await fixture(t);
+    await write(customDir, "sess-running-0001", 3);
+    await write(customDir, "sess-kept-00000002", 2);
+    const empty = new SessionFile("sess-empty-0000003", "/work/empty");
+    await writeFile(path.join(customDir, "empty.jsonl"), empty.jsonl());
+    const catalog = new SessionCatalog(customDir, silent);
     t.after(() => catalog.dispose());
+    const sessions = await catalog.reload();
+    const running = sessions.find((session) => session.id === "sess-running-0001")!.path;
 
-    const small = await catalog.reload();
-    limit = 100;
-    const cached = await catalog.list();
-    const large = await catalog.reload();
+    assert.equal(sessions.length, 3);
+    for (const query of ["", "sess", "hello"]) {
+        assert.deepEqual(ids(catalog.search(query, running)), ["sess-kept-00000002"], query);
+    }
+});
 
-    assert.equal(small[0]!.firstMessage, "abc");
-    assert.equal(small[0]!.allMessagesText, "abc");
-    assert.strictEqual(cached, small);
-    assert.equal(large[0]!.firstMessage, "abc😀def");
-    assert.match(large[0]!.allMessagesText, /later searchable text/);
+test("a failing search or excerpt returns nothing and is reported once", async (t) => {
+    const { customDir, write } = await fixture(t);
+    await write(customDir, "sess-one-000000001");
+    const errors: unknown[] = [];
+    const catalog = new SessionCatalog(customDir, (error) => errors.push(error));
+    t.after(() => catalog.dispose());
+    const [session] = await catalog.reload();
+    const fail = () => {
+        throw new Error("unreadable");
+    };
+    t.mock.method(SessionStore.prototype, "search", fail);
+    t.mock.method(SessionStore.prototype, "excerpt", fail);
+
+    const actual = [
+        catalog.search("hello", undefined),
+        catalog.excerpt(session!, "hello"),
+        catalog.search("hello", undefined),
+    ];
+
+    assert.deepEqual(actual, [[], undefined, []]);
+    assert.equal(errors.length, 1);
 });
 
 test("a budget that rejects falls back to the default size without reporting an error", async (t) => {

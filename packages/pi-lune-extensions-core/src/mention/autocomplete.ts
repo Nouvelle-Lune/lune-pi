@@ -1,7 +1,11 @@
-import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
+import {
+    sliceByColumn,
+    visibleWidth,
+    type AutocompleteItem,
+    type AutocompleteProvider,
+} from "@earendil-works/pi-tui";
 import type { SessionCatalog } from "./catalog.ts";
 import { mentionToken } from "./mention.ts";
-import { prepareSearch, searchSessions } from "./search.ts";
 import { SOURCE_NAMES, type LocalSession } from "./session.ts";
 import { formatAge, projectName, SEPARATOR, sessionTitle, TOKEN_BOUNDARY } from "./text.ts";
 
@@ -13,6 +17,8 @@ const SOURCE_TAG_WIDTH = Math.max(...Object.keys(SOURCE_NAMES).map((source) => s
 const SESSION_ROWS = 3;
 /** Rows for `@@query`; the search itself covers every local session. */
 const SESSION_LIST_ROWS = 50;
+/** A longer title is cut to this when text follows it, so that a narrow terminal shows both. */
+const TITLE_COLUMNS = 36;
 /** An `@` at a word start, up to the cursor. A quote after it is pi's quoted path syntax. */
 const AT_WORD = new RegExp(`${TOKEN_BOUNDARY}(@(?:(?!${SEPARATOR})[^"])*)$`, "u");
 
@@ -42,14 +48,13 @@ export interface MentionAutocompleteOptions {
 
 /**
  * `@query` lists matching sessions with pi's own file matches, and `@@keywords` lists sessions
- * only, found by keyword search (see searchSessions). Everything that is not an `@` token goes
+ * only, found by keyword search (see rankSessions). Everything that is not an `@` token goes
  * to the provider underneath.
  *
  * A plain `@` never waits for the session list: its rows come from what the catalog has read,
  * so file matches are not delayed. `@@` lists nothing but sessions, and the editor asks again
- * only on a keystroke, so before the first load it waits for that load, and for the search
- * index of a list read for the first time, instead of answering empty. The editor aborts a
- * pending request on the next keystroke, which ends the wait.
+ * only on a keystroke, so before the first load it waits for that load instead of answering
+ * empty. The editor aborts a pending request on the next keystroke, which ends the wait.
  *
  * The editor asks again on every key while its list is open, so a space continues the `@@`
  * keywords. Once the list closes, a space no longer opens it; Tab does. A later word that
@@ -69,10 +74,11 @@ export function createMentionAutocomplete(
         sessions: readonly LocalSession[],
         matches: readonly LocalSession[],
         limit: number,
+        keywords = "",
     ) => {
         const now = Date.now();
         return matches.slice(0, limit).map((session) => {
-            const item = sessionItem(session, sessions, now);
+            const item = sessionItem(session, sessions, now, keywords, options.catalog);
             sessionRows.add(item);
             return item;
         });
@@ -106,11 +112,9 @@ export function createMentionAutocomplete(
                 await options.catalog.whenLoaded(request.signal);
                 if (request.signal.aborted) return null;
                 const sessions = options.catalog.snapshot();
-                await prepareSearch(sessions, request.signal);
-                if (request.signal.aborted) return null;
                 const query = keywords.slice(SESSION_TRIGGER.length);
-                const matches = searchSessions(sessions, query, options.currentSessionFile);
-                const items = sessionItems(sessions, matches, SESSION_LIST_ROWS);
+                const matches = options.catalog.search(query, options.currentSessionFile);
+                const items = sessionItems(sessions, matches, SESSION_LIST_ROWS, query);
                 return items.length > 0 ? { items, prefix: keywords } : null;
             }
             if (!prefix) return current.getSuggestions(lines, cursorLine, cursorCol, request);
@@ -215,17 +219,39 @@ function matchRank(session: LocalSession, needle: string): number {
     return search.project.includes(needle) || search.source.includes(needle) ? 1 : 0;
 }
 
-/** Source, age and project fill pi's label column, which leaves the wide one for the title. */
+/**
+ * Source, age and project fill pi's label column, which leaves the wide one for the title and
+ * what tells the session apart: the text the keywords matched, or else the newest request.
+ */
 function sessionItem(
     session: LocalSession,
     sessions: readonly LocalSession[],
     now: number,
+    keywords: string,
+    catalog: SessionCatalog,
 ): AutocompleteItem {
     const source = `[${session.source}]`.padEnd(SOURCE_TAG_WIDTH);
     const age = formatAge(now - session.modified.getTime()).padStart(3);
+    let description: string | undefined;
     return {
         value: mentionToken(session, sessions),
         label: `${source} ${age}  ${projectName(session)}`,
-        description: sessionTitle(session),
+        // The list reads this for its visible rows only, and finding the matched text reads the
+        // whole session, so that is left until a row shows.
+        get description() {
+            return (description ??= rowText(session, keywords, catalog));
+        },
     };
+}
+
+function rowText(session: LocalSession, keywords: string, catalog: SessionCatalog): string {
+    const title = sessionTitle(session);
+    const wide = visibleWidth(title) > TITLE_COLUMNS;
+    const excerpt = catalog.excerpt(session, keywords);
+    // The keywords can be in the part of the title that a cut would hide.
+    if (excerpt === undefined && keywords.trim() && wide) return title;
+    const detail = excerpt ?? session.lastRequest;
+    if (!detail || detail === title) return title;
+    const short = wide ? `${sliceByColumn(title, 0, TITLE_COLUMNS - 1, true).trimEnd()}…` : title;
+    return `${short} › ${detail}`;
 }

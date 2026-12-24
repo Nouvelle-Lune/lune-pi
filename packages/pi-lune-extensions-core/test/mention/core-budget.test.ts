@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -11,9 +11,12 @@ import { isolateExternalSessions, SessionFile } from "../harness/session-fixture
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
-/** Enough 9000-character sessions that one MB cannot index all of them but two MB can. */
-const SESSIONS = 80;
+/** Three sessions of this much text each: 1 MB holds only the newest, 2 MB holds all. */
+const SESSIONS = 3;
+const SESSION_CHARACTERS = 600_000;
 const sessionId = (n: number) => `s${String(n).padStart(3, "0")}-0000000000000`;
+/** In the answer, so that no title or project holds it. */
+const needle = (n: number) => `needle${n}`;
 
 async function startCore(t: TestContext) {
     const sandbox = await createSettingsSandbox({ prefix: "lune-core-budget-" });
@@ -33,11 +36,12 @@ async function startCore(t: TestContext) {
     for (let n = 1; n <= SESSIONS; n++) {
         const file = new SessionFile(sessionId(n), "/work");
         // The newest activity belongs to the highest number.
-        file.message({ role: "user", content: "x".repeat(9_000), timestamp: Date.UTC(2026, 0, n) });
-        await writeFile(
-            path.join(projectDir, `2026-01-01T00-00-00-000Z_${sessionId(n)}.jsonl`),
-            file.jsonl(),
-        );
+        file.message({ role: "user", content: "question", timestamp: Date.UTC(2026, 0, n) });
+        file.assistant(`${"x ".repeat(SESSION_CHARACTERS / 2)}${needle(n)}`);
+        const target = path.join(projectDir, `2026-01-01T00-00-00-000Z_${sessionId(n)}.jsonl`);
+        await writeFile(target, file.jsonl());
+        // The budget goes to the files modified last.
+        await utimes(target, new Date(Date.UTC(2026, 0, n)), new Date(Date.UTC(2026, 0, n)));
     }
 
     const handlers = new Map<string, Handler[]>();
@@ -95,51 +99,29 @@ async function startCore(t: TestContext) {
             force: false,
         });
     };
-    return { sandbox, start, mentions, notices, projectDir, search };
+    return { sandbox, start, mentions, notices, search };
 }
 
-test("Core's cache size setting limits the mentionable sessions to the newest that fit, and a change applies at the next session start", async (t) => {
+test("Core's cache size setting limits which sessions are searchable by message text, and a change applies at the next session start", async (t) => {
     const env = await startCore(t);
-    await env.sandbox.writeStored(coreSettings, "global", {
-        mention: { cacheSizeMB: 1, textLimit: 8000 },
+    const { settings } = await env.sandbox.acquire(coreSettings);
+    await settings.set("mention", { cacheSizeMB: 1 });
+    const observe = async () => ({
+        oldestFound: (await env.search(needle(1))) !== null,
+        newestFound: (await env.search(needle(SESSIONS))) !== null,
+        oldestMentioned: await env.mentions(1),
     });
 
     await env.start();
-    const small = { oldest: await env.mentions(1), newest: await env.mentions(SESSIONS) };
-    await env.sandbox.writeStored(coreSettings, "global", {
-        mention: { cacheSizeMB: 2, textLimit: 8000 },
-    });
+    const small = await observe();
+    await settings.set("mention", { cacheSizeMB: 2 });
+    const unchanged = await observe();
     await env.start();
-    const large = { oldest: await env.mentions(1), newest: await env.mentions(SESSIONS) };
+    const large = await observe();
 
-    assert.deepEqual(small, { oldest: false, newest: true });
-    assert.deepEqual(large, { oldest: true, newest: true });
-});
-
-test("Core's text setting makes later session text searchable after the next start", async (t) => {
-    const env = await startCore(t);
-    const file = new SessionFile("search-text-000001", "/work");
-    file.user("short question");
-    file.assistant("uniquesearchneedle");
-    await writeFile(
-        path.join(env.projectDir, "2026-01-01T00-00-00-000Z_search-text-000001.jsonl"),
-        file.jsonl(),
-    );
-    await env.sandbox.writeStored(coreSettings, "global", {
-        mention: { cacheSizeMB: 4, textLimit: 5 },
-    });
-
-    await env.start();
-    const clipped = await env.search("uniquesearchneedle");
-    await env.sandbox.writeStored(coreSettings, "global", {
-        mention: { cacheSizeMB: 4, textLimit: 100 },
-    });
-    await env.start();
-    const restored = await env.search("uniquesearchneedle");
-
-    assert.equal(clipped, null);
-    assert.deepEqual(
-        restored?.items.map((item) => item.value),
-        ["@session:search-text-0"],
-    );
+    const expectedSmall = { oldestFound: false, newestFound: true, oldestMentioned: true };
+    assert.deepEqual(small, expectedSmall);
+    assert.deepEqual(unchanged, expectedSmall);
+    assert.deepEqual(large, { oldestFound: true, newestFound: true, oldestMentioned: true });
+    assert.deepEqual(env.notices, []);
 });

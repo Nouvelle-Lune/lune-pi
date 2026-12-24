@@ -1,10 +1,17 @@
 import { date, jsonl, object, sessionId, string, textContent } from "./jsonl.ts";
-import type { ConversationMessage, ExternalSession } from "./session.ts";
-import { cleanBody, cleanLine } from "./text.ts";
+import {
+    spoken,
+    withoutRestatements,
+    type ConversationMessage,
+    type ExternalSession,
+} from "./session.ts";
+import { cleanBody } from "./text.ts";
 
 interface Entry {
     id: string;
     parent: string | null;
+    /** The entry written before this one, also across a compaction, where `parent` is null. */
+    previous: string | null;
     message?: ConversationMessage;
 }
 
@@ -51,7 +58,10 @@ export function parseClaudeSession(content: string, path: string): ExternalSessi
         const uuid = string(record.uuid, "entry.uuid");
         const parent =
             record.parentUuid === null ? null : string(record.parentUuid, "entry.parentUuid");
-        const entry: Entry = { id: uuid, parent };
+        const previous =
+            parent ??
+            (typeof record.logicalParentUuid === "string" ? record.logicalParentUuid : null);
+        const entry: Entry = { id: uuid, parent, previous };
         if (record.type === "user" || record.type === "assistant") {
             const message = object(record.message);
             const text = cleanBody(
@@ -106,6 +116,12 @@ export function parseClaudeSession(content: string, path: string): ExternalSessi
         cursor = entry.parent;
     }
     messages.reverse();
+    const said = new Set(withoutRestatements(everythingSaid(entries, leafId)));
+    // A file can start at a compaction whose preserved messages no older entry leads to.
+    const preserved = messages.filter(
+        (message) => message.role !== "summary" && !said.has(message),
+    );
+    const { text, counts } = spoken([...preserved, ...said]);
     return {
         session: {
             source: "claude",
@@ -115,13 +131,30 @@ export function parseClaudeSession(content: string, path: string): ExternalSessi
             created,
             modified,
             name: customTitle ?? aiTitle,
-            messageCount: messages.filter((message) => message.role !== "summary").length,
-            firstMessage: cleanLine(
-                messages.find((message) => message.role === "user")?.text ?? "",
-            ),
-            allMessagesText: messages.map((message) => message.text).join("\n"),
+            ...counts,
         },
+        text,
         messages,
         leafId,
     };
+}
+
+/**
+ * The messages up to the leaf as they were written, before any compaction moved or replaced
+ * them. An entry missing here only ends the walk: the session is still found by the rest.
+ */
+function everythingSaid(
+    entries: ReadonlyMap<string, Entry>,
+    leafId: string | null,
+): ConversationMessage[] {
+    const messages: ConversationMessage[] = [];
+    const visited = new Set<string>();
+    for (let cursor = leafId; cursor !== null && !visited.has(cursor); ) {
+        visited.add(cursor);
+        const entry = entries.get(cursor);
+        if (!entry) break;
+        if (entry.message) messages.push(entry.message);
+        cursor = entry.previous;
+    }
+    return messages.reverse();
 }

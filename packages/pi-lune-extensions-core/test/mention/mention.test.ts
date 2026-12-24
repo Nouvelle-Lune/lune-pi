@@ -153,10 +153,10 @@ test("cleanLine collapses all whitespace into single spaces", () => {
     assert.equal(cleanLine("  a\n\nb \t c  "), "a b c");
 });
 
-test("sessionTitle prefers the name, then the first message, then the id", () => {
-    assert.equal(sessionTitle(sessionInfo({ name: "Named", firstMessage: "first" })), "Named");
-    assert.equal(sessionTitle(sessionInfo({ firstMessage: "first\nline" })), "first line");
-    assert.equal(sessionTitle(sessionInfo({ id: "the-id", firstMessage: "" })), "the-id");
+test("sessionTitle prefers the name, then the first request, then the id", () => {
+    assert.equal(sessionTitle(sessionInfo({ name: "Named", firstRequest: "asked" })), "Named");
+    assert.equal(sessionTitle(sessionInfo({ firstRequest: "first\nline" })), "first line");
+    assert.equal(sessionTitle(sessionInfo({ id: "the-id" })), "the-id");
 });
 
 test("projectName is the last path segment of the working directory", () => {

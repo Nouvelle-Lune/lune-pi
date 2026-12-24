@@ -210,14 +210,20 @@ Core's Pi entry adds local Pi, Codex, Claude Code and Antigravity sessions to th
 completion list.
 
 The list after `@` starts with up to three local sessions from every project, newest first.
-Each row shows its source (`[pi]`, `[codex]`, `[claude]` or `[agy]`), age, project and title.
+Each row shows its source (`[pi]`, `[codex]`, `[claude]` or `[agy]`), age, project and title, then
+`›` and your newest request in that session. A session without a name is titled by your first
+request. Both show your own words: attached images, reference copies, expanded skills and tagged
+blocks are left out, and other absolute paths are cut to their last part. A short newest request
+such as `commit to dev` gives way to the newest longer one.
 Type after `@` to filter by source, title, project or id. Files whose name contains what you typed come before
 the sessions, so Tab still picks the file you typed. File matches are Pi's own.
 
 Type `@@` to list only sessions from all four tools together, newest first. Type keywords after
-it to search the source, title, project and message text of every session in the index; up to
-50 matches show, best first (BM25). Separate keywords with spaces. Every keyword must match, and
-a keyword also matches the longer words it starts, so the list narrows as you type. A keyword
+it to search the source, title, project and message text of every session; up to
+50 matches show, best first (BM25). Separate keywords with spaces. The list holds the sessions
+with every keyword; when there are none, it holds those with the most, if that is at least half.
+A keyword also matches the longer words it starts, so the list narrows as you type. When a keyword
+is only in the messages, the row shows that place instead of your newest request. A keyword
 that starts a session id puts that session first. Sessions with the keywords in their title,
 project or source come before sessions with them only in their messages, so `@@codex` lists
 Codex sessions first. A camel-case word is also found by its parts, and Chinese and Japanese
@@ -227,8 +233,8 @@ not a keyword, so it completes as usual.
 
 ```text
 继续这个 @@recap
-→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么
-  [claude]  6d  lune-recap       如果我把recap的焦点检测去掉会怎么样？
+→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么 › 把空闲时间改成可以在设置里配置
+  [claude]  6d  lune-dock        Dock item order › …move the recap item behind the shell item
 ```
 
 Picking a row inserts `@session:<id>` for Pi, `@codex:<id>` for Codex, `@claude:<id>` for
@@ -268,27 +274,31 @@ Core leaves both the original session file and the complete JSONL copy unchanged
 when Pi upgrades an older session format in memory. If an id matches no session or more than one, the
 prompt is not sent and your text returns to the editor.
 
-Core loads all four sources into its `SessionCatalog` when a session starts. It keeps what it
-read from each session file in `<agentDir>/lune-cache/session-index.json`, written owner-only
-because it holds the message text, and reads a file again only when its inode, size or
-modification time changed. Because every load reads the whole index and every change rewrites
-it, the index holds at most 4 MB by default: session files are taken newest first by
-modification time until the next one does not fit. Older sessions are neither read nor listed,
-and a typed reference to one is not found. Open `/lune-core-settings`, then **Core › Mention**,
-to configure **Session cache size** (1 to 64 MB) and **Session text limit** (a positive integer,
-defaulting to 8,000 characters). The text limit applies separately to each session's first
-message and searchable message text, so `@@` searches only those retained characters. Both
-settings are global and apply at the next load of the list; other running Pi processes read
-them again when their next session starts. Changing the text limit rebuilds the cached text,
-so increasing it makes more text searchable. Otherwise Pi sessions get the same fields as
-Pi's `SessionManager.listAll()`. A new index or a changed text limit reads every file that
-fits; with large session stores it can take a few seconds.
-An unreadable index is reported and rebuilt from the session files. Lookups use the list and
-reload it in the background when it is older than one minute, so a new session can take up to
-a minute to appear. A plain `@` never waits for the list. `@@` lists only sessions, so it waits
-for the first load, and your next keystroke ends that wait. Before it searches a list for the
-first time, `@@` also indexes the words of the new and changed sessions in short slices, so
-typing does not stop. That word index is kept in memory only.
+Core loads all four sources into its `SessionCatalog` when a session starts. It stores what it
+read from each session file in the SQLite database `<agentDir>/lune-cache/session-index.db`, which
+all Pi processes share, and reads a file again only when its inode, size or modification time
+changed. The database and its log files are owner-only, because they hold the message text. Only
+the list is held in memory; `@@` searches the database. The first start reads every session file,
+which can take several seconds with large session stores.
+
+The searchable text is the whole conversation, including what a compaction later replaced with a
+summary, but no tool output. The database mirrors the session files, so it grows only with them: a
+changed session replaces its entry, and a deleted session file takes its entry along. Its size is
+bounded as well: `@@` searches the message text of the newest sessions, up to 256 MB in total by
+default, and the database takes about 1.5 times as much disk space. Older sessions stay listed and
+are found by title, project and source; only their message text is left out. Open
+`/lune-core-settings`, then **Core › Mention**, to change **Session cache size** (1 to 4096 MB). It
+is global and applies at the next load of the list; other running Pi processes read it when their
+next session starts.
+
+A damaged database is reported and rebuilt from the session files, and it can be deleted at any
+time while Pi is not running. If it cannot be written, that is reported and the list still works,
+but each Pi process then reads every session file. The database needs `node:sqlite`, so the session
+lists work when Pi runs on Node.js, and not in a Pi build that lacks this module.
+
+Lookups use the list and reload it in the background when it is older than one minute, so a new
+session can take up to a minute to appear. A plain `@` never waits for the list. `@@` lists only
+sessions, so it waits for the first load, and your next keystroke ends that wait.
 Unchanged reference snapshots reuse `TranscriptCache`. A typed reference that is not in the
 list makes Core reload it before sending the prompt. Invalid or unsupported Codex and Claude
 Code files are silently excluded, and failed parses are cached until their files change.

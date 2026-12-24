@@ -12,7 +12,7 @@ import {
     type LocalSession,
     type SessionSource,
 } from "./session.ts";
-import type { SessionFile } from "./session-index.ts";
+import { fileVersion, type SessionFile } from "./session-store.ts";
 
 type ExternalSource = Exclude<SessionSource, "pi">;
 
@@ -22,7 +22,6 @@ interface FileOptions {
     /** For a transcript that does not hold its own session id. */
     id?: string;
     current?: (session: LocalSession) => LocalSession;
-    currentVersion?: string;
 }
 
 /**
@@ -93,7 +92,6 @@ export class ExternalSessions {
                     // The same object keeps autocomplete's search cache for the session.
                     return name === session.name ? session : { ...session, name };
                 },
-                currentVersion: this.titleIndex?.version,
             };
         }
         const files = await Promise.all(
@@ -224,7 +222,6 @@ export class ExternalSessions {
                                 ? session
                                 : { ...session, name, cwd };
                         },
-                        currentVersion: index.version,
                     });
                 } catch (error) {
                     // A conversation can be listed before its first step is written, and the app's
@@ -263,10 +260,6 @@ export class ExternalSessions {
     }
 }
 
-function fileVersion(stats: Stats): string {
-    return `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
-}
-
 async function walVersion(path: string): Promise<string> {
     try {
         return fileVersion(await stat(path));
@@ -287,10 +280,10 @@ function externalFile(
         path,
         stats,
         label: SOURCE_NAMES[source],
-        currentVersion: options.currentVersion,
         async read(signal) {
             const content = await readFile(path, { encoding: "utf8", signal });
-            return parseExternalSession(source, content, path, options.id)?.session;
+            const parsed = parseExternalSession(source, content, path, options.id);
+            return parsed && { session: parsed.session, text: parsed.text };
         },
         current: options.current,
     };
