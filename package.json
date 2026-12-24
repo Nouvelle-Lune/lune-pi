@@ -11,7 +11,8 @@
         "packages/pi-shell-inspector",
         "packages/pi-compaction",
         "packages/pi-recap",
-        "packages/pi-subagent"
+        "packages/pi-subagent",
+        "packages/pi-goal"
     ],
     "engines": {
         "node": ">=22.19.0"

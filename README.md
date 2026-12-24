@@ -4,14 +4,14 @@
 
 ### Light tools. Deeper work.
 
-Nine cooperating extensions that turn the [Pi](https://pi.dev) coding agent into a calm, readable terminal workspace.<br>
+Ten cooperating extensions that turn the [Pi](https://pi.dev) coding agent into a calm, readable terminal workspace.<br>
 See what the agent did, decide with context, keep long commands in reach, and pick up a session where you left it.
 
 [Quick start](#quick-start) · [Tour](#a-short-tour) · [Packages](#the-family) · [Palettes](#palettes) · [Develop](#develop)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-7aa2f7.svg)](LICENSE)
 [![Node.js 22.19+](https://img.shields.io/badge/node-%E2%89%A522.19-7aa2f7.svg)](package.json)
-[![Pi extensions](https://img.shields.io/badge/pi-9_extensions-7aa2f7.svg)](#the-family)
+[![Pi extensions](https://img.shields.io/badge/pi-10_extensions-7aa2f7.svg)](#the-family)
 
 </div>
 
@@ -38,9 +38,10 @@ Pi is the coding agent. Lune is a set of extensions for it. You keep Pi's agent 
 | **Keep commands in reach** | Long shell jobs run in the background. Watch their live output, then let the result go back to the agent.         |
 | **Return to the thread**   | Choose how the context is compacted, and get a short recap of the goal and progress when you come back.           |
 | **Delegate side work**     | Hand a task to a subagent run. It works in its own session, optionally in its own Git worktree, and reports back. |
+| **Work toward a goal**     | Set a goal, and the agent goes on until it is met, needs you, or waits for something. You can pause it any time.  |
 | **Remember the project**   | Earlier sessions become one searchable project memory, and each new session starts with a short summary of it.    |
 
-You can install all nine packages, or only the ones you want.
+You can install all ten packages, or only the ones you want.
 
 <br>
 
@@ -126,6 +127,7 @@ pi install ./packages/pi-shell-inspector
 pi install ./packages/pi-compaction
 pi install ./packages/pi-recap
 pi install ./packages/pi-subagent
+pi install ./packages/pi-goal
 ```
 
 Pi loads these packages from the checkout, so do not move or delete it. For Memory installation, see the [Lune Memory README](https://github.com/Nouvelle-Lune/lune-memory#readme).
@@ -152,6 +154,7 @@ Core Theme is off by default. Run `/lune-core-settings core-theme`, enable **Cor
 | Compact the conversation       | `/compact`                                         |
 | Get a session recap            | `/recap`                                           |
 | Inspect subagent runs          | `/agents`                                          |
+| Set or show a goal             | `/goal`                                            |
 
 Compaction is on by default. Tool-history review and automatic recaps are off until you turn them on. A recap is a separate model request, so your provider can charge for it.
 
@@ -170,6 +173,7 @@ Each package has its own README with all settings and behavior.
 | **[Compaction](packages/pi-compaction/README.md)**<br><sub>`@lune_99/pi-compaction`</sub>                | Your choice of summary model and thinking level for `/compact`, with optional review of tool history.                                         |
 | **[Recap](packages/pi-recap/README.md)**<br><sub>`@lune_99/pi-recap`</sub>                               | A short reminder above the editor with the goal, progress, blocker and next step.                                                             |
 | **[Subagent](packages/pi-subagent/README.md)**<br><sub>`@lune_99/pi-subagent`</sub>                      | Delegated tasks in separate Pi sessions with a fresh context, optional Git worktrees, reports back to the agent, and the `/agents` inspector. |
+| **[Goal](packages/pi-goal/README.md)**<br><sub>`@lune_99/pi-goal`</sub>                                  | A goal the agent works on until it is met or needs you, and one-shot wakeups to wait without model calls.                                     |
 | **[Memory](https://github.com/Nouvelle-Lune/lune-memory#readme)**<br><sub>`@lune_99/lune-memory`</sub>   | One project memory for Pi, Claude Code, Codex and Antigravity: session search over MCP, a session summary at start, and background Dreaming.  |
 | **[Core](packages/pi-lune-extensions-core/README.md)**<br><sub>`@lune_99/pi-lune-extensions-core`</sub>  | Shared settings, settings panels, lifecycle cleanup, Dock contracts and `@` session mentions. Other extension authors can use it too.         |
 

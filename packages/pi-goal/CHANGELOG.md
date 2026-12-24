@@ -1,0 +1,13 @@
+# Changelog
+
+All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+
+## [Unreleased]
+
+### Added
+
+- **Goals.** `/goal <objective>` keeps the agent working until it reports evidence that the goal is met, says that it needs you, or declares a wait. If it stops without one of these, Pi asks it to go on. `/goal edit`, `pause`, `resume` and `clear` control the goal, and `Esc` pauses it.
+- **Wakeups.** The `wakeup` tool lets the agent stop and receive a message from itself later, with or without a goal. Waiting uses no model calls. `/wakeup` shows the pending one, and `/wakeup cancel` removes it.
+- **Limits on automatic work.** A goal stops after 3 rounds in a row without progress, or after 50 automatic runs since you last acted. Both can be changed in the Goal tab of `/lune-core-settings`.
+- **Objective kept through compaction.** Every model request during a goal has exactly one copy of the current objective. It keeps its place between requests, so the provider's prompt cache stays valid.
+- **Headless goals.** `pi -p "/goal …"` runs until the goal is finished or cannot go on without you. The exit code is 1 when it did not finish.

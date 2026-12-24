@@ -30,6 +30,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
   Running states render in `warning` with `◐`, interrupted runs in `dim` with `○`, and waiting /
   `needs_input` prompts in `accent` (mapping to the theme's `waiting` activity status), matching
   the Dock status markers across panels and notices.
+- **Goal tools stay with the main agent.** Runs are no longer offered the `goal` and `wakeup` tools of `@lune_99/pi-goal`. They steer the session you are in, and a run has nothing that could wake it.
 
 ### Fixed
 
