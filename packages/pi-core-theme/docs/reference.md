@@ -57,7 +57,8 @@ The same **Theme** tab configures:
   in the accent color and fades into the grey rail of the reply. Absolute image paths outside code
   show as `[Image #n]`, by the same number as in the input box and the tool rows, unless
   **UI · Image placeholders** is off. One sent while
-  the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display. There a skill called
+  the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display, and the rail above
+  it brightens toward the accent color. There a skill called
   with `/skill:name` heads the message as `╭─ YOU ❯ ✦ name`, with your words below it; a click on
   the name or Pi's tool-output toggle opens the skill's text beside the rail. A message of more
   than 12 lines folds to its first 8, beside a dotted rail. In fullscreen, the message of the turn at the top of the

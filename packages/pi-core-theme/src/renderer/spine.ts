@@ -41,6 +41,9 @@ export function spineMoon(theme: Theme): string {
  */
 export const railFade = (index: number, rows: number) => index / (rows + 1);
 
+/** The one row above a message that joins a turn, on the way back up to the accent. */
+const JOINING_FADE = railFade(1, 1);
+
 export function railText(theme: Theme, text: string, fade = 1): string {
     if (fade >= 1) return theme.fg("border", text);
     if (fade <= 0) return theme.fg("accent", text);
@@ -97,8 +100,9 @@ export class SpineConnector implements Component {
 export type SpineGapKind = "blank" | "rail" | "closed";
 
 /**
- * Pi's gap above a user message. The rail of a turn that the message joins runs on through it, and
- * it closes above words that go on from the skill they were sent with.
+ * Pi's gap above a user message. The rail of a turn that the message joins runs on through it,
+ * brightening toward the message, and it closes above words that go on from the skill they were
+ * sent with.
  */
 export class SpineGap extends Spacer {
     private readonly getTheme: () => Theme;
@@ -114,7 +118,7 @@ export class SpineGap extends Spacer {
         const kind = this.kind();
         if (kind === "closed") return [];
         if (width <= 0 || kind === "blank") return super.render(width);
-        return [truncateToWidth(spineRail(this.getTheme()), width, "")];
+        return [truncateToWidth(spineRail(this.getTheme(), JOINING_FADE), width, "")];
     }
 }
 
