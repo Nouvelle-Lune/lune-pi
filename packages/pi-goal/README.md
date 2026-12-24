@@ -35,7 +35,7 @@ A good goal says what must be true at the end, and how to check it.
 | `/wakeup`                | Shows the pending wakeup                                                                               |
 | `/wakeup cancel`         | Cancels it                                                                                             |
 
-There is one goal at a time. Pi's footer, or the [Dock](../pi-dock/README.md), shows its state.
+There is one goal at a time.
 
 ## When the goal stops
 
@@ -58,23 +58,53 @@ A goal is also paused when a run fails, when you reopen or fork the session, and
 With [Lune Core Theme](../pi-core-theme/README.md) and its `narrative` tool display, the goal speaks on the rail beside your own messages:
 
 ```text
- ╭─ GOAL ◎ Make the test suite pass on Node 24.                          14:02
+ ╭─ GOAL ✧ Make the test suite pass on Node 24.                          14:02
  │
  ● Ran 2 commands        npm test, git status
  │
- ├─ GOAL ◎ waiting until 14:32  check the CI run
+ ├─ GOAL ✧ waiting until 14:32  check the CI run
  ╰─━━━────────────────────────────────────────────────────── 3 calls · 4m 12s
 
- ╭─ WAKEUP ◷ check the CI run                                            14:32
+ ╭─ WAKEUP ✧ check the CI run                                            14:32
  │
  ● Ran 1 command         gh run view
  │
- ├─ GOAL ◉ met
+ ├─ GOAL ✸ met
  │ ⎿  npm test on Node 24.3: 412 passed, 0 skipped
  ╰─━━─────────────────────────────────────────────────────── 2 calls · 3m 08s
 ```
 
-`◎` is an open goal, `◉` one that is met, `?` one that needs you, and `✕` one whose run failed. Grey rows only tell that the work goes on or has stopped. In every other display you read the same facts as plain text.
+`✧` is an open goal, `✸` one that is met, `?` one that needs you, and `✕` one whose run failed. Grey rows only tell that the work goes on or has stopped. In every other display you read the same facts as plain text.
+
+## While you work
+
+With [Lune Dock](../pi-dock/README.md), the goal is an item beside Agents and Shell:
+
+```text
+ ◐ Agents · 2 running │ ◐ Goal · 12m                      while the agent works
+ ✧ Goal · until 14:32                                     while it waits
+ ? Goal · needs you                                       when it asks you
+```
+
+Press `↓` in an empty prompt, select **Goal** and press `Enter` to open the panel. It shows the whole goal, every run so far and the next one, and for each run why it started and how it ended. A goal that was met leaves the Dock, but you still reach it there, with its evidence.
+
+| Key                | In the panel                                                 |
+| ------------------ | ------------------------------------------------------------ |
+| `↑` `↓` or `j` `k` | Select a run. With `Shift`, scroll its details               |
+| `g`                | Go on now, like `/goal resume`                               |
+| `p`                | Pause, like `/goal pause`                                    |
+| `e`                | Edit the objective, like `/goal edit`                        |
+| `c`                | Cancel the wakeup, like `/wakeup cancel`                     |
+| `x`                | End the goal, like `/goal clear`                             |
+| `Esc`              | Close the panel. If the goal needs you, then type the answer |
+
+Without the Dock, the input box of [Lune Core Theme](../pi-core-theme/README.md) carries the state on its bottom edge:
+
+```text
+ ╰──────────────────────────────────────── GOAL ✧ waiting until 14:32 ──╯
+```
+
+Without either, Pi's footer shows it.
 
 ## Changing the goal
 

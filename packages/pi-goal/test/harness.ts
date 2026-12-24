@@ -114,6 +114,27 @@ export function createGate(): Gate {
     return { opened, open };
 }
 
+// ---- UI ----
+
+/** A theme without colors, so that a test reads what is drawn. */
+export const plainTheme = {
+    fg: (_tone: string, text: string) => text,
+    bg: (_tone: string, text: string) => text,
+    bold: (text: string) => text,
+};
+
+export interface Overlay {
+    render(width: number): string[];
+    handleInput(data: string): void;
+    dispose(): void;
+}
+type OverlayFactory<T> = (
+    tui: object,
+    theme: typeof plainTheme,
+    keybindings: object,
+    done: (choice: T) => void,
+) => Overlay;
+
 // ---- Scripted model ----
 
 /** Long enough for a compaction to have something to remove. */
@@ -220,6 +241,10 @@ export class Harness {
     compactionGate: Gate | undefined;
     compactionStarted = 0;
     editor: (title: string, prefill: string) => Promise<string | undefined> = async () => undefined;
+    /** The UI as the extensions of the bound session see it, which a Dock host attaches to. */
+    ui!: ExtensionUIContext;
+    /** The overlay on screen, as `ui.custom` mounted it. */
+    overlay: Overlay | undefined;
     onWork: () => string | Promise<string>;
     private workCount = 0;
     private readonly steps: Step[] = [];
@@ -349,6 +374,9 @@ export class Harness {
                     details: {},
                 }),
             });
+            pi.on("session_start", (_event, ctx) => {
+                this.ui = ctx.ui;
+            });
             pi.on("agent_start", () => {
                 this.agentStarts++;
             });
@@ -381,7 +409,17 @@ export class Harness {
             },
             setWidget: noop,
             setTitle: noop,
-            theme: {},
+            theme: plainTheme,
+            custom: <T>(factory: OverlayFactory<T>) =>
+                new Promise<T>((resolve) => {
+                    const tui = { terminal: { rows: 30 }, requestRender: noop };
+                    const overlay: Overlay = factory(tui, plainTheme, {}, (choice) => {
+                        this.overlay = undefined;
+                        overlay.dispose();
+                        resolve(choice);
+                    });
+                    this.overlay = overlay;
+                }),
             editor: (title: string, prefill: string) => this.editor(title, prefill),
         };
         await session.bindExtensions({
@@ -485,6 +523,8 @@ export class Harness {
         if (this.closed || !this.runtime) return;
         this.closed = true;
         this.compactionGate?.open();
+        // Pi disposes an overlay that is still up, which stops its timer.
+        this.overlay?.dispose();
         await this.runtime.dispose();
     }
 

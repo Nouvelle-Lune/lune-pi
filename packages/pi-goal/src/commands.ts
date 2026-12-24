@@ -1,10 +1,14 @@
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type {
+    ExtensionAPI,
+    ExtensionCommandContext,
+    ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 
 import type { Goal } from "./goal.ts";
 import type { GoalHost } from "./host.ts";
 import { describeGoal, describeWakeup } from "./status.ts";
 
-const NO_GOAL = "There is no unfinished goal. Set one with /goal <objective>.";
+export const NO_GOAL = "There is no unfinished goal. Set one with /goal <objective>.";
 
 const SUBCOMMANDS = [
     { value: "edit", description: "Change the objective" },
@@ -94,11 +98,11 @@ function showGoal(host: GoalHost, ctx: ExtensionCommandContext): void {
     );
 }
 
-async function editGoal(
+export async function editGoal(
     host: GoalHost,
     goal: Goal,
     text: string,
-    ctx: ExtensionCommandContext,
+    ctx: ExtensionContext,
 ): Promise<void> {
     if (!text && !ctx.hasUI) {
         host.tell("Give the new objective: /goal edit <objective>.", "warning");

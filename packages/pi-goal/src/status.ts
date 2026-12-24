@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
-import type { Goal, GoalPause } from "./goal.ts";
+import type { Goal, GoalPause, GoalStop } from "./goal.ts";
 import type { LoopCounts } from "./loop-guard.ts";
 import { GOAL_ENTRY } from "./session-entries.ts";
 import { formatClock, formatDuration } from "./time.ts";
@@ -25,7 +25,16 @@ export function isFailure(pause: GoalPause): boolean {
     return pause.cause === "failed" || pause.cause === "refused";
 }
 
-/** One line for the Dock or Pi's footer. */
+/** How a goal stands, the same wherever it shows. */
+export type Standing = "working" | GoalStop["kind"] | "paused" | "failed" | "met" | "ended";
+
+export function standingOf(goal: Goal): Standing {
+    if (goal.state === "finished") return goal.evidence ? "met" : "ended";
+    if (goal.state === "paused") return goal.pause && isFailure(goal.pause) ? "failed" : "paused";
+    return goal.stop?.kind ?? "working";
+}
+
+/** One line for Pi's footer. */
 export function statusLine(
     goal: Goal | undefined,
     wakeup: Wakeup | undefined,
@@ -38,7 +47,7 @@ export function statusLine(
     return `Goal: ${state}${at ? ` · wakeup ${at}` : ""}`;
 }
 
-function describeState(goal: Goal): string {
+export function describeState(goal: Goal): string {
     if (goal.state === "finished") return "finished";
     if (goal.state === "paused") return `paused${goal.pause ? describePause(goal.pause) : ""}`;
     switch (goal.stop?.kind) {
@@ -108,6 +117,7 @@ function usageSince(branch: readonly SessionEntry[], goal: Goal) {
 
 const TOKEN_FORMAT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
-function formatTokens(count: number): string {
-    return TOKEN_FORMAT.format(count);
+/** `412k` and `1.2M`, as Pi writes them. */
+export function formatTokens(count: number): string {
+    return TOKEN_FORMAT.format(count).replace("K", "k");
 }

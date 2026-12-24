@@ -6,6 +6,7 @@ import {
 } from "@lune_99/pi-lune-extensions-core";
 
 import { registerCommands } from "./commands.ts";
+import { GoalDockItem } from "./dock-item.ts";
 import { GOAL_TOOL, GoalHost, WAKEUP_TOOL } from "./host.ts";
 import { registerToolPresenter } from "./lune-theme.ts";
 import { goalPanel } from "./panel.ts";
@@ -21,6 +22,8 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
 
     const host = new GoalHost(pi);
     resources.defer(() => host.detach());
+    const item = new GoalDockItem(host);
+    resources.defer(() => item.dispose());
 
     // Always declared, also without a goal: a changing tool list would invalidate the prompt cache.
     pi.registerTool(goalTool(host));
@@ -33,6 +36,7 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
     const listeners = [
         pi.on("session_start", async (event, ctx) => {
             host.attach(ctx, await settings.view(ctx), event.reason);
+            item.attach(ctx);
         }),
         pi.on("session_tree", (_event, ctx) => host.branchChanged(ctx)),
         pi.on("input", (event) => host.input(event)),

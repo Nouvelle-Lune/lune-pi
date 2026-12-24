@@ -61,7 +61,7 @@ import {
 import { GOAL_ENTRY, LOOP_ENTRY, WAKEUP_ENTRY } from "./session-entries.ts";
 import type { GoalSettingsView } from "./settings.ts";
 import { StartGate } from "./start-gate.ts";
-import { describePause, isFailure, statusLine } from "./status.ts";
+import { describePause, isFailure } from "./status.ts";
 import { formatClock, minutesToMs } from "./time.ts";
 import type { CallRecord } from "./tools/tool-view.ts";
 import { TypedMessages } from "./typed-messages.ts";
@@ -77,8 +77,6 @@ import {
 
 export const GOAL_TOOL = "goal";
 export const WAKEUP_TOOL = "wakeup";
-
-const STATUS_KEY = "pi-goal";
 
 /**
  * How long a typed message may take to become a run before the gate opens again. Pi rejects the
@@ -156,7 +154,7 @@ export class GoalHost {
     private interruptedByCompaction = false;
     private typedMessageUntil = 0;
     private holds: (() => void)[] = [];
-    private shownStatus: string | undefined;
+    private readonly watchers = new Set<() => void>();
 
     constructor(pi: ExtensionAPI) {
         this.pi = pi;
@@ -195,6 +193,12 @@ export class GoalHost {
         return started && !this.requireSession().ctx.isIdle();
     }
 
+    /** Calls back whenever the goal or the wakeup may have changed. */
+    watch(watcher: () => void): () => void {
+        this.watchers.add(watcher);
+        return () => this.watchers.delete(watcher);
+    }
+
     // ---- Session lifecycle ----
 
     attach(ctx: ExtensionContext, settings: GoalSettingsView, reason: SessionStartEvent["reason"]) {
@@ -210,7 +214,7 @@ export class GoalHost {
         if (reason !== "reload") this.settleReopened(reason);
         if (this.pendingWakeup) this.armWakeup(this.pendingWakeup);
         if (this.activeGoal && !this.activeGoal.stop) this.requestRestart("reloaded");
-        this.refreshStatus();
+        this.changed();
     }
 
     detach(): void {
@@ -224,7 +228,6 @@ export class GoalHost {
         this.seenObjective = undefined;
         this.storingObjective = undefined;
         this.typedMessageUntil = 0;
-        this.shownStatus = undefined;
         this.currentGoal = undefined;
         this.pendingWakeup = undefined;
         this.lastClosedWakeup = undefined;
@@ -257,7 +260,7 @@ export class GoalHost {
         this.currentGoal = readGoal(ctx.sessionManager.getBranch());
         if (this.activeGoal) this.pause({ cause: "moved" });
         this.gate.request();
-        this.refreshStatus();
+        this.changed();
     }
 
     // ---- User commands ----
@@ -394,7 +397,7 @@ export class GoalHost {
         this.pi.appendEntry<WakeupEntry>(WAKEUP_ENTRY, { kind: "set", wakeup });
         this.armWakeup(wakeup);
         this.declaration = request.wait ? { kind: "waiting" } : undefined;
-        this.refreshStatus();
+        this.changed();
         return {
             ok: true,
             text: wakeupReplies.set(wakeup, { wait: request.wait, replaced: previous }, now),
@@ -447,7 +450,7 @@ export class GoalHost {
         this.lastError = undefined;
         this.guard.startRound();
         if (this.activeGoal?.stop) this.saveGoal(activateGoal(this.activeGoal));
-        this.refreshStatus();
+        this.changed();
     }
 
     agentStart(): void {
@@ -595,7 +598,7 @@ export class GoalHost {
         }
         this.storeObjectiveWhileIdle();
         this.gate.request();
-        this.refreshStatus();
+        this.changed();
         this.releaseHolds();
     }
 
@@ -651,7 +654,7 @@ export class GoalHost {
         this.tellPause();
         this.currentGoal = goal;
         this.pi.appendEntry<Goal>(GOAL_ENTRY, goal);
-        this.refreshStatus();
+        this.changed();
     }
 
     private stop(goal: Goal, stop: GoalStop): void {
@@ -835,7 +838,7 @@ export class GoalHost {
             outcome,
             at,
         });
-        this.refreshStatus();
+        this.changed();
         return wakeup;
     }
 
@@ -861,12 +864,8 @@ export class GoalHost {
         if (!voiceRenderer()) this.tell(text, level);
     }
 
-    private refreshStatus(): void {
-        if (!this.session) return;
-        const status = statusLine(this.currentGoal, this.pendingWakeup, Date.now());
-        if (status === this.shownStatus) return;
-        this.shownStatus = status;
-        this.session.ctx.ui.setStatus(STATUS_KEY, status);
+    private changed(): void {
+        for (const watcher of this.watchers) watcher();
     }
 
     private note(content: string, details: NoteDetails): void {

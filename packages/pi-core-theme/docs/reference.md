@@ -216,7 +216,7 @@ an open card closes it (its output is capped like a tool card's, with a row that
 full-output browser), and Pi rebuilding the component keeps the state. When an entry's
 `output` is only a retained tail, `fullOutputPath` names the complete log for that browser.
 `renderVoice(voice, { expanded, key? }, theme)` lets a message speak on the spine of the
-`narrative` tool display, as `├─ NAME ◎ what it says`. It is missing in the other displays, so
+`narrative` tool display, as `├─ NAME ✧ what it says`. It is missing in the other displays, so
 the message keeps its own look there. `place: "opens"` heads the work below it, like a message
 of yours, and stays at the top of the screen in fullscreen. `place: "closes"` ends the work above
 it with the turn's totals. A tool call speaks the same way when its presenter returns a `voice`
@@ -226,6 +226,20 @@ with `quiet` stays grey, for one that only carries on with what an earlier one s
 Consumers look the
 value up on every render, keep their own renderer for when it is absent, and declare the
 types locally so the theme stays optional. The contract lives in `src/protocol.ts`.
+
+## Labels on the input box
+
+An extension can keep a short label at the right end of the input box's bottom edge, such as
+`╰──── GOAL ✧ waiting until 14:32 ──╯`. It adds the label to the `labels` map of
+`globalThis[Symbol.for("@lune_99/pi-core-theme/composer-labels/v1")]`, which is
+`{ version: 1, labels: new Map() }` and which either side creates. `render(width, theme)` runs on
+every frame and returns one styled row of at most `width` columns, or `undefined` for none. The
+label shortens itself, because the edge drops one that does not fit.
+
+The box draws labels while `drawsLabels` is `true` on
+`globalThis[Symbol.for("@lune_99/pi-core-theme/composer-frame/v1")]`. `onFrameChange()` tells the
+label that this changed, so the extension can show its text elsewhere. A Dock attached to the box
+takes its bottom edge, so an extension with a Dock item leaves out its label while a Dock is there.
 
 ## Development
 
