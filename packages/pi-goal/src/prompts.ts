@@ -74,6 +74,9 @@ export function restartText(reason: RestartReason): string {
 export const pausedNotice =
     "The goal is paused. Do not continue it unless the user asks for that work. Only the user can resume it, with /goal resume or /goal edit.";
 
+export const stalledNotice = (reason: string) =>
+    `The goal stopped, because it went on by itself for too long: ${reason}. It waits for the user.`;
+
 export const clearedNotice =
     "The user ended the goal. Do not continue it unless they ask for that work.";
 

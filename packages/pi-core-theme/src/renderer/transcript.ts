@@ -22,6 +22,7 @@ import {
     type LuneActivity,
     type LuneToolHeadingPresentation,
     type LuneToolPresenter,
+    type LuneVoice,
 } from "../protocol.ts";
 import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
@@ -49,7 +50,15 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { baseName, digestLine, isFileEdit, narrative, SKILLS, wordless } from "./narrative.ts";
+import {
+    baseName,
+    digestLine,
+    isFileEdit,
+    narrative,
+    SKILLS,
+    toldPhrase,
+    wordless,
+} from "./narrative.ts";
 import { SkillCatalog } from "./skill.ts";
 import { liveThoughtRow } from "./spine-row.ts";
 import { activityCalls } from "./activity-card.ts";
@@ -66,18 +75,25 @@ import {
 } from "./ledger.ts";
 import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import {
+    BRANCH_FADE,
     carryLead,
+    SPINE_CLOSES,
     SPINE_GUTTER,
+    SPINE_JOINS,
+    SPINE_OPENS,
     SpineConnector,
+    spineEnd,
     SpineGap,
     SpineTracker,
     spineRail,
     spineStart,
     withSpineSlot,
     type SpineSlot,
+    type VoiceSeat,
 } from "./spine.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
-import type { TraceStage, TurnWork } from "./turn-trace.ts";
+import { turnTrace, type TraceStage, type TurnWork } from "./turn-trace.ts";
+import { pinVoice, voiceRows } from "./voice.ts";
 
 // Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
 const CHILD_INDENT = SPINE_GUTTER + 4;
@@ -261,6 +277,9 @@ export function installTranscriptGroups(
     const nameOf = (id: string) => names.get(id);
     // What drew nothing for the asking has no activity to tell; Pi rebuilds it when that changes.
     const mute = new WeakSet<Component>();
+    /** The voice each surface answered with, and those that turned out to draw nothing at all. */
+    const voices = new WeakMap<Component, LuneVoice>();
+    const blank = new WeakSet<Component>();
     /** The activity a notice would tell on the spine, if the extension says how to tell it. */
     const hear = (component: Component): Heard | undefined => {
         if (!(component instanceof CustomMessageComponent) || !narrative()) return undefined;
@@ -274,10 +293,86 @@ export function installTranscriptGroups(
             ask: (activity, open) => {
                 if (activity.told) heard = { activity, open };
             },
+            hear: (voice) => voices.set(surface, voice),
         };
-        withSpineSlot(slot, () => surface.render(1));
-        if (!heard) mute.add(surface);
-        return heard;
+        const drawn = withSpineSlot(slot, () => surface.render(1));
+        if (heard) return heard;
+        mute.add(surface);
+        if (!drawn.length && !voices.has(surface)) blank.add(surface);
+        return undefined;
+    };
+    /** What asking a notice found out about the surface it draws now. */
+    const asked = <T>(component: Component, read: (surface: Component) => T): T | undefined => {
+        if (!(component instanceof CustomMessageComponent) || !narrative()) return undefined;
+        hear(component);
+        const surface = component.children.at(-1);
+        return surface && read(surface);
+    };
+    const noticeVoice = (component: Component) =>
+        asked(component, (surface) => voices.get(surface));
+    /** Whether a notice leaves its words to a call that already told them. */
+    const silent = (component: Component) =>
+        asked(component, (surface) => blank.has(surface)) === true;
+    const headingOf = (item: ToolInternals, presenter: LuneToolPresenter | undefined) =>
+        presentToolHeading(context.ui.theme, presenter, {
+            toolName: item.toolName,
+            toolCallId: item.toolCallId,
+            args: item.args,
+            cwd: context.cwd,
+            isPartial: !item.result || item.isPartial,
+            isError: !!item.result?.isError,
+            result: item.result,
+        });
+    /** The voice a finished call speaks with, kept by its result: every turn is followed by it. */
+    const spoken = new WeakMap<object, { presenter: LuneToolPresenter; voice?: LuneVoice }>();
+    const callVoice = (item: ToolInternals): LuneVoice | undefined => {
+        const { result } = item;
+        const presenter = lookupToolPresenter(item.toolName);
+        if (!narrative() || !presenter || !result || item.isPartial || result.isError)
+            return undefined;
+        const known = spoken.get(result);
+        if (known?.presenter === presenter) return known.voice;
+        const voice = headingOf(item, presenter)?.voice;
+        spoken.set(result, { presenter, voice });
+        return voice;
+    };
+    /** The call of a round, or of a card by itself, that spoke last. */
+    const lastCall = (component: Component): ToolInternals | undefined => {
+        const last = component instanceof ToolGroup ? component.children.at(-1) : component;
+        return last && groupable(last) ? tool(last) : undefined;
+    };
+    const lastVoice = (component: Component) => {
+        const call = lastCall(component);
+        return call && callVoice(call);
+    };
+    spine.voiceOf = (component) => noticeVoice(component) ?? lastVoice(component);
+    /**
+     * Where the work ends that a call's voice closed: the call's round and the messages it runs
+     * through. Undefined when the voice closed nothing, or the run went on after it.
+     */
+    const closedBy = (siblings: readonly Component[], at: number) => {
+        const round = siblings[at]!;
+        if (lastVoice(round)?.place !== "closes") return undefined;
+        const own = round instanceof ToolGroup ? round.before(round.children.at(-1)!) : undefined;
+        let end = at;
+        for (let index = at + 1; index < siblings.length; index++) {
+            const next = siblings[index]!;
+            if (own?.has(next)) end = index;
+            else if (next instanceof AssistantMessageComponent || isTool(next) || isToolGroup(next))
+                return undefined;
+            else if (!(next instanceof Spacer) && !silent(next)) return { end, last: false };
+        }
+        return { end, last: true };
+    };
+    /** The components a call's voice closed a turn at. */
+    const turnEnds = (parent: Container) => {
+        const { children } = parent;
+        const ends = new Set<Component>();
+        children.forEach((_, index) => {
+            const closed = closedBy(children, index);
+            if (closed) ends.add(children[closed.end]!);
+        });
+        return (component: Component) => ends.has(component);
     };
     const forget = (component: Component) => {
         tellers.delete(component);
@@ -343,6 +438,9 @@ export function installTranscriptGroups(
             listed: boolean;
             frame?: number;
             thought?: string;
+            /** The rail row a voice right above leaves to the round, and the foot below its own. */
+            above?: string;
+            foot?: string;
             tools: Snapshot[];
             notices: (Heard | undefined)[];
             lines: string[];
@@ -401,6 +499,10 @@ export function installTranscriptGroups(
         }
         private get notices() {
             return this.order.filter((component) => tellers.get(component) === this);
+        }
+        /** What the round took in before a call: the calls and messages above it. */
+        before(call: Component): ReadonlySet<Component> {
+            return new Set(this.order.slice(0, this.order.indexOf(call)));
         }
         /** The notices that came right after each call. */
         private noticesByCall() {
@@ -506,6 +608,11 @@ export function installTranscriptGroups(
                 ? `${thinkingFrame()}\0${thinking.thought?.title ?? ""}`
                 : undefined;
             const notices = narrated ? this.notices.map(hear) : [];
+            const above =
+                narrated && this.belowVoice()
+                    ? truncateToWidth(spineRail(palette, spine.gapFade(this)), width, "")
+                    : undefined;
+            const foot = narrated ? this.foot(width) : undefined;
             const cached = this.cached;
             if (
                 cached &&
@@ -527,6 +634,8 @@ export function installTranscriptGroups(
                 cached.listed === listed &&
                 (cached.frame === undefined || cached.frame === animationFrame()) &&
                 cached.thought === thought &&
+                cached.above === above &&
+                cached.foot === foot &&
                 cached.tools.length === this.children.length &&
                 cached.tools.every((snapshot, index) => {
                     const item = tool(this.children[index]!);
@@ -572,8 +681,9 @@ export function installTranscriptGroups(
             // A narrative round tells its calls as ledger rows until Pi's own toggle opens them.
             const ledger = narrated && !this.expanded;
             const lines = ledger
-                ? this.ledger(width, lead, tools, presentations, thinking)
+                ? this.ledger(width, lead, tools, presentations, thinking, above)
                 : [
+                      ...(above === undefined ? [] : [above]),
                       narrated
                           ? truncateToWidth(
                                 this.digestHeader(
@@ -716,6 +826,7 @@ export function installTranscriptGroups(
                         `${rail}  `,
                     ),
                 );
+            if (foot !== undefined) lines.push(foot);
             this.cached = {
                 width,
                 colors,
@@ -733,6 +844,8 @@ export function installTranscriptGroups(
                         ? animationFrame()
                         : undefined,
                 thought,
+                above,
+                foot,
                 tools: tools.map((item, index) => ({
                     item,
                     args: item.args,
@@ -750,22 +863,12 @@ export function installTranscriptGroups(
         }
         private present(item: ToolInternals): Presentation {
             const presenter = lookupToolPresenter(item.toolName);
-            const isPartial = !item.result || item.isPartial;
-            const isError = !!item.result?.isError;
-            const heading = presentToolHeading(context.ui.theme, presenter, {
-                toolName: item.toolName,
-                toolCallId: item.toolCallId,
-                args: item.args,
-                cwd: context.cwd,
-                isPartial,
-                isError,
-                result: item.result,
-            });
+            const heading = headingOf(item, presenter);
             return {
                 presenter,
                 heading,
                 stage: heading?.stage ?? toolStage(item.toolName),
-                status: heading?.status ?? callStatus(isPartial, isError),
+                status: heading?.status ?? callStatus(inFlight(item), !!item.result?.isError),
             };
         }
         /** The round's calls and notices, for what tells the whole turn. */
@@ -825,6 +928,7 @@ export function installTranscriptGroups(
             tools: readonly ToolInternals[],
             presentations: readonly Presentation[],
             thinking: { thought?: LiveThought } | undefined,
+            above: string | undefined,
         ): string[] {
             const palette = context.ui.theme;
             const rail = spineRail(palette);
@@ -833,9 +937,21 @@ export function installTranscriptGroups(
             // Settled calls only add to rows, and a stretch's one live row stays while calls and
             // thoughts take turns in it, so a streaming turn never shrinks under the reader.
             const settled = told.filter(({ live }) => !live);
-            const rows: { row: LedgerRow; notice?: Component }[] = this.listed
-                ? settled.map(({ call, notice }) => ({ row: callRow(call), notice }))
-                : ledgerRows(settled.map(({ call }) => call)).map((row) => ({ row }));
+            const rows: ({ row: LedgerRow; notice?: Component } | { voice: LuneVoice })[] = [];
+            // A voice keeps its place: the calls before it and those after are told apart.
+            let stretch: LedgerCall[] = [];
+            const tellStretch = () => {
+                rows.push(...ledgerRows(stretch).map((row) => ({ row })));
+                stretch = [];
+            };
+            for (const { call, notice } of settled) {
+                if (call.voice) {
+                    tellStretch();
+                    rows.push({ voice: call.voice });
+                } else if (this.listed) rows.push({ row: callRow(call), notice });
+                else stretch.push(call);
+            }
+            tellStretch();
             const hint = this.listed
                 ? SHOW_LESS
                 : settled.length > rows.length || settled.some(({ notice }) => notice)
@@ -843,14 +959,20 @@ export function installTranscriptGroups(
                   : "";
             // Every row leaves the hint's column free, so outcomes line up down the stretch.
             const rowWidth = Math.max(1, hint ? leadRoom(safeWidth, hint) : safeWidth);
-            const lines: string[] = [];
+            const lines: string[] = above === undefined ? [] : [above];
             const drawn = new Set<Component>();
             type Step =
                 | { kind: "notice"; notice: Component }
                 | { kind: "row"; row: LedgerRow; width: number }
+                | { kind: "voice"; voice: LuneVoice }
                 | { kind: "thought" };
             const steps: Step[] = [];
-            for (const { row, notice } of rows) {
+            for (const told of rows) {
+                if ("voice" in told) {
+                    steps.push({ kind: "voice", voice: told.voice });
+                    continue;
+                }
+                const { row, notice } = told;
                 if (notice) {
                     // One notice can report on several subjects, and draws them all.
                     if (drawn.has(notice)) continue;
@@ -864,6 +986,8 @@ export function installTranscriptGroups(
             else if (thinking) steps.push({ kind: "thought" });
             const { continued, asked } = spine.role(this);
             let started = false;
+            // The first row told has the hint that opens the round.
+            let hinted = false;
             const place = () => ({
                 opens: !continued && !asked && !started,
                 listed: this.listed,
@@ -872,14 +996,34 @@ export function installTranscriptGroups(
                 step?.kind === "row" && isSkillRow(step.row);
             const pad = (row: LedgerRow, opens: boolean) =>
                 lines.push(skillPad(palette, row, width, opens));
+            // Rail rows set a voice off from the steps around it, unless its words end the round.
+            const gap = (fade?: number) =>
+                lines.push(truncateToWidth(spineRail(palette, fade), width, ""));
             steps.forEach((step, index) => {
                 const skill = isSkill(step);
                 const opens = !continued && !asked && !started;
+                if (step.kind === "voice") {
+                    const { voice } = step;
+                    if (opens) lines.push("");
+                    // A voice right before this one already left its row below it.
+                    else if (steps[index - 1]?.kind !== "voice" && (started || !this.belowGap()))
+                        gap(voice.quiet ? undefined : BRANCH_FADE);
+                    lines.push(
+                        ...voiceRows(palette, width, voice, {
+                            lead: opens ? SPINE_OPENS : SPINE_JOINS,
+                            rail: true,
+                        }),
+                    );
+                    started = true;
+                    if (steps[index + 1]) gap();
+                    return;
+                }
                 if (skill && !isSkill(steps[index - 1]) && step.kind === "row")
                     pad(step.row, opens);
                 if (step.kind === "notice") {
                     this.placeNotice(step.notice, width, started ? rail : lead, lines);
                     started = true;
+                    hinted = true;
                     return;
                 }
                 if (step.kind === "thought") {
@@ -898,7 +1042,8 @@ export function installTranscriptGroups(
                     return;
                 }
                 const line = ledgerLine(palette, step.row, step.width, place());
-                const first = !started;
+                const first = !hinted;
+                hinted = true;
                 lines.push(
                     first && hint
                         ? this.listed
@@ -918,6 +1063,28 @@ export function installTranscriptGroups(
                 if (skill && !isSkill(steps[index + 1])) pad(step.row, false);
             });
             return lines.map((line) => truncateToWidth(line, width, ""));
+        }
+        /** Whether a voice stands right above the round, which owes it a rail row as a message does. */
+        private belowVoice() {
+            const { asked } = spine.role(this);
+            return !!asked && !!noticeVoice(asked);
+        }
+        /** Whether the row above the round is a gap: its own below a voice, or the one prose leaves. */
+        private belowGap() {
+            if (this.belowVoice()) return true;
+            const place = siblingsOf(this);
+            const above = place?.siblings[place.at - 1];
+            if (!(above instanceof AssistantMessageComponent)) return false;
+            const { lastMessage } = above as unknown as { lastMessage?: AssistantMessage };
+            return !wordless(lastMessage);
+        }
+        /** The row that ends the spine below the voice that closed the round's work. */
+        private foot(width: number): string | undefined {
+            const place = siblingsOf(this);
+            const closed = place && closedBy(place.siblings, place.at);
+            if (!closed || (closed.last && turn.running())) return undefined;
+            const work = workOf(this, place.siblings, place.at, closed.end + 1);
+            return work && voiceFoot(work, width);
         }
         /** The round's calls and notices in the order they came, a composite's calls as its own. */
         private told(
@@ -962,6 +1129,7 @@ export function installTranscriptGroups(
                         ? Date.now() - startedAt(item)
                         : undefined,
             });
+            own.voice = callVoice(item);
             const nested = this.nested(item).map((call) => ({
                 call,
                 live: flying && isLive(call.status),
@@ -978,6 +1146,9 @@ export function installTranscriptGroups(
          */
         private thinking(tools: readonly ToolInternals[]): { thought?: LiveThought } | undefined {
             if (!this.telling(tools)) return undefined;
+            // Work a voice closed goes on only with a message below it, which tells its own.
+            const place = siblingsOf(this);
+            if (place && closedBy(place.siblings, place.at)) return undefined;
             const thought = turn.thought();
             if (!thought && !turn.running()) return undefined;
             return this.runsOn() ? { thought } : undefined;
@@ -1060,7 +1231,7 @@ export function installTranscriptGroups(
         return {
             ...rest,
             name,
-            phrase: skill && SKILLS,
+            phrase: skill ? SKILLS : heading?.told && toldPhrase(heading.told),
             about: skill?.description,
             stage: call.stage ?? heading?.stage,
             summary: written ?? own,
@@ -1088,8 +1259,12 @@ export function installTranscriptGroups(
             carryLead(component, message, spine.lead(component))?.assistant !== component
         );
     };
+    /** Whether a notice starts the next stretch, as the last call before it closed the work. */
+    const startsAnew = (call: Component, notice: Component) =>
+        lastVoice(call)?.place === "closes" && !!hear(notice);
     /** What a round runs on past: a message that says nothing, or a notice the round tells. */
-    const passable = (component: Component) => crossable(component) || !!hear(component);
+    const passable = (component: Component) =>
+        crossable(component) || !!hear(component) || silent(component);
     // Pi's self-rendered ToolExecutionComponent hardcodes a leading `""` spacer row instead of
     // rendering `children[0]`; bridge that blank line with the vertical rail inside a continuing turn.
     // A narrative card sits on its turn's spine like a ledger row, so it drops that row instead.
@@ -1109,7 +1284,9 @@ export function installTranscriptGroups(
             spine.role(this).continued &&
             lines.length > 1 &&
             lines[0] === "";
-        if (bridges && narrative()) {
+        const { asked } = spine.role(this);
+        const belowVoice = !!asked && !!spine.voiceOf(asked);
+        if (bridges && narrative() && !belowVoice) {
             lifted.add(this);
             return lines.slice(1);
         }
@@ -1178,21 +1355,55 @@ export function installTranscriptGroups(
         : undefined;
     const baseNoticeRender = ownNoticeRender ?? Object.getPrototypeOf(noticePrototype).render;
     const seats = new WeakSet<Component>();
+    /** Whether a notice stands on the rail of the turn it came in. */
+    const seatedInside = (notice: Component) =>
+        noticeVoice(notice)?.place === "opens" ? spine.joins(notice) : spine.role(notice).continued;
+    /** The row that ends the spine below a voice, with what the work above it came to. */
+    const voiceFoot = (work: TurnWork, width: number) => {
+        const palette = context.ui.theme;
+        const room = Math.max(0, width - 1 - SPINE_GUTTER);
+        return truncateToWidth(`${spineEnd(palette)}${turnTrace(palette, work, room)}`, width, "");
+    };
+    /** Where the voice of a notice stands; one that closes no work ends the spine by itself. */
+    const voiceSeat = (
+        notice: Component,
+        { place }: LuneVoice,
+        continued: boolean,
+        width: number,
+    ): VoiceSeat => {
+        const lead = continued ? SPINE_JOINS : SPINE_OPENS;
+        const drew = (rows: number) => spine.drew(notice, rows);
+        if (place !== "closes" || !continued)
+            return { lead, rail: continued || place === "opens", drew };
+        const at = siblingsOf(notice);
+        const work = at && workOf(notice, at.siblings, at.at, at.at);
+        return work
+            ? { lead, rail: true, foot: voiceFoot(work, width) }
+            : { lead: SPINE_CLOSES, rail: false };
+    };
     /** Draws a notice after `lead`; one that seats itself inside a turn drops Pi's gap above it. */
     const drawNotice = (notice: Container, width: number, lead: string): string[] => {
-        const continued = spine.role(notice).continued;
+        if (silent(notice)) return [];
+        const voice = noticeVoice(notice);
+        const continued = seatedInside(notice);
         if (notice.children[0] instanceof Spacer) {
             // A blank row like Pi's spacer, until the notice seats itself inside a turn.
             const gap = new SpineConnector(
                 () => context.ui.theme,
-                () => "blank",
+                () => (active && noticeVoice(notice) && seatedInside(notice) ? "rail" : "blank"),
             );
             gap.collapse = () =>
-                active && narrative() && seats.has(notice) && spine.role(notice).continued;
+                active &&
+                narrative() &&
+                seats.has(notice) &&
+                seatedInside(notice) &&
+                !noticeVoice(notice);
+            gap.fade = () => (noticeVoice(notice)?.quiet ? undefined : BRANCH_FADE);
             notice.children[0] = gap;
         }
+        const seat = voice && voiceSeat(notice, voice, continued, width);
         const draw = () => {
-            const slot: SpineSlot = { lead, continued, seated: false, nameOf };
+            const slot: SpineSlot = { lead, continued, seated: false, nameOf, voice: seat };
             const lines: string[] = withSpineSlot(slot, () => baseNoticeRender.call(notice, width));
             return { slot, lines };
         };
@@ -1205,7 +1416,7 @@ export function installTranscriptGroups(
     const seatNotice = (notice: Container, width: number): string[] => {
         const teller = tellers.get(notice);
         if (teller && groups.has(teller) && teller.shows(notice)) return [];
-        const { continued } = spine.role(notice);
+        const continued = seatedInside(notice);
         return drawNotice(notice, width, continued ? spineRail(context.ui.theme) : " ");
     };
     const seatedNoticeRender = function (this: Container, width: number): string[] {
@@ -1220,7 +1431,7 @@ export function installTranscriptGroups(
             parent instanceof ScrollView
         )
             return;
-        spine.sync(parent, isToolGroup, groupable);
+        spine.sync(parent, isToolGroup, groupable, narrative() ? turnEnds(parent) : undefined);
         parent.children.forEach((child, index) => {
             const gap = parent.children[index - 1];
             if (!(gap instanceof Spacer) || gap instanceof SpineGap) return;
@@ -1241,7 +1452,7 @@ export function installTranscriptGroups(
         )
             return;
         // Stretches are read off the calls before they are grouped, as they will be once grouped.
-        if (narrative()) spine.follow(parent, inRound);
+        if (narrative()) spine.follow(parent, inRound, turnEnds(parent));
         const children: Component[] = [];
         let run: Component[] = [];
         // Messages a round runs through follow its group, which tells their calls.
@@ -1274,7 +1485,7 @@ export function installTranscriptGroups(
                 indexed.set(tool(child).toolCallId, tool(child));
                 run.push(child);
                 span.push(child);
-            } else if (run.length && passable(child)) {
+            } else if (run.length && passable(child) && !startsAnew(run.at(-1)!, child)) {
                 crossed.push(child);
                 span.push(child);
             } else {
@@ -1348,31 +1559,51 @@ export function installTranscriptGroups(
         let back = siblings.length + BEFORE_LAST;
         while (back >= 0 && passable(siblings[back]!)) back--;
         const group = siblings[back];
-        return group instanceof ToolGroup
-            ? { group, between: siblings.slice(back + 1, -1) }
-            : undefined;
+        if (!(group instanceof ToolGroup)) return undefined;
+        const between = siblings.slice(back + 1, -1);
+        if ([...between, siblings.at(-1)!].some((next) => startsAnew(group, next)))
+            return undefined;
+        return { group, between };
     };
     /**
      * A closed turn does nothing more, so its work is read once from the message that closed it,
      * until its calls are grouped anew.
      */
-    let closed = new WeakMap<AssistantMessage, { work: TurnWork | undefined }>();
-    const turnWork = (
-        place: { siblings: readonly Component[]; at: number },
-        message: AssistantMessage,
+    let closed = new WeakMap<object, { work: TurnWork | undefined }>();
+    /** What a turn did up to `end`, read once for what closed it. */
+    const workOf = (
+        closer: object,
+        siblings: readonly Component[],
+        at: number,
+        end: number,
     ): TurnWork | undefined => {
-        let first = place.at;
-        while (first > 0 && !spine.opens(place.siblings[first]!)) first--;
+        const known = closed.get(closer);
+        if (known) return known.work;
+        const work = turnWork(siblings, at, end);
+        closed.set(closer, { work });
+        return work;
+    };
+    const turnWork = (
+        siblings: readonly Component[],
+        at: number,
+        end: number,
+    ): TurnWork | undefined => {
+        let first = at;
+        while (first > 0 && !spine.opens(siblings[first]!)) first--;
         const steps: { stage?: TraceStage; failed: boolean; ids: readonly string[] }[] = [];
         const files = new Set<string>();
         const lines = { added: 0, removed: 0 };
         let counted = true;
         let began: number | undefined;
-        for (const sibling of place.siblings.slice(first, place.at)) {
-            if (sibling instanceof AssistantMessageComponent)
-                began ??= (sibling as unknown as { lastMessage?: AssistantMessage }).lastMessage
-                    ?.timestamp;
-            else if (sibling instanceof ToolGroup)
+        let ended: number | undefined;
+        for (const sibling of siblings.slice(first, end)) {
+            if (sibling instanceof AssistantMessageComponent) {
+                const { lastMessage } = sibling as unknown as { lastMessage?: AssistantMessage };
+                if (!lastMessage) continue;
+                const { timestamp, durationMs } = lastMessage;
+                began ??= timestamp;
+                ended = durationMs === undefined ? undefined : timestamp + durationMs;
+            } else if (sibling instanceof ToolGroup)
                 for (const { call, notice } of sibling.calls()) {
                     const ids = (call.subjects ?? []).map(({ id }) => id);
                     if (notice) {
@@ -1413,10 +1644,7 @@ export function installTranscriptGroups(
             steps,
             files: files.size,
             lines: files.size && counted ? lines : undefined,
-            elapsedMs:
-                began === undefined || message.durationMs === undefined
-                    ? undefined
-                    : message.timestamp + message.durationMs - began,
+            elapsedMs: began === undefined || ended === undefined ? undefined : ended - began,
         };
     };
     const installed = {
@@ -1424,7 +1652,7 @@ export function installTranscriptGroups(
             original.addChild.call(this, component);
             if (!active || rebuilding || this instanceof ToolGroup) return;
             if (!owned(component)) {
-                if (hear(component)) {
+                if (hear(component) || silent(component)) {
                     const round = roundBefore(this);
                     round?.group.follow([...round.between, component]);
                 }
@@ -1481,13 +1709,13 @@ export function installTranscriptGroups(
             const message = (component as unknown as { lastMessage?: AssistantMessage })
                 .lastMessage;
             if (!message) return undefined;
-            const known = closed.get(message);
-            if (known) return known.work;
             const place = siblingsOf(component);
-            if (!place) return undefined;
-            const work = turnWork(place, message);
-            closed.set(message, { work });
-            return work;
+            return place && workOf(message, place.siblings, place.at, place.at + 1);
+        },
+        /** The short form of a notice's voice for the top of the screen. */
+        renderPinned(component: Component, width: number): readonly string[] | undefined {
+            const voice = noticeVoice(component);
+            return voice && pinVoice(context.ui.theme, width, voice);
         },
         /** Whether a narrative round, or a change card on the spine, comes right after this message. */
         leadsRound(component: Component) {
@@ -1554,6 +1782,7 @@ export function installTranscriptGroups(
         },
         dispose() {
             active = false;
+            spine.voiceOf = () => undefined;
             ungroup();
             if (toolPrototype.render === bridgedToolRender)
                 toolPrototype.render = originalToolRender;

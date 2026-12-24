@@ -215,6 +215,14 @@ tool card: the heading's `[+] more` and any hidden-output row open it, a click o
 an open card closes it (its output is capped like a tool card's, with a row that opens the
 full-output browser), and Pi rebuilding the component keeps the state. When an entry's
 `output` is only a retained tail, `fullOutputPath` names the complete log for that browser.
+`renderVoice(voice, { expanded, key? }, theme)` lets a message speak on the spine of the
+`narrative` tool display, as `├─ NAME ◎ what it says`. It is missing in the other displays, so
+the message keeps its own look there. `place: "opens"` heads the work below it, like a message
+of yours, and stays at the top of the screen in fullscreen. `place: "closes"` ends the work above
+it with the turn's totals. A tool call speaks the same way when its presenter returns a `voice`
+with the heading; a presenter's `told` names an ordinary call, such as `Set 1 wakeup`. A voice
+with `quiet` stays grey, for one that only carries on with what an earlier one set.
+
 Consumers look the
 value up on every render, keep their own renderer for when it is absent, and declare the
 types locally so the theme stays optional. The contract lives in `src/protocol.ts`.

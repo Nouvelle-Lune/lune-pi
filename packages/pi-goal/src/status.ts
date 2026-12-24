@@ -9,7 +9,7 @@ import type { Wakeup } from "./wakeup.ts";
 const PAUSE_TEXT: Record<GoalPause["cause"], string> = {
     user: "",
     aborted: "",
-    failed: ", run failed",
+    failed: ", the run failed",
     reopened: ", session reopened",
     forked: ", session forked",
     moved: ", moved in the session tree",
@@ -18,6 +18,11 @@ const PAUSE_TEXT: Record<GoalPause["cause"], string> = {
 
 export function describePause(pause: GoalPause): string {
     return PAUSE_TEXT[pause.cause];
+}
+
+/** Nobody asked for this pause: something went wrong. */
+export function isFailure(pause: GoalPause): boolean {
+    return pause.cause === "failed" || pause.cause === "refused";
 }
 
 /** One line for the Dock or Pi's footer. */

@@ -1,6 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { LuneToolSubject } from "../protocol.ts";
+import type { LuneToolSubject, LuneVoice } from "../protocol.ts";
 import {
     FAILED_NODE,
     inkText,
@@ -53,6 +53,8 @@ export interface LedgerCall {
     background?: boolean;
     /** How long a running call has run. */
     elapsedMs?: number;
+    /** Tells the call once it is done, in place of a row. */
+    voice?: LuneVoice;
 }
 
 /** Calls of one kind and tense, told as one row such as `Read 3 files  a, b, c`. */

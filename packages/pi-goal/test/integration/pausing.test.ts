@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+    blocked,
     clock,
     complete,
     createGate,
@@ -191,3 +192,80 @@ test("a start that Pi refuses pauses the goal once, after the launch limit", asy
     assert.equal(h.requests.length, 0);
     assert.equal(h.errors.splice(0).length, 1, "Pi's report of the refused start");
 });
+
+/** The stored entries that tell the order of a stop: model replies and the package's messages. */
+function told(h: Harness): string[] {
+    return h.entries.flatMap((entry) => {
+        if (entry.type === "message" && entry.message.role === "assistant")
+            return [`reply:${entry.message.stopReason}`];
+        if (entry.type !== "custom_message" || !entry.customType.startsWith("pi-goal:")) return [];
+        const { event } = (entry.details ?? {}) as { event?: { kind: string } };
+        return [event?.kind ?? entry.customType];
+    });
+}
+
+/** Starts a goal whose run stays open, even once aborted, until the returned gate is opened. */
+async function unsettledRun(h: Harness) {
+    const gate = createGate();
+    h.script(async () => {
+        await gate.opened;
+        return say("late");
+    });
+    await h.prompt("/goal OBJ-ALPHA");
+    await until(() => h.requests.length === 1, "the run has started");
+    return gate;
+}
+
+test("/goal pause saves the state at once and tells it after Pi's aborted message", async (t) => {
+    const h = await Harness.create(t);
+    const gate = await unsettledRun(h);
+    await h.prompt("/goal pause");
+
+    assert.equal(h.goal()?.state, "paused");
+    assert.equal(h.pauseNotices().length, 0);
+    gate.open();
+    await h.settle(1, 300);
+
+    const actual = told(h).slice(-2);
+    assert.deepEqual(actual, ["reply:aborted", "paused"]);
+    assert.equal(h.pauseNotices().length, 1);
+});
+
+test("Esc and /goal pause leave the same order in the session", async (t) => {
+    const orders: string[][] = [];
+    for (const stop of ["esc", "command"]) {
+        const h = await Harness.create(t);
+        h.script(held(createGate()));
+        await h.prompt("/goal OBJ-ALPHA");
+        await until(() => h.requests.length === 1, "the run has started");
+        if (stop === "esc") await h.session.abort();
+        else await h.prompt("/goal pause");
+        await h.settle(1, 300);
+        orders.push(told(h));
+        await h.close();
+    }
+    assert.deepEqual(orders[1], orders[0]);
+    assert.deepEqual(orders[0]?.slice(-2), ["reply:aborted", "paused"]);
+});
+
+for (const [command, next] of [
+    ["/goal resume", "restarted"],
+    ["/goal edit OBJ-BETA", "pi-goal:objective"],
+    ["/goal clear", "ended"],
+] as const) {
+    test(`${command} before the paused run has settled comes after the paused note`, async (t) => {
+        const h = await Harness.create(t);
+        const gate = await unsettledRun(h);
+        await h.prompt("/goal pause");
+        // Whatever the goal does next ends the run it may start.
+        h.script(blocked(), blocked());
+        await h.prompt(command);
+        gate.open();
+        await h.idle(500);
+
+        const actual = told(h);
+        const paused = actual.indexOf("paused");
+        assert.ok(paused >= 0, actual.join(", "));
+        assert.ok(actual.indexOf(next, paused + 1) > paused, actual.join(", "));
+    });
+}

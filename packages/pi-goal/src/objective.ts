@@ -28,6 +28,8 @@ const detailsSchema = Type.Object({
     previous: Type.Optional(Type.String()),
     /** Key of the message that the first request with this copy placed it after. */
     after: Type.Optional(Type.String()),
+    /** The agent made this revision with a call, which shows the change by itself. */
+    toldByCall: Type.Optional(Type.Boolean()),
 });
 
 export type ObjectiveDetails = Static<typeof detailsSchema>;
@@ -37,6 +39,7 @@ export interface ObjectiveOptions {
     display: boolean;
     previous?: string;
     after?: string;
+    toldByCall?: boolean;
 }
 
 export function objectiveMessage(goal: Goal, options: ObjectiveOptions) {
@@ -46,6 +49,7 @@ export function objectiveMessage(goal: Goal, options: ObjectiveOptions) {
         objective: goal.objective,
         ...(options.previous !== undefined && { previous: options.previous }),
         ...(options.after !== undefined && { after: options.after }),
+        ...(options.toldByCall && { toldByCall: true }),
     };
     return {
         customType: OBJECTIVE_MESSAGE,

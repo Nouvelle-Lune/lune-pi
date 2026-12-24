@@ -6,12 +6,14 @@ import {
 } from "@lune_99/pi-lune-extensions-core";
 
 import { registerCommands } from "./commands.ts";
-import { GoalHost } from "./host.ts";
+import { GOAL_TOOL, GoalHost, WAKEUP_TOOL } from "./host.ts";
+import { registerToolPresenter } from "./lune-theme.ts";
 import { goalPanel } from "./panel.ts";
 import { registerMessageRenderers } from "./render.ts";
 import { goalSettings } from "./settings.ts";
 import { goalTool } from "./tools/goal-tool.ts";
 import { wakeupTool } from "./tools/wakeup-tool.ts";
+import { goalPresenter, wakeupPresenter } from "./voices.ts";
 
 export default scopedExtension((pi: ExtensionAPI, resources) => {
     const settings = resources.use(bindSettings(pi, goalSettings));
@@ -25,6 +27,8 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
     pi.registerTool(wakeupTool(host));
     registerCommands(pi, host);
     registerMessageRenderers(pi);
+    resources.defer(registerToolPresenter(GOAL_TOOL, goalPresenter));
+    resources.defer(registerToolPresenter(WAKEUP_TOOL, wakeupPresenter));
 
     const listeners = [
         pi.on("session_start", async (event, ctx) => {

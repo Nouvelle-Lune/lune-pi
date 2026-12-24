@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+    CustomMessageComponent,
     getMarkdownTheme,
     initTheme,
     SkillInvocationMessageComponent,
@@ -29,6 +30,7 @@ import { createInteractiveTuiReference } from "../../../node_modules/@earendil-w
 
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
+import { LUNE_THEME_RENDERER, type LuneThemeRenderer, type LuneVoice } from "../src/protocol.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 
 const WIDTH = 80;
@@ -152,6 +154,26 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
         chat.addChild(new SkillInvocationMessageComponent(block, getMarkdownTheme()));
         await say(words);
     };
+    /** A custom message another extension tells as a voice. */
+    const speak = async (voice: LuneVoice) => {
+        const renderer = (globalThis as Record<symbol, unknown>)[
+            LUNE_THEME_RENDERER
+        ] as LuneThemeRenderer;
+        const message = {
+            role: "custom" as const,
+            customType: "watch",
+            content: "notice",
+            display: true,
+            timestamp: Date.now(),
+        };
+        chat.addChild(
+            new CustomMessageComponent(message, (_message, { expanded }) =>
+                renderer.renderVoice?.(voice, { expanded, key: message }, theme),
+            ),
+        );
+        current.requestRender();
+        await settle();
+    };
     const reply = async (name: string, count: number) => {
         for (let line = 1; line <= count; line++) chat.addChild(text(`${name} line ${line}`));
         current.requestRender();
@@ -173,6 +195,7 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
             return current.getScreenLines().join("\n");
         },
         say,
+        speak,
         invoke,
         reply,
         rows,
@@ -222,6 +245,39 @@ test("a scrolled off /skill message pins its name with its words below", async (
     const [first, ...rest] = pi.pinned();
     assert.match(first!, head("✦ commit"));
     assert.deepEqual(rest, ["          only the docs"]);
+});
+
+for (const [name, heading, expected] of [
+    ["its heading", "keep the build green", "keep the build green"],
+    ["its own words without a heading", undefined, "continues"],
+] as const) {
+    test(`a scrolled off opening voice is pinned with ${name}`, async (t) => {
+        const pi = screen(t);
+        setConfig({ ...config, mode: "narrative" });
+        await pi.say("first question");
+        await pi.speak({
+            name: "WATCH",
+            mark: "◇",
+            place: "opens",
+            quiet: true,
+            text: "continues",
+            heading,
+        });
+        await pi.reply("answer", 30);
+
+        const actual = pi.pinned();
+        assert.deepEqual(actual, [`    WATCH ◇ ${expected}`]);
+    });
+}
+
+test("a voice that does not open work leaves the user's message pinned", async (t) => {
+    const pi = screen(t);
+    setConfig({ ...config, mode: "narrative" });
+    await pi.say("first question");
+    await pi.speak({ name: "WATCH", mark: "◇", status: "noted" });
+    await pi.reply("answer", 30);
+
+    assert.match(pi.pinned()[0]!, head("first question"));
 });
 
 test("the edge of a pinned message is lit under the gutter only", async (t) => {

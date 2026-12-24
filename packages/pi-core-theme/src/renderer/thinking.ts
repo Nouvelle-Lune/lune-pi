@@ -480,8 +480,9 @@ export function installThinking(
                 : block.type === "thinking" && block.thinking.trim(),
         );
         const themeOf = () => context.ui.theme;
-        // Only a settled message closes a narrative turn: one still streaming may yet call a tool.
-        const unfinished = () => narrative() && this.isStreaming;
+        // Only a settled message closes a narrative turn: one still streaming may yet call a tool,
+        // and one with a voice right below it runs on to that.
+        const unfinished = () => narrative() && (this.isStreaming || spine.runsOn(this));
         const foot = (width: number) => {
             const work = narrative() ? rounds.turnWork(this) : undefined;
             return work ? turnTrace(themeOf(), work, width) : "";
@@ -580,7 +581,17 @@ export function installThinking(
                 !narrative() || !rounds.leadsRound(this) || after.some((card) => !card.folded);
             parts.push(gap);
         }
-        for (const component of skeleton!.tail) parts.push(new Spacer(1), component);
+        // A voice right below already says why Pi stopped, so Pi's own notice steps aside.
+        const cut = message.stopReason === "aborted" || message.stopReason === "error";
+        const told = () => cut && narrative() && spine.runsOn(this);
+        for (const component of skeleton!.tail) {
+            const gap = new SpineConnector(themeOf, () => "blank");
+            gap.collapse = told;
+            parts.push(gap, {
+                render: (width) => (told() ? [] : component.render(width)),
+                invalidate: () => component.invalidate(),
+            });
+        }
         this.contentContainer.children = parts;
         hostVisibility.set(this, this.hideThinkingBlock);
     };

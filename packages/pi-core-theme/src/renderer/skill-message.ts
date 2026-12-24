@@ -21,6 +21,7 @@ import {
     fitRow,
     messageHead,
     messageTransform,
+    PINNED_LEAD,
     pinMessage,
     RIGHT_MARGIN,
     SentTime,
@@ -158,10 +159,12 @@ class LuneSkillBand {
         if (!this.pinned?.key.every((value, index) => value === key[index]))
             this.pinned = {
                 key,
-                lines: pinMessage(theme, width, this.sent, (head) => [
-                    this.title(theme, head.inner),
-                    ...words(head.room),
-                ]),
+                lines: pinMessage(
+                    theme,
+                    width,
+                    messageHead(theme, width, PINNED_LEAD, this.sent),
+                    (head) => [this.title(theme, head.inner), ...words(head.room)],
+                ),
             };
 
         return this.pinned.lines;
