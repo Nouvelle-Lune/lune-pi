@@ -115,10 +115,10 @@ All notable changes are documented here using
   keeps Pi's OSC 133 prompt zones and Markdown links. The rail starts in the accent color, so your
   message stands out while you scroll, and fades to grey on its way down into the reply.
   In the `narrative` tool display, a message sent while the agent works joins the turn as
-  `├─ YOU ❯`, so the turn keeps one thought heading and one closing total. Assistant turns connect
-  thinking, tool rows, tool groups and diffs along a continuous vertical spine (`◐` → `│` → `╰─`)
-  into indented replies, with right-aligned tool metadata and `[+] more` / `[-] less` disclosure
-  hints.
+  `├─ YOU ❯`, with the rail above it brightening toward the accent color, so the turn keeps one
+  thought heading and one closing total. Assistant turns connect thinking, tool rows, tool groups
+  and diffs along a continuous vertical spine (`◐` → `│` → `╰─`) into indented replies, with
+  right-aligned tool metadata and `[+] more` / `[-] less` disclosure hints.
 - **Lune design language across the interface.** Open cards and expanded tool groups sit on the
   raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
   active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`
