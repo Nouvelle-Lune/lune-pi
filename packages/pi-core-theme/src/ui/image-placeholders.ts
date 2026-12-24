@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,11 +62,20 @@ function absolutePath(written: string): string | undefined {
 
 const isImagePath = (path: string) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase());
 
+/** `statSync` throws for text that is too long to be a path, such as a pasted slash command. */
+function readStats(path: string): Stats | undefined {
+    try {
+        return statSync(path, { throwIfNoEntry: false });
+    } catch {
+        return undefined;
+    }
+}
+
 /** Resolves a path to an existing file or directory. */
 function resolvePath(written: string, start: number, end: number): PathItem | undefined {
     const path = absolutePath(written);
     if (!path) return undefined;
-    const stats = statSync(path, { throwIfNoEntry: false });
+    const stats = readStats(path);
     if (!stats) return undefined;
     const image = stats.isFile() && isImagePath(path);
     return { start, end, path, image };

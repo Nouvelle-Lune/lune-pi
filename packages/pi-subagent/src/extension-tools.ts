@@ -3,6 +3,12 @@ import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 import { REPORT_TOOL_NAME } from "./run/report-tool.ts";
 import { SUBAGENT_TOOL_NAMES } from "./tools/subagent-tools.ts";
 
+/**
+ * Tools of Pi Goal. They steer the session the user is in, and a run ends with its report, so
+ * neither a goal nor a wakeup could work there.
+ */
+const MAIN_SESSION_TOOL_NAMES: readonly string[] = ["goal", "wakeup"];
+
 /** A tool that one of the parent's user or project extensions registers. */
 export interface ExtensionTool {
     name: string;
@@ -15,7 +21,8 @@ export interface ExtensionTool {
  * The parent's tools that a run can get by loading the extension that registers them.
  *
  * Names the run has on its own stay Pi's: a parent extension that replaces `bash` does not replace
- * the run's native one. The subagent tools are left out, so runs cannot start runs.
+ * the run's native one. The subagent tools are left out, so runs cannot start runs, and so are the
+ * tools that only make sense in the main session.
  */
 export function listExtensionTools(
     tools: readonly ToolInfo[],
@@ -31,6 +38,7 @@ export function listExtensionTools(
             tool.name === REPORT_TOOL_NAME ||
             tool.name.startsWith("mcp__") ||
             (SUBAGENT_TOOL_NAMES as readonly string[]).includes(tool.name) ||
+            MAIN_SESSION_TOOL_NAMES.includes(tool.name) ||
             (scope === "project" && !options.projectTrusted)
         ) {
             return [];

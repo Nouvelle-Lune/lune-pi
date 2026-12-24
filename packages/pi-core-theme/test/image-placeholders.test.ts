@@ -300,3 +300,12 @@ test("collapseSent shares numbers with the input box, and clear starts them over
     assert.equal(images.label(files.b), undefined);
     assert.equal(images.collapse(files.a), "[Image #1]");
 });
+
+// `statSync` throws ENAMETOOLONG for such text instead of finding nothing.
+test("text too long to be a path, such as a pasted command, stays ordinary text", () => {
+    const command = `/goal ${"word ".repeat(1_000)}`;
+    assert.equal(new ImagePlaceholders().collapse(command), command);
+
+    const actual = sent(new ImagePlaceholders(), `${command}/gone/a.png`);
+    assert.equal(actual, `${command}[Image #1]`);
+});
