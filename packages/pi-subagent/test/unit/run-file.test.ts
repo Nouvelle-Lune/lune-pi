@@ -80,7 +80,7 @@ test("readRunFile restores snapshot, last turn, turn count and usage", (t) => {
     assert.equal(state.snapshot.title, "Security review");
     assert.equal(state.turns, 2);
     assert.deepEqual(state.lastTurn?.report, { status: "done", summary: "ok" });
-    assert.equal(state.unfinishedTurn, false);
+    assert.equal(state.unfinishedTurn, undefined);
     assert.equal(state.usage.input, 10);
 });
 
@@ -91,9 +91,20 @@ test("a message after the last turn record marks the turn as unfinished", (t) =>
         turns: [turn()],
     });
 
-    openRunFile(file).appendMessage(userMessage("second") as never);
+    const session = openRunFile(file);
 
-    assert.equal(readRunFile(file).unfinishedTurn, true);
+    session.appendMessage(userMessage("second") as never);
+    session.appendMessage(assistantMessage("working") as never);
+
+    const [first, last] = openRunFile(file).getEntries().slice(-2);
+    const expected = {
+        startedAt: first!.timestamp,
+        endedAt: last!.timestamp,
+        messages: [userMessage("second"), assistantMessage("working")],
+    };
+    const actual = readRunFile(file).unfinishedTurn;
+
+    assert.deepEqual(actual, expected);
 });
 
 test("openRunFile fails for a missing path instead of starting an empty session", (t) => {

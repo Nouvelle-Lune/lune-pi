@@ -200,6 +200,38 @@ test("a start that fails after the worktree exists removes the worktree, the run
     );
 });
 
+test("an interrupt while the session of a worktree run opens leaves no worktree or run file", async (t) => {
+    const { fx, repo } = await repoFixture(t);
+    const manager = fx.createManager();
+    const parentCtx = Object.create(fx.ctx, { cwd: { value: repo } });
+    const session = fx.parent.getSessionId();
+    const worktrees = join(fx.agentDir, "lune-subagents", "worktrees", session);
+    const controller = new AbortController();
+    const before = listWorktrees(repo);
+
+    fx.faux.setResponses([reportResponse("done", "never")]);
+
+    await assert.rejects(
+        manager.start({ task: "work", isolation: "worktree" }, parentCtx, {
+            signal: controller.signal,
+            // Only once the worktree exists; an earlier abort would stop Git instead.
+            onProgress: () => {
+                if (listDir(worktrees).length > 0) {
+                    controller.abort();
+                }
+            },
+        }),
+        (error: Error) => error.cause === controller.signal.reason,
+    );
+
+    assert.equal(manager.branchRuns().length, 0);
+    assert.deepEqual(fx.parent.getEntries(), []);
+    assert.deepEqual(listWorktrees(repo), before);
+    assert.deepEqual(listDir(worktrees), []);
+    assert.deepEqual(listDir(join(fx.agentDir, "lune-subagents", "sessions", session)), []);
+    assert.equal(fx.faux.state.callCount, 0);
+});
+
 test("a worktree and its changes stay after stop and shutdown, and a continued run uses the same checkout", async (t) => {
     const { fx, repo } = await repoFixture(t);
     const first = fx.createManager();

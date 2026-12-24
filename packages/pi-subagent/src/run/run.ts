@@ -16,13 +16,26 @@ import { definitionScope, type DefinitionScope } from "../definitions.ts";
 import type { ExtensionTool } from "../extension-tools.ts";
 import { formatModelRef, parseModelRef } from "../models.ts";
 import { formatDuration } from "../tools/format.ts";
-import { markUserMessage, requestLimitMessage } from "./guide.ts";
+import {
+    assertNotMarked,
+    isUserMessage,
+    markUserMessage,
+    requestLimitMessage,
+    stripUserMarker,
+} from "./guide.ts";
 import { REPORT_TOOL_NAME } from "./report-tool.ts";
-import { openRunFile, readRunEntries, transcriptMessages, usageFromEntries } from "./run-file.ts";
+import {
+    openRunFile,
+    readRunEntries,
+    transcriptMessages,
+    usageFromEntries,
+    type UnfinishedTurn,
+} from "./run-file.ts";
 import { errorDiagnostic, type Diagnostic, type LiveSession } from "./run-session.ts";
 import { SessionSink, startRunSession, type RunEventTarget } from "./session-start.ts";
 import { runPrompt } from "./skills.ts";
 import {
+    REPORT_STATUSES,
     TURN_ENTRY_TYPE,
     WORKTREE_ENTRY_TYPE,
     type RunReport,
@@ -45,6 +58,11 @@ import {
 
 /** The longest last message a turn without a report hands to the main agent. */
 const MAX_UNREPORTED_CHARS = 20_000;
+/**
+ * The longest report field the main agent gets. A report is written for it, so only a runaway one,
+ * such as a pasted file, should reach this.
+ */
+const MAX_REPORT_CHARS = 50_000;
 /** The longest user message a turn record keeps; the run's transcript keeps the whole message. */
 const MAX_USER_MESSAGE_CHARS = 20_000;
 const MAX_DIAGNOSTICS = 50;
@@ -95,6 +113,8 @@ interface ActiveTurn {
     /** What the user wrote from the inspector during the turn, oldest first, already cut. */
     userMessages: string[];
     stoppedBy?: StopSource;
+    /** Whether Pi's agent has started; before that it prepares the prompt and ignores an abort. */
+    agentStarted: boolean;
     error?: string;
     /** The turn's last assistant reply, which the session may no longer hold. */
     lastReply?: AssistantMessage;
@@ -148,6 +168,8 @@ export class Run implements RunEventTarget {
     private live: LiveSession | undefined;
     private opening: Promise<LiveSession> | undefined;
     private closing: Promise<void> | undefined;
+    /** Set at the parent's shutdown: nothing may open a session after it. */
+    private disposed = false;
     private idleTimer: ReturnType<typeof setTimeout> | undefined;
     /** The last operation in the queue of `exclusive`. */
     private queue: Promise<void> = Promise.resolve();
@@ -175,12 +197,13 @@ export class Run implements RunEventTarget {
             const state = readRunEntries(openRunFile(identity.file).getEntries(), identity.file);
 
             run.snapshot = state.snapshot;
-            run.lastTurn = state.lastTurn;
+            run.lastTurn = state.unfinishedTurn
+                ? run.cutOffTurn(state.unfinishedTurn)
+                : state.lastTurn;
             run.turns = state.turns;
             run.usage = state.usage;
             run.worktreeRemoved = state.worktreeRemoved;
-            // A turn that never recorded its end was cut off when the parent stopped.
-            run.state = state.unfinishedTurn ? "interrupted" : (state.lastTurn?.state ?? "idle");
+            run.state = run.lastTurn?.state ?? "idle";
         } catch (error) {
             run.loadError = error instanceof Error ? error.message : String(error);
             run.state = "failed";
@@ -285,6 +308,10 @@ export class Run implements RunEventTarget {
     ): Promise<SendOutcome> {
         this.assertWritable();
 
+        if (from === "main-agent") {
+            assertNotMarked(text);
+        }
+
         return this.exclusive(() => this.sendNow(text, from, options));
     }
 
@@ -318,6 +345,9 @@ export class Run implements RunEventTarget {
         options: { signal?: AbortSignal; onProgress?: (text: string) => void },
     ): Promise<SendOutcome> {
         const session = await this.ensureLive(options);
+
+        this.assertNotDisposed();
+
         const message = from === "user" ? markUserMessage(text) : text;
         const userText = from === "user" ? cutUserMessage(text) : undefined;
 
@@ -394,13 +424,19 @@ export class Run implements RunEventTarget {
         await this.closing;
     }
 
+    /** Close the run for good. A message still on its way is refused instead of reopening it. */
+    async dispose(): Promise<void> {
+        this.disposed = true;
+        await this.close();
+    }
+
     /**
      * Close the live session of a settled run to free its memory and connections. The next message
      * reopens it from the run file, so the run keeps its conversation.
      */
     private async unload(idleMs: number): Promise<void> {
         await this.exclusive(async () => {
-            if (!this.canCloseLive() || this.live?.hasExtensionWork) {
+            if (this.disposed || !this.canCloseLive() || this.live?.hasExtensionWork) {
                 return;
             }
 
@@ -427,7 +463,7 @@ export class Run implements RunEventTarget {
 
         const delay = this.host.idleUnloadMs();
 
-        if (delay === undefined || !this.live) {
+        if (delay === undefined || this.disposed || !this.live) {
             return;
         }
 
@@ -456,7 +492,7 @@ export class Run implements RunEventTarget {
                 return undefined;
             }
 
-            if (!this.canCloseLive()) {
+            if (this.disposed || !this.canCloseLive()) {
                 return { removed: false, kept: "the run is working in it" };
             }
 
@@ -515,6 +551,7 @@ export class Run implements RunEventTarget {
             case "agent_start":
                 // A run can also start without a message from here, such as a built-in's triggerTurn.
                 this.beginTurn(undefined);
+                this.stopAtStart();
                 return;
             case "message_start":
             case "message_update":
@@ -656,6 +693,32 @@ export class Run implements RunEventTarget {
         }
     }
 
+    /** Carry out a `stop` that came before there was an agent run to abort. */
+    private stopAtStart(): void {
+        const turn = this.turn;
+
+        if (!turn || turn.agentStarted) {
+            return;
+        }
+
+        turn.agentStarted = true;
+
+        if (turn.stoppedBy) {
+            // Not awaited: the abort ends with the run, and the run waits for this event.
+            this.live?.session
+                .abort()
+                .catch((error: unknown) =>
+                    this.addDiagnostic(errorDiagnostic("Stopping the run failed", error)),
+                );
+        }
+    }
+
+    private assertNotDisposed(): void {
+        if (this.disposed) {
+            throw new Error("The parent session is shutting down.");
+        }
+    }
+
     private assertWritable(): void {
         if (this.readOnly) {
             throw new Error(
@@ -674,6 +737,8 @@ export class Run implements RunEventTarget {
         signal?: AbortSignal;
         onProgress?: (text: string) => void;
     }): Promise<AgentSession> {
+        this.assertNotDisposed();
+
         if (this.live) {
             return this.live.session;
         }
@@ -728,8 +793,10 @@ export class Run implements RunEventTarget {
             appendSystemPrompt: () => runPrompt(snapshot.definition?.body, snapshot.skills ?? []),
             model,
             thinkingLevel: snapshot.thinking,
-            // The snapshot's list is the allowlist from now on, the default selection included.
-            tools: snapshot.tools,
+            tools:
+                snapshot.sources.tools === "settings"
+                    ? { keep: snapshot.tools }
+                    : { allow: snapshot.tools },
             check: snapshot.tools,
             extensionTools: this.host.extensionTools(),
             reason: "resume",
@@ -835,6 +902,7 @@ export class Run implements RunEventTarget {
                 ...this.deferredUserMessages,
                 ...(userText === undefined ? [] : [userText]),
             ],
+            agentStarted: false,
             toolCalls: 0,
             requests: 0,
             ended,
@@ -850,6 +918,7 @@ export class Run implements RunEventTarget {
             startedAt: new Date().toISOString(),
             reports: [],
             userMessages: [],
+            agentStarted: true,
             toolCalls: 0,
             requests: 0,
         };
@@ -884,14 +953,8 @@ export class Run implements RunEventTarget {
             record.userMessages = turn.userMessages;
         }
 
-        const report = turn.reports.at(-1);
-
-        if (report) {
-            record.report = report;
-
-            if (turn.reports.length > 1) {
-                record.earlierReports = turn.reports.slice(0, -1);
-            }
+        if (turn.reports.length > 0) {
+            Object.assign(record, this.reportFields(turn.reports));
         } else {
             let text = reply ? replyText(reply) : "";
 
@@ -901,7 +964,7 @@ export class Run implements RunEventTarget {
                 text = session?.getLastAssistantText() ?? "";
             }
 
-            record.unreportedMessage = this.unreportedMessage(text);
+            record.unreportedMessage = this.cutText(text, MAX_UNREPORTED_CHARS);
 
             if (state === "idle" && (reply?.stopReason === "length" || text === "")) {
                 record.cutShort = true;
@@ -950,13 +1013,66 @@ export class Run implements RunEventTarget {
         }
     }
 
-    private unreportedMessage(text: string): string {
-        if (text.length <= MAX_UNREPORTED_CHARS) {
+    /**
+     * The record of a turn that was cut off with the parent process, as a clean shutdown would have
+     * written it. Without it, an earlier turn's report would pass for the run's latest.
+     */
+    private cutOffTurn({ startedAt, endedAt, messages }: UnfinishedTurn): TurnRecord {
+        const userMessages = messages.flatMap((message) => {
+            const text = message.role === "user" ? contentText(message.content) : "";
+
+            return isUserMessage(text) ? [cutUserMessage(stripUserMarker(text))] : [];
+        });
+        const reports = messages.flatMap((message) =>
+            message.role === "toolResult" &&
+            message.toolName === REPORT_TOOL_NAME &&
+            !message.isError &&
+            isReport(message.details)
+                ? [message.details]
+                : [],
+        );
+        const lastText = messages
+            .map((message) => (message.role === "assistant" ? replyText(message) : ""))
+            .findLast((text) => text !== "");
+
+        return {
+            state: "interrupted",
+            stoppedBy: "shutdown",
+            userWrote: userMessages.length > 0,
+            ...(userMessages.length > 0 ? { userMessages } : {}),
+            ...(reports.length > 0
+                ? this.reportFields(reports)
+                : { unreportedMessage: this.cutText(lastText ?? "", MAX_UNREPORTED_CHARS) }),
+            startedAt,
+            endedAt,
+        };
+    }
+
+    /** The last report is the turn's report; the main agent gets the earlier ones as well. */
+    private reportFields(
+        reports: readonly RunReport[],
+    ): Pick<TurnRecord, "report" | "earlierReports"> {
+        const cut = reports.map(({ status, summary, reason, question }) => ({
+            status,
+            summary: this.cutText(summary, MAX_REPORT_CHARS),
+            ...(reason ? { reason: this.cutText(reason, MAX_REPORT_CHARS) } : {}),
+            ...(question ? { question: this.cutText(question, MAX_REPORT_CHARS) } : {}),
+        }));
+
+        return {
+            report: cut.at(-1),
+            ...(cut.length > 1 ? { earlierReports: cut.slice(0, -1) } : {}),
+        };
+    }
+
+    /** Keep the start of a long text, and point the main agent to a file with all of it. */
+    private cutText(text: string, limit: number): string {
+        if (text.length <= limit) {
             return text;
         }
 
-        const preview = text.slice(0, MAX_UNREPORTED_CHARS);
-        const omitted = text.length - MAX_UNREPORTED_CHARS;
+        const preview = text.slice(0, limit);
+        const omitted = text.length - limit;
         let location: string;
 
         try {
@@ -1006,11 +1122,24 @@ function outcome(disposition: "started" | "queued" | "deferred"): SendOutcome {
     return disposition === "queued" ? "steered" : disposition;
 }
 
+/** The details of a report call as the run file has them. */
+function isReport(details: unknown): details is RunReport {
+    const report = details as Partial<RunReport> | null | undefined;
+
+    return (
+        typeof report?.summary === "string" &&
+        REPORT_STATUSES.some((status) => status === report.status)
+    );
+}
+
 function replyText(reply: AssistantMessage): string {
-    return reply.content
-        .map((part) => (part.type === "text" ? part.text : ""))
-        .join("")
-        .trim();
+    return contentText(reply.content).trim();
+}
+
+function contentText(content: string | readonly { type: string; text?: string }[]): string {
+    return typeof content === "string"
+        ? content
+        : content.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
 }
 
 function isDirectory(path: string): boolean {

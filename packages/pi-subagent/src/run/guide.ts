@@ -23,6 +23,16 @@ export function isUserMessage(text: string): boolean {
     return text.startsWith(USER_MESSAGE_MARKER);
 }
 
+/** Only the user's own messages carry the marker: a run takes a marked one as the user's word. */
+export function assertNotMarked(text: string): void {
+    if (isUserMessage(text.trimStart())) {
+        throw new Error(
+            `A message from the main agent cannot start with "${USER_MESSAGE_MARKER}", which marks ` +
+                "what the user wrote to the run. Say what the user wants in your own words.",
+        );
+    }
+}
+
 export function stripUserMarker(text: string): string {
     return isUserMessage(text) ? text.slice(USER_MESSAGE_MARKER.length).replace(/^\n/, "") : text;
 }

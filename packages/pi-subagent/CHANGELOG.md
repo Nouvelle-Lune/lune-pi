@@ -31,6 +31,16 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
   `needs_input` prompts in `accent` (mapping to the theme's `waiting` activity status), matching
   the Dock status markers across panels and notices.
 
+### Fixed
+
+- **No work after shutdown.** A message that was on its way to a run while the main session shut down could open the run again and send a model request. It is now refused.
+- **Stop takes effect at once.** Stopping a run in the moment before its first model request had no effect: the turn ran to its end, and the main agent got no notice of it. The turn now ends as `interrupted` without a request.
+- **Interrupting a start or a message.** Interrupting the main agent while `subagent_start` or `subagent_send` opened a run's session still started the work. Nothing is started or sent now.
+- **Runs after a crash.** A run whose turn was cut off by a crash showed the report of the turn before it, such as a question that was already answered. It now shows the cut-off turn as `interrupted`, with the text it had written so far.
+- **Very long reports.** A report had no size limit in the main agent's context. A summary, reason or question over 50,000 characters is now cut, with the path of a file that has all of it.
+- **The user's mark is reserved.** A task or message from the main agent that starts with `[From the user]` was treated as yours by the run. It is now refused.
+- **MCP tools of a continued run.** A run with the default tools lost the MCP tools that a server exposes directly when it was opened again. It now keeps them.
+
 ## [0.2.0] - 2026-11-28
 
 > **⚠️ Breaking: `subagent_start` now requires `task` and starts one run per call.**

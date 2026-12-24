@@ -134,7 +134,7 @@ export function statusListDetails(
         kind: "subagent_status_list",
         runs: runs.map(statusRunDetails),
         otherBranches,
-        archivedCount: archive.size,
+        archivedCount: runs.filter((run) => archive.has(run.id)).length,
     };
 }
 

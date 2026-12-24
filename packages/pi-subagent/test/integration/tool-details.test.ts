@@ -204,6 +204,39 @@ test("subagent_status lists the runs of the branch in details and keeps the list
     ]);
 });
 
+test("subagent_status counts only the archived runs among those of the current branch", async (t) => {
+    const fx = await createFixture(t);
+    const { manager, call } = await setup(fx);
+    const root = fx.parent.appendMessage({ role: "user", content: "root", timestamp: Date.now() });
+    const settled = async (task: string) => {
+        fx.faux.setResponses([reportResponse("done", "ok")]);
+
+        const run = await manager.start({ task }, fx.ctx);
+
+        await waitForTurns(manager, run, 1);
+
+        return run;
+    };
+    const elsewhere = await settled("On the first branch.");
+
+    fx.parent.branch(root);
+
+    const hidden = await settled("On the second branch.");
+    const listed = await settled("Also on the second branch.");
+
+    // The inspector archives every settled run at once, those of other branches included.
+    manager.archive([elsewhere, hidden], "user");
+
+    const details = (await call("subagent_status", {})).details as SubagentStatusListDetails;
+
+    assert.deepEqual(
+        details.runs.map((run) => run.runId),
+        [hidden.id, listed.id],
+    );
+    assert.equal(details.otherBranches, 1);
+    assert.equal(details.archivedCount, 1);
+});
+
 test("subagent_status of one run carries the whole report as details and as text", async (t) => {
     const fx = await createFixture(t);
     const { manager, call } = await setup(fx);

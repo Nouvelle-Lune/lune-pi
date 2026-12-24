@@ -35,6 +35,7 @@ import {
 } from "../notify/notifier.ts";
 import { runSessionFile, runWorktreePath } from "../paths.ts";
 import { displayLine } from "../render/text.ts";
+import { assertNotMarked } from "./guide.ts";
 import { REPORT_TOOL_NAME } from "./report-tool.ts";
 import { createRunFile } from "./run-file.ts";
 import {
@@ -450,6 +451,7 @@ export class RunManager implements RunHost {
         options: ProgressOptions = {},
     ): Promise<Run> {
         this.assertActive();
+        assertNotMarked(params.task);
 
         const defaultLimit = await this.requestLimit(ctx);
         const autoOnly = params.agent === undefined && (await this.autoOnly(ctx));
@@ -565,11 +567,9 @@ export class RunManager implements RunHost {
                 },
                 model: model.ref,
                 thinkingLevel: thinking,
-                // An explicit selection is the allowlist; otherwise `+report` keeps the run's own
-                // defaultTools selection and adds the protocol tool to it.
                 tools: taskTools
-                    ? [...new Set([...taskTools, REPORT_TOOL_NAME])]
-                    : [`+${REPORT_TOOL_NAME}`],
+                    ? { allow: [...new Set([...taskTools, REPORT_TOOL_NAME])] }
+                    : "default",
                 check: taskTools ?? "default",
                 extensionTools: this.extensionTools(),
                 reason: "startup",
@@ -620,8 +620,8 @@ export class RunManager implements RunHost {
             model: formatModelRef(session.model ?? model.ref),
             ...(model.auto ? { autoModel: model.auto } : {}),
             thinking: session.thinkingLevel,
-            // An MCP name in an allowlist would hide the run's other MCP tools when it reopens,
-            // and the default selection never names one.
+            // The default selection never names an MCP tool; which ones exist is up to the servers
+            // that connect.
             tools: taskTools
                 ? [...new Set([...taskTools, REPORT_TOOL_NAME])]
                 : session.getActiveToolNames().filter((tool) => !tool.startsWith("mcp__")),
@@ -867,7 +867,7 @@ export class RunManager implements RunHost {
                 }
 
                 try {
-                    await run.close();
+                    await run.dispose();
                 } catch (error) {
                     console.error(`Closing subagent run ${run.id} failed: ${message(error)}`);
                 }

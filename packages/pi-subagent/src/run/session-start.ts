@@ -10,6 +10,7 @@ import {
     type Theme,
 } from "@earendil-works/pi-coding-agent";
 
+import { nativeTools } from "../catalog.ts";
 import { isSyntheticPath, type ExtensionTool } from "../extension-tools.ts";
 import type { ModelRef } from "../models.ts";
 import { createReportTool, REPORT_TOOL_NAME } from "./report-tool.ts";
@@ -77,8 +78,12 @@ export interface StartSessionOptions {
     modelRuntime?: ModelRuntime;
     model: ModelRef;
     thinkingLevel: ThinkingLevel | undefined;
-    /** The SDK `tools` option: an allowlist with `report`, or `["+report"]` for the default selection. */
-    tools: string[];
+    /**
+     * `allow`: exactly these tools, `report` included. `default`: the run's own defaultTools
+     * selection and `report`. `keep`: these tools, which an earlier session of the run got as the
+     * default selection.
+     */
+    tools: { allow: string[] } | "default" | { keep: string[] };
     /** Task tools that must exist once the session runs; "default" checks the defaultTools setting. */
     check: readonly string[] | "default";
     /** The parent's extension tools; the run loads the extensions of those that `check` names. */
@@ -127,7 +132,7 @@ export async function startRunSession(options: StartSessionOptions): Promise<Liv
         sessionManager,
         model,
         thinkingLevel: options.thinkingLevel,
-        tools: options.tools,
+        tools: sdkTools(options.tools, options.cwd, settingsManager),
         customTools: [createReportTool((report) => options.sink.report(report))],
         reason: options.reason,
         theme: options.theme,
@@ -137,12 +142,43 @@ export async function startRunSession(options: StartSessionOptions): Promise<Liv
 
     try {
         await checkTools(live.session, check, extensionTools, options);
+        // Opening a session cannot be cancelled halfway, so an interrupt takes effect here.
+        options.signal?.throwIfAborted();
     } catch (error) {
         await live.close();
         throw error;
     }
 
     return live;
+}
+
+/**
+ * The SDK's `tools` option. A list of plain names is an allowlist, which also deactivates the MCP
+ * tools that a server exposes directly. A default selection never had one, so a run that keeps its
+ * selection names it as changes to today's defaults: every tool it had, and none of the others.
+ */
+function sdkTools(
+    tools: StartSessionOptions["tools"],
+    cwd: string,
+    settings: SettingsManager,
+): string[] {
+    if (tools === "default") {
+        return [`+${REPORT_TOOL_NAME}`];
+    }
+
+    if ("allow" in tools) {
+        return tools.allow;
+    }
+
+    const others = [
+        ...nativeTools(cwd).map((tool) => tool.name),
+        ...(settings.getDefaultTools() ?? []),
+    ].filter((name) => !tools.keep.includes(name));
+
+    return [
+        ...tools.keep.map((name) => `+${name}`),
+        ...[...new Set(others)].map((name) => `-${name}`),
+    ];
 }
 
 /**
