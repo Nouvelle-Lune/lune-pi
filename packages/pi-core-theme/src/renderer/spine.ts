@@ -41,8 +41,8 @@ export function spineMoon(theme: Theme): string {
  */
 export const railFade = (index: number, rows: number) => index / (rows + 1);
 
-/** The one row above a message that joins a turn, on the way back up to the accent. */
-const JOINING_FADE = railFade(1, 1);
+/** One row beside a branch, halfway between the accent lead and the grey rail below it. */
+export const BRANCH_FADE = railFade(1, 1);
 
 export function railText(theme: Theme, text: string, fade = 1): string {
     if (fade >= 1) return theme.fg("border", text);
@@ -118,7 +118,7 @@ export class SpineGap extends Spacer {
         const kind = this.kind();
         if (kind === "closed") return [];
         if (width <= 0 || kind === "blank") return super.render(width);
-        return [truncateToWidth(spineRail(this.getTheme(), JOINING_FADE), width, "")];
+        return [truncateToWidth(spineRail(this.getTheme(), BRANCH_FADE), width, "")];
     }
 }
 

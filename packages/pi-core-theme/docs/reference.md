@@ -41,7 +41,8 @@ The same **Theme** tab configures:
   Everything about a background shell or a subagent, from its start to its closing notice, shares
   one row under its label. A read that loads a skill is told apart from the files read, as
   `├─ SKILL ✦ commit, test-writer`: the lead stays grey while the skill loads, then rises from the
-  accent color to moonlight, and `SKILL ✕` marks one that failed. Reading any `SKILL.md` counts, as
+  accent color to moonlight, and `SKILL ✕` marks one that failed. Blank rows set it off above and
+  below, their rail halfway between the accent and the grey spine. Reading any `SKILL.md` counts, as
   in Pi's own cards; a skill Pi has loaded goes by its own name, any other by its folder.
   `[+] more` on the first row lists each call and notice in the order it
   came, with what each loaded skill is for. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
@@ -53,8 +54,9 @@ The same **Theme** tab configures:
   indicators, wrapping and collapsed edit/write preview limits.
 - **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
   interactions. A user message opens its turn as `╭─ YOU ❯` (`❯` on narrow terminals), with the time
-  it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. Its rail starts
-  in the accent color and fades into the grey rail of the reply. Absolute image paths outside code
+  it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. Its `YOU ❯` mark
+  rises from the accent color to moonlight like the skill label, and its rail starts in the accent
+  color and fades into the grey rail of the reply. Absolute image paths outside code
   show as `[Image #n]`, by the same number as in the input box and the tool rows, unless
   **UI · Image placeholders** is off. One sent while
   the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display, and the rail above

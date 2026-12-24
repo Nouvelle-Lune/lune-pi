@@ -1,6 +1,7 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
     backgroundAnsi,
+    mixColors,
     parseColor,
     truncateToWidth,
     visibleWidth,
@@ -113,6 +114,22 @@ export function inkText(theme: Theme, text: string): string {
 /** Full moonlight, the brightest phase of a palette's moon. */
 export function moonlightColor(theme: Theme): Color {
     return paletteVar(theme, "phase5") ?? theme.colors.text;
+}
+
+/** Words lit like a rising moon: from the accent to full moonlight, a step for each character. */
+export function moonrise(theme: Theme, words: readonly string[]): string[] {
+    const last = words.reduce((sum, word) => sum + [...word].length, 0) - 1;
+    const light = moonlightColor(theme);
+    let step = 0;
+    return words.map((word) =>
+        [...word]
+            .map((char) => {
+                const risen = last > 0 ? step++ / last : 1;
+                const fg = mixColors(theme.colors.accent, light, risen, "srgb");
+                return theme.style(char, { fg, bold: true });
+            })
+            .join(""),
+    );
 }
 
 export function controlBorderColor(theme: Theme): Color {
