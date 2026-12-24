@@ -896,3 +896,35 @@ test("structured block text is sanitized and every rendered row stays inside the
     assert.doesNotMatch(text, /example\.invalid/, "the stripped OSC payload leaves no URL");
     assert.doesNotMatch(text, /hidden-field-value/, "a field without a label emits nothing");
 });
+
+test("a presenter's step words and voice reach the heading as safe text, or not at all", (t) => {
+    const runtime = fixture(t);
+    const present = (heading: object) =>
+        presentToolHeading(
+            runtime.theme,
+            { version: 1, presentHeading: () => heading },
+            {
+                toolName: "lune_demo",
+                toolCallId: "call",
+                args: {},
+                cwd: process.cwd(),
+                isPartial: false,
+                isError: false,
+            },
+        );
+
+    const actual = present({
+        told: { verb: "Set\n", live: "Setting\u0007", one: "watch" },
+        voice: { name: "WATCH", mark: "◇", status: "two\nlines", items: ["a", 3, ""] },
+    });
+    assert.doesNotMatch(JSON.stringify(actual?.told), /\\[nu]/);
+    assert.equal(actual?.voice?.status, "two lines");
+    assert.deepEqual(actual?.voice?.items, ["a"]);
+
+    for (const heading of [
+        { told: { verb: "Set" }, voice: { name: "WATCH" } },
+        { told: { verb: 1, one: "watch" }, voice: { name: "WATCH", mark: "◇" } },
+        { told: "Set", voice: "WATCH" },
+    ])
+        assert.equal(present(heading), undefined, JSON.stringify(heading));
+});

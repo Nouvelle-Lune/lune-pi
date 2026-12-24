@@ -65,6 +65,62 @@ export interface LuneToolSubject {
     readonly detail?: string;
 }
 
+/**
+ * How a narrative transcript tells an activity as one ledger row on its spine, such as
+ * `Finished 2 shells (npm test, npm run build)`.
+ */
+export interface LuneActivityTold {
+    /** The verb that leads the row, such as `Finished`. */
+    readonly verb: string;
+    /** The verb while the activity is under way; `verb` otherwise. */
+    readonly live?: string;
+    /** The noun counted after the verb, such as `shell`. */
+    readonly one: string;
+    /** The noun for several entries; `one` with an `s` otherwise. */
+    readonly many?: string;
+    /** Names each entry before its summary, such as `reviewer: check the diff`. */
+    readonly named?: boolean;
+}
+
+/**
+ * Something that speaks for itself on a narrative spine, beside the user's `YOU`, such as
+ * ` ├─ GOAL ◎ waiting until 14:32  check the CI run`. It steers the work or says why it stopped,
+ * where a ledger row tells a step of it.
+ */
+export interface LuneVoice {
+    /** Its name in capitals, such as `GOAL`. */
+    readonly name: string;
+    /** The character after its name, such as `◎`. */
+    readonly mark: string;
+    /** Sets a mark that calls for attention apart from the name. */
+    readonly markTone?: LuneTone;
+    /** Keeps the voice grey, for one that only carries on with what an earlier one set. */
+    readonly quiet?: boolean;
+    /**
+     * `opens` heads the work below it, as a message of the user's does; `closes` ends the work
+     * above it. A voice without a place speaks up in between.
+     */
+    readonly place?: "opens" | "closes";
+    /** What happened, in bold before anything it says, such as `met`. */
+    readonly status?: string;
+    readonly tone?: LuneTone;
+    /** What it says, in full. */
+    readonly text?: string;
+    /** What it is about, in grey and on a single row; for a voice without `text`. */
+    readonly about?: string;
+    /** Dim fact flush right, such as `run 2 of 50`. */
+    readonly right?: string;
+    /** When it spoke, told flush right as on a message of the user's. */
+    readonly sentAt?: number;
+    /** Lines hung below it, such as the evidence for a goal that is met. */
+    readonly items?: readonly string[];
+    readonly itemTone?: LuneTone;
+    /** What it replaced and with what, always shown in full. */
+    readonly change?: { readonly from: string; readonly to: string };
+    /** What heads the screen once an opening voice scrolled off; its own words otherwise. */
+    readonly heading?: string;
+}
+
 export interface LuneToolHeadingPresentation {
     readonly stage?: LuneStage;
     readonly status?: LuneActivityStatus;
@@ -74,6 +130,10 @@ export interface LuneToolHeadingPresentation {
     readonly detailTone?: LuneTone;
     /** What the call is about; a narrative transcript tells these instead of the detail. */
     readonly subjects?: readonly LuneToolSubject[];
+    /** How a narrative transcript tells the call as a step. */
+    readonly told?: LuneActivityTold;
+    /** How a narrative transcript tells the call once it is done, in place of a step. */
+    readonly voice?: LuneVoice;
 }
 
 export interface LuneToolExpandedPresentation {
@@ -146,21 +206,6 @@ export interface LuneActivityEntry {
     fullOutputPath?: string;
 }
 
-/**
- * How a narrative transcript tells an activity as one ledger row on its spine, such as
- * `Finished 2 shells (npm test, npm run build)`.
- */
-export interface LuneActivityTold {
-    /** The verb that leads the row, such as `Finished`. */
-    readonly verb: string;
-    /** The noun counted after the verb, such as `shell`. */
-    readonly one: string;
-    /** The noun for several entries; `one` with an `s` otherwise. */
-    readonly many?: string;
-    /** Names each entry before its summary, such as `reviewer: check the diff`. */
-    readonly named?: boolean;
-}
-
 export interface LuneActivity {
     title: string;
     readonly stage?: LuneStage;
@@ -208,6 +253,15 @@ export interface LuneThemeRenderer {
     readonly version: 1;
     renderActivity(activity: LuneActivity, options: LuneActivityOptions, theme: Theme): Component;
     renderRecord?(record: LuneRecord, options: LuneActivityOptions, theme: Theme): Component;
+    /**
+     * Exists only while the transcript is narrative, the one display that tells voices. Undefined
+     * stands for a voice with nothing to tell.
+     */
+    readonly renderVoice?: (
+        voice: LuneVoice,
+        options: LuneActivityOptions,
+        theme: Theme,
+    ) => Component | undefined;
     tokens?(theme: Theme): LuneThemeTokens;
 }
 

@@ -16,7 +16,7 @@ import {
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type { LuneActivity } from "../protocol.ts";
+import type { LuneActivity, LuneVoice } from "../protocol.ts";
 import { narrative, stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 
@@ -24,9 +24,10 @@ import { runExtent } from "./thinking-content.ts";
 export const SPINE_GUTTER = 3;
 export const SPINE_INDENT = "   ";
 
-/** Where a voice starts the spine, and where one joins it. */
+/** Where a voice starts the spine, where one joins it, and where it ends. */
 export const SPINE_OPENS = "╭─";
 export const SPINE_JOINS = "├─";
+export const SPINE_CLOSES = "╰─";
 
 /** Opens a turn, in the place its rail starts from. */
 export const OPENING_MOON = "◐";
@@ -60,7 +61,7 @@ export function spineStart(theme: Theme): string {
 }
 
 export function spineEnd(theme: Theme): string {
-    return ` ${theme.fg("border", "╰─")}`;
+    return ` ${theme.fg("border", SPINE_CLOSES)}`;
 }
 
 export type SpineConnectorKind = "blank" | "rail" | "end";
@@ -219,6 +220,18 @@ export class SpineProse implements Component {
     }
 }
 
+/** Where a voice stands on the spine. */
+export interface VoiceSeat {
+    /** The rail that turns toward it: `╭─`, `├─` or `╰─`. */
+    readonly lead: string;
+    /** Whether the rail runs on beside the rows below its first. */
+    readonly rail: boolean;
+    /** The row that ends the spine right below it. */
+    readonly foot?: string;
+    /** Tells how many rows its rail fades beside. */
+    readonly drew?: (rows: number) => void;
+}
+
 /**
  * Where a notice that arrives between transcript rows sits on the spine. The transcript opens a
  * slot around the notice's render; a surface that tells itself as one spine row takes it.
@@ -237,6 +250,10 @@ export interface SpineSlot {
      * it draw; `open` is true while the notice shows its full box.
      */
     readonly ask?: (activity: LuneActivity, open: boolean) => void;
+    /** Asked the same way, a voice answers here, as it is never one of a round's rows. */
+    readonly hear?: (voice: LuneVoice) => void;
+    /** Where the notice stands if it is a voice. */
+    readonly voice?: VoiceSeat;
 }
 
 let currentSlot: SpineSlot | undefined;
@@ -314,7 +331,10 @@ export class SpineTracker {
     private readonly skills = new WeakMap<Component, SkillInvocationMessageComponent>();
     private readonly words = new WeakMap<Component, UserMessageComponent>();
     private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
+    private readonly runningOn = new WeakSet<Component>();
     private version = 0;
+    /** The voice a notice speaks with, or a round last did, in a transcript that tells voices. */
+    voiceOf: (component: Component) => LuneVoice | undefined = () => undefined;
 
     get revision(): number {
         return this.version;
@@ -354,9 +374,22 @@ export class SpineTracker {
         return this.words.get(skill);
     }
 
-    /** Whether a component is where a message of the user's starts. */
+    /** Whether a component is where a message of the user's starts, or a voice that opens work. */
     heads(component: Component): boolean {
-        return asks(component) && !this.skillOf(component);
+        return this.opensWork(component) && !this.skillOf(component);
+    }
+
+    /**
+     * Whether a message that closed its turn has a voice right below it that says why the work
+     * stopped, so the spine runs on to that voice.
+     */
+    runsOn(message: Component): boolean {
+        return this.runningOn.has(message);
+    }
+
+    /** Whether the work below a component is what it asked for. */
+    private opensWork(component: Component): boolean {
+        return asks(component) || this.voiceOf(component)?.place === "opens";
     }
 
     /** Whether a turn's spine starts at a component, rather than one that sits on no spine. */
@@ -378,9 +411,13 @@ export class SpineTracker {
      * Follows narrative turns through a container. A turn runs through its messages and tool
      * calls, `inRound` telling those already grouped, and ends with the message that closes it or
      * at anything else. A notice or a user message arriving mid-turn stays inside it, so the turn
-     * keeps one heading.
+     * keeps one heading. `ends` tells the component a call's voice closed the turn at.
      */
-    follow(parent: Container, inRound: (component: Component) => boolean): void {
+    follow(
+        parent: Container,
+        inRound: (component: Component) => boolean,
+        ends: (component: Component) => boolean = () => false,
+    ): void {
         let lead: ThoughtLead | undefined;
         // Whether the turn still works, so a user message arriving now joins it.
         let open = false;
@@ -409,7 +446,7 @@ export class SpineTracker {
                 open = !cut && !closesTurn(message);
             } else if (child instanceof ToolExecutionComponent || inRound(child)) {
                 open = !cut;
-            } else if (asks(child)) {
+            } else if (this.opensWork(child)) {
                 if (!open) lead = undefined;
                 if (this.joined.has(child) === open) return;
                 if (open) this.joined.add(child);
@@ -419,6 +456,11 @@ export class SpineTracker {
                 lead = undefined;
                 if (child.constructor?.name?.includes("Summary")) open = false;
             }
+            const notice = child instanceof CustomMessageComponent;
+            if (ends(child) || (notice && this.voiceOf(child)?.place === "closes")) {
+                lead = undefined;
+                open = false;
+            }
         });
     }
 
@@ -426,13 +468,17 @@ export class SpineTracker {
         parent: Container,
         isToolGroup: (component: Component) => boolean,
         inRound: (component: Component) => boolean = () => false,
+        ends: (component: Component) => boolean = () => false,
     ): boolean {
-        this.follow(parent, (child) => isToolGroup(child) || inRound(child));
+        this.follow(parent, (child) => isToolGroup(child) || inRound(child), ends);
         let inTurn = false;
         // Whether the last turn row still waits on more: a notice arriving now sits inside it.
         let open = false;
-        // The user message that came last, whose rail runs on into what follows it.
+        // The user message or voice that came last, whose rail runs on into what follows it.
         let asked: Component | undefined;
+        // The message right above that closed its turn, which a voice may still go on from.
+        let closing: Component | undefined;
+        const goesOn = new Set<Component>();
         let changed = false;
         const assign = (child: Component, continued: boolean) => {
             const previous = this.roles.get(child);
@@ -443,13 +489,14 @@ export class SpineTracker {
             asked = undefined;
         };
         for (const child of parent.children) {
-            if (asks(child)) {
+            if (this.opensWork(child)) {
                 // A message that joins a turn steers it instead of opening one.
                 if (!this.joins(child)) {
                     inTurn = false;
                     open = false;
                 }
                 asked = child;
+                closing = undefined;
                 continue;
             }
             if (child instanceof AssistantMessageComponent) {
@@ -474,28 +521,44 @@ export class SpineTracker {
                 if (hasThinking || hasTools) inTurn = true;
                 else if (hasText && !hasTools) inTurn = false;
                 open = message ? !closesTurn(message) : hasTools;
+                closing = open ? undefined : child;
                 // A message that only calls tools draws nothing, so its first call comes right
                 // under the user message.
                 if (hasTools && !hasThinking && !hasText) asked = above;
+                if (ends(child)) inTurn = open = false;
                 continue;
             }
             if (child instanceof ToolExecutionComponent || isToolGroup(child)) {
                 assign(child, inTurn);
-                inTurn = true;
-                open = true;
+                inTurn = open = !ends(child);
+                closing = undefined;
+                if (open && this.voiceOf(child)) asked = child;
                 continue;
             }
             if (child instanceof CustomMessageComponent) {
-                assign(child, open);
+                const voice = this.voiceOf(child);
+                const closes = voice?.place === "closes";
+                // A voice that tells why the work stopped still belongs to the turn that did.
+                if (closes && !open && closing) goesOn.add(closing);
+                assign(child, open || (closes && !!closing));
                 // A notice after the turn closed starts the next stretch on its own.
-                if (!open) inTurn = false;
+                if (!open || closes) inTurn = open = false;
+                if (voice && open) asked = child;
+                closing = undefined;
                 continue;
             }
             if (child.constructor?.name?.includes("Summary")) {
                 inTurn = false;
                 open = false;
                 asked = undefined;
+                closing = undefined;
             }
+        }
+        for (const child of parent.children) {
+            if (this.runningOn.has(child) === goesOn.has(child)) continue;
+            if (goesOn.has(child)) this.runningOn.add(child);
+            else this.runningOn.delete(child);
+            changed = true;
         }
         if (changed) this.version++;
         return changed;

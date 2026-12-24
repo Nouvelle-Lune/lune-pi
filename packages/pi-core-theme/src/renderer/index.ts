@@ -31,7 +31,9 @@ import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
-import { publishThemeRenderer } from "../protocol.ts";
+import { VoiceCard } from "./voice.ts";
+import { narrative } from "./narrative.ts";
+import { publishThemeRenderer, type LuneThemeRenderer } from "../protocol.ts";
 import {
     controlBorderColor,
     inkColor,
@@ -42,6 +44,7 @@ import {
     surface,
 } from "../ui/style.ts";
 import { animationInterval, ToolActivity } from "./tool/activity.ts";
+import { cleanVoice } from "./tool/presentation.ts";
 import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
     INSTRUMENTED_WRITE_RENDERER,
@@ -121,6 +124,11 @@ export function createThemeRendererHost(
             const activity = new ToolActivity();
             const expansion = new ExpansionState();
             const interaction = new ActivityInteraction(hover, expansion, outputBrowser.open);
+            const renderVoice: LuneThemeRenderer["renderVoice"] = (voice, options, theme) => {
+                const told = cleanVoice(voice);
+                const surface = options.key && { key: options.key, interaction };
+                return told && new VoiceCard(told, options.expanded, theme, surface);
+            };
             const releaseThemeRenderer = publishThemeRenderer({
                 version: 1,
                 renderActivity: (activity, options, theme) =>
@@ -138,6 +146,9 @@ export function createThemeRendererHost(
                         theme,
                         options.key && { key: options.key, interaction },
                     ),
+                get renderVoice() {
+                    return narrative() ? renderVoice : undefined;
+                },
                 tokens: (theme) => ({
                     stageColor: (stage) => stageColor(theme, stage),
                     stageText: (stage, text) => stageText(theme, stage, text),
@@ -181,7 +192,12 @@ export function createThemeRendererHost(
                 () => turnStart,
             );
             const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
-            const pinnedMessage = installPinnedMessage(() => tui, userMessages);
+            const pinnedMessage = installPinnedMessage(() => tui, {
+                heads: userMessages.heads,
+                renderPinned: (message, width) =>
+                    groups.renderPinned(message, width) ??
+                    userMessages.renderPinned(message, width),
+            });
             controls = {
                 activity,
                 toggleTool: groups.toggleTool,

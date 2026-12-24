@@ -2,15 +2,27 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 
 import type { ToolReply } from "../host.ts";
+import { describeChange } from "../render.ts";
+import type { Wakeup } from "../wakeup.ts";
 
-export interface ToolDetails {
+/** What a call did, kept with its result to show it later. */
+export interface CallRecord {
+    /** What the goal was before the call, and what it is since. */
+    change?: { from: string; to: string; revision: number };
+    /** The wakeup the call set, waits for or cancelled. */
+    wakeup?: Wakeup;
+    /** The call stopped the run to wait for that wakeup. */
+    waiting?: boolean;
+}
+
+export interface ToolDetails extends CallRecord {
     ok: boolean;
 }
 
-export function toToolResult({ ok, text, endsRun }: ToolReply) {
+export function toToolResult({ ok, text, endsRun, record }: ToolReply) {
     return {
         content: [{ type: "text" as const, text }],
-        details: { ok } satisfies ToolDetails,
+        details: { ok, ...record } satisfies ToolDetails,
         ...(!ok && { isError: true }),
         ...(endsRun && { terminate: true }),
     };
@@ -36,6 +48,8 @@ export function renderReply(
     result: { content: readonly { type: string; text?: string }[]; details?: unknown },
     theme: Theme,
 ): Text {
-    const { ok } = result.details as ToolDetails;
-    return new Text(theme.fg(ok ? "muted" : "error", result.content[0]?.text ?? ""), 0, 0);
+    const { ok, change } = result.details as ToolDetails;
+    const reply = theme.fg(ok ? "muted" : "error", result.content[0]?.text ?? "");
+    const lines = change ? [reply, ...describeChange(change.from, change.to, theme)] : [reply];
+    return new Text(lines.join("\n"), 0, 0);
 }

@@ -53,6 +53,29 @@ A goal is also paused when a run fails, when you reopen or fork the session, and
 
 `/compact` does not pause the goal. The agent goes on after the compaction, with the current objective.
 
+## In the transcript
+
+With [Lune Core Theme](../pi-core-theme/README.md) and its `narrative` tool display, the goal speaks on the rail beside your own messages:
+
+```text
+ ╭─ GOAL ◎ Make the test suite pass on Node 24.                          14:02
+ │
+ ● Ran 2 commands        npm test, git status
+ │
+ ├─ GOAL ◎ waiting until 14:32  check the CI run
+ ╰─━━━────────────────────────────────────────────────────── 3 calls · 4m 12s
+
+ ╭─ WAKEUP ◷ check the CI run                                            14:32
+ │
+ ● Ran 1 command         gh run view
+ │
+ ├─ GOAL ◉ met
+ │ ⎿  npm test on Node 24.3: 412 passed, 0 skipped
+ ╰─━━─────────────────────────────────────────────────────── 2 calls · 3m 08s
+```
+
+`◎` is an open goal, `◉` one that is met, `?` one that needs you, and `✕` one whose run failed. Grey rows only tell that the work goes on or has stopped. In every other display you read the same facts as plain text.
+
 ## Changing the goal
 
 Use `/goal edit`, or tell the agent. The agent can change the goal only when it quotes words that you typed after the goal was last set or changed. You always see the old and the new objective.

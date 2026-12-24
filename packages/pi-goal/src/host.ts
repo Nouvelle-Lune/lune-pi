@@ -36,6 +36,7 @@ import {
     type GoalStop,
 } from "./goal.ts";
 import { LoopGuard, type LoopCounts } from "./loop-guard.ts";
+import { voiceRenderer } from "./lune-theme.ts";
 import { NOTE_MESSAGE, type NoteDetails } from "./note.ts";
 import {
     ensureObjective,
@@ -51,6 +52,7 @@ import {
     goalReplies,
     pausedNotice,
     restartText,
+    stalledNotice,
     standaloneWakeupNotice,
     wakeupReplies,
     wakeupText,
@@ -59,8 +61,9 @@ import {
 import { GOAL_ENTRY, LOOP_ENTRY, WAKEUP_ENTRY } from "./session-entries.ts";
 import type { GoalSettingsView } from "./settings.ts";
 import { StartGate } from "./start-gate.ts";
-import { describePause, statusLine } from "./status.ts";
+import { describePause, isFailure, statusLine } from "./status.ts";
 import { formatClock, minutesToMs } from "./time.ts";
+import type { CallRecord } from "./tools/tool-view.ts";
 import { TypedMessages } from "./typed-messages.ts";
 import { WakeupTimer } from "./wakeup-timer.ts";
 import {
@@ -97,6 +100,8 @@ export interface ToolReply {
     text: string;
     /** Ends the run without another model call. */
     endsRun?: boolean;
+    /** What the call did, for showing it. */
+    record?: CallRecord;
 }
 
 export interface SetWakeupRequest {
@@ -132,6 +137,8 @@ export class GoalHost {
     private seenObjective: string | undefined;
     /** Revision that is queued in Pi and stored at the end of the turn. */
     private storingObjective: string | undefined;
+    /** Revision that the agent made, so its call has shown the change. */
+    private toldByCall: string | undefined;
 
     /** The goal started or changed during a run whose last decision may already be over. */
     private joining: RestartReason | undefined;
@@ -139,6 +146,8 @@ export class GoalHost {
     private restart: RestartReason | undefined;
     private launchDeadline: number | undefined;
 
+    /** Tells of a pause that stopped a run, once the run's last message is stored. */
+    private pauseUntold: (() => void) | undefined;
     /** A run was aborted, and it is not yet known whether by the user or by `/compact`. */
     private abortUndecided = false;
     /** `/compact` interrupted a run of the goal, which goes on after the compaction. */
@@ -262,6 +271,11 @@ export class GoalHost {
                 title: `A wakeup is already set for ${formatClock(standalone.dueAt, now)}`,
                 body: standalone.message,
                 tone: "muted",
+                event: {
+                    kind: "wakeup-kept",
+                    dueAt: standalone.dueAt,
+                    message: standalone.message,
+                },
             });
         }
         this.startOrJoin("set");
@@ -277,14 +291,15 @@ export class GoalHost {
     resumeGoal(goal: Goal): void {
         this.saveGoal(activateGoal(goal));
         this.guard.reset();
-        if (this.isRunning) this.pi.sendMessage(restartMessage("resumed"), { triggerTurn: false });
+        if (this.isRunning)
+            this.pi.sendMessage(restartMessage("resumed", goal), { triggerTurn: false });
         this.startOrJoin("resumed");
     }
 
     pauseByUser(): void {
         const { ctx } = this.requireSession();
         const running = this.isRunning;
-        this.pause({ cause: "user" });
+        this.pause({ cause: "user" }, { afterRun: this.runActive });
         if (running) ctx.abort();
     }
 
@@ -292,7 +307,11 @@ export class GoalHost {
         this.cancelGoalWakeup(goal);
         this.saveGoal(finishGoal(goal));
         this.clearRunState();
-        this.note(clearedNotice, { title: "Goal ended", tone: "muted" });
+        this.note(clearedNotice, {
+            title: "Goal ended",
+            tone: "muted",
+            event: { kind: "ended" },
+        });
         this.releaseHolds();
     }
 
@@ -333,7 +352,13 @@ export class GoalHost {
         const revised = reviseGoal(goal, objective);
         this.saveGoal(revised);
         this.typed.clear();
-        return { ok: true, text: goalReplies.revised(revised.revision) };
+        this.toldByCall = revisionKey(revised);
+        const { revision } = revised;
+        return {
+            ok: true,
+            text: goalReplies.revised(revision),
+            record: { change: { from: goal.objective, to: objective, revision } },
+        };
     }
 
     setWakeup(request: SetWakeupRequest): ToolReply {
@@ -369,6 +394,7 @@ export class GoalHost {
             ok: true,
             text: wakeupReplies.set(wakeup, { wait: request.wait, replaced: previous }, now),
             endsRun: request.wait,
+            record: { wakeup, waiting: request.wait },
         };
     }
 
@@ -376,14 +402,23 @@ export class GoalHost {
         const wakeup = this.pendingWakeup;
         if (!wakeup) return this.refuseWithoutWakeup();
         this.declaration = { kind: "waiting" };
-        return { ok: true, text: wakeupReplies.waiting(wakeup, Date.now()), endsRun: true };
+        return {
+            ok: true,
+            text: wakeupReplies.waiting(wakeup, Date.now()),
+            endsRun: true,
+            record: { wakeup, waiting: true },
+        };
     }
 
     cancelWakeupByAgent(): ToolReply {
         const wakeup = this.closeWakeup("cancelled");
         if (!wakeup) return this.refuseWithoutWakeup();
         this.declaration = undefined;
-        return { ok: true, text: wakeupReplies.cancelled(wakeup, Date.now()) };
+        return {
+            ok: true,
+            text: wakeupReplies.cancelled(wakeup, Date.now()),
+            record: { wakeup },
+        };
     }
 
     // ---- Pi events ----
@@ -503,18 +538,27 @@ export class GoalHost {
                 return undefined;
             case "introduce":
                 return goal && hasObjective(event.context.contextMessages, goal)
-                    ? continueWith(restartMessage("set"))
+                    ? continueWith(restartMessage("set", goal))
                     : continueWith();
             case "stall":
                 if (goal && limit) this.stop(goal, { kind: "stalled", reason: limit });
                 return undefined;
             case "continue": {
+                if (!goal) return undefined;
                 this.guard.recordAutomaticRun();
+                const run = this.guard.counts.automaticRuns;
+                const maximum = this.automaticRunLimit;
                 return continueWith(
                     noteMessage(continuationText(this.pendingWakeup, now), {
                         title: "Goal continues",
-                        body: `Automatic run ${this.guard.counts.automaticRuns} of ${this.automaticRunLimit}`,
+                        body: `Automatic run ${run} of ${maximum}`,
                         tone: "muted",
+                        event: {
+                            kind: "continued",
+                            run,
+                            limit: maximum,
+                            objective: goal.objective,
+                        },
                     }),
                 );
             }
@@ -525,6 +569,7 @@ export class GoalHost {
         if (!this.session) return;
         this.runActive = false;
         this.storingObjective = undefined;
+        this.tellPause();
         const goal = this.activeGoal;
 
         if (event.aborted) {
@@ -594,6 +639,7 @@ export class GoalHost {
     }
 
     private saveGoal(goal: Goal): void {
+        this.tellPause();
         this.currentGoal = goal;
         this.pi.appendEntry<Goal>(GOAL_ENTRY, goal);
         this.refreshStatus();
@@ -601,25 +647,47 @@ export class GoalHost {
 
     private stop(goal: Goal, stop: GoalStop): void {
         this.saveGoal(stopGoal(goal, stop));
-        if (stop.kind === "blocked") this.tell(`The goal needs you: ${stop.need}`, "warning");
-        if (stop.kind === "stalled")
-            this.tell(`The goal stopped: ${stop.reason}. /goal resume continues it.`, "warning");
+        if (stop.kind === "blocked") this.alert(`The goal needs you: ${stop.need}`, "warning");
+        if (stop.kind === "stalled") {
+            const { reason } = stop;
+            this.note(stalledNotice(reason), {
+                title: "Goal stalled",
+                body: reason,
+                tone: "warning",
+                event: { kind: "stalled", reason },
+            });
+            this.alert(`The goal stopped: ${reason}. /goal resume continues it.`, "warning");
+        }
     }
 
-    private pause(pause: GoalPause): void {
+    private pause(pause: GoalPause, { afterRun = false } = {}): void {
         const goal = this.activeGoal;
         if (!goal) return;
         this.cancelGoalWakeup(goal);
         this.saveGoal(pauseGoal(goal, pause));
         this.clearRunState();
         const title = `Goal paused${describePause(pause)}`;
-        this.note(pausedNotice, { title, body: pause.detail, tone: "warning" });
-        if (pause.cause === "failed" || pause.cause === "refused")
-            this.tell([title, ...(pause.detail ? [pause.detail] : [])].join("\n"), "error");
+        this.pauseUntold = () =>
+            this.note(pausedNotice, {
+                title,
+                body: pause.detail,
+                tone: "warning",
+                event: { kind: "paused", pause },
+            });
+        if (!afterRun) this.tellPause();
+        if (isFailure(pause))
+            this.alert([title, ...(pause.detail ? [pause.detail] : [])].join("\n"), "error");
         this.releaseHolds();
     }
 
+    private tellPause(): void {
+        const tell = this.pauseUntold;
+        this.pauseUntold = undefined;
+        tell?.();
+    }
+
     private clearRunState(): void {
+        this.pauseUntold = undefined;
         this.declaration = undefined;
         this.joining = undefined;
         this.restart = undefined;
@@ -631,8 +699,7 @@ export class GoalHost {
     private reachedLimit(): string | undefined {
         const { stalledRoundLimit, automaticRunLimit } = this.requireSession().settings.snapshot();
         const { stalledRounds, automaticRuns } = this.guard.counts;
-        if (stalledRounds >= stalledRoundLimit)
-            return `${stalledRounds} rounds in a row without progress`;
+        if (stalledRounds >= stalledRoundLimit) return `${stalledRounds} runs without progress`;
         if (automaticRuns >= automaticRunLimit)
             return `${automaticRuns} automatic runs since you last acted`;
         return undefined;
@@ -667,6 +734,7 @@ export class GoalHost {
             display: !shownBefore,
             previous: readPreviousObjective(branch, goal),
             after,
+            toldByCall: this.toldByCall === revisionKey(goal),
         });
     }
 
@@ -714,7 +782,7 @@ export class GoalHost {
             return;
         }
         this.storeObjectiveWhileIdle();
-        this.launch(restartMessage(reason));
+        this.launch(restartMessage(reason, goal));
     }
 
     private launch(message: Parameters<ExtensionAPI["sendMessage"]>[0]): void {
@@ -779,6 +847,11 @@ export class GoalHost {
         else ctx.ui.notify(text, level);
     }
 
+    /** Tells why the goal stopped, unless the transcript already does so where it stopped. */
+    private alert(text: string, level: "warning" | "error"): void {
+        if (!voiceRenderer()) this.tell(text, level);
+    }
+
     private refreshStatus(): void {
         if (!this.session) return;
         const status = statusLine(this.currentGoal, this.pendingWakeup, Date.now());
@@ -815,8 +888,12 @@ const RESTART_TITLES: Record<RestartReason, string> = {
     reloaded: "Goal continues after /reload",
 };
 
-function restartMessage(reason: RestartReason) {
-    return noteMessage(restartText(reason), { title: RESTART_TITLES[reason], tone: "accent" });
+function restartMessage(reason: RestartReason, { objective }: Goal) {
+    return noteMessage(restartText(reason), {
+        title: RESTART_TITLES[reason],
+        tone: "accent",
+        event: { kind: "restarted", reason, objective },
+    });
 }
 
 function wakeupMessage(wakeup: Wakeup, now: number) {
@@ -824,6 +901,7 @@ function wakeupMessage(wakeup: Wakeup, now: number) {
         title: `Wakeup, set for ${formatClock(wakeup.dueAt, now)}`,
         body: wakeup.message,
         tone: "accent",
+        event: { kind: "woke", dueAt: wakeup.dueAt, message: wakeup.message },
     });
 }
 

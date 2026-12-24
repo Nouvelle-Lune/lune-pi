@@ -90,7 +90,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
-import { LUNE_THEME_RENDERER, type LuneThemeRenderer } from "../src/protocol.ts";
+import {
+    LUNE_THEME_RENDERER,
+    registerToolPresenter,
+    type LuneThemeRenderer,
+    type LuneVoice,
+} from "../src/protocol.ts";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
@@ -6596,4 +6601,379 @@ test("outside narrative a /skill keeps Pi's box and blank row, and dispose unhoo
 
     runtime.mounted.dispose();
     assert.deepEqual(hooks(), native);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Voices on the narrative spine
+// ---------------------------------------------------------------------------------------------
+const WATCH = { name: "WATCH", mark: "◇" } as const;
+const WAITING: LuneVoice = { ...WATCH, place: "closes", status: "waiting", about: "the build" };
+/** A custom message another extension tells as a voice. */
+const addVoice = (runtime: TurnFixture, voice: LuneVoice) => {
+    const message = noticeMessage("watch");
+    const component = new CustomMessageComponent(message, (_message, options) =>
+        published().renderVoice?.(
+            voice,
+            { expanded: options.expanded, key: message },
+            runtime.theme,
+        ),
+    );
+    runtime.chat.addChild(component);
+    return component;
+};
+const WATCH_STEP = { verb: "Set", live: "Setting", one: "watch", many: "watches" };
+/** A tool whose finished call speaks with the voice its result carries. */
+const watchTool = (t: TestContext) =>
+    t.after(
+        registerToolPresenter("lune_watch", {
+            version: 1,
+            presentHeading: ({ args, result }) => ({
+                told: WATCH_STEP,
+                summary: String(args.label),
+                voice: (result?.details as { voice?: LuneVoice } | undefined)?.voice,
+            }),
+        }),
+    );
+const watchResult = (voice?: LuneVoice) => ({
+    content: [{ type: "text" as const, text: "ok" }],
+    details: { voice },
+});
+const watch = (runtime: TurnFixture, label: string, voice?: LuneVoice) =>
+    runtime.add("lune_watch", { label }, watchResult(voice), false);
+/** A user message, a bash call, then a call that speaks, all inside one open turn. */
+const addWatchedTurn = (t: TestContext, voice: LuneVoice) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    addUser(runtime);
+    const opening = addCalling(runtime, ["bash", "lune_watch"]);
+    runtime.add("bash", { command: "npm test" }, undefined, false);
+    const card = watch(runtime, "ci", voice);
+    return { runtime, opening, card };
+};
+const trimmed = (runtime: TurnFixture) => chatRows(runtime).map((row) => row.trimEnd());
+const footRows = (rows: readonly string[]) => rows.filter((row) => row.startsWith(" ╰─"));
+/** Whether nothing is drawn under the one foot of the transcript. */
+const assertEndsAtFoot = (rows: readonly string[]) => {
+    assert.equal(footRows(rows).length, 1, rows.join("\n"));
+    const foot = rows.findIndex((row) => row.startsWith(" ╰─"));
+    assert.deepEqual(
+        rows.slice(foot + 1).filter((row) => row !== ""),
+        [],
+        rows.join("\n"),
+    );
+    return foot;
+};
+
+test("the published renderer offers voices only while the display is narrative", async (t) => {
+    const runtime = fixture(t, "narrative");
+    assert.equal(typeof published().renderVoice, "function");
+    for (const mode of ["on", "off"] as const) {
+        await switchMode(runtime, runtime.mounted, mode);
+        assert.equal(published().renderVoice, undefined, mode);
+    }
+    await switchMode(runtime, runtime.mounted, "narrative");
+    assert.equal(typeof published().renderVoice, "function");
+});
+
+test("a voice that opens heads the work below it and one in a turn's middle joins it", (t) => {
+    const runtime = fixture(t, "narrative");
+    addVoice(runtime, { ...WATCH, place: "opens", text: "run the checks" });
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "npm test" }, undefined, false);
+    addVoice(runtime, { ...WATCH, status: "noted", about: "still going" });
+    runtime.add("bash", { command: "npm run lint" }, undefined, false);
+
+    const rows = trimmed(runtime);
+    const opened = rowOf(rows, "run the checks");
+    assert.match(rows[opened]!, /^ ╭─ WATCH ◇ run the checks/);
+    const joined = rowOf(rows, "still going");
+    assert.match(rows[joined]!, /^ ├─ WATCH ◇ noted {2}still going/);
+    assert.ok(opened < rowOf(rows, "npm test") && joined > rowOf(rows, "npm test"));
+    assert.ok(joined < rowOf(rows, "npm run lint"), rows.join("\n"));
+    assert.deepEqual(footRows(rows), []);
+});
+
+test("a finished call with a voice is told by it, between the rows of the calls around it", (t) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    runtime.add("bash", { command: "before" });
+    watch(runtime, "ci", { ...WATCH, status: "noted", items: ["first line of proof"] });
+    const last = runtime.add("bash", { command: "after" }, undefined, false);
+
+    const rows = lines(runtime.target(last)).map((row) => row.trimEnd());
+    const before = rowOf(rows, "before");
+    const voice = rowOf(rows, "WATCH");
+    const after = rowOf(rows, "after");
+    assert.ok(before < voice && voice < after, rows.join("\n"));
+    assert.match(rows[voice]!, /^ ├─ WATCH ◇ noted/);
+    assert.match(rows[voice + 1]!, /⎿ {2}first line of proof/);
+    assert.doesNotMatch(rows.join("\n"), /watch(es)?\b.*ci|Ran 2 commands/);
+});
+
+test("refused and running calls with a voice stay steps in their owner's words", (t) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    const voice: LuneVoice = { ...WATCH, place: "closes", status: "noted" };
+    const refused = watch(runtime, "ci", voice);
+    refused.updateResult({ ...watchResult(voice), isError: true });
+    const running = runtime.add("lune_watch", { label: "cd" }, watchResult(voice), false, true);
+
+    const rows = lines(runtime.target(running)).join("\n");
+    assert.match(rows, /Set 1 watch\b/);
+    assert.match(rows, /Setting 1 watch\b/);
+    assert.doesNotMatch(rows, /WATCH ◇|╰─/);
+
+    running.updateResult({ ...watchResult(voice), isError: false });
+    const finished = lines(runtime.target(running)).join("\n");
+    assert.match(finished, /✕ Set 1 watch {2,}ci/);
+    assert.match(finished, /WATCH ◇ noted/);
+    assert.doesNotMatch(finished, /Set(ting)? 1 watch {2,}cd/);
+});
+
+test("a closing call ends the turn with a foot counting the calls above it", (t) => {
+    const { runtime } = addWatchedTurn(t, WAITING);
+    const rows = trimmed(runtime);
+    const voice = rowOf(rows, "WATCH");
+    assert.match(rows[voice]!, /^ ├─ WATCH ◇ waiting {2}the build/);
+    const foot = assertEndsAtFoot(rows);
+    assert.ok(foot > voice, rows.join("\n"));
+    assert.match(rows[foot]!, /^ ╰─━+─+ 2 calls$/);
+});
+
+test("the foot under a closing call tells the time the work above took", (t) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    addUser(runtime);
+    const message = turnMessage([callBlock("lune_watch")]);
+    message.durationMs = 4_000;
+    addAssistant(runtime, message);
+    watch(runtime, "ci", WAITING);
+
+    assert.match(footRows(trimmed(runtime))[0]!, /─ 1 call · 4\.0s$/);
+});
+
+test("the message that made the closing call, thinking included, draws nothing below the foot", (t) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addUser(runtime);
+    addStep(runtime, clock, { thought: "first plan", command: "a", elapsed: 1000 });
+    const message = turnMessage([
+        { type: "thinking", thinking: "closing thought" },
+        { type: "toolCall", id: "watch-call", name: "lune_watch", arguments: { label: "ci" } },
+    ]);
+    const assistant = addAssistant(runtime, message);
+    settleThinking(runtime, clock, message, 1000);
+    watch(runtime, "ci", WAITING);
+    runtime.emit("agent_end", {});
+
+    const rows = trimmed(runtime);
+    assertEndsAtFoot(rows);
+    assert.deepEqual(
+        lines(assistant).filter((row) => row.trim() !== ""),
+        [],
+    );
+});
+
+test("a closing call draws no foot while the run goes on after it", (t) => {
+    const runtime = fixture(t, "narrative");
+    watchTool(t);
+    startTurn(runtime);
+    addUser(runtime);
+    addCalling(runtime, ["lune_watch"]);
+    watch(runtime, "ci", WAITING);
+    assert.deepEqual(footRows(trimmed(runtime)), [], "the turn is still running");
+
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "carry on" }, undefined, false);
+    runtime.emit("agent_end", {});
+    const rows = trimmed(runtime);
+    assert.ok(rowOf(rows, "WATCH") < rowOf(rows, "carry on"), rows.join("\n"));
+    assert.deepEqual(footRows(rows), [], rows.join("\n"));
+});
+
+test("a closing notice ends the turn with its foot below it", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "npm test" }, undefined, false);
+    addVoice(runtime, WAITING);
+    const worked = trimmed(runtime);
+    assert.match(worked[rowOf(worked, "WATCH")]!, /^ ├─ WATCH ◇ waiting/);
+    assert.ok(assertEndsAtFoot(worked) > rowOf(worked, "WATCH"));
+    assert.match(footRows(worked)[0]!, /─ 1 call$/);
+});
+
+test("a closing notice with no work above it ends the rail itself", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    addAssistant(runtime, turnMessage([{ type: "text", text: "Partial answer" }], "aborted"));
+    addVoice(runtime, { ...WATCH, place: "closes", status: "stopped" });
+
+    const rows = trimmed(runtime);
+    assert.match(rows[rowOf(rows, "WATCH")]!, /^ ╰─ WATCH ◇ stopped/);
+    assertEndsAtFoot(rows);
+});
+
+test("what arrives after a closed turn starts a stretch of its own", (t) => {
+    const { runtime } = addWatchedTurn(t, WAITING);
+    addVoice(runtime, { ...WATCH, name: "LATER", place: "opens", text: "the build is done" });
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "npm publish" }, undefined, false);
+
+    const rows = trimmed(runtime);
+    const foot = rows.findIndex((row) => row.startsWith(" ╰─"));
+    const later = rowOf(rows, "LATER");
+    assert.match(rows[later]!, /^ ╭─ LATER/);
+    assert.ok(foot >= 0 && foot < later, rows.join("\n"));
+    assert.ok(later < rowOf(rows, "npm publish"), rows.join("\n"));
+    assert.equal(rows.filter((row) => /● Ran 1 command/.test(row)).length, 2, rows.join("\n"));
+});
+
+test("a call after a closing notice does not join the closed round", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "npm test" }, undefined, false);
+    addVoice(runtime, WAITING);
+    runtime.add("bash", { command: "npm publish" }, undefined, false);
+
+    const rows = trimmed(runtime);
+    const foot = rows.findIndex((row) => row.startsWith(" ╰─"));
+    assert.ok(foot >= 0 && foot < rowOf(rows, "npm publish"), rows.join("\n"));
+    assert.doesNotMatch(rows.join("\n"), /Ran 2 commands/);
+});
+
+for (const stopReason of ["aborted", "error"] as const) {
+    const PI_ROW = stopReason === "aborted" ? /Operation aborted/ : /Error:/;
+    const cutOff = (runtime: TurnFixture) => {
+        addUser(runtime);
+        const message = turnMessage([{ type: "text", text: "Partial answer" }], stopReason);
+        message.errorMessage = stopReason === "error" ? "provider fell over" : undefined;
+        return addAssistant(runtime, message);
+    };
+
+    test(`a closing notice right below a message ending in ${stopReason} replaces Pi's row`, async (t) => {
+        const runtime = fixture(t, "narrative");
+        const assistant = cutOff(runtime);
+        assert.match(output(assistant), PI_ROW);
+        addVoice(runtime, { ...WATCH, place: "closes", status: "paused" });
+
+        const rows = trimmed(runtime);
+        assert.doesNotMatch(rows.join("\n"), PI_ROW);
+        assert.ok(rowOf(rows, "Partial answer") < rowOf(rows, "WATCH"), rows.join("\n"));
+        await switchMode(runtime, runtime.mounted, "on");
+        assert.match(output(assistant), PI_ROW, "other displays keep Pi's row");
+    });
+
+    test(`a voice that does not close leaves Pi's row for a message ending in ${stopReason}`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const assistant = cutOff(runtime);
+        addVoice(runtime, { ...WATCH, status: "noted" });
+        trimmed(runtime);
+        assert.match(output(assistant), PI_ROW);
+    });
+}
+
+const numberedLines = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${prefix}-${index + 1};`).join("\n");
+const voiceComponent = (runtime: TurnFixture, voice: LuneVoice, expanded = false) => {
+    const component = published().renderVoice!(voice, { expanded, key: {} }, runtime.theme);
+    assert.ok(component);
+    return component;
+};
+
+test("a voice's change shows both texts in full however long they are", (t) => {
+    const runtime = fixture(t, "narrative");
+    const component = voiceComponent(runtime, {
+        ...WATCH,
+        status: "changed",
+        change: { from: numberedLines("old", 30), to: numberedLines("new", 30) },
+    });
+    const text = output(component);
+    for (const side of ["old", "new"])
+        for (let line = 1; line <= 30; line++) assert.ok(text.includes(`${side}-${line};`), text);
+    assert.doesNotMatch(text, MORE);
+});
+
+test("a long voice folds and unfolds by its hint and by Pi's toggle", (t) => {
+    const runtime = fixture(t, "narrative");
+    const voice: LuneVoice = { ...WATCH, place: "opens", text: numberedLines("line", 30) };
+    const component = voiceComponent(runtime, voice);
+    const folded = output(component);
+    assert.match(folded, /line-8;/);
+    assert.doesNotMatch(folded, /line-9;/);
+    assert.match(folded, /\+22 lines/);
+
+    clickLabel(component, SHOW_MORE);
+    assert.match(output(component), /line-30;/);
+    clickLabel(component, SHOW_LESS);
+    assert.equal(output(component), folded);
+    assert.match(output(voiceComponent(runtime, voice, true)), /line-30;/);
+});
+
+test("a voice drops its right-hand text under 64 columns and moves what does not fit below", (t) => {
+    const runtime = fixture(t, "narrative");
+    const about = "compare the two builds once they finish";
+    const component = voiceComponent(runtime, {
+        ...WATCH,
+        status: "waiting for a while",
+        about,
+        right: "run 2 of 50",
+    });
+    assert.match(lines(component, 100)[0]!, new RegExp(`waiting for a while {2}${about}.*run 2`));
+    assert.equal(lines(component, 100).length, 1);
+    assert.doesNotMatch(lines(component, 63).join("\n"), /run 2/);
+
+    const narrow = lines(component, 50);
+    assert.match(narrow[0]!, /waiting for a while/);
+    assert.match(narrow[1]!, /^ {4,}compare the two builds/);
+    for (const width of [1, 8, 23, 50, 63, 64, 100])
+        for (const row of component.render(width))
+            assert.ok(visibleWidth(row) <= width, `${visibleWidth(row)} > ${width}: ${row}`);
+});
+
+test("a voice another extension got wrong neither throws nor breaks its rows", (t) => {
+    const runtime = fixture(t, "narrative");
+    const render = (voice: unknown) =>
+        published().renderVoice!(voice as LuneVoice, { expanded: false }, runtime.theme);
+    for (const voice of [
+        undefined,
+        {},
+        { name: "WATCH" },
+        { mark: "◇" },
+        { name: 7, mark: "◇", status: "x" },
+        { name: "\n", mark: "\u0007", status: "x" },
+    ])
+        assert.equal(render(voice), undefined, JSON.stringify(voice));
+
+    const wrong = [
+        {
+            text: {},
+            about: [],
+            right: false,
+            items: "no",
+            change: "no",
+            sentAt: "now",
+        },
+        { place: "middle", tone: "loud", markTone: 3, items: [null, 2], change: { from: 1 } },
+        {
+            name: "WA\nTCH",
+            status: "two\nlines\u0007",
+            about: "a\r\nb\x1b[9m",
+            right: "c\nd",
+            items: ["item\x07\x1b]8;;https://example.invalid\x07"],
+        },
+    ];
+    for (const fields of wrong) {
+        const component = render({ ...WATCH, status: "noted", ...fields });
+        assert.ok(component, JSON.stringify(fields));
+        for (const width of [30, 100])
+            for (const row of component.render(width)) {
+                assert.ok(visibleWidth(row) <= width, row);
+                assert.doesNotMatch(stripVTControlCharacters(row), /[\x00-\x1f]/);
+                assert.ok(!row.includes("\x1b[9m") && !row.includes("example.invalid"), row);
+            }
+    }
 });

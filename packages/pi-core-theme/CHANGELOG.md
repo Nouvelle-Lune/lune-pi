@@ -83,6 +83,11 @@ All notable changes are documented here using
 - **Structured tool presenters.** Extensions can register headings and structured bodies through
   `LUNE_TOOL_PRESENTERS`. An expanded tool card shows its body once as partial and final results
   arrive.
+- **Extensions can speak on the spine.** In the `narrative` tool display, another extension can
+  open or close a turn, or speak up in between, with a name of its own beside `YOU` and `SKILL`.
+  Lune Goal uses it for rows such as `├─ GOAL ◎ waiting until 14:32`. A message takes part through
+  `renderVoice` of `LUNE_THEME_RENDERER`, and a tool call through `voice` in its presenter's
+  heading. With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
 - **Record cards and theme tokens.** `LUNE_THEME_RENDERER` adds `renderRecord` for collapsible
   records and `tokens` for sharing stage colors, ink, borders and surfaces with extension UI.
 - **Floating composer banners.** `COMPOSER_FRAME_SYMBOL` adds `renderAboveBanner` for notices

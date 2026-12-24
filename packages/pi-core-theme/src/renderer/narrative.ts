@@ -196,9 +196,9 @@ export function phrase(name: string, background = false): Phrase {
 }
 
 /** The phrase a notice's owner tells it by, on the thread of the calls about the same thing. */
-export function toldPhrase({ verb, one, many }: LuneActivityTold): Phrase {
+export function toldPhrase({ verb, live = verb, one, many }: LuneActivityTold): Phrase {
     return {
-        ...words(verb, verb, one, many),
+        ...words(verb, live, one, many),
         thread: THREADS.find((thread) => thread.one === one),
     };
 }

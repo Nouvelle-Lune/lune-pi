@@ -18,14 +18,16 @@ import { Disclosure } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import { sessionImages } from "../ui/image-placeholders.ts";
-import { inkText, SHOW_LESS, SHOW_MORE, stageText } from "../ui/style.ts";
+import { inkText, stageText } from "../ui/style.ts";
 import { fileHref, hyperlinksEnabled } from "../utils/links.ts";
 import {
     fitRow,
+    foldLines,
+    foldRow,
     messageHead,
     messageTransform,
+    PINNED_LEAD,
     pinMessage,
-    RIGHT_MARGIN,
     SentTime,
     type MessageHost,
 } from "./message-head.ts";
@@ -39,12 +41,6 @@ import {
     type SpineTracker,
 } from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
-
-/** The rail beside a count of folded lines. */
-const FOLDED_RAIL = "┊";
-/** A message longer than this folds to its first lines, so a pasted log never buries the turn. */
-const FOLD_OVER = 12;
-const FOLDED_LINES = 8;
 
 /** Pi keeps the message fields private; the band reads them to draw the message it replaced. */
 interface UserMessageInternals extends Component {
@@ -156,7 +152,12 @@ class LuneUserBand implements Component {
         if (!this.pinned?.key.every((value, index) => value === key[index]))
             this.pinned = {
                 key,
-                lines: pinMessage(theme, width, sent, ({ inner }) => this.write(inner)),
+                lines: pinMessage(
+                    theme,
+                    width,
+                    messageHead(theme, width, PINNED_LEAD, sent),
+                    ({ inner }) => this.write(inner),
+                ),
             };
 
         return this.pinned.lines;
@@ -179,9 +180,8 @@ class LuneUserBand implements Component {
         const above = spine.skillOf(this.message) ? 1 : 0;
         const written = this.write(above ? head.room : head.inner);
         const lines = written.length > 0 ? written : [""];
-        this.folds = lines.length > FOLD_OVER;
-        const shown = this.folds && !this.state.expanded ? lines.slice(0, FOLDED_LINES) : lines;
-        const height = above + shown.length + (this.folds ? 1 : 0);
+        const { folds, shown, hidden } = foldLines(lines, this.state.expanded);
+        const height = above + shown.length + (folds ? 1 : 0);
         const fadeAt = (row: number) => railFade(above + row, height);
         const rows = shown.map((line, row) =>
             row === 0 && !above
@@ -190,24 +190,17 @@ class LuneUserBand implements Component {
         );
         spine.drew(this.message, height);
 
+        this.folds = folds;
         this.disclosure.reset();
-        if (this.folds) {
-            const hidden = lines.length - shown.length;
-            const fade = fadeAt(shown.length);
-            const rail = fitRow(spineRail(theme, fade, hidden ? FOLDED_RAIL : undefined), gutter);
-
+        if (folds)
             rows.push(
-                this.disclosure.render(
-                    theme,
-                    width - RIGHT_MARGIN,
-                    rows.length,
-                    this.host.hover.has(this.state),
-                    hidden ? `${rail}${theme.fg("dim", `+${hidden} lines`)}` : rail,
-                    hidden ? SHOW_MORE : SHOW_LESS,
-                    "right",
-                ),
+                foldRow(theme, width, this.disclosure, {
+                    row: rows.length,
+                    hidden,
+                    hovered: this.host.hover.has(this.state),
+                    rail: (glyph) => fitRow(spineRail(theme, fadeAt(shown.length), glyph), gutter),
+                }),
             );
-        }
 
         return rows.map((row) => fitRow(row, width));
     }

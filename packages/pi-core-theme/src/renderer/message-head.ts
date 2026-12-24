@@ -7,13 +7,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
+import type { Disclosure } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
-import { moonrise } from "../ui/style.ts";
+import { moonrise, SHOW_LESS, SHOW_MORE } from "../ui/style.ts";
 import type { SpineTracker } from "./spine.ts";
 
-/** Below this width the `YOU ❯` mark would crowd out the message, so it shrinks to `❯`. */
-const WIDE_MIN_WIDTH = 24;
+/** Below this width a name would crowd out the message, so `YOU ❯` shrinks to `❯`. */
+export const WIDE_MIN_WIDTH = 24;
 const WIDE_WORDS = ["YOU", "❯"] as const;
 const COMPACT_WORDS = ["❯"] as const;
 /** Kept clear on the right, where Pi draws its scrollbar. */
@@ -26,7 +27,12 @@ const PINNED_ROWS = 3;
 /** Sets a pinned message off from the transcript below it. */
 const PINNED_EDGE = "▔";
 /** Stands where a pinned message has no spine to start. */
-const PINNED_LEAD = "  ";
+export const PINNED_LEAD = "  ";
+/** A message longer than this folds to its first lines, so a pasted log never buries the turn. */
+const FOLD_OVER = 12;
+const FOLDED_LINES = 8;
+/** The rail beside a count of folded lines. */
+const FOLDED_RAIL = "┊";
 
 /** What a message of the user's reads of the session it is drawn in. */
 export interface MessageHost {
@@ -84,7 +90,7 @@ export class SentTime {
      * Pi tells when a message was sent only as it reopens a session. Without a `timestamp` a new
      * message was sent now, and one that was already on screen (`found`) at a time nobody knows.
      */
-    constructor(timestamp: string | undefined, found: boolean) {
+    constructor(timestamp: string | number | undefined, found: boolean) {
         this.sent = timestamp ? new Date(timestamp) : found ? undefined : new Date();
     }
 
@@ -123,9 +129,13 @@ export interface MessageHead {
 /** Lays out ` ╭─ YOU ❯ message   14:32`, with `lead` in the place of its `╭─`. */
 export function messageHead(theme: Theme, width: number, lead: string, sent: SentTime) {
     const mark = moonrise(theme, width >= WIDE_MIN_WIDTH ? WIDE_WORDS : COMPACT_WORDS).join(" ");
-    const start = ` ${lead} ${mark} `;
+    return headAfter(theme, width, ` ${lead} ${mark} `, sent.label());
+}
+
+/** The first row of a message whose lead and name are `start`, with `right` flush right. */
+export function headAfter(theme: Theme, width: number, start: string, right: string) {
     const gutter = visibleWidth(start);
-    const label = width >= TIME_MIN_WIDTH ? sent.label() : "";
+    const label = width >= TIME_MIN_WIDTH ? right : "";
     const time = label ? `${TIME_GAP}${theme.fg("dim", label)}` : "";
     const room = Math.max(1, width - gutter - RIGHT_MARGIN);
     const inner = Math.max(1, room - visibleWidth(time));
@@ -138,6 +148,32 @@ export function messageHead(theme: Theme, width: number, lead: string, sent: Sen
     return head;
 }
 
+/** The lines a long message shows, and how many it folds away until it is `expanded`. */
+export function foldLines(lines: readonly string[], expanded: boolean) {
+    const folds = lines.length > FOLD_OVER;
+    const shown = folds && !expanded ? lines.slice(0, FOLDED_LINES) : lines;
+    return { folds, shown, hidden: lines.length - shown.length };
+}
+
+/** The row below a message that folds: ` ┊  +14 lines   [+] more`, or the hint that closes it. */
+export function foldRow(
+    theme: Theme,
+    width: number,
+    hint: Disclosure,
+    place: { row: number; hidden: number; hovered: boolean; rail: (glyph?: string) => string },
+): string {
+    const { row, hidden, hovered, rail } = place;
+    return hint.render(
+        theme,
+        width - RIGHT_MARGIN,
+        row,
+        hovered,
+        hidden ? `${rail(FOLDED_RAIL)}${theme.fg("dim", `+${hidden} lines`)}` : rail(),
+        hidden ? SHOW_MORE : SHOW_LESS,
+        "right",
+    );
+}
+
 /**
  * A message as the heading of a screen that shows its turn further down. The edge below cuts it
  * off the spine, so it bears no rail, and it drops blank lines to stay short.
@@ -145,10 +181,9 @@ export function messageHead(theme: Theme, width: number, lead: string, sent: Sen
 export function pinMessage(
     theme: Theme,
     width: number,
-    sent: SentTime,
+    head: MessageHead,
     write: (head: MessageHead) => readonly string[],
 ): string[] {
-    const head = messageHead(theme, width, PINNED_LEAD, sent);
     const text = write(head).filter((line) => stripTerminalSequences(line).trim());
     // A message of images alone still pins its mark and its time.
     const told = text.length > 0 ? text : [""];

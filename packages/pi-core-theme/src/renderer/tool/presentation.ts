@@ -2,11 +2,13 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../../config/config.ts";
 import type {
+    LuneActivityTold,
     LuneTone,
     LuneToolHeadingPresentation,
     LuneToolPresenter,
     LuneToolPresenterContext,
     LuneToolSubject,
+    LuneVoice,
 } from "../../protocol.ts";
 import {
     meta,
@@ -17,6 +19,7 @@ import {
     toolStage,
     type Stage,
 } from "../../ui/style.ts";
+import { sanitizeToolResultText } from "../../utils/tool-result-sanitize.ts";
 import type { CallStatus } from "./activity.ts";
 import { fitSummary, singleLine } from "./summary.ts";
 
@@ -38,12 +41,16 @@ export function presentToolHeading(
         if (!heading) return undefined;
         const { stage, status, summary, detail, detailTone } = heading;
         const subjects = presenterSubjects(heading.subjects);
+        const told = presenterTold(heading.told);
+        const voice = cleanVoice(heading.voice);
         if (
             stage === undefined &&
             status === undefined &&
             summary === undefined &&
             detail === undefined &&
-            subjects === undefined
+            subjects === undefined &&
+            told === undefined &&
+            voice === undefined
         )
             return undefined;
         return {
@@ -52,6 +59,8 @@ export function presentToolHeading(
             summary: summary === undefined ? undefined : singleLine(summary),
             detail: detail === undefined ? undefined : presenterDetail(theme, detail, detailTone),
             subjects,
+            told,
+            voice,
         };
     });
 }
@@ -69,6 +78,53 @@ function presenterSubjects(
             detail: singleLine(detail) || undefined,
         }));
     return known?.length ? known : undefined;
+}
+
+/** The owner's words for a step, once it names a verb and a noun to count. */
+function presenterTold(told: LuneActivityTold | undefined): LuneActivityTold | undefined {
+    const verb = singleLine(told?.verb);
+    const one = singleLine(told?.one);
+    if (!verb || !one) return undefined;
+    return {
+        verb,
+        live: singleLine(told?.live) || undefined,
+        one,
+        many: singleLine(told?.many) || undefined,
+    };
+}
+
+const TAB = "   ";
+const textBlock = (value: unknown) =>
+    typeof value === "string" ? sanitizeToolResultText(value).replace(/\t/g, TAB).trim() : "";
+const voiceTone = (value: LuneTone | undefined) =>
+    value === undefined ? undefined : normalizeTone(value);
+
+/** A voice with every text safe to draw; none at all without a name, a mark or anything to tell. */
+export function cleanVoice(voice: LuneVoice | undefined): LuneVoice | undefined {
+    if (!voice) return undefined;
+    const { change } = voice;
+    const from = textBlock(change?.from);
+    const to = textBlock(change?.to);
+    const items = Array.isArray(voice.items) ? voice.items.map(textBlock).filter(Boolean) : [];
+    const clean: LuneVoice = {
+        name: singleLine(voice.name),
+        mark: singleLine(voice.mark),
+        markTone: voiceTone(voice.markTone),
+        quiet: voice.quiet === true,
+        place: voice.place === "opens" || voice.place === "closes" ? voice.place : undefined,
+        status: singleLine(voice.status) || undefined,
+        tone: voiceTone(voice.tone),
+        text: textBlock(voice.text) || undefined,
+        about: singleLine(voice.about) || undefined,
+        right: singleLine(voice.right) || undefined,
+        sentAt: Number.isFinite(voice.sentAt) ? voice.sentAt : undefined,
+        items: items.length ? items : undefined,
+        itemTone: voiceTone(voice.itemTone),
+        change: from && to ? { from, to } : undefined,
+        heading: textBlock(voice.heading) || undefined,
+    };
+    const told = clean.status || clean.text || clean.about || clean.items || clean.change;
+    return clean.name && clean.mark && told ? clean : undefined;
 }
 
 function presenterDetail(theme: Theme, detail: string, tone?: LuneTone): string {
