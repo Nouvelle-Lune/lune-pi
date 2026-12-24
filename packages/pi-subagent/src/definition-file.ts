@@ -8,7 +8,15 @@ import { parseDefinition, type AgentDefinition } from "./definitions.ts";
 import { AUTO_MODEL } from "./models.ts";
 
 /** The frontmatter fields the settings panel edits; the body stays as written. */
-export type DefinitionField = "name" | "description" | "model" | "thinking" | "tools" | "isolation";
+export type DefinitionField =
+    | "name"
+    | "description"
+    | "model"
+    | "thinking"
+    | "tools"
+    | "isolation"
+    | "skills"
+    | "maxRequests";
 
 /**
  * Set one frontmatter field of a definition file, or remove it with `undefined`, and return the
@@ -19,7 +27,7 @@ export type DefinitionField = "name" | "description" | "model" | "thinking" | "t
 export function editDefinitionFile(
     definition: AgentDefinition,
     field: DefinitionField,
-    value: string | readonly string[] | undefined,
+    value: string | number | readonly string[] | undefined,
     siblings: readonly AgentDefinition[],
 ): AgentDefinition {
     const content = setFrontmatterField(readFileSync(definition.file, "utf8"), field, value);
@@ -78,7 +86,7 @@ export function editDefinitionFile(
 export function setFrontmatterField(
     content: string,
     field: DefinitionField,
-    value: string | readonly string[] | undefined,
+    value: string | number | readonly string[] | undefined,
 ): string {
     // The same split as Pi's parseFrontmatter, which reads the file afterwards.
     const normalized = content
@@ -99,7 +107,7 @@ export function setFrontmatterField(
 
     if (value === undefined) {
         document.delete(field);
-    } else if (typeof value === "string") {
+    } else if (typeof value === "string" || typeof value === "number") {
         document.set(field, value);
     } else {
         document.set(field, document.createNode([...value], { flow: true }));

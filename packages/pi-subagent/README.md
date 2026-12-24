@@ -39,9 +39,10 @@ directly.
 - **Keep control of a run.** Read its live transcript, steer it while it works, or continue it after
   a completed, failed or interrupted turn. Questions return to the main agent for coordination.
 - **Choose where changes happen.** Share the current working directory or give a run a detached
-  Git worktree. Worktrees stay available for review and later turns; integration remains explicit.
-- **Reuse a role.** Save Markdown definitions with instructions, tools, a model and isolation, or
-  use the included `create-lune-subagent` skill to write one with you.
+  Git worktree. Reports summarize what changed there. Changes stay available for review and later
+  turns, and integration remains explicit.
+- **Reuse a role.** Save Markdown definitions with instructions, tools, a model, isolation and
+  preloaded skills, or use the included `create-lune-subagent` skill to write one with you.
 - **Route models automatically.** Use Jev or another Pi classifier as a task router with `model: auto`.
   It selects the subagent's model from four configured tiers and chooses a supported thinking level.
   A configurable floor raises the model tier for tasks rated high risk.
@@ -99,11 +100,12 @@ line and reason, most severe first. If there are none, report that explicitly.
 ```
 
 This role follows the main agent's model. Add `model: provider/id` to choose one, or `model: auto`
-to use task tiers. Add `isolation: worktree` for a role that should change files separately.
-Run `/reload` after saving a definition.
+to use task tiers. Add `isolation: worktree` for a role that should change files separately,
+`skills: <name>` to start each run with the full text of a skill, or `maxRequests: <number>` to limit
+the model requests of one turn. Run `/reload` after saving a definition.
 
-The main agent starts a role with only a task and a title. The definition's model, thinking, tools
-and isolation always apply; the main agent cannot change them in the call.
+The main agent starts a role with only a task and a title. The definition's settings always apply;
+the main agent cannot change them in the call.
 
 To create a role interactively:
 
@@ -135,6 +137,10 @@ started with `model: auto`. **Auto mode only** removes the `model` and `thinking
 `subagent_start`, so every inline run routes both automatically; custom agents keep their own model.
 Model choices in Custom agents and Auto tiers follow the subagent allowed list.
 
+**Unload idle runs after** closes the session of a finished run after 10 minutes; a message opens it
+again with its whole conversation. **Request limit** sets how many model requests one turn may take
+before the run is told to report. It is off by default.
+
 | Tier     | Intended work                                      |
 | -------- | -------------------------------------------------- |
 | Light    | Lookups, extraction and explicitly specified steps |
@@ -155,20 +161,20 @@ and the run uses the main agent's model. See the [full auto-model behavior](docs
 
 ## Tools and lifecycle
 
-| Tool               | Purpose                                                                    |
-| ------------------ | -------------------------------------------------------------------------- |
-| `subagent_start`   | Start one task in a new Pi session                                         |
-| `subagent_send`    | Steer an active run or continue it with another message                    |
-| `subagent_status`  | Read states, usage and reports on the current branch                       |
-| `subagent_stop`    | Stop the turn while keeping its session and worktree                       |
-| `subagent_archive` | Hide settled runs from the run lists; sessions, reports and worktrees stay |
+| Tool               | Purpose                                                                   |
+| ------------------ | ------------------------------------------------------------------------- |
+| `subagent_start`   | Start one task in a new Pi session                                        |
+| `subagent_send`    | Steer an active run or continue it with another message                   |
+| `subagent_status`  | Read states, progress, usage and reports on the branch                    |
+| `subagent_stop`    | Stop the turn while keeping its session and worktree                      |
+| `subagent_archive` | Hide settled runs from the run lists and remove their unchanged worktrees |
 
 Issue separate `subagent_start` calls to start independent runs in parallel. Each call requires `task`.
 
 A run reports `done`, `blocked` or `needs_input`. Stopping it preserves its conversation. Closing
 the main session interrupts active runs; resume the session and use `subagent_send` to continue.
-Archiving a settled run only hides it from the lists. Its session, reports and worktree stay, and a
-message to the run restores it.
+Archiving a settled run hides it from the lists and removes its worktree if nothing in it changed.
+Its session, reports and any changed worktree stay, and a message to the run restores it.
 
 Runs start with Pi's native tools and its codemode, tool-search and MCP built-ins. Selected tools
 from user or trusted project extensions load their owning extensions. Runs cannot start other

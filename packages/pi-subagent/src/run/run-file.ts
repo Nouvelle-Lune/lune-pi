@@ -13,9 +13,11 @@ import {
 import {
     RUN_ENTRY_TYPE,
     TURN_ENTRY_TYPE,
+    WORKTREE_ENTRY_TYPE,
     type RunSnapshot,
     type RunUsage,
     type TurnRecord,
+    type WorktreeEntryData,
 } from "./types.ts";
 
 /**
@@ -44,15 +46,22 @@ export function createRunFile(
     return SessionManager.open(file, dirname(file));
 }
 
+/** A turn that the parent process did not live to record, as far as it got. */
+export interface UnfinishedTurn {
+    startedAt: string;
+    /** When its last message was written. */
+    endedAt: string;
+    messages: AgentMessage[];
+}
+
 export interface RunFileState {
     snapshot: RunSnapshot;
     lastTurn: TurnRecord | undefined;
     turns: number;
-    /**
-     * A message follows the last recorded turn end: the parent stopped while the turn ran, before
-     * the run could record how it ended.
-     */
-    unfinishedTurn: boolean;
+    /** Set when messages follow the last recorded turn end. */
+    unfinishedTurn: UnfinishedTurn | undefined;
+    /** The run's unchanged worktree was removed and has not been recreated since. */
+    worktreeRemoved: boolean;
     usage: RunUsage;
 }
 
@@ -73,7 +82,8 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
     let snapshot: RunSnapshot | undefined;
     let lastTurn: TurnRecord | undefined;
     let turns = 0;
-    let messageAfterTurn = false;
+    let unfinishedTurn: UnfinishedTurn | undefined;
+    let worktreeRemoved = false;
 
     for (const entry of entries) {
         if (entry.type === "custom" && entry.customType === RUN_ENTRY_TYPE && !snapshot) {
@@ -81,12 +91,18 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
         } else if (entry.type === "custom" && entry.customType === TURN_ENTRY_TYPE) {
             lastTurn = parseTurnRecord(entry.data, file);
             turns += 1;
-            messageAfterTurn = false;
-        } else if (
-            entry.type === "message" &&
-            (entry.message.role === "user" || entry.message.role === "assistant")
-        ) {
-            messageAfterTurn = true;
+            unfinishedTurn = undefined;
+        } else if (entry.type === "custom" && entry.customType === WORKTREE_ENTRY_TYPE) {
+            worktreeRemoved = (entry.data as WorktreeEntryData | undefined)?.removed === true;
+        } else if (entry.type === "message") {
+            if (entry.message.role === "user" || entry.message.role === "assistant") {
+                unfinishedTurn ??= { startedAt: entry.timestamp, endedAt: "", messages: [] };
+            }
+
+            if (unfinishedTurn) {
+                unfinishedTurn.endedAt = entry.timestamp;
+                unfinishedTurn.messages.push(entry.message);
+            }
         }
     }
 
@@ -98,7 +114,8 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
         snapshot,
         lastTurn,
         turns,
-        unfinishedTurn: messageAfterTurn,
+        unfinishedTurn,
+        worktreeRemoved,
         usage: usageFromEntries(entries),
     };
 }
@@ -172,6 +189,7 @@ function parseSnapshot(data: unknown, file: string): RunSnapshot {
         typeof snapshot.model !== "string" ||
         typeof snapshot.cwd !== "string" ||
         !Array.isArray(snapshot.tools) ||
+        (snapshot.skills !== undefined && !Array.isArray(snapshot.skills)) ||
         (snapshot.isolation !== "shared" && snapshot.isolation !== "worktree")
     ) {
         throw new Error(`The run file has an invalid ${RUN_ENTRY_TYPE} entry: ${file}`);

@@ -203,6 +203,7 @@ export function runHost(agentDir: string, theme: Theme = fakeTheme()): RunHost {
         projectTrusted: () => true,
         theme: () => theme,
         extensionTools: () => [],
+        idleUnloadMs: () => undefined,
         onChange: () => undefined,
         onTurnEnd: () => undefined,
     };

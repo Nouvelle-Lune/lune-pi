@@ -250,9 +250,10 @@ test("a restored run with messages after its last idle turn shows interrupted, n
     );
     const screen = inspector.render(140).join("\n");
 
-    // Guard the fixture: the run state and the last turn record must differ.
+    // Guard the fixture: the only recorded turn ended idle, so the cut-off one must replace it.
     assert.equal(run.state, "interrupted");
-    assert.equal(run.lastTurn?.state, "idle");
+    assert.equal(run.turns, 1);
+    assert.equal(run.lastTurn?.stoppedBy, "shutdown");
     assert.equal(right(140)[0], "reviewer · aaaa0001 · interrupted");
     assert.match(screen, /○ reviewer +interrupted │/);
     assert.doesNotMatch(screen, /done/);

@@ -1,4 +1,5 @@
-import { userMessageHeading } from "../run/guide.ts";
+import { argsSummary } from "../render/text.ts";
+import { outputNote, userMessageHeading } from "../run/guide.ts";
 import type { Run } from "../run/run.ts";
 import type {
     ArchiveActor,
@@ -25,7 +26,10 @@ export function workspaceLines(run: Run): string[] {
 
     if (snapshot.worktree) {
         lines.push(
-            `Worktree: ${snapshot.worktree.path}`,
+            `Worktree: ${snapshot.worktree.path}` +
+                (run.worktreeRemoved
+                    ? " (removed unchanged; the next message to the run creates it again)"
+                    : ""),
             `Base commit: ${snapshot.worktree.baseCommit}`,
         );
     }
@@ -46,6 +50,12 @@ export function startValueLines(run: Run): string[] {
         `Model: ${snapshot.model} (${modelOrigin(snapshot)})`,
         `Thinking: ${snapshot.thinking} (${thinkingOrigin(snapshot)})`,
         `Tools: ${snapshot.tools.join(", ")} (from ${snapshot.sources.tools})`,
+        ...(snapshot.skills
+            ? [`Skills: ${snapshot.skills.map((skill) => skill.name).join(", ")}`]
+            : []),
+        ...(snapshot.maxRequests === undefined
+            ? []
+            : [`Request limit: ${snapshot.maxRequests} per turn`]),
     ];
 }
 
@@ -128,9 +138,10 @@ export function formatStarted(run: Run): string {
 
 /**
  * One run in full: everything `subagent_status` knows, the last turn's whole report included.
- * `archivedBy` is who archived the run, when the branch archives it.
+ * `archivedBy` is who archived the run, when the branch archives it. For the main agent, `outputTag`
+ * marks what the run wrote; without it, the text is for the user, who sees whose report it is.
  */
-export function formatRunStatus(run: Run, archivedBy?: ArchiveActor): string {
+export function formatRunStatus(run: Run, archivedBy?: ArchiveActor, outputTag?: string): string {
     const lines = [heading(run), ...titleLines(run), ...archivedLines(archivedBy)];
 
     if (run.loadError) {
@@ -147,7 +158,11 @@ export function formatRunStatus(run: Run, archivedBy?: ArchiveActor): string {
     lines.push("", "Task:", run.snapshot?.task ?? "");
 
     if (run.lastTurn) {
-        lines.push("", ...turnLines(run.lastTurn, false));
+        lines.push(
+            "",
+            ...(outputTag === undefined ? [] : [outputNote(outputTag)]),
+            ...turnLines(run.lastTurn, false, outputTag),
+        );
     }
 
     return lines.join("\n");
@@ -290,6 +305,15 @@ function runningLines(run: Run): string[] {
             : "Turn running",
     ];
 
+    lines.push(`Tool calls this turn: ${run.turnToolCalls}`);
+
+    for (const tool of run.runningTools.values()) {
+        lines.push(
+            `Running tool: ${tool.name} ${argsSummary(tool.args)} ` +
+                `(${formatDuration(Date.now() - tool.startedAt)})`,
+        );
+    }
+
     if (run.activity) {
         lines.push(run.activity);
     }
@@ -351,7 +375,9 @@ function diagnosticLines(run: Run): string[] {
     ];
 }
 
-function turnLines(turn: TurnRecord, preview: boolean): string[] {
+function turnLines(turn: TurnRecord, preview: boolean, outputTag?: string): string[] {
+    const open = outputTag === undefined ? [] : [`<${outputTag}>`];
+    const close = outputTag === undefined ? [] : [`</${outputTag}>`];
     const duration = Date.parse(turn.endedAt) - Date.parse(turn.startedAt);
     const lines = [
         `Last turn: ${turn.state}, ended ${turn.endedAt}` +
@@ -360,6 +386,10 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
 
     if (turn.stoppedBy) {
         lines.push(`Stopped by: ${turn.stoppedBy}`);
+    }
+
+    if (turn.requestLimit !== undefined) {
+        lines.push(`The turn reached its limit of ${turn.requestLimit} model requests.`);
     }
 
     if (turn.userWrote) {
@@ -386,6 +416,8 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
             continue;
         }
 
+        lines.push(...open);
+
         if (earlier.reason) {
             lines.push(`Reason: ${earlier.reason}`);
         }
@@ -394,11 +426,11 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
             lines.push(`Question: ${earlier.question}`);
         }
 
-        lines.push("Summary:", earlier.summary, "");
+        lines.push("Summary:", earlier.summary, ...close, "");
     }
 
     if (turn.report) {
-        lines.push(`Report: ${turn.report.status}`);
+        lines.push(`Report: ${turn.report.status}`, ...open);
 
         if (turn.report.reason) {
             lines.push(`Reason: ${turn.report.reason}`);
@@ -411,7 +443,7 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
         lines.push(preview ? `Summary: ${clip(turn.report.summary)}` : "Summary:");
 
         if (!preview) {
-            lines.push(turn.report.summary);
+            lines.push(turn.report.summary, ...close);
         }
     } else {
         const message = turn.unreportedMessage ?? "";
@@ -421,7 +453,11 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
         if (preview) {
             lines.push(`Last message: ${message === "" ? "none" : clip(message)}`);
         } else {
-            lines.push(message === "" ? "The run left no message." : "Last message:", message);
+            lines.push(
+                ...(message === ""
+                    ? ["The run left no message.", ""]
+                    : ["Last message:", ...open, message, ...close]),
+            );
         }
     }
 

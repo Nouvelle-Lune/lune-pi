@@ -13,14 +13,16 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
+import type { RunNotificationDetails } from "../../src/notify/notifier.ts";
 import type { RunManager } from "../../src/run/run-manager.ts";
 import { createSubagentTools } from "../../src/tools/subagent-tools.ts";
 import { createFixture, reportResponse, textResponse, waitForTurns } from "../harness/fixture.ts";
 
 const LIMIT = 20_000;
+const REPORT_LIMIT = 50_000;
 
 interface TempIsolation {
     root: string;
@@ -282,4 +284,101 @@ test("a dropped length reply over the limit still gets a response file and a tru
     assert.equal(message.includes("tail: the cut reply"), false);
     assert.equal(readFileSync(noticeFile, "utf8"), fullText);
     assert.deepEqual(responseFiles(isolated.tempRoot), [noticeFile]);
+});
+
+test("report fields at the limit stay whole and write no response file", async (t) => {
+    const fx = await createFixture(t);
+    const isolated = isolateTemp(t);
+    const manager = fx.createManager();
+    const expected = {
+        status: "blocked" as const,
+        summary: "s".repeat(REPORT_LIMIT),
+        reason: "r".repeat(REPORT_LIMIT),
+        question: "q".repeat(REPORT_LIMIT),
+    };
+
+    fx.faux.setResponses([
+        reportResponse("blocked", expected.summary, {
+            reason: expected.reason,
+            question: expected.question,
+        }),
+    ]);
+
+    const run = await manager.start({ task: "report at the limit" }, fx.ctx);
+
+    await waitForTurns(manager, run, 1);
+    await fx.pi.waitForMessages(1);
+
+    assert.deepEqual(run.lastTurn?.report, expected);
+    assert.deepEqual(responseFiles(isolated.tempRoot), []);
+});
+
+test("report fields over the limit are cut and name a file with the whole text", async (t) => {
+    const fx = await createFixture(t);
+    const isolated = isolateTemp(t);
+    const manager = fx.createManager();
+    const earlier = longReply(REPORT_LIMIT + 1, "!");
+    const full = {
+        summary: longReply(REPORT_LIMIT + 5_000, "tail: the summary"),
+        reason: longReply(REPORT_LIMIT + 6_000, "tail: the reason"),
+        question: longReply(REPORT_LIMIT + 7_000, "tail: the question"),
+    };
+    const calls = [
+        { status: "done", summary: earlier },
+        { status: "blocked", ...full },
+    ];
+
+    fx.faux.setResponses([
+        fauxAssistantMessage(
+            calls.map((args) => fauxToolCall("report", args)),
+            { stopReason: "toolUse" },
+        ),
+    ]);
+
+    const run = await manager.start({ task: "report too much" }, fx.ctx);
+
+    await waitForTurns(manager, run, 1);
+
+    const [sent] = await fx.pi.waitForMessages(1);
+    const report = run.lastTurn!.report!;
+    const earlierReport = run.lastTurn!.earlierReports![0]!;
+    const fields: Array<[cut: string, whole: string]> = [
+        [earlierReport.summary, earlier],
+        [report.summary, full.summary],
+        [report.reason!, full.reason],
+        [report.question!, full.question],
+    ];
+    const files = fields.map(([cut, whole]) => {
+        const file = quotedResponseFile(cut);
+
+        assert.equal(cut.slice(0, REPORT_LIMIT + 1), `${whole.slice(0, REPORT_LIMIT)}\n`);
+        // Only the note follows the cut: none of the rest of the text.
+        assert.ok(cut.length < REPORT_LIMIT + 1_000);
+        assert.equal(readFileSync(file, "utf8"), whole);
+
+        return file;
+    });
+
+    assert.deepEqual(responseFiles(isolated.tempRoot), [...files].sort());
+
+    const recorded = run
+        .transcript()
+        .flatMap((message) =>
+            message.role === "assistant"
+                ? message.content.flatMap((part) =>
+                      part.type === "toolCall" ? [part.arguments] : [],
+                  )
+                : [],
+        );
+
+    assert.deepEqual(recorded, calls);
+
+    const content = String(sent!.message.content);
+    const notice = (sent!.message.details as RunNotificationDetails).runs[0]!;
+    const earlierNote = notice.earlierReports![0]!.summary;
+
+    assert.equal(content.slice(notice.body.start, notice.body.end), report.summary);
+    assert.equal(content.slice(earlierNote.start, earlierNote.end), earlierReport.summary);
+    assert.equal(notice.reason, report.reason);
+    assert.equal(notice.question, report.question);
 });

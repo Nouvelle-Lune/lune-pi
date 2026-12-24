@@ -19,6 +19,10 @@ export interface AgentDefinition {
     model?: string;
     thinking?: ThinkingLevel;
     isolation?: Isolation;
+    /** Skills that are loaded in full when a run starts, by name. */
+    skills?: string[];
+    /** The most model requests one turn of a run may take. */
+    maxRequests?: number;
     /** Appended to Pi's system prompt; empty when the file has only frontmatter. */
     body: string;
     file: string;
@@ -36,7 +40,16 @@ export interface LoadedDefinitions {
     problems: DefinitionProblem[];
 }
 
-const FIELDS = new Set(["name", "description", "tools", "model", "thinking", "isolation"]);
+const FIELDS = new Set([
+    "name",
+    "description",
+    "tools",
+    "model",
+    "thinking",
+    "isolation",
+    "skills",
+    "maxRequests",
+]);
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const INLINE_NAME_PATTERN = /^run-\d+$/;
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
@@ -236,6 +249,20 @@ export function parseDefinition(
         definition.isolation = oneOf(fields, "isolation", ISOLATION_MODES);
     }
 
+    if (fields.skills !== undefined) {
+        definition.skills = parseNames(fields.skills, "skills");
+    }
+
+    if (fields.maxRequests !== undefined) {
+        const limit = fields.maxRequests;
+
+        if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1) {
+            throw new Error('The field "maxRequests" must be a whole number of at least 1.');
+        }
+
+        definition.maxRequests = limit;
+    }
+
     return definition;
 }
 
@@ -296,8 +323,8 @@ function oneOf<const T extends readonly string[]>(
     return value as T[number];
 }
 
-/** `tools` takes a YAML list or a comma-separated string of exact names. */
-function parseTools(value: unknown): string[] {
+/** A YAML list or a comma-separated string of names, each once. */
+function parseNames(value: unknown, field: string): string[] {
     let names: unknown[];
 
     if (typeof value === "string") {
@@ -308,30 +335,30 @@ function parseTools(value: unknown): string[] {
     } else if (Array.isArray(value)) {
         names = value;
     } else {
-        throw new Error('The field "tools" must be a list or a comma-separated string.');
+        throw new Error(`The field "${field}" must be a list or a comma-separated string.`);
     }
 
-    const tools: string[] = [];
-
-    for (const name of names) {
+    const parsed = names.map((name) => {
         if (typeof name !== "string" || name.trim() === "") {
-            throw new Error('Every entry of "tools" must be a non-empty tool name.');
+            throw new Error(`Every entry of "${field}" must be a non-empty name.`);
         }
 
-        const trimmed = name.trim();
+        return name.trim();
+    });
 
-        if (trimmed.startsWith("+") || trimmed.startsWith("-")) {
-            throw new Error(
-                `"tools" takes exact tool names, not +name or -name changes: ${trimmed}.`,
-            );
+    return [...new Set(parsed)];
+}
+
+function parseTools(value: unknown): string[] {
+    const tools = parseNames(value, "tools");
+
+    for (const name of tools) {
+        if (name.startsWith("+") || name.startsWith("-")) {
+            throw new Error(`"tools" takes exact tool names, not +name or -name changes: ${name}.`);
         }
 
-        if (!TOOL_NAME_PATTERN.test(trimmed)) {
-            throw new Error(`Invalid tool name "${trimmed}".`);
-        }
-
-        if (!tools.includes(trimmed)) {
-            tools.push(trimmed);
+        if (!TOOL_NAME_PATTERN.test(name)) {
+            throw new Error(`Invalid tool name "${name}".`);
         }
     }
 

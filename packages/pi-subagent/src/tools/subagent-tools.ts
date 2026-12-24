@@ -10,9 +10,10 @@ import Type, { type TSchema } from "typebox";
 import type { ToolCatalog } from "../catalog.ts";
 import type { AgentDefinition } from "../definitions.ts";
 import { AUTO_MODEL } from "../models.ts";
+import { createOutputTag } from "../run/guide.ts";
 import { REPORT_TOOL_NAME } from "../run/report-tool.ts";
 import type { RunManager, StartParams } from "../run/run-manager.ts";
-import type { Run, SendOutcome } from "../run/run.ts";
+import type { Run, SendOutcome, WorktreeRelease } from "../run/run.ts";
 import { ISOLATION_MODES, THINKING_LEVELS } from "../run/types.ts";
 import { stringEnum } from "../schema.ts";
 import { formatRunList, formatRunStatus, formatStarted } from "./format.ts";
@@ -162,7 +163,8 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         label: "Subagent Status",
         description:
             "Read subagent runs of the current branch without changing them: state, start values, " +
-            "workspace, token usage and the last turn's report. Without runId it lists unarchived " +
+            "workspace, token usage, a running turn's tool calls and the last turn's report. " +
+            "Without runId it lists unarchived " +
             "runs with a preview of each report; with runId it returns that run's whole report, " +
             "archived or not.",
         promptSnippet: "Read the state and last report of subagent runs.",
@@ -190,11 +192,16 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             const run = manager.branchRun(params.runId);
             const archivedBy = manager.archivedBy(run);
-            const text = formatRunStatus(run, archivedBy);
 
             return {
-                content: [{ type: "text", text }],
-                details: statusOneDetails(run, archivedBy !== undefined, text),
+                content: [
+                    { type: "text", text: formatRunStatus(run, archivedBy, createOutputTag()) },
+                ],
+                details: statusOneDetails(
+                    run,
+                    archivedBy !== undefined,
+                    formatRunStatus(run, archivedBy),
+                ),
             };
         },
 
@@ -225,7 +232,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             const run = manager.branchRun(params.runId);
             const stopped = await manager.stop(run, "main-agent");
             const text = stopped
-                ? `Stopped run ${run.id}.\n\n${formatRunStatus(run)}`
+                ? `Stopped run ${run.id}.\n\n${formatRunStatus(run, undefined, createOutputTag())}`
                 : `Run ${run.id} is not running; its state is ${run.state}.`;
 
             return { content: [{ type: "text", text }], details: stopDetails(run, stopped) };
@@ -243,8 +250,9 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         label: "Subagent Archive",
         description:
             "Hide settled subagent runs of the current branch from the user's run list and from " +
-            "subagent_status without runId. Sessions, reports and worktrees stay; subagent_status " +
-            "with a runId still reads a run, and subagent_send restores it.",
+            "subagent_status without runId. Sessions and reports stay; subagent_status with a " +
+            "runId still reads a run, and subagent_send restores it. A worktree without any " +
+            "changes is removed, and subagent_send creates it again; one with changes stays.",
         promptSnippet: "Archive subagent runs you no longer need.",
         promptGuidelines: [
             "Archive runs with subagent_archive once you have used their reports and expect no follow-up. Keep runs with open questions or unintegrated worktree changes.",
@@ -293,6 +301,10 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             }
 
             manager.archive(archiving, "main-agent");
+
+            for (const { run, release } of await manager.releaseWorktrees(archiving)) {
+                lines.push(releaseText(run, release));
+            }
 
             return {
                 content: [{ type: "text", text: lines.join("\n") }],
@@ -398,6 +410,12 @@ function firstSentence(text: string): string {
     return sentence.length > CATALOG_DESCRIPTION_CHARS
         ? `${sentence.slice(0, CATALOG_DESCRIPTION_CHARS - 1)}…`
         : sentence;
+}
+
+function releaseText(run: Run, release: WorktreeRelease): string {
+    return release.removed
+        ? `Removed the unchanged worktree of ${run.id}.`
+        : `Kept the worktree of ${run.id} at ${run.snapshot?.worktree?.path}: ${release.kept}.`;
 }
 
 function sendText(runId: string, outcome: SendOutcome): string {

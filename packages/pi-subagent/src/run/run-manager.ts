@@ -31,15 +31,23 @@ import {
     buildRunNotification,
     deliveredTurns,
     type RunNotice,
+    type WorktreeNote,
 } from "../notify/notifier.ts";
 import { runSessionFile, runWorktreePath } from "../paths.ts";
 import { displayLine } from "../render/text.ts";
-import { SUBAGENT_GUIDE } from "./guide.ts";
+import { assertNotMarked } from "./guide.ts";
 import { REPORT_TOOL_NAME } from "./report-tool.ts";
 import { createRunFile } from "./run-file.ts";
-import { Run, type RunChange, type RunHost, type SendOutcome } from "./run.ts";
+import {
+    Run,
+    type RunChange,
+    type RunHost,
+    type SendOutcome,
+    type WorktreeRelease,
+} from "./run.ts";
 import type { LiveSession } from "./run-session.ts";
 import { SessionSink, startRunSession } from "./session-start.ts";
+import { readSkills, runPrompt } from "./skills.ts";
 import {
     ARCHIVE_ENTRY_TYPE,
     RUN_ENTRY_TYPE,
@@ -47,13 +55,21 @@ import {
     type ArchiveEntryData,
     type AutoModelChoice,
     type Isolation,
+    type RunSkill,
     type RunSnapshot,
+    type RunWorktree,
     type SpawnEntryData,
     type StopSource,
     type TurnRecord,
     type ValueSource,
 } from "./types.ts";
-import { createRunWorktree, removeRunWorktree, type CreatedWorktree } from "./worktree.ts";
+import {
+    createRunWorktree,
+    describeWorktreeChanges,
+    readWorktreeChanges,
+    removeRunWorktree,
+    type CreatedWorktree,
+} from "./worktree.ts";
 
 export interface StartParams {
     task: string;
@@ -144,9 +160,15 @@ export class RunManager implements RunHost {
     private readonly autoModelSettings: (ctx: ExtensionContext) => Promise<AutoModelSettings>;
     private readonly modelSelection: (ctx: ExtensionContext) => Promise<readonly ModelRef[]>;
     private readonly autoOnly: (ctx: ExtensionContext) => Promise<boolean>;
+    private readonly requestLimit: (ctx: ExtensionContext) => Promise<number | undefined>;
+    private readonly unloadAfterMs: () => number | undefined;
     private readonly runs = new Map<string, Run>();
     /** Ended turns of runs on another branch; sent when their branch is active again. */
     private readonly deferred = new Map<string, RunNotice[]>();
+    /** Notices of worktree runs that wait for Git to read the changes, by run ID. */
+    private readonly describing = new Map<string, Promise<void>>();
+    /** Aborted at the shutdown, so no Git command outlives the session. */
+    private readonly lifetime = new AbortController();
     private readonly notifier: RunNotifier;
     private readonly listeners = new Set<ManagerListener>();
     private readonly reservedIds = new Set<string>();
@@ -166,6 +188,10 @@ export class RunManager implements RunHost {
         modelSelection?: (ctx: ExtensionContext) => Promise<readonly ModelRef[]>;
         /** Read at each start; when true, inline runs use `model: auto`. Off when left out. */
         autoOnly?: (ctx: ExtensionContext) => Promise<boolean>;
+        /** The request limit of runs whose definition sets none; no limit when left out. */
+        requestLimit?: (ctx: ExtensionContext) => Promise<number | undefined>;
+        /** Read when a turn ends; undefined, or left out, keeps idle runs loaded. */
+        unloadAfterMs?: () => number | undefined;
         /** Tests only: a runtime with an offline provider. Runs otherwise create their own. */
         modelRuntime?: ModelRuntime;
     }) {
@@ -179,6 +205,8 @@ export class RunManager implements RunHost {
             options.autoModelSettings ?? (async () => DEFAULT_AUTO_MODEL_SETTINGS);
         this.modelSelection = options.modelSelection ?? (async () => []);
         this.autoOnly = options.autoOnly ?? (async () => false);
+        this.requestLimit = options.requestLimit ?? (async () => undefined);
+        this.unloadAfterMs = options.unloadAfterMs ?? (() => undefined);
         this.sessionId = options.ctx.sessionManager.getSessionId();
         this.notifier = new RunNotifier(
             options.pi,
@@ -215,6 +243,10 @@ export class RunManager implements RunHost {
         return this.listExtensionTools();
     }
 
+    idleUnloadMs(): number | undefined {
+        return this.unloadAfterMs();
+    }
+
     onChange(run: Run, change: RunChange): void {
         this.emit(change, run);
     }
@@ -236,12 +268,50 @@ export class RunManager implements RunHost {
             record,
         };
 
+        const worktree = run.snapshot?.worktree;
+
+        if (worktree) {
+            this.notifyWithChanges(run, notice, worktree);
+        } else {
+            this.notify(run, notice);
+        }
+    }
+
+    private notify(run: Run, notice: RunNotice): void {
         // The notifier checks the branch again when the batch goes out.
         if (this.isOnBranch(run)) {
             this.notifier.push(notice);
         } else {
             this.defer(notice);
         }
+    }
+
+    /** Tell the main agent what the turn left in the worktree. A run's notices stay in turn order. */
+    private notifyWithChanges(run: Run, notice: RunNotice, worktree: RunWorktree): void {
+        const signal = this.lifetime.signal;
+        const read = async (): Promise<WorktreeNote> => {
+            const { path, baseCommit } = worktree;
+
+            try {
+                const changes = await readWorktreeChanges(worktree, signal);
+
+                return { path, baseCommit, changes: describeWorktreeChanges(changes) };
+            } catch (error) {
+                return { path, baseCommit, error: message(error) };
+            }
+        };
+        const previous = this.describing.get(run.id) ?? Promise.resolve();
+        const described = Promise.all([read(), previous]).then(([note]) => {
+            if (this.describing.get(run.id) === described) {
+                this.describing.delete(run.id);
+            }
+
+            if (!this.shuttingDown) {
+                this.notify(run, { ...notice, worktree: note });
+            }
+        });
+
+        this.describing.set(run.id, described);
     }
 
     // Queries
@@ -329,14 +399,16 @@ export class RunManager implements RunHost {
     }
 
     /**
-     * Whether the notice of the run's last ended turn still waits: queued, sent but not yet in the
-     * session, or held for its branch. A turn that owes no notice never waits.
+     * Whether the notice of the run's last ended turn still waits: for Git, in the queue, sent but
+     * not yet in the session, or for its branch. A turn that owes no notice never waits.
      */
     reportPending(run: Run): boolean {
         const endedAt = run.lastTurn?.endedAt;
 
         return (
-            this.hasDeferred(run) || (endedAt !== undefined && this.notifier.holds(run.id, endedAt))
+            this.describing.has(run.id) ||
+            this.hasDeferred(run) ||
+            (endedAt !== undefined && this.notifier.holds(run.id, endedAt))
         );
     }
 
@@ -379,7 +451,9 @@ export class RunManager implements RunHost {
         options: ProgressOptions = {},
     ): Promise<Run> {
         this.assertActive();
+        assertNotMarked(params.task);
 
+        const defaultLimit = await this.requestLimit(ctx);
         const autoOnly = params.agent === undefined && (await this.autoOnly(ctx));
         const problem = agentSettingsProblem(params) ?? autoOnlyProblem(params, autoOnly);
 
@@ -395,6 +469,7 @@ export class RunManager implements RunHost {
                 : definition?.tools !== undefined
                   ? "definition"
                   : "settings";
+        const maxRequests = definition?.maxRequests ?? defaultLimit;
         const isolation = params.isolation ?? definition?.isolation ?? "shared";
         const isolationSource: ValueSource =
             params.isolation !== undefined
@@ -467,6 +542,7 @@ export class RunManager implements RunHost {
         let cwd = ctx.cwd;
         let spawnEntryId: string;
         const sink = new SessionSink();
+        let skills: RunSkill[] = [];
 
         try {
             if (isolation === "worktree") {
@@ -484,14 +560,16 @@ export class RunManager implements RunHost {
                 agentDir: this.agentDir,
                 projectTrusted: ctx.isProjectTrusted(),
                 modelRuntime: this.modelRuntime,
-                appendSystemPrompt: [definition?.body ?? "", SUBAGENT_GUIDE],
+                appendSystemPrompt: (available) => {
+                    skills = readSkills(definition?.skills ?? [], available);
+
+                    return runPrompt(definition?.body, skills);
+                },
                 model: model.ref,
                 thinkingLevel: thinking,
-                // An explicit selection is the allowlist; otherwise `+report` keeps the run's own
-                // defaultTools selection and adds the protocol tool to it.
                 tools: taskTools
-                    ? [...new Set([...taskTools, REPORT_TOOL_NAME])]
-                    : [`+${REPORT_TOOL_NAME}`],
+                    ? { allow: [...new Set([...taskTools, REPORT_TOOL_NAME])] }
+                    : "default",
                 check: taskTools ?? "default",
                 extensionTools: this.extensionTools(),
                 reason: "startup",
@@ -537,12 +615,13 @@ export class RunManager implements RunHost {
                       },
                   }
                 : {}),
+            ...(skills.length > 0 ? { skills } : {}),
             task: params.task,
             model: formatModelRef(session.model ?? model.ref),
             ...(model.auto ? { autoModel: model.auto } : {}),
             thinking: session.thinkingLevel,
-            // An MCP name in an allowlist would hide the run's other MCP tools when it reopens,
-            // and the default selection never names one.
+            // The default selection never names an MCP tool; which ones exist is up to the servers
+            // that connect.
             tools: taskTools
                 ? [...new Set([...taskTools, REPORT_TOOL_NAME])]
                 : session.getActiveToolNames().filter((tool) => !tool.startsWith("mcp__")),
@@ -552,6 +631,7 @@ export class RunManager implements RunHost {
                 tools: toolsSource,
                 isolation: isolationSource,
             },
+            ...(maxRequests === undefined ? {} : { maxRequests }),
             isolation,
             cwd,
             ...(worktree
@@ -632,6 +712,32 @@ export class RunManager implements RunHost {
     archive(runs: readonly Run[], by: ArchiveActor): void {
         this.assertActive();
         this.setArchived(runs, true, by);
+    }
+
+    /**
+     * Remove the unchanged worktrees of runs that were just archived. One at a time: the runs can
+     * share a repository, and Git locks its worktree list.
+     */
+    async releaseWorktrees(
+        runs: readonly Run[],
+    ): Promise<{ run: Run; release: WorktreeRelease }[]> {
+        const released: { run: Run; release: WorktreeRelease }[] = [];
+
+        for (const run of runs) {
+            let release: WorktreeRelease | undefined;
+
+            try {
+                release = await run.releaseWorktree();
+            } catch (error) {
+                release = { removed: false, kept: message(error) };
+            }
+
+            if (release) {
+                released.push({ run, release });
+            }
+        }
+
+        return released;
     }
 
     /** Show archived runs in the run lists again, in one entry. */
@@ -748,6 +854,7 @@ export class RunManager implements RunHost {
      */
     async shutdown(): Promise<void> {
         this.shuttingDown = true;
+        this.lifetime.abort();
         this.notifier.dispose();
         this.deferred.clear();
 
@@ -760,7 +867,7 @@ export class RunManager implements RunHost {
                 }
 
                 try {
-                    await run.close();
+                    await run.dispose();
                 } catch (error) {
                     console.error(`Closing subagent run ${run.id} failed: ${message(error)}`);
                 }

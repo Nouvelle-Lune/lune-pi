@@ -119,3 +119,33 @@ export function bandRow(
 
     return theme.bg(token, `${margin}${row}${fill}${margin}`);
 }
+
+/** A tool call in one line: its most telling argument, else all of them. */
+export function argsSummary(args: unknown): string {
+    const values = (args ?? {}) as Record<string, unknown>;
+
+    for (const key of [
+        "command",
+        "path",
+        "file_path",
+        "pattern",
+        "query",
+        "url",
+        "runId",
+        "task",
+    ]) {
+        const value = values[key];
+
+        if (typeof value === "string" && value.trim() !== "") {
+            return clipSummary(value);
+        }
+    }
+
+    return clipSummary(JSON.stringify(values) ?? "");
+}
+
+export function clipSummary(text: string): string {
+    const line = displayLine(text);
+
+    return visibleWidth(line) > 80 ? `${line.slice(0, 79)}…` : line;
+}

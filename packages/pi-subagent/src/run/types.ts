@@ -9,6 +9,9 @@ export const TURN_ENTRY_TYPE = "lune-subagent-turn";
 /** Custom type of the parent's entry that archives or restores runs; it never reaches the model. */
 export const ARCHIVE_ENTRY_TYPE = "lune-subagent-archive";
 
+/** Custom type of the entry a run file gets when the run's worktree is removed or recreated. */
+export const WORKTREE_ENTRY_TYPE = "lune-subagent-worktree";
+
 export const ISOLATION_MODES = ["shared", "worktree"] as const;
 export type Isolation = (typeof ISOLATION_MODES)[number];
 
@@ -57,6 +60,22 @@ export interface RunWorktree {
     repoRoot: string;
     path: string;
     baseCommit: string;
+}
+
+/**
+ * The run file's worktree entry; the last one counts. A worktree is removed only while it holds
+ * nothing beyond its base commit, so `removed: true` allows a later turn to recreate it.
+ */
+export interface WorktreeEntryData {
+    removed: boolean;
+}
+
+/** A skill as it was when the run started; the run's system prompt holds its text. */
+export interface RunSkill {
+    name: string;
+    file: string;
+    /** The skill file without its frontmatter. */
+    text: string;
 }
 
 /** The classifier's answer to one auto question, and the level the run used. */
@@ -111,6 +130,8 @@ export interface RunSnapshot {
     title?: string;
     /** Only for a run started from a definition. */
     definition?: { name: string; body: string; file: string };
+    /** The skills that the definition preloads. */
+    skills?: RunSkill[];
     task: string;
     /** `provider/id`. */
     model: string;
@@ -125,6 +146,8 @@ export interface RunSnapshot {
         tools: ValueSource;
         isolation: ValueSource;
     };
+    /** The most model requests one turn may take; absent without a limit. */
+    maxRequests?: number;
     isolation: Isolation;
     /** The run's working directory: the parent's, or the matching folder in the worktree. */
     cwd: string;
@@ -155,8 +178,8 @@ export interface ArchiveEntryData {
     by: ArchiveActor;
 }
 
-/** Who stopped a turn. */
-export type StopSource = "main-agent" | "user" | "branch" | "shutdown";
+/** Who stopped a turn; `limit` is the run's own request limit. */
+export type StopSource = "main-agent" | "user" | "branch" | "shutdown" | "limit";
 
 export interface TurnRecord {
     state: SettledState;
@@ -177,6 +200,8 @@ export interface TurnRecord {
      */
     userMessages?: string[];
     stoppedBy?: StopSource;
+    /** The request limit, when the turn reached it and was told to wrap up. */
+    requestLimit?: number;
     startedAt: string;
     endedAt: string;
 }

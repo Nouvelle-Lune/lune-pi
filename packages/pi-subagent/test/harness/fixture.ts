@@ -114,6 +114,8 @@ export interface Fixture {
         modelSelection?: (ctx: ExtensionContext) => Promise<readonly ModelRef[]>,
         autoOnly?: (ctx: ExtensionContext) => Promise<boolean>,
     ): RunManager;
+    /** As `createManager`, with any of the manager's options given by name. */
+    createManagerWith(options: Partial<ConstructorParameters<typeof RunManager>[0]>): RunManager;
 }
 
 /**
@@ -184,6 +186,21 @@ export async function createFixture(
     };
     const ctx = createFakeContext({ cwd, parent, runtime, state });
 
+    const createManagerWith: Fixture["createManagerWith"] = (overrides) => {
+        const manager = new RunManager({
+            pi: pi.asApi(),
+            ctx,
+            agentDir,
+            definitions: [],
+            modelRuntime: runtime,
+            ...overrides,
+        });
+
+        managers.push(manager);
+
+        return manager;
+    };
+
     return {
         root,
         agentDir,
@@ -203,22 +220,16 @@ export async function createFixture(
             modelSelection,
             autoOnly,
         ) {
-            const manager = new RunManager({
-                pi: pi.asApi(),
-                ctx: managerCtx,
-                agentDir,
+            return createManagerWith({
                 definitions,
+                ctx: managerCtx,
                 extensionTools,
                 autoModelSettings,
                 modelSelection,
                 autoOnly,
-                modelRuntime: runtime,
             });
-
-            managers.push(manager);
-
-            return manager;
         },
+        createManagerWith,
     };
 }
 

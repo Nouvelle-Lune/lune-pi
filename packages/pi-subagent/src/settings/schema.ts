@@ -38,6 +38,10 @@ export const subagentSchema = Type.Object(
             maximum: 1,
             default: DEFAULT_AUTO_MODEL_SETTINGS.riskThreshold,
         }),
+        /** Minutes; 0 keeps idle runs loaded. Providers usually drop a prompt cache sooner. */
+        unloadIdleAfter: Type.Integer({ minimum: 0, maximum: 1440, default: 10 }),
+        /** Model requests per turn; 0 sets no limit. */
+        maxRequests: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, default: 0 }),
     },
     { additionalProperties: false },
 );
@@ -58,7 +62,9 @@ export const subagentSettings = defineSettings({
 });
 
 export function autoModelSettings(
-    settings: DeepReadonly<Omit<SubagentSettings, "allowedModels" | "autoOnly">>,
+    settings: DeepReadonly<
+        Omit<SubagentSettings, "allowedModels" | "autoOnly" | "unloadIdleAfter" | "maxRequests">
+    >,
 ): AutoModelSettings {
     return {
         classifier: settings.autoClassifier ? { ...settings.autoClassifier } : null,
