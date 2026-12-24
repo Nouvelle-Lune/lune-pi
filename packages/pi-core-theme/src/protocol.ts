@@ -84,13 +84,13 @@ export interface LuneActivityTold {
 
 /**
  * Something that speaks for itself on a narrative spine, beside the user's `YOU`, such as
- * ` ├─ GOAL ◎ waiting until 14:32  check the CI run`. It steers the work or says why it stopped,
+ * ` ├─ GOAL ✧ waiting until 14:32  check the CI run`. It steers the work or says why it stopped,
  * where a ledger row tells a step of it.
  */
 export interface LuneVoice {
     /** Its name in capitals, such as `GOAL`. */
     readonly name: string;
-    /** The character after its name, such as `◎`. */
+    /** The character after its name, such as `✧`. */
     readonly mark: string;
     /** Sets a mark that calls for attention apart from the name. */
     readonly markTone?: LuneTone;
@@ -282,6 +282,36 @@ export interface ComposerFrameHost {
     /** Uses the editor's active border for outer frame glyphs. */
     borderColor?(text: string): string;
     renderAboveBanner?(width: number, theme: Theme, options: ComposerBannerOptions): string[];
+    /** The bottom edge carries the labels registered under `COMPOSER_LABELS`. */
+    readonly drawsLabels?: boolean;
+}
+
+/**
+ * Short labels of other extensions at the right end of the prompt's bottom edge. The registry is
+ * apart from the frame, so either side can load first. A Dock attached to the prompt takes that
+ * edge, so an extension with a Dock item has no label while a Dock is there.
+ */
+export const COMPOSER_LABELS = Symbol.for("@lune_99/pi-core-theme/composer-labels/v1");
+
+export interface ComposerLabel {
+    /**
+     * Read on every frame: one styled row of at most `width` columns, or undefined for none. It
+     * shortens itself, because only its owner knows which part can go.
+     */
+    render(width: number, theme: Theme): string | undefined;
+    /** The prompt started or stopped drawing labels, so the text may have to go elsewhere. */
+    onFrameChange?(): void;
+}
+
+export interface ComposerLabelRegistry {
+    readonly version: 1;
+    readonly labels: Map<string, ComposerLabel>;
+}
+
+export function composerLabels(): readonly ComposerLabel[] {
+    const registry = hosts[COMPOSER_LABELS] as ComposerLabelRegistry | undefined;
+    if (registry?.version !== 1 || !(registry.labels instanceof Map)) return [];
+    return [...registry.labels.values()];
 }
 
 /** The release leaves a renderer published by someone else in place. */

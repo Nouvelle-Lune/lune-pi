@@ -44,7 +44,7 @@ const ADDED_LEAD = "+  ";
 /** Without a transcript around it a voice stands by itself. */
 const ALONE: VoiceSeat = { lead: SPINE_OPENS, rail: false };
 
-/** Lays out ` ╭─ GOAL ◎ `: lit like the user's own words, or grey for a voice that carries on. */
+/** Lays out ` ╭─ GOAL ✧ `: lit like the user's own words, or grey for a voice that carries on. */
 function voiceHead(
     theme: Theme,
     width: number,
@@ -116,7 +116,7 @@ interface VoiceFold {
 }
 
 /**
- * A voice on the spine: ` ├─ GOAL ◎ waiting until 14:32  check the CI run`. Its rail fades from a
+ * A voice on the spine: ` ├─ GOAL ✧ waiting until 14:32  check the CI run`. Its rail fades from a
  * lit name into the work below, as beside a message of the user's.
  */
 export function voiceRows(

@@ -6,6 +6,7 @@ import { after, test, type TestContext } from "node:test";
 import { initTheme, CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { COMPOSER_LABELS } from "../src/protocol.ts";
 import {
     createPromptEditor,
     installPromptEditor,
@@ -668,4 +669,136 @@ test("no row carries a background escape across standalone, docked, and autocomp
         ` <├><${"─".repeat(36)}><┤> `,
         "docked autocomplete closes with ` ├...┤ ` connector using editor borderColor",
     );
+});
+
+/** A label of another extension, registered for one test. */
+function labelFixture(
+    t: TestContext,
+    render: (width: number) => string | undefined,
+    onFrameChange?: () => void,
+) {
+    const globals = globalThis as Record<symbol, unknown>;
+    const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_LABELS);
+    const labels = new Map([["test", { render, onFrameChange }]]);
+    globals[COMPOSER_LABELS] = { version: 1, labels };
+    t.after(() => {
+        delete globals[COMPOSER_LABELS];
+        if (previous) Object.defineProperty(globals, COMPOSER_LABELS, previous);
+    });
+    return labels;
+}
+
+/** An editor in Pi's dark theme, with the rows as they read. */
+function themedEditor(rows = 40) {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
+    const ansiTheme = {
+        borderColor: (text: string) => piTheme.fg("border", text),
+        selectList: theme.selectList,
+    };
+    const terminal = { terminal: { rows }, requestRender() {} };
+    const editor = new PromptEditor(
+        () => true,
+        terminal as never,
+        ansiTheme as never,
+        keybindings,
+        { getTheme: () => piTheme },
+    );
+    const draw = () => editor.render(40).map(stripTerminalSequences);
+    return { editor, draw };
+}
+
+const CLOSING = ` ╰${"─".repeat(36)}╯ `;
+
+test("a label ends the bottom edge, which keeps the width of the editor", (t) => {
+    const { editor, draw } = themedEditor();
+    editor.setText("hello");
+    assert.equal(draw().at(-1), CLOSING);
+
+    labelFixture(t, () => "LABEL");
+
+    assert.equal(draw().at(-1), ` ╰${"─".repeat(27)} LABEL ──╯ `);
+    assert.equal(visibleWidth(draw().at(-1)!), 40);
+});
+
+test("a label gets the room that is left, and one that is wider or absent draws nothing", (t) => {
+    const { draw } = themedEditor();
+    let text = (room: number): string | undefined => "x".repeat(room);
+    labelFixture(t, (room) => text(room));
+    const fitted = draw().at(-1)!;
+    assert.match(fitted, /^ ╰── x+ ──╯ $/);
+    assert.equal(visibleWidth(fitted), 40);
+
+    text = (room) => "x".repeat(room + 1);
+    assert.equal(draw().at(-1), CLOSING);
+    text = () => undefined;
+    assert.equal(draw().at(-1), CLOSING);
+});
+
+test("a label takes only the dashes to the right of Pi's hidden-lines count", (t) => {
+    const { editor, draw } = themedEditor(9);
+    editor.setText(Array.from({ length: 12 }, (_, index) => `line-${index}`).join("\n"));
+    for (let index = 0; index < 12; index++) editor.handleInput("\x1b[A");
+    const without = draw().at(-1)!;
+    const count = /↓ \d+ more/u.exec(without)![0];
+
+    labelFixture(t, () => "LABEL");
+
+    const actual = draw().at(-1)!;
+    assert.ok(actual.includes(count), actual);
+    assert.match(actual, /─ LABEL ──╯ $/);
+    assert.equal(visibleWidth(actual), 40);
+});
+
+test("with the completion menu open the label sits on the closing edge, not the inner rule", async (t) => {
+    const { editor, draw } = themedEditor();
+    editor.setAutocompleteProvider({
+        triggerCharacters: ["/"],
+        getSuggestions: () => ({ items: [{ value: "help", label: "help" }], prefix: "/" }),
+        applyCompletion: (lines: string[], cursorLine: number, cursorCol: number) => ({
+            lines,
+            cursorLine,
+            cursorCol,
+        }),
+    } as never);
+    editor.setText("/");
+    editor.handleInput("\t");
+    for (let tick = 0; tick < 8 && !editor.isShowingAutocomplete(); tick++) await Promise.resolve();
+    assert.equal(editor.isShowingAutocomplete(), true);
+    labelFixture(t, () => "LABEL");
+
+    const rows = draw();
+
+    assert.match(rows.at(-1)!, /^ ╰─+ LABEL ──╯ $/);
+    assert.deepEqual(
+        rows.filter((row) => row.includes("LABEL")),
+        [rows.at(-1)],
+    );
+});
+
+test("no label is drawn while a Dock is attached to the input box", (t) => {
+    const { draw } = themedEditor();
+    labelFixture(t, () => "LABEL");
+    dockFixture(t, () => true);
+
+    assert.ok(!draw().join("\n").includes("LABEL"));
+});
+
+test("installing and releasing the prompt editor tell labels, with the frame saying it draws them", (t) => {
+    const globals = globalThis as Record<symbol, unknown>;
+    t.after(() => delete globals[COMPOSER_FRAME_SYMBOL]);
+    const seen: (boolean | undefined)[] = [];
+    labelFixture(
+        t,
+        () => undefined,
+        () => {
+            const frame = globals[COMPOSER_FRAME_SYMBOL] as { drawsLabels?: boolean } | undefined;
+            seen.push(frame?.drawsLabels);
+        },
+    );
+
+    const release = installPromptEditor(fakeUi().ui, () => true)!;
+    assert.deepEqual(seen, [true]);
+    release();
+    assert.deepEqual(seen, [true, undefined]);
 });

@@ -1,5 +1,6 @@
 /** What the goal and its wakeups say in a narrative transcript. */
 import { voiceRenderer, type LuneToolPresenter, type LuneVoice } from "./lune-theme.ts";
+import { FAILED_MARK, MET_MARK, NEED_MARK, OPEN_MARK } from "./marks.ts";
 import type { NoteEvent } from "./note.ts";
 import type { ObjectiveDetails } from "./objective.ts";
 import type { RestartReason } from "./prompts.ts";
@@ -8,11 +9,8 @@ import { formatClock } from "./time.ts";
 import type { ToolDetails } from "./tools/tool-view.ts";
 import type { Wakeup } from "./wakeup.ts";
 
-const GOAL = { name: "GOAL", mark: "◎" } as const;
-const WAKEUP = { name: "WAKEUP", mark: "◷" } as const;
-const MET_MARK = "◉";
-const NEED_MARK = "?";
-const FAILED_MARK = "✕";
+const GOAL = { name: "GOAL", mark: OPEN_MARK } as const;
+const WAKEUP = { name: "WAKEUP", mark: OPEN_MARK } as const;
 
 const RESTARTS: Record<RestartReason, string> = {
     set: "starts",
@@ -124,6 +122,7 @@ function goalVoice(args: Readonly<Record<string, unknown>>, details: ToolDetails
             return {
                 ...GOAL,
                 mark: MET_MARK,
+                markTone: "success",
                 status: "met",
                 tone: "success",
                 items: texts(args["evidence"]),

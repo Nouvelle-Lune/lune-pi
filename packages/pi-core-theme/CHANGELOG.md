@@ -85,7 +85,7 @@ All notable changes are documented here using
   arrive.
 - **Extensions can speak on the spine.** In the `narrative` tool display, another extension can
   open or close a turn, or speak up in between, with a name of its own beside `YOU` and `SKILL`.
-  Lune Goal uses it for rows such as `├─ GOAL ◎ waiting until 14:32`. A message takes part through
+  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part through
   `renderVoice` of `LUNE_THEME_RENDERER`, and a tool call through `voice` in its presenter's
   heading. With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
 - **Record cards and theme tokens.** `LUNE_THEME_RENDERER` adds `renderRecord` for collapsible
@@ -93,6 +93,10 @@ All notable changes are documented here using
 - **Floating composer banners.** `COMPOSER_FRAME_SYMBOL` adds `renderAboveBanner` for notices
   above the input box. The raised strip lines up with the editor and shows right-aligned status
   when space allows.
+- **Labels on the input box.** Another extension can keep a short label at the right end of the
+  input box's bottom edge, so its state needs no row of its own. Lune Goal shows
+  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered under
+  `COMPOSER_LABELS`.
 
 ### Changed
 

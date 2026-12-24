@@ -3,6 +3,7 @@ import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
     COMPOSER_FRAME_SYMBOL,
+    composerLabels,
     type ComposerBannerOptions,
     type ComposerFrameHost,
 } from "../protocol.ts";
@@ -79,6 +80,10 @@ const ARROW = "❯";
 /** Quiet multiline hint embedded on the right of the top rule when Pi's status leaves room. */
 const TOP_HINT = "Shift+Enter newline";
 const TOP_HINT_WIDTH = TOP_HINT.length + 4;
+/** What a label on the bottom edge adds around its text: a space at each side and two dashes. */
+const LABEL_EDGE = 4;
+/** Dashes the bottom edge keeps in front of its labels, so they read as part of the edge. */
+const LABEL_LEAD = 2;
 /** Columns the frame's rounded ends take from the top rule: ` ╭` and `╮ `. */
 const FRAME_ENDS = 4;
 /** Columns Pi's rule keeps around its working status: `── ` before it and ` ─` after. */
@@ -244,7 +249,28 @@ export class PromptEditor extends CustomEditor {
         const inner = super.renderBottomBorder(innerWidth, hiddenLineCount);
         return this.isShowingAutocomplete()
             ? " " + this.borderColor("├") + inner + this.borderColor("┤") + " "
-            : " " + this.borderColor("╰") + inner + this.borderColor("╯") + " ";
+            : this.closingEdge(inner);
+    }
+
+    /** ` ╰──── LABEL ──╯ `: the labels of other extensions take the place of the last dashes. */
+    private closingEdge(inner: string): string {
+        const theme = this.getTheme?.();
+        const dashes = /─*$/u.exec(stripVTControlCharacters(inner))![0].length;
+        const labels = theme ? this.labelTail(theme, dashes - LABEL_LEAD) : "";
+        const rule = labels
+            ? truncateToWidth(inner, visibleWidth(inner) - visibleWidth(labels), "") + labels
+            : inner;
+        return " " + this.borderColor("╰") + rule + this.borderColor("╯") + " ";
+    }
+
+    private labelTail(theme: Theme, width: number): string {
+        let tail = "";
+        for (const label of composerLabels()) {
+            const room = width - visibleWidth(tail) - LABEL_EDGE;
+            const text = room > 0 ? label.render(room, theme) : undefined;
+            if (text && visibleWidth(text) <= room) tail += ` ${text} ${this.borderColor("──")}`;
+        }
+        return tail;
     }
 
     override render(width: number): string[] {
@@ -275,11 +301,7 @@ export class PromptEditor extends CustomEditor {
             lines.push(
                 dock
                     ? this.renderConnector(width - 4, dock)
-                    : " " +
-                          this.borderColor("╰") +
-                          this.borderColor("─".repeat(width - 4)) +
-                          this.borderColor("╯") +
-                          " ",
+                    : this.closingEdge(this.borderColor("─".repeat(width - 4))),
             );
         }
         return lines;
@@ -356,14 +378,21 @@ export function installPromptEditor(
         borderColor: (text: string) =>
             activeEditor ? activeEditor.borderColor(text) : ui.theme.fg("border", text),
         renderAboveBanner,
+        drawsLabels: true,
     };
     const hosts = globalThis as Record<symbol, unknown>;
     ui.setEditorComponent(factory);
     hosts[COMPOSER_FRAME_SYMBOL] = frame;
+    announceFrame();
     return () => {
         activeEditor = undefined;
         if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);
         // Another owner may have replaced the frame while this release was pending.
         if (hosts[COMPOSER_FRAME_SYMBOL] === frame) delete hosts[COMPOSER_FRAME_SYMBOL];
+        announceFrame();
     };
+}
+
+function announceFrame(): void {
+    for (const label of composerLabels()) label.onFrameChange?.();
 }
