@@ -5,6 +5,7 @@ import {
     blocked,
     clock,
     complete,
+    copies,
     createGate,
     fail,
     goalCall,
@@ -204,6 +205,13 @@ function told(h: Harness): string[] {
     });
 }
 
+function pauseCauses(h: Harness): string[] {
+    return h.pauseNotices().map((entry) => {
+        const { event } = entry.details as { event: { pause: { cause: string } } };
+        return event.pause.cause;
+    });
+}
+
 /** Starts a goal whose run stays open, even once aborted, until the returned gate is opened. */
 async function unsettledRun(h: Harness) {
     const gate = createGate();
@@ -248,24 +256,86 @@ test("Esc and /goal pause leave the same order in the session", async (t) => {
     assert.deepEqual(orders[0]?.slice(-2), ["reply:aborted", "paused"]);
 });
 
-for (const [command, next] of [
-    ["/goal resume", "restarted"],
-    ["/goal edit OBJ-BETA", "pi-goal:objective"],
-    ["/goal clear", "ended"],
-] as const) {
-    test(`${command} before the paused run has settled comes after the paused note`, async (t) => {
+// `told` is what the session records from the paused note on. A goal that was set or edited during
+// the run has its objective stored at settle, so a start note follows it.
+for (const { commands, told: expectedTold, requests, objective, state } of [
+    {
+        commands: ["/goal resume"],
+        told: ["paused", "restarted", "reply:toolUse"],
+        requests: 2,
+        objective: "OBJ-ALPHA",
+        state: "active",
+    },
+    {
+        commands: ["/goal edit OBJ-BETA"],
+        told: ["paused", "pi-goal:objective", "restarted", "reply:toolUse"],
+        requests: 2,
+        objective: "OBJ-BETA",
+        state: "active",
+    },
+    {
+        commands: ["/goal clear"],
+        told: ["paused", "ended"],
+        requests: 1,
+        objective: "OBJ-ALPHA",
+        state: "finished",
+    },
+    {
+        commands: ["/goal clear", "/goal OBJ-BETA"],
+        told: ["paused", "ended", "pi-goal:objective", "restarted", "reply:toolUse"],
+        requests: 2,
+        objective: "OBJ-BETA",
+        state: "active",
+    },
+]) {
+    const name = commands.join(", then ");
+    test(`${name} before the paused run has settled comes after the paused note`, async (t) => {
         const h = await Harness.create(t);
         const gate = await unsettledRun(h);
         await h.prompt("/goal pause");
-        // Whatever the goal does next ends the run it may start.
-        h.script(blocked(), blocked());
-        await h.prompt(command);
+        // Ends the run that the goal may start.
+        h.script(blocked());
+        for (const command of commands) await h.prompt(command);
         gate.open();
         await h.idle(500);
 
         const actual = told(h);
-        const paused = actual.indexOf("paused");
-        assert.ok(paused >= 0, actual.join(", "));
-        assert.ok(actual.indexOf(next, paused + 1) > paused, actual.join(", "));
+        assert.deepEqual(actual.slice(actual.indexOf("paused")), expectedTold);
+        assert.equal(h.requests.length, requests);
+        assert.equal(h.goal()?.objective, objective);
+        assert.equal(h.goal()?.state, state);
+        assert.deepEqual(pauseCauses(h), ["user"]);
+        if (requests > 1) assert.equal(copies(h.requests[1]!, objective), 1);
     });
 }
+
+test("/goal pause again after /goal resume, before the run has settled, leaves the goal paused", async (t) => {
+    const h = await Harness.create(t);
+    const gate = await unsettledRun(h);
+    await h.prompt("/goal pause");
+    await h.prompt("/goal resume");
+    await h.prompt("/goal pause");
+    gate.open();
+    await h.idle(500);
+
+    assert.equal(h.goal()?.state, "paused");
+    assert.equal(h.goal()?.pause?.cause, "user");
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(pauseCauses(h), ["user", "user"]);
+});
+
+test("Esc still pauses the run that follows a /goal resume of a stopping run", async (t) => {
+    const h = await Harness.create(t);
+    const gate = await unsettledRun(h);
+    await h.prompt("/goal pause");
+    h.script(held(createGate()));
+    await h.prompt("/goal resume");
+    gate.open();
+    await until(() => h.requests.length === 2, "the resumed run has started");
+    await h.session.abort();
+    await h.settle(2, 300);
+
+    assert.equal(h.goal()?.state, "paused");
+    assert.equal(h.goal()?.pause?.cause, "aborted");
+    assert.deepEqual(pauseCauses(h), ["user", "aborted"]);
+});
