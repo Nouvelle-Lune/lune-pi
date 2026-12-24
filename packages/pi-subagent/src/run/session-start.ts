@@ -6,6 +6,7 @@ import {
     type AgentSessionServices,
     type ModelRuntime,
     type SessionManager,
+    type Skill,
     type Theme,
 } from "@earendil-works/pi-coding-agent";
 
@@ -72,7 +73,7 @@ export interface StartSessionOptions {
     cwd: string;
     agentDir: string;
     projectTrusted: boolean;
-    appendSystemPrompt: readonly string[];
+    appendSystemPrompt: (skills: readonly Skill[]) => readonly string[];
     modelRuntime?: ModelRuntime;
     model: ModelRef;
     thinkingLevel: ThinkingLevel | undefined;

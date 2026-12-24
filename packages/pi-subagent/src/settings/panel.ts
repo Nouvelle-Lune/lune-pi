@@ -142,6 +142,22 @@ export function createSubagentPanel(options: AgentsMenuOptions) {
                     "model or thinking parameters, and explicit overrides fail. Custom agents " +
                     "keep their definition's model. Changes apply to the next start.",
             }),
+            field("unloadIdleAfter", {
+                label: "Unload idle runs after",
+                description:
+                    "Minutes a finished run stays loaded; 0 keeps it until the main session " +
+                    "ends. A message to an unloaded run reopens it with its whole conversation. " +
+                    "Applies from the next turn that ends.",
+                formatValue: (value) => (value === 0 ? "Never" : `${value} min`),
+            }),
+            field("maxRequests", {
+                label: "Request limit",
+                description:
+                    "Model requests one turn of a run may take; 0 sets no limit. At the limit " +
+                    "the run is told to report, and it is stopped if it keeps working. A custom " +
+                    "agent's own limit comes first. Applies to the next run.",
+                formatValue: (value) => (value === 0 ? "None" : `${value} per turn`),
+            }),
             ...AUTO_TIERS.map((tier) =>
                 field(["autoTiers", tier], {
                     label: TIERS[tier].label,

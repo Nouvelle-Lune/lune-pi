@@ -12,19 +12,34 @@ export interface CreatedWorktree extends RunWorktree {
     cwd: string;
 }
 
-async function git(args: string[], signal?: AbortSignal): Promise<string> {
+/** How long reading a worktree's changes may take; the turn's notice waits for it. */
+const CHANGES_TIMEOUT_MS = 10_000;
+/** `git status` lists one line per changed path, and a run can create many. */
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+async function git(
+    args: string[],
+    signal?: AbortSignal,
+    options: { timeout?: number } = {},
+): Promise<string> {
     try {
-        const { stdout } = await execFileAsync("git", args, { signal, maxBuffer: 1024 * 1024 });
+        const { stdout } = await execFileAsync("git", args, {
+            signal,
+            timeout: options.timeout,
+            maxBuffer: MAX_OUTPUT_BYTES,
+        });
 
         return stdout.trim();
     } catch (error) {
-        const stderr = (error as { stderr?: unknown }).stderr;
+        const { stderr, killed } = error as { stderr?: unknown; killed?: boolean };
         const detail =
-            typeof stderr === "string" && stderr.trim() !== ""
-                ? stderr.trim()
-                : error instanceof Error
-                  ? error.message
-                  : String(error);
+            killed && options.timeout !== undefined
+                ? `no answer within ${options.timeout / 1000} s`
+                : typeof stderr === "string" && stderr.trim() !== ""
+                  ? stderr.trim()
+                  : error instanceof Error
+                    ? error.message
+                    : String(error);
 
         throw new Error(`git ${args.join(" ")} failed: ${detail}`, { cause: error });
     }
@@ -97,7 +112,103 @@ export async function removeRunWorktree(repoRoot: string, worktreePath: string):
     await git(["-C", repoRoot, "worktree", "remove", "--force", worktreePath]);
 }
 
-/** A continued run must find its own checkout; it is never recreated from a clean commit. */
+/** What a run's worktree holds beyond its base commit, committed or not. */
+export interface WorktreeChanges {
+    /** Whether the checkout is still at the base commit. */
+    atBase: boolean;
+    commits: number;
+    files: number;
+    insertions: number;
+    deletions: number;
+    /** New files and folders that Git does not track; a new folder counts once. */
+    untracked: number;
+    /** Files and folders that the repository ignores; a folder counts once. */
+    ignored: number;
+}
+
+/** Reads only: no index refresh, so it never takes a lock that a Git command of the run needs. */
+export async function readWorktreeChanges(
+    worktree: RunWorktree,
+    signal?: AbortSignal,
+): Promise<WorktreeChanges> {
+    const read = (...args: string[]): Promise<string> =>
+        git(["--no-optional-locks", "-C", worktree.path, ...args], signal, {
+            timeout: CHANGES_TIMEOUT_MS,
+        });
+    const [head, commits, diff, status] = await Promise.all([
+        read("rev-parse", "HEAD"),
+        read("rev-list", "--count", `${worktree.baseCommit}..HEAD`),
+        read("diff", "--shortstat", "--no-ext-diff", worktree.baseCommit, "--"),
+        read("status", "--porcelain", "--untracked-files=normal", "--ignored"),
+    ]);
+    const amount = (unit: RegExp): number => Number(unit.exec(diff)?.[1] ?? 0);
+    const paths = status.split("\n");
+
+    return {
+        atBase: head === worktree.baseCommit,
+        commits: Number(commits),
+        files: amount(/(\d+) files? changed/),
+        insertions: amount(/(\d+) insertions?\(\+\)/),
+        deletions: amount(/(\d+) deletions?\(-\)/),
+        untracked: paths.filter((line) => line.startsWith("?? ")).length,
+        ignored: paths.filter((line) => line.startsWith("!! ")).length,
+    };
+}
+
+/** `3 files changed, +120 −4 · 1 commit · 2 untracked paths`, or `none`. */
+export function describeWorktreeChanges(changes: WorktreeChanges): string {
+    const counted = (count: number, one: string): string | undefined =>
+        count === 0 ? undefined : `${count} ${one}${count === 1 ? "" : "s"}`;
+    const files = counted(changes.files, "file");
+    const parts = [
+        files && `${files} changed, +${changes.insertions} −${changes.deletions}`,
+        counted(changes.commits, "commit"),
+        counted(changes.untracked, "untracked path"),
+        counted(changes.ignored, "ignored path"),
+        // A checkout of an older commit can leave nothing else to count.
+        changes.atBase || changes.commits > 0 ? undefined : "another commit checked out",
+    ].filter((part) => part !== undefined);
+
+    return parts.length === 0 ? "none" : parts.join(" · ");
+}
+
+/**
+ * Whether removing the worktree loses nothing. Ignored files count as well: a repository can ignore
+ * the folder that a run was asked to write its result to.
+ */
+export function isWorktreeUnchanged(changes: WorktreeChanges): boolean {
+    return (
+        changes.atBase &&
+        changes.commits === 0 &&
+        changes.files === 0 &&
+        changes.untracked === 0 &&
+        changes.ignored === 0
+    );
+}
+
+/** Without `--force`, Git itself refuses a worktree that has changed since it was checked. */
+export async function removeUnchangedWorktree(worktree: RunWorktree): Promise<void> {
+    await git(["-C", worktree.repoRoot, "worktree", "remove", worktree.path]);
+}
+
+/** Check out the base commit again, for a run whose unchanged worktree was removed. */
+export async function recreateWorktree(worktree: RunWorktree): Promise<void> {
+    mkdirSync(dirname(worktree.path), { recursive: true });
+    await git([
+        "-C",
+        worktree.repoRoot,
+        "worktree",
+        "add",
+        "--detach",
+        worktree.path,
+        worktree.baseCommit,
+    ]);
+}
+
+/**
+ * A continued run must find its own checkout. Only a worktree that the package removed unchanged is
+ * recreated first; any other missing one may have held work.
+ */
 export async function assertWorktreeUsable(worktree: RunWorktree, cwd: string): Promise<void> {
     if (!isDirectory(worktree.path)) {
         throw new Error(

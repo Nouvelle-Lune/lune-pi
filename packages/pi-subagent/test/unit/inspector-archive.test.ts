@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
@@ -6,6 +8,8 @@ import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
 import { ARCHIVE_ENTRY_TYPE } from "../../src/run/types.ts";
+import { createRepo, git } from "../harness/git.ts";
+import { until } from "../harness/wait.ts";
 import {
     assistantMessage,
     fakeCtx,
@@ -437,3 +441,59 @@ test("footer hints color keys with text and actions with muted", (t) => {
         /<text:a> <muted:archive> {2}<text:A> <muted:archive settled> {2}<text:Esc> <muted:close>/,
     );
 });
+
+for (const key of ["a", "A"]) {
+    test(`${key} removes an unchanged worktree and keeps a changed one`, async (t) => {
+        const agentDir = tempAgentDir(t);
+        const session = parentSession(t, agentDir);
+        const repo = join(agentDir, "..", "repo");
+        const baseCommit = createRepo(repo, { "a.txt": "a\n" });
+        const worktrees = ["clean", "dirty"].map((name, index) => {
+            const path = join(agentDir, "..", name);
+
+            git(repo, "worktree", "add", "--quiet", "--detach", path, baseCommit);
+            session.spawn(`aaaa000${index + 1}`, {
+                snapshot: {
+                    title: name,
+                    isolation: "worktree",
+                    cwd: path,
+                    worktree: { path, repoRoot: repo, baseCommit },
+                },
+                turns: [done],
+            });
+
+            return path;
+        });
+        const [clean, dirty] = worktrees as [string, string];
+
+        writeFileSync(join(dirty, "new.txt"), "work\n");
+
+        const { ctx } = fakeCtx({ sessionManager: session.sessionManager });
+        const manager = session.manager();
+        const inspector = new SubagentInspector(
+            { ctx, manager, onSeen: () => undefined },
+            () => undefined,
+            () => undefined,
+            () => ROWS,
+        );
+
+        t.after(() => inspector.dispose());
+        const has = (text: string) => inspector.render(WIDE).some((line) => line.includes(text));
+
+        inspector.render(WIDE);
+        inspector.handleInput(key);
+
+        // The second run is archived next, so `a` covers both. Each release ends with its own
+        // notice and the later one wins, so the first must be out before the second starts.
+        if (key === "a") {
+            await until(() => has("Removed 1 worktree"), "the removed worktree notice");
+            inspector.handleInput("a");
+        }
+
+        await until(() => !existsSync(clean), "the unchanged worktree to be removed");
+        // The notice that names what happened to the worktrees replaces the archive notice.
+        await until(() => has("Kept a worktree"), "the kept worktree notice");
+
+        assert.ok(existsSync(dirty));
+    });
+}

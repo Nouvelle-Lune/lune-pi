@@ -15,7 +15,7 @@ import { displayedStatus, reportColor, stateColor } from "../notify/notification
 import { luneThemeTokens, type LuneThemeTokens } from "../render/lune-theme.ts";
 import { clipToWidth, displayLine, fitRanked, type RankedPart } from "../render/text.ts";
 import type { RunManager } from "../run/run-manager.ts";
-import type { Run } from "../run/run.ts";
+import type { Run, WorktreeRelease } from "../run/run.ts";
 import { formatPercent } from "../tools/format.ts";
 import { detailRows } from "./details.ts";
 import {
@@ -848,6 +848,22 @@ export class SubagentInspector implements Component {
 
         this.settle(this.rows(), rows.map(rowId));
         this.showNotice(`${verb}ed ${run.title}.`, "success");
+
+        if (!entry.archived) {
+            this.releaseWorktrees([run], `Archived ${run.title}.`);
+        }
+    }
+
+    /** Removing unchanged worktrees takes a moment, so the archive notice shows first. */
+    private releaseWorktrees(runs: readonly Run[], archived: string): void {
+        this.manager.releaseWorktrees(runs).then(
+            (released) => {
+                if (released.length > 0) {
+                    this.showNotice(`${archived} ${releaseText(released)}`, "success");
+                }
+            },
+            (error: unknown) => this.showError("Removing unchanged worktrees failed", error),
+        );
     }
 
     /**
@@ -878,10 +894,14 @@ export class SubagentInspector implements Component {
         const kept = listed.length - ready.length;
         const archived = `Archived ${ready.length} ${ready.length === 1 ? "run" : "runs"}.`;
 
+        const notice =
+            kept > 0 ? `${archived} ${kept} kept: running or report not yet delivered.` : archived;
+
         this.settle(this.rows(), rows.map(rowId));
-        this.showNotice(
-            kept > 0 ? `${archived} ${kept} kept: running or report not yet delivered.` : archived,
-            "success",
+        this.showNotice(notice, "success");
+        this.releaseWorktrees(
+            ready.map(({ run }) => run),
+            notice,
         );
     }
 
@@ -935,6 +955,24 @@ export class SubagentInspector implements Component {
             this.refreshTimer = undefined;
         }
     }
+}
+
+/** What happened to the worktrees of runs that were just archived. */
+function releaseText(released: readonly { release: WorktreeRelease }[]): string {
+    const removed = released.filter(({ release }) => release.removed).length;
+    const kept = released.flatMap(({ release }) => (release.removed ? [] : [release.kept]));
+    const worktrees = (count: number): string => `${count} worktree${count === 1 ? "" : "s"}`;
+
+    return [
+        removed > 0 ? `Removed ${worktrees(removed)} without changes.` : undefined,
+        kept.length === 1
+            ? `Kept a worktree: ${kept[0]}.`
+            : kept.length > 1
+              ? `Kept ${worktrees(kept.length)} with changes or in use.`
+              : undefined,
+    ]
+        .filter((part) => part !== undefined)
+        .join(" ");
 }
 
 /** A run of another branch keeps `↪`: where it belongs matters more there than its state. */

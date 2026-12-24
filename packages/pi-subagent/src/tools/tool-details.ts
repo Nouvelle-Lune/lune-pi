@@ -57,7 +57,7 @@ export interface SubagentStatusOneDetails {
     readonly model?: string;
     readonly archived: boolean;
     readonly reportSummary?: string;
-    /** The whole status text the tool returns for this run. */
+    /** The run's status text without the tags that mark its output for the main agent. */
     readonly reportText: string;
 }
 

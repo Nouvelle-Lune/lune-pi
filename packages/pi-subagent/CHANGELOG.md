@@ -6,14 +6,20 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Added
 
-- **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions, reports and worktrees stay, and a message to an archived run restores it. The archive follows the session branch.
+- **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions and reports stay, and a message to an archived run restores it. A worktree is removed only when nothing in it differs from its base commit, untracked and ignored files included; the next message to the run creates it again. The archive follows the session branch.
 - **Custom agent shown in /agents.** A custom agent's run has an Agent row below its heading, with the agent's name and `project` for a project agent, for example `Agent test-writer · project`. The run list keeps the same marks for every run. Runs that earlier versions wrote show the row too.
-- **Structured subagent tool results.** The five `subagent_*` tools return typed `details` beside their unchanged text: start values, delivery outcomes, run lists and reports, stop state and archived IDs. Core Theme and other surfaces can render them, and the model-facing results stay the same.
+- **Structured subagent tool results.** The five `subagent_*` tools return typed `details` beside their text: start values, delivery outcomes, run lists and reports, stop state and archived IDs. Core Theme and other surfaces can render them.
 - **Core Theme rendering for the subagent tools.** With Core Theme loaded, all five tools draw a semantic heading and expanded card, including a waiting mark for `needs_input` runs. The presenters are shared across overlapping loads and released by the last one; without Core Theme the tools keep their own renderers. In the theme's `narrative` tool display, everything about a run, from its start to its end-of-turn notice, shares one row, such as `● Worked with 2 agents   …`. A notice that starts a turn shows as `● Heard from 1 agent   …`, and `[+] more` opens it.
+- **Preloaded skills.** The `skills` field of an agent definition puts the full text of the named skills in the run's system prompt, so the run follows them without having to find and read them first. A missing skill fails the start. The settings panel and the `create-lune-subagent` skill know the field.
+- **Request limit.** `maxRequests` in a definition, or **Request limit** in the Subagents settings, limits the model requests of one turn. At the limit the run is told to report; if it keeps working, it is stopped after three more requests. The notice says that the limit was reached. There is no limit by default.
+- **Progress of a running run.** `subagent_status` shows how many tools the current turn has called and which are running now, with their main argument and time.
+- **Worktree changes in reports.** The end-of-turn notice of a worktree run gives the worktree's path, its base commit and a one-line summary of changed files, commits and untracked files.
 - **`/agents` follows the theme palette.** The inspector uses Core Theme's ink, agent stage and active-surface tokens when it publishes them, and keeps its neutral standalone styling otherwise.
 
 ### Changed
 
+- **Idle runs are unloaded.** A finished run closes its session after 10 minutes, which frees its memory and MCP connections. The next message opens it again with its whole conversation. **Unload idle runs after** in the Subagents settings changes the time, and 0 turns it off. A run that uses a tool of an extension with a shutdown handler stays loaded.
+- **Reports are marked as subagent output.** Text that a run wrote reaches the main agent inside a random tag, with a note that a subagent wrote it. A report can therefore no longer pass for your message. The cards in the transcript look the same.
 - **The Dock names the agent at work.** With one running run, the Dock shows its title and clock,
   such as `◓ Agents · Review retry policy · 12s`, instead of `1 running`. Several still show as a
   count. The mark turns through the moon's phases, and the item leaves the shared Dock while there

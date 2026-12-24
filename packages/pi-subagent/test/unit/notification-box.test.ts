@@ -554,3 +554,22 @@ test("activityStatus maps idle + needs_input to waiting, and stateColor/reportCo
     renderRunNotificationBox({ content, details }, options(false), fakeTheme())!.render(60);
     assert.equal(calls[0]!.entries[0]!.status, "waiting");
 });
+
+test("the box notes a reached request limit and a worktree's changes", () => {
+    const { content, details } = message([
+        notice("r1", turn({ requestLimit: 41, report: { status: "done", summary: "ok" } })),
+        notice("r2", turn({ state: "interrupted", stoppedBy: "limit", requestLimit: 57 })),
+        {
+            ...notice("r3"),
+            worktree: { path: "/trees/r3", baseCommit: "abc", changes: "CHANGE-SUMMARY" },
+        },
+    ]);
+
+    const text = renderRunNotificationBox({ content, details }, options(true), fakeTheme())!
+        .render(100)
+        .join("\n");
+
+    assert.match(text, /\b41\b/);
+    assert.match(text, /\b57\b/);
+    assert.ok(text.includes("CHANGE-SUMMARY"));
+});

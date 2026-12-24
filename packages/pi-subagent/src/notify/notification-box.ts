@@ -332,6 +332,18 @@ function notes(run: RunNotificationRun): string[] {
         lines.push("The user wrote to this run during the turn.");
     }
 
+    if (run.requestLimit !== undefined) {
+        lines.push(
+            run.stoppedBy === "limit"
+                ? `Stopped after its limit of ${run.requestLimit} model requests.`
+                : `Reached its limit of ${run.requestLimit} model requests.`,
+        );
+    }
+
+    if (run.worktreeChanges !== undefined) {
+        lines.push(`Worktree changes: ${run.worktreeChanges}`);
+    }
+
     return lines;
 }
 

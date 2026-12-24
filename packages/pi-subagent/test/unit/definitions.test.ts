@@ -339,3 +339,32 @@ test("an agent directory that is the project's .pi folder makes its definitions 
 
     assert.equal(definitionScope(file, agentDir), "user");
 });
+
+const withField = (field: string) =>
+    parseDefinition(`---\nname: a\ndescription: D.\n${field}\n---\n`, "/defs/a.md", "user");
+
+test("skills accept a YAML list or a comma-separated string and drop duplicates", () => {
+    const actual = [
+        withField("skills: [lint, docs, lint]").skills,
+        withField("skills: lint, docs , lint").skills,
+    ];
+
+    assert.deepEqual(actual, [
+        ["lint", "docs"],
+        ["lint", "docs"],
+    ]);
+});
+
+test("an empty skills entry or another type is refused", () => {
+    for (const field of ['skills: [lint, ""]', "skills: 3", "skills: [1]"]) {
+        assert.throws(() => withField(field), /skills/, field);
+    }
+});
+
+test("maxRequests takes a whole number of at least 1", () => {
+    assert.equal(withField("maxRequests: 1").maxRequests, 1);
+
+    for (const value of ["0", "-2", "1.5", '"3"', "many"]) {
+        assert.throws(() => withField(`maxRequests: ${value}`), /maxRequests/, value);
+    }
+});

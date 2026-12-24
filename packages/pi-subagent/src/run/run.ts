@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,12 +15,16 @@ import type {
 import { definitionScope, type DefinitionScope } from "../definitions.ts";
 import type { ExtensionTool } from "../extension-tools.ts";
 import { formatModelRef, parseModelRef } from "../models.ts";
-import { markUserMessage, SUBAGENT_GUIDE } from "./guide.ts";
+import { formatDuration } from "../tools/format.ts";
+import { markUserMessage, requestLimitMessage } from "./guide.ts";
+import { REPORT_TOOL_NAME } from "./report-tool.ts";
 import { openRunFile, readRunEntries, transcriptMessages, usageFromEntries } from "./run-file.ts";
 import { errorDiagnostic, type Diagnostic, type LiveSession } from "./run-session.ts";
 import { SessionSink, startRunSession, type RunEventTarget } from "./session-start.ts";
+import { runPrompt } from "./skills.ts";
 import {
     TURN_ENTRY_TYPE,
+    WORKTREE_ENTRY_TYPE,
     type RunReport,
     type RunSnapshot,
     type RunState,
@@ -28,14 +32,28 @@ import {
     type SettledState,
     type StopSource,
     type TurnRecord,
+    type WorktreeEntryData,
 } from "./types.ts";
-import { assertWorktreeUsable } from "./worktree.ts";
+import {
+    assertWorktreeUsable,
+    describeWorktreeChanges,
+    isWorktreeUnchanged,
+    readWorktreeChanges,
+    recreateWorktree,
+    removeUnchangedWorktree,
+} from "./worktree.ts";
 
 /** The longest last message a turn without a report hands to the main agent. */
 const MAX_UNREPORTED_CHARS = 20_000;
 /** The longest user message a turn record keeps; the run's transcript keeps the whole message. */
 const MAX_USER_MESSAGE_CHARS = 20_000;
 const MAX_DIAGNOSTICS = 50;
+/**
+ * Requests a turn may still make after it was told to wrap up: the message can arrive in the middle
+ * of a step, so there is room to finish it, check it and report.
+ */
+const WRAP_UP_REQUESTS = 3;
+const LIMIT_MESSAGE_TYPE = "lune-subagent-limit";
 
 export type RunChange = "state" | "transcript";
 
@@ -47,6 +65,8 @@ export interface RunHost {
     theme(): Theme;
     /** The parent's current extension tools; a resumed run loads the extensions of its own again. */
     extensionTools(): readonly ExtensionTool[];
+    /** How long a settled run keeps its live session; undefined keeps it until the parent ends. */
+    idleUnloadMs(): number | undefined;
     onChange(run: Run, change: RunChange): void;
     onTurnEnd(run: Run, record: TurnRecord): void;
 }
@@ -78,12 +98,20 @@ interface ActiveTurn {
     error?: string;
     /** The turn's last assistant reply, which the session may no longer hold. */
     lastReply?: AssistantMessage;
+    toolCalls: number;
+    /** Model requests that got a reply; failed ones that Pi retries do not count. */
+    requests: number;
+    /** The value of `requests` when the turn was told to wrap up. */
+    limitReachedAt?: number;
     /** Resolves once the turn's end is recorded. */
     ended: Promise<void>;
     end: () => void;
 }
 
 export type SendOutcome = "started" | "steered" | "deferred";
+
+/** What `releaseWorktree` did; `kept` says why the worktree stays. */
+export type WorktreeRelease = { removed: true } | { removed: false; kept: string };
 
 /**
  * One subagent run: its snapshot, its state, and its session while it is live.
@@ -113,12 +141,19 @@ export class Run implements RunEventTarget {
     activity: string | undefined;
     /** Bumped on every change, so views can cache what they derive from the run. */
     revision = 0;
+    /** The unchanged worktree was removed; the next turn recreates it at the base commit. */
+    worktreeRemoved = false;
 
     private readonly host: RunHost;
     private live: LiveSession | undefined;
     private opening: Promise<LiveSession> | undefined;
-    private submitting: Promise<void> = Promise.resolve();
+    private closing: Promise<void> | undefined;
+    private idleTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The last operation in the queue of `exclusive`. */
+    private queue: Promise<void> = Promise.resolve();
     private turn: ActiveTurn | undefined;
+    /** Pi holds a message back until a settle ends, so a turn is about to begin. */
+    private turnDeferred = false;
     /** User messages that Pi deferred to the next turn, which has not begun yet. */
     private deferredUserMessages: string[] = [];
     private fileCache: { mtimeMs: number; messages: AgentMessage[] } | undefined;
@@ -143,6 +178,7 @@ export class Run implements RunEventTarget {
             run.lastTurn = state.lastTurn;
             run.turns = state.turns;
             run.usage = state.usage;
+            run.worktreeRemoved = state.worktreeRemoved;
             // A turn that never recorded its end was cut off when the parent stopped.
             run.state = state.unfinishedTurn ? "interrupted" : (state.lastTurn?.state ?? "idle");
         } catch (error) {
@@ -223,6 +259,11 @@ export class Run implements RunEventTarget {
         return this.turn?.startedAt;
     }
 
+    /** Tool calls of the turn in progress, the running ones included. */
+    get turnToolCalls(): number {
+        return this.turn?.toolCalls ?? 0;
+    }
+
     /** What the user wrote during the turn in progress, oldest first. */
     get turnUserMessages(): readonly string[] {
         return this.turn?.userMessages ?? [];
@@ -244,19 +285,28 @@ export class Run implements RunEventTarget {
     ): Promise<SendOutcome> {
         this.assertWritable();
 
-        // Pi marks a session busy only once a prompt reaches its run, after awaiting input handlers
-        // and auth; a second prompt before that would start a second run instead of steering.
-        const previous = this.submitting;
+        return this.exclusive(() => this.sendNow(text, from, options));
+    }
+
+    /**
+     * Run one operation at a time, in call order.
+     *
+     * Pi marks a session busy only once a prompt reaches its run, after awaiting input handlers and
+     * auth; a second prompt before that would start a second run instead of steering. A session must
+     * also not close, or lose its worktree, while a message is on its way to it.
+     */
+    private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
+        const previous = this.queue;
         let release!: () => void;
 
-        this.submitting = new Promise<void>((resolve) => {
+        this.queue = new Promise<void>((resolve) => {
             release = resolve;
         });
 
         try {
             await previous;
 
-            return await this.sendNow(text, from, options);
+            return await operation();
         } finally {
             release();
         }
@@ -330,13 +380,112 @@ export class Run implements RunEventTarget {
             await opening.catch(() => undefined);
         }
 
+        clearTimeout(this.idleTimer);
+
         const live = this.live;
 
-        this.live = undefined;
-
         if (live) {
-            await live.close();
+            this.live = undefined;
+            this.closing = live.close().finally(() => {
+                this.closing = undefined;
+            });
         }
+
+        await this.closing;
+    }
+
+    /**
+     * Close the live session of a settled run to free its memory and connections. The next message
+     * reopens it from the run file, so the run keeps its conversation.
+     */
+    private async unload(idleMs: number): Promise<void> {
+        await this.exclusive(async () => {
+            if (!this.canCloseLive() || this.live?.hasExtensionWork) {
+                return;
+            }
+
+            await this.close();
+            this.addDiagnostic({
+                level: "info",
+                message: `Unloaded after ${formatDuration(idleMs)} idle; the next message reopens the run.`,
+                at: Date.now(),
+            });
+        });
+    }
+
+    /** Whether the live session, if there is one, has no turn in progress or about to begin. */
+    private canCloseLive(): boolean {
+        return (
+            this.state !== "running" &&
+            !this.turnDeferred &&
+            (this.live === undefined || this.live.session.isIdle)
+        );
+    }
+
+    private scheduleUnload(): void {
+        clearTimeout(this.idleTimer);
+
+        const delay = this.host.idleUnloadMs();
+
+        if (delay === undefined || !this.live) {
+            return;
+        }
+
+        this.idleTimer = setTimeout(() => {
+            this.unload(delay).catch((error: unknown) =>
+                this.addDiagnostic(errorDiagnostic("Unloading the idle run failed", error)),
+            );
+        }, delay);
+        this.idleTimer.unref();
+    }
+
+    /**
+     * Remove the run's worktree when it holds nothing beyond its base commit. The next message
+     * checks that commit out again. Undefined when there is no worktree here to remove.
+     */
+    async releaseWorktree(): Promise<WorktreeRelease | undefined> {
+        const worktree = this.snapshot?.worktree;
+
+        // A run inherited through /fork or /clone shares its worktree with the session that owns it.
+        if (!worktree || this.readOnly) {
+            return undefined;
+        }
+
+        return this.exclusive(async () => {
+            if (this.worktreeRemoved || !existsSync(worktree.path)) {
+                return undefined;
+            }
+
+            if (!this.canCloseLive()) {
+                return { removed: false, kept: "the run is working in it" };
+            }
+
+            const changes = await readWorktreeChanges(worktree);
+
+            if (!isWorktreeUnchanged(changes)) {
+                return { removed: false, kept: describeWorktreeChanges(changes) };
+            }
+
+            if (this.live?.hasExtensionWork) {
+                return { removed: false, kept: "an extension of the run may still use it" };
+            }
+
+            await this.close();
+            // Recorded first: reopening looks at the folder before it trusts the record, so a failed
+            // removal does no harm, while an unrecorded one would leave the run unable to continue.
+            this.recordWorktree(true);
+            await removeUnchangedWorktree(worktree);
+
+            return { removed: true };
+        });
+    }
+
+    private recordWorktree(removed: boolean): void {
+        openRunFile(this.file).appendCustomEntry(WORKTREE_ENTRY_TYPE, {
+            removed,
+        } satisfies WorktreeEntryData);
+        this.worktreeRemoved = removed;
+        this.changed("state");
     }
 
     /** The run's messages, from the live session or from its file. */
@@ -379,11 +528,16 @@ export class Run implements RunEventTarget {
 
                 if (this.turn && event.message.role === "assistant") {
                     this.turn.lastReply = event.message;
+                    this.countRequest(this.turn, event.message);
                 }
 
                 this.changed("transcript");
                 return;
             case "tool_execution_start":
+                if (this.turn) {
+                    this.turn.toolCalls += 1;
+                }
+
                 this.runningTools.set(event.toolCallId, {
                     toolCallId: event.toolCallId,
                     name: event.toolName,
@@ -449,6 +603,59 @@ export class Run implements RunEventTarget {
         this.turn?.reports.push(report);
     }
 
+    /** At the request limit the turn is told to report; one that keeps working is stopped. */
+    private countRequest(turn: ActiveTurn, reply: AssistantMessage): void {
+        const limit = this.snapshot?.maxRequests;
+
+        if (turn.stoppedBy || reply.stopReason === "error" || reply.stopReason === "aborted") {
+            return;
+        }
+
+        turn.requests += 1;
+
+        // A reply without task tool calls ends the turn by itself.
+        const working = reply.content.some(
+            (part) => part.type === "toolCall" && part.name !== REPORT_TOOL_NAME,
+        );
+        const live = this.live;
+
+        if (limit === undefined || !working || !live) {
+            return;
+        }
+
+        if (turn.limitReachedAt === undefined) {
+            if (turn.requests < limit) {
+                return;
+            }
+
+            turn.limitReachedAt = turn.requests;
+            this.addDiagnostic({
+                level: "warning",
+                message: `The turn reached its limit of ${limit} model requests and was told to report.`,
+                at: Date.now(),
+            });
+            live.session
+                .sendCustomMessage(
+                    {
+                        customType: LIMIT_MESSAGE_TYPE,
+                        content: requestLimitMessage(limit),
+                        display: true,
+                        details: undefined,
+                    },
+                    { deliverAs: "steer" },
+                )
+                .catch((error: unknown) =>
+                    this.addDiagnostic(errorDiagnostic("Telling the run to report failed", error)),
+                );
+        } else if (turn.requests >= turn.limitReachedAt + WRAP_UP_REQUESTS) {
+            this.stop("limit").catch((error: unknown) =>
+                this.addDiagnostic(
+                    errorDiagnostic("Stopping the run at its request limit failed", error),
+                ),
+            );
+        }
+    }
+
     private assertWritable(): void {
         if (this.readOnly) {
             throw new Error(
@@ -485,7 +692,19 @@ export class Run implements RunEventTarget {
     }): Promise<LiveSession> {
         const snapshot = this.snapshot!;
 
+        // Two sessions must never write to one run file.
+        await this.closing;
+
         if (snapshot.worktree) {
+            if (this.worktreeRemoved) {
+                if (!existsSync(snapshot.worktree.path)) {
+                    options.onProgress?.("Creating the worktree again");
+                    await recreateWorktree(snapshot.worktree);
+                }
+
+                this.recordWorktree(false);
+            }
+
             await assertWorktreeUsable(snapshot.worktree, snapshot.cwd);
         } else if (!isDirectory(snapshot.cwd)) {
             throw new Error(`The run's working directory is missing: ${snapshot.cwd}`);
@@ -506,7 +725,7 @@ export class Run implements RunEventTarget {
             agentDir: this.host.agentDir,
             projectTrusted: this.host.projectTrusted(),
             modelRuntime: this.host.modelRuntime,
-            appendSystemPrompt: [snapshot.definition?.body ?? "", SUBAGENT_GUIDE],
+            appendSystemPrompt: () => runPrompt(snapshot.definition?.body, snapshot.skills ?? []),
             model,
             thinkingLevel: snapshot.thinking,
             // The snapshot's list is the allowlist from now on, the default selection included.
@@ -572,6 +791,7 @@ export class Run implements RunEventTarget {
                     () => {
                         if (!answered) {
                             answered = true;
+                            this.turnDeferred = true;
                             resolve("deferred");
                         }
                     },
@@ -582,6 +802,7 @@ export class Run implements RunEventTarget {
                             return;
                         }
 
+                        this.turnDeferred = false;
                         // The turn's own end reports its outcome; this error must still stay visible.
                         this.addDiagnostic(errorDiagnostic("The run's turn failed", error));
                     },
@@ -591,6 +812,9 @@ export class Run implements RunEventTarget {
 
     /** Begin a turn, or join the turn in progress; `userText` is what the user wrote, if anything. */
     private beginTurn(userText: string | undefined): void {
+        clearTimeout(this.idleTimer);
+        this.turnDeferred = false;
+
         if (this.turn) {
             if (userText !== undefined) {
                 this.turn.userMessages.push(userText);
@@ -611,6 +835,8 @@ export class Run implements RunEventTarget {
                 ...this.deferredUserMessages,
                 ...(userText === undefined ? [] : [userText]),
             ],
+            toolCalls: 0,
+            requests: 0,
             ended,
             end,
         };
@@ -624,6 +850,8 @@ export class Run implements RunEventTarget {
             startedAt: new Date().toISOString(),
             reports: [],
             userMessages: [],
+            toolCalls: 0,
+            requests: 0,
         };
         const session = this.live?.session;
         // Pi drops a failed or cut reply from the session to recover, and may then not retry, so the
@@ -688,6 +916,10 @@ export class Run implements RunEventTarget {
             record.stoppedBy = turn.stoppedBy;
         }
 
+        if (turn.limitReachedAt !== undefined) {
+            record.requestLimit = this.snapshot?.maxRequests;
+        }
+
         if (session) {
             try {
                 session.sessionManager.appendCustomEntry(TURN_ENTRY_TYPE, record);
@@ -711,6 +943,7 @@ export class Run implements RunEventTarget {
         this.activity = undefined;
         this.changed("state");
         active?.end();
+        this.scheduleUnload();
 
         if (notify) {
             this.host.onTurnEnd(this, record);

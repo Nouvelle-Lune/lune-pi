@@ -37,6 +37,14 @@ export default function (pi: ExtensionAPI): void {
         registerSettingsPanel(
             createSubagentPanel({
                 catalog: () => toolCatalog,
+                skills: () =>
+                    pi
+                        .getCommands()
+                        .filter((command) => command.source === "skill")
+                        .map(({ name, description }) => ({
+                            name: name.replace(/^skill:/, ""),
+                            description,
+                        })),
                 onEdit: (previousFile, edited) =>
                     manager?.applyDefinitionEdit(previousFile, edited),
             }),
@@ -111,6 +119,9 @@ export default function (pi: ExtensionAPI): void {
             modelSelection: async (startCtx) =>
                 (await settings.view(startCtx)).get("allowedModels"),
             autoOnly: async (startCtx) => (await settings.view(startCtx)).get("autoOnly"),
+            requestLimit: async (startCtx) =>
+                (await settings.view(startCtx)).get("maxRequests") || undefined,
+            unloadAfterMs: () => view.get("unloadIdleAfter") * 60_000 || undefined,
         });
         manager.restore();
         toolCatalog = addExtensionTools(catalog, extensionTools());

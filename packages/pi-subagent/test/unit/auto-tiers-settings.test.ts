@@ -34,7 +34,11 @@ async function setup(
     if (options.stored) await sandbox.writeStored(subagentSettings, "global", options.stored);
 
     const lease = await sandbox.acquire(subagentSettings);
-    const panel = createSubagentPanel({ catalog: () => undefined, onEdit: () => {} });
+    const panel = createSubagentPanel({
+        catalog: () => undefined,
+        skills: () => [],
+        onEdit: () => {},
+    });
     const section = createDefinedSettingsSection(lease.settings, panel);
     const available = [fakeModel("small"), fakeModel("big")];
     const ctx = {
@@ -93,7 +97,15 @@ test("the Auto tiers menu lists the tier and high-risk fields on its page and no
     assert.equal(menu.label, "Auto tiers");
     assert.deepEqual(
         section.fields.map((field) => field.id),
-        ["allowedModels", "autoClassifier", "autoOnly", "tiers", "agents"],
+        [
+            "allowedModels",
+            "autoClassifier",
+            "autoOnly",
+            "unloadIdleAfter",
+            "maxRequests",
+            "tiers",
+            "agents",
+        ],
     );
 });
 

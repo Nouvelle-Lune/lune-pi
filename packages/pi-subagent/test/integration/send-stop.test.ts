@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { RunNotificationDetails } from "../../src/notify/notifier.ts";
+import { USER_MESSAGE_MARKER, userMessageHeading } from "../../src/run/guide.ts";
 import { formatRunList, formatRunStatus } from "../../src/tools/format.ts";
 import {
     createFixture,
@@ -130,7 +132,14 @@ test("a main-agent message is never recorded as a user message", async (t) => {
 
     assert.equal(run.lastTurn?.userWrote, false);
     assert.equal(run.lastTurn?.userMessages, undefined);
-    assert.doesNotMatch(String((await fx.pi.waitForMessages(1))[0]!.message.content), /user/i);
+    const [sent] = await fx.pi.waitForMessages(1);
+    const content = String(sent!.message.content);
+    const details = sent!.message.details as RunNotificationDetails;
+
+    assert.equal(details.runs[0]!.userWrote, false);
+    assert.ok(!content.includes(userMessageHeading(0, 1)));
+    assert.ok(!content.includes(USER_MESSAGE_MARKER));
+    assert.ok(!content.includes("also check B"));
 });
 
 test("a user message to an idle run starts a turn and is its first message", async (t) => {
