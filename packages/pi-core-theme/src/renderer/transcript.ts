@@ -56,9 +56,11 @@ import { activityCalls } from "./activity-card.ts";
 import {
     callRow,
     isLive,
+    isSkillRow,
     ledgerLine,
     ledgerRows,
     liveRow,
+    skillPad,
     type LedgerCall,
     type LedgerRow,
 } from "./ledger.ts";
@@ -843,51 +845,78 @@ export function installTranscriptGroups(
             const rowWidth = Math.max(1, hint ? leadRoom(safeWidth, hint) : safeWidth);
             const lines: string[] = [];
             const drawn = new Set<Component>();
-            const { continued, asked } = spine.role(this);
-            const place = () => ({
-                opens: !continued && !asked && !lines.length,
-                listed: this.listed,
-            });
+            type Step =
+                | { kind: "notice"; notice: Component }
+                | { kind: "row"; row: LedgerRow; width: number }
+                | { kind: "thought" };
+            const steps: Step[] = [];
             for (const { row, notice } of rows) {
                 if (notice) {
                     // One notice can report on several subjects, and draws them all.
                     if (drawn.has(notice)) continue;
                     drawn.add(notice);
-                    this.placeNotice(notice, width, lines.length ? rail : lead, lines);
-                    continue;
-                }
-                const line = ledgerLine(palette, row, rowWidth, place());
-                lines.push(
-                    lines.length || !hint
-                        ? line
-                        : this.listed
-                          ? openHint(palette, safeWidth, line, hint, "right")
-                          : this.digest.render(
-                                palette,
-                                safeWidth,
-                                0,
-                                this.hovered,
-                                line,
-                                hint,
-                                "right",
-                            ),
-                );
+                    steps.push({ kind: "notice", notice });
+                } else steps.push({ kind: "row", row, width: rowWidth });
             }
             const now = liveRow(told.filter(({ live }) => live).map(({ call }) => call));
             const thought = thinking?.thought;
-            if (now) lines.push(ledgerLine(palette, now, safeWidth, place()));
-            else if (thinking)
+            if (now) steps.push({ kind: "row", row: now, width: safeWidth });
+            else if (thinking) steps.push({ kind: "thought" });
+            const { continued, asked } = spine.role(this);
+            let started = false;
+            const place = () => ({
+                opens: !continued && !asked && !started,
+                listed: this.listed,
+            });
+            const isSkill = (step: Step | undefined) =>
+                step?.kind === "row" && isSkillRow(step.row);
+            const pad = (row: LedgerRow, opens: boolean) =>
+                lines.push(skillPad(palette, row, width, opens));
+            steps.forEach((step, index) => {
+                const skill = isSkill(step);
+                const opens = !continued && !asked && !started;
+                if (skill && !isSkill(steps[index - 1]) && step.kind === "row")
+                    pad(step.row, opens);
+                if (step.kind === "notice") {
+                    this.placeNotice(step.notice, width, started ? rail : lead, lines);
+                    started = true;
+                    return;
+                }
+                if (step.kind === "thought") {
+                    lines.push(
+                        liveThoughtRow(
+                            palette,
+                            animation,
+                            {
+                                title: thought?.title,
+                                elapsedMs: thought && Date.now() - thought.since,
+                            },
+                            safeWidth,
+                        ),
+                    );
+                    started = true;
+                    return;
+                }
+                const line = ledgerLine(palette, step.row, step.width, place());
+                const first = !started;
                 lines.push(
-                    liveThoughtRow(
-                        palette,
-                        animation,
-                        {
-                            title: thought?.title,
-                            elapsedMs: thought && Date.now() - thought.since,
-                        },
-                        safeWidth,
-                    ),
+                    first && hint
+                        ? this.listed
+                            ? openHint(palette, safeWidth, line, hint, "right")
+                            : this.digest.render(
+                                  palette,
+                                  safeWidth,
+                                  lines.length,
+                                  this.hovered,
+                                  line,
+                                  hint,
+                                  "right",
+                              )
+                        : line,
                 );
+                started = true;
+                if (skill && !isSkill(steps[index + 1])) pad(step.row, false);
+            });
             return lines.map((line) => truncateToWidth(line, width, ""));
         }
         /** The round's calls and notices in the order they came, a composite's calls as its own. */

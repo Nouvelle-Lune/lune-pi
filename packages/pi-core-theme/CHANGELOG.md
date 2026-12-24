@@ -52,10 +52,11 @@ All notable changes are documented here using
   Pi's tool-output toggle still opens every card.
 - **Skills stand out in the narrative display.** A skill the agent loads reads
   `├─ SKILL ✦ commit, test-writer` on the spine, lit from the accent color up to moonlight, instead
-  of hiding among the files read; `[+] more` says what each one is for, and one that could not load
-  reads `SKILL ✕`. A skill you call with `/skill:name` heads your message as `╭─ YOU ❯ ✦ commit`
-  with your words right below it, in place of Pi's `[skill]` box. Clicking the name, or Pi's
-  tool-output toggle, opens the skill's text.
+  of hiding among the files read; blank rows above and below give it room, with their rail halfway
+  between the accent and the grey spine. `[+] more` says what each one is for, and one that could
+  not load reads `SKILL ✕`. A skill you call with `/skill:name` heads your message as
+  `╭─ YOU ❯ ✦ commit` with your words right below it, in place of Pi's `[skill]` box. Clicking the
+  name, or Pi's tool-output toggle, opens the skill's text.
 - **Your message stays at the top of the screen.** In fullscreen, a user message that scrolls off
   the top keeps its place there, with a thin line under it that is lit below `YOU ❯`, for as long
   as its turn is on screen. Scrolling back into an older turn shows that turn's message, the next message pushes it out on
@@ -112,7 +113,8 @@ All notable changes are documented here using
   theme roles.
 - **Lunar Spine transcript layout and `YOU ❯` messages.** A user message opens its turn's spine as
   `╭─ YOU ❯`, on the terminal's own background and with the time it was sent on the right, and
-  keeps Pi's OSC 133 prompt zones and Markdown links. The rail starts in the accent color, so your
+  keeps Pi's OSC 133 prompt zones and Markdown links. Its `YOU ❯` mark rises from the accent color
+  to moonlight like the skill label. The rail starts in the accent color, so your
   message stands out while you scroll, and fades to grey on its way down into the reply.
   In the `narrative` tool display, a message sent while the agent works joins the turn as
   `├─ YOU ❯`, with the rail above it brightening toward the accent color, so the turn keeps one

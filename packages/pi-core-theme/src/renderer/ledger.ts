@@ -1,10 +1,11 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneToolSubject } from "../protocol.ts";
 import {
     FAILED_NODE,
     inkText,
     meta,
+    moonrise,
     stageNode,
     stageText,
     toolStage,
@@ -12,9 +13,9 @@ import {
     type Stage,
 } from "../ui/style.ts";
 import { CALLS, phrase, SKILLS, type Phrase } from "./narrative.ts";
-import { moonrise, SKILL_MARK } from "./skill.ts";
+import { SKILL_MARK } from "./skill.ts";
 import { spineRow } from "./spine-row.ts";
-import { SPINE_JOINS, SPINE_OPENS } from "./spine.ts";
+import { BRANCH_FADE, SPINE_JOINS, SPINE_OPENS, spineRail } from "./spine.ts";
 import { overallStatus, type CallStatus } from "./tool/activity.ts";
 import { attentionCounts, formatDuration, labelClip } from "./tool/presentation.ts";
 import { fitSummary } from "./tool/summary.ts";
@@ -316,6 +317,29 @@ function rowStatus(row: LedgerRow, subjects: readonly LedgerSubject[]): CallStat
     return first && statuses.every((status) => status === first) ? first : "done";
 }
 
+/** Whether a ledger row tells the skills loaded in a turn. */
+export function isSkillRow(row: LedgerRow): boolean {
+    return row.phrase === SKILLS;
+}
+
+/**
+ * How far the rail beside a skill row has faded: halfway between its accent lead and the grey
+ * rail once the skill has loaded, and plain grey while it still loads.
+ */
+function skillRailFade(row: LedgerRow): number {
+    const status = rowStatus(row, []);
+    return status === "done" || status === "failed" ? BRANCH_FADE : 1;
+}
+
+/**
+ * One padding row around a skill block: blank where the block opens the spine, and otherwise the
+ * fading rail that sets the skill row off.
+ */
+export function skillPad(theme: Theme, row: LedgerRow, width: number, opens: boolean): string {
+    if (opens) return "";
+    return truncateToWidth(spineRail(theme, skillRailFade(row)), width, "");
+}
+
 /**
  * Skills told as a voice that joins the turn, ` ├─ SKILL ✦ commit, test-writer`: they steer the
  * work rather than do any. The words stay grey until a skill has loaded, then rise into moonlight.
@@ -365,7 +389,7 @@ export function ledgerLine(
 ): string {
     const { calls, live } = row;
     const kind = row.phrase;
-    if (kind === SKILLS) return skillLine(theme, row, width, place);
+    if (isSkillRow(row)) return skillLine(theme, row, width, place);
     const subjects = rowSubjects(calls);
     // The row takes the stage of its thread or the one its calls share; mixed calls stay ink.
     const stage =

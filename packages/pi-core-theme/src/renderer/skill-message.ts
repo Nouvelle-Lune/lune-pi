@@ -16,7 +16,7 @@ import {
 import { config } from "../config/config.ts";
 import { Disclosure } from "../ui/disclosure.ts";
 import { patchMethod } from "../ui/hover.ts";
-import { hoverText, inkText, SHOW_LESS } from "../ui/style.ts";
+import { hoverText, inkText, moonrise, SHOW_LESS } from "../ui/style.ts";
 import {
     fitRow,
     messageHead,
@@ -27,7 +27,7 @@ import {
     type MessageHost,
 } from "./message-head.ts";
 import { narrative } from "./narrative.ts";
-import { moonrise, SKILL_MARK } from "./skill.ts";
+import { SKILL_MARK } from "./skill.ts";
 import { railFade, railText, SPINE_JOINS, SPINE_OPENS, spineRail } from "./spine.ts";
 
 /** Pi keeps the message fields private; the band reads them to draw the message it replaced. */

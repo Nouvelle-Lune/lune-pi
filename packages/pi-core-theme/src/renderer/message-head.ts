@@ -9,12 +9,13 @@ import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil
 
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
+import { moonrise } from "../ui/style.ts";
 import type { SpineTracker } from "./spine.ts";
 
 /** Below this width the `YOU ❯` mark would crowd out the message, so it shrinks to `❯`. */
 const WIDE_MIN_WIDTH = 24;
-const WIDE_MARK = "YOU ❯";
-const COMPACT_MARK = "❯";
+const WIDE_WORDS = ["YOU", "❯"] as const;
+const COMPACT_WORDS = ["❯"] as const;
 /** Kept clear on the right, where Pi draws its scrollbar. */
 export const RIGHT_MARGIN = 1;
 /** Below this width the message needs the columns its time would take. */
@@ -121,7 +122,7 @@ export interface MessageHead {
 
 /** Lays out ` ╭─ YOU ❯ message   14:32`, with `lead` in the place of its `╭─`. */
 export function messageHead(theme: Theme, width: number, lead: string, sent: SentTime) {
-    const mark = theme.bold(theme.fg("accent", width >= WIDE_MIN_WIDTH ? WIDE_MARK : COMPACT_MARK));
+    const mark = moonrise(theme, width >= WIDE_MIN_WIDTH ? WIDE_WORDS : COMPACT_WORDS).join(" ");
     const start = ` ${lead} ${mark} `;
     const gutter = visibleWidth(start);
     const label = width >= TIME_MIN_WIDTH ? sent.label() : "";

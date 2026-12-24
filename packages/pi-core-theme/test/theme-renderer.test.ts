@@ -3513,6 +3513,24 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
     );
 });
 
+/** One character of a mark at an explicit rise from the accent to full moonlight. */
+const raisedChar = (theme: Theme, char: string, rise: number) =>
+    theme.style(char, {
+        fg: mixColors(theme.colors.accent, moonlightColor(theme), rise, "srgb"),
+        bold: true,
+    });
+/** The wide `YOU ❯` mark rises by character, with an unstyled space between its words. */
+const wideMark = (theme: Theme) =>
+    [
+        raisedChar(theme, "Y", 0),
+        raisedChar(theme, "O", 1 / 3),
+        raisedChar(theme, "U", 2 / 3),
+        " ",
+        raisedChar(theme, "❯", 1),
+    ].join("");
+/** The compact `❯` mark sits at full moonlight. */
+const compactMark = (theme: Theme) => raisedChar(theme, "❯", 1);
+
 test("UserMessageComponent renders its turn's ╭─ YOU ❯ head, narrow fallback, OSC 133 prompt zones, live palette switch, and clean dispose", (t) => {
     const runtime = fixture(t);
     const paletteTheme = createPalette("pi-core-dark", runtime.theme);
@@ -3533,23 +3551,39 @@ test("UserMessageComponent renders its turn's ╭─ YOU ❯ head, narrow fallba
     );
     assert.match(widePlain[0]!, /^ ╭─ YOU ❯ first line +$/);
     assert.match(widePlain[1]!, /^ │ {8}second line +$/);
-    assert.ok(wideRaw[0]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))));
+    const expectedWide = wideMark(paletteTheme);
+    assert.ok(wideRaw[0]!.includes(expectedWide), wideRaw[0]);
+    assert.ok(
+        !wideRaw[0]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "YOU ❯"))),
+        "the wide mark is not a solid accent",
+    );
     assert.ok(wideRaw[0]!.includes(paletteTheme.fg("accent", "╭─")));
     assert.ok(wideRaw[0]!.includes(inkText(paletteTheme, "first line")));
     assert.ok(wideRaw[1]!.includes(fadedRail(paletteTheme, 1 / 3)));
     for (const row of wideRaw) assert.doesNotMatch(row, /\x1b\[48;/, "no painted background");
 
     // Narrow (< 24 columns) shrinks the mark to `❯`.
-    const narrowPlain = userMessage.render(20).map(stripVTControlCharacters);
+    const narrowRaw = userMessage.render(20);
+    const narrowPlain = narrowRaw.map(stripVTControlCharacters);
     assert.match(narrowPlain[0]!, /^ ╭─ ❯ first line +$/);
     assert.match(narrowPlain[1]!, /^ │ {4}second line +$/);
+    const expectedCompact = compactMark(paletteTheme);
+    assert.ok(narrowRaw[0]!.includes(expectedCompact), narrowRaw[0]);
+    assert.ok(
+        !narrowRaw[0]!.includes(paletteTheme.bold(paletteTheme.fg("accent", "❯"))),
+        "the compact mark is not accent-colored",
+    );
 
     // Switching palettes repaints the mark and the text live.
     const lightPalette = createPalette("pi-core-light", runtime.theme);
     ui.theme = lightPalette;
     setThemeInstance(lightPalette);
     const switched = userMessage.render(48);
-    assert.ok(switched[0]!.includes(lightPalette.bold(lightPalette.fg("accent", "YOU ❯"))));
+    assert.ok(switched[0]!.includes(wideMark(lightPalette)), switched[0]);
+    assert.ok(
+        !switched[0]!.includes(lightPalette.bold(lightPalette.fg("accent", "YOU ❯"))),
+        "the switched mark is not a solid accent",
+    );
     assert.ok(switched[0]!.includes(inkText(lightPalette, "first line")));
 
     // Disposing restores Pi's native UserMessageComponent rendering without the YOU ❯ head.
@@ -3559,6 +3593,47 @@ test("UserMessageComponent renders its turn's ╭─ YOU ❯ head, narrow fallba
     const afterDispose = userMessage.render(48).map(stripVTControlCharacters).join("\n");
     assert.doesNotMatch(afterDispose, /YOU ❯/);
     assert.match(afterDispose, /first line/);
+});
+
+test("a user message's mark rises by character from accent to moonlight and its compact form is full moonlight", (t) => {
+    const runtime = fixture(t);
+    const theme = createPalette("pi-core-dark", runtime.theme);
+    const ui = runtime.context.ui as { theme: Theme };
+    ui.theme = theme;
+    setThemeInstance(theme);
+    const message = new UserMessageComponent("first line", getMarkdownTheme());
+    runtime.chat.addChild(message);
+
+    const wide = message.render(48)[0]!;
+    for (const [char, rise] of [
+        ["Y", 0],
+        ["O", 1 / 3],
+        ["U", 2 / 3],
+        ["❯", 1],
+    ] as const) {
+        const painted = raisedChar(theme, char, rise);
+        assert.ok(painted.includes("\x1b[1m"), `${char} is bold: ${JSON.stringify(painted)}`);
+        assert.ok(wide.includes(painted), `${char} rises to ${rise}: ${JSON.stringify(wide)}`);
+    }
+    const between = `${raisedChar(theme, "U", 2 / 3)} ${raisedChar(theme, "❯", 1)}`;
+    assert.ok(
+        wide.includes(between),
+        `words are separated by an unstyled space: ${JSON.stringify(wide)}`,
+    );
+    assert.ok(wide.includes(wideMark(theme)), JSON.stringify(wide));
+
+    const narrow = message.render(20)[0]!;
+    const compact = compactMark(theme);
+    assert.equal(
+        compact,
+        theme.style("❯", { fg: moonlightColor(theme), bold: true }),
+        "the compact mark is bold moonlight",
+    );
+    assert.ok(narrow.includes(compact), JSON.stringify(narrow));
+    assert.ok(
+        !narrow.includes(raisedChar(theme, "❯", 0)),
+        "the compact mark is not accent-colored",
+    );
 });
 
 // Local time, so the labels do not depend on the time zone.
@@ -6269,15 +6344,41 @@ test("narrative tells the reads that load skills on a row apart from the files r
     const last = runtime.add("read", { path: "/skills/release/guide.md" }, undefined, false);
     const group = runtime.target(last);
 
-    const rows = lines(group);
-    assert.equal(rows.length, 2, rows.join("\n"));
-    assert.match(rows[0]!, /^ ╭─ SKILL ✦ commit, ship +\[\+\] more$/);
-    assert.match(rows[1]!, /^ ● Read 1 file {2,}a\.ts$/);
+    const raw = group.render(120);
+    const rows = raw.map(stripVTControlCharacters);
+    assert.equal(rows.length, 4, rows.join("\n"));
+    assert.equal(rows[0], "", "the opening skill leaves the row above it blank");
+    assert.match(rows[1]!, /^ ╭─ SKILL ✦ commit, ship +\[\+\] more$/);
+    assert.equal(rows[2], " │ ");
+    assert.ok(raw[2]!.startsWith(fadedRail(runtime.theme, 1 / 2)), JSON.stringify(raw[2]));
+    assert.match(rows[3]!, /^ ● Read 1 file {2,}a\.ts$/);
 
     clickLabel(group, SHOW_MORE);
-    const opened = lines(group);
-    assert.match(opened[0]!, /^ ╭─ SKILL ✦ commit +\[-\] less$/);
-    assert.match(opened[2]!, /^ ├─ SKILL ✦ ship {2}Ship a release$/);
+    const openedRaw = group.render(120);
+    const opened = openedRaw.map(stripVTControlCharacters);
+    assert.equal(opened.length, 7, opened.join("\n"));
+    assert.equal(opened[0], "", "the opening listed skill leaves the row above it blank");
+    assert.match(opened[1]!, /^ ╭─ SKILL ✦ commit +\[-\] less$/);
+    assert.equal(opened[2], " │ ");
+    assert.ok(
+        openedRaw[2]!.startsWith(fadedRail(runtime.theme, 1 / 2)),
+        JSON.stringify(openedRaw[2]),
+    );
+    assert.match(opened[3]!, /^ ● Read 1 file {2,}a\.ts$/);
+    assert.equal(opened[4], " │ ");
+    assert.ok(
+        openedRaw[4]!.startsWith(fadedRail(runtime.theme, 1 / 2)),
+        JSON.stringify(openedRaw[4]),
+    );
+    assert.match(opened[5]!, /^ ├─ SKILL ✦ ship {2}Ship a release$/);
+    assert.equal(opened[6], " │ ");
+    assert.ok(
+        openedRaw[6]!.startsWith(fadedRail(runtime.theme, 1 / 2)),
+        JSON.stringify(openedRaw[6]),
+    );
+
+    clickLabel(group, SHOW_LESS);
+    assert.deepEqual(lines(group), rows, "clicking the skill row closes the list again");
 });
 
 test("a skill row under a message branches off its spine, and codemode's skill reads count", (t) => {
@@ -6293,9 +6394,64 @@ test("a skill row under a message branches off its spine, and codemode's skill r
         { content: [{ type: "text", text: "done" }], details: { calls } },
         false,
     );
-    const rows = lines(runtime.target(card));
-    assert.match(rows[0]!, /^ ├─ SKILL ✦ commit/);
-    assert.match(rows[1]!, /● Read 1 file {2,}a\.ts$/);
+    const raw = runtime.target(card).render(120);
+    const rows = raw.map(stripVTControlCharacters);
+    assert.equal(rows.length, 4, rows.join("\n"));
+    assert.ok(raw[0]!.startsWith(fadedRail(runtime.theme, 1 / 2)), JSON.stringify(raw[0]));
+    assert.match(rows[1]!, /^ ├─ SKILL ✦ commit/);
+    assert.ok(raw[2]!.startsWith(fadedRail(runtime.theme, 1 / 2)), JSON.stringify(raw[2]));
+    assert.match(rows[3]!, /● Read 1 file {2,}a\.ts$/);
+});
+
+for (const phase of ["loaded", "failed", "loading"] as const) {
+    test(`a ${phase} skill row pads its rail with ${phase === "loading" ? "the plain border" : "the branch fade"}`, (t) => {
+        const runtime = fixture(t, "narrative");
+        runtime.chat.addChild(new UserMessageComponent("go", getMarkdownTheme()));
+        const card = runtime.add(
+            "read",
+            { path: "/skills/commit/SKILL.md" },
+            undefined,
+            false,
+            phase === "loading",
+        );
+        if (phase === "failed") fail(card);
+
+        const raw = runtime.target(card).render(120);
+        const rows = raw.map(stripVTControlCharacters);
+        assert.equal(rows.length, 3, rows.join("\n"));
+        const pad =
+            phase === "loading" ? spineRail(runtime.theme) : fadedRail(runtime.theme, 1 / 2);
+        assert.ok(raw[0]!.startsWith(pad), `above: ${JSON.stringify(raw[0])}`);
+        if (phase === "failed") {
+            assert.match(rows[1]!, /^ ├─ SKILL ✕ commit +failed$/);
+            assert.ok(raw[1]!.includes(runtime.theme.fg("accent", "├─")), raw[1]);
+            assert.ok(raw[1]!.includes(runtime.theme.bold(runtime.theme.fg("error", "SKILL ✕"))));
+        } else if (phase === "loading") {
+            assert.match(rows[1]!, /^ ├─ SKILL ✦ commit/);
+            assert.ok(raw[1]!.includes(runtime.theme.fg("border", "├─")), raw[1]);
+            assert.ok(raw[1]!.includes(runtime.theme.bold(runtime.theme.fg("muted", "SKILL ✦"))));
+        } else {
+            assert.match(rows[1]!, /^ ├─ SKILL ✦ commit/);
+        }
+        assert.ok(raw[2]!.startsWith(pad), `below: ${JSON.stringify(raw[2])}`);
+    });
+}
+
+test("contiguous skill rows share one padded block", (t) => {
+    const runtime = fixture(t, "narrative");
+    runtime.chat.addChild(new UserMessageComponent("go", getMarkdownTheme()));
+    const loaded = runtime.add("read", { path: "/skills/commit/SKILL.md" }, undefined, false);
+    runtime.add("read", { path: "/skills/release/SKILL.md" }, undefined, false, true);
+
+    const raw = runtime.target(loaded).render(120);
+    const rows = raw.map(stripVTControlCharacters);
+    assert.equal(rows.length, 4, rows.join("\n"));
+    assert.equal(rows[0], " │ ");
+    assert.ok(raw[0]!.startsWith(fadedRail(runtime.theme, 1 / 2)), JSON.stringify(raw[0]));
+    assert.match(rows[1]!, /^ ├─ SKILL ✦ commit/);
+    assert.match(rows[2]!, /^ ├─ SKILL ✦ release/);
+    assert.equal(rows[3], " │ ");
+    assert.ok(raw[3]!.startsWith(spineRail(runtime.theme)), JSON.stringify(raw[3]));
 });
 
 test("skills Pi loads after the session started are recognized from the next turn", (t) => {

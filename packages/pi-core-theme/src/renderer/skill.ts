@@ -1,6 +1,4 @@
-import type { SlashCommandInfo, Theme } from "@earendil-works/pi-coding-agent";
-import { mixColors } from "@earendil-works/pi-tui";
-import { moonlightColor } from "../ui/style.ts";
+import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import { localPath } from "../utils/links.ts";
 import { baseName } from "./narrative.ts";
 import { singleLine } from "./tool/summary.ts";
@@ -62,20 +60,4 @@ export class SkillCatalog {
         const [folder, file] = absolute.split(/[\\/]/).slice(-2);
         return folder && file === SKILL_FILE ? { name: folder } : undefined;
     }
-}
-
-/** Words lit like a rising moon: from the accent to full moonlight, a step for each character. */
-export function moonrise(theme: Theme, words: readonly string[]): string[] {
-    const last = words.reduce((sum, word) => sum + [...word].length, 0) - 1;
-    const light = moonlightColor(theme);
-    let step = 0;
-    return words.map((word) =>
-        [...word]
-            .map((char) => {
-                const risen = last > 0 ? step++ / last : 1;
-                const fg = mixColors(theme.colors.accent, light, risen, "srgb");
-                return theme.style(char, { fg, bold: true });
-            })
-            .join(""),
-    );
 }
