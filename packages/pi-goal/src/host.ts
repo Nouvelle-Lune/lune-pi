@@ -148,6 +148,8 @@ export class GoalHost {
 
     /** Tells of a pause that stopped a run, once the run's last message is stored. */
     private pauseUntold: (() => void) | undefined;
+    /** `/goal pause` aborted the run, which has not settled yet. */
+    private stoppingRun = false;
     /** A run was aborted, and it is not yet known whether by the user or by `/compact`. */
     private abortUndecided = false;
     /** `/compact` interrupted a run of the goal, which goes on after the compaction. */
@@ -217,6 +219,7 @@ export class GoalHost {
         this.typed.clear();
         this.clearRunState();
         this.runActive = false;
+        this.stoppingRun = false;
         this.lastError = undefined;
         this.seenObjective = undefined;
         this.storingObjective = undefined;
@@ -291,7 +294,8 @@ export class GoalHost {
     resumeGoal(goal: Goal): void {
         this.saveGoal(activateGoal(goal));
         this.guard.reset();
-        if (this.isRunning)
+        // A run that is stopping reads nothing more, so the next one starts with the message.
+        if (this.isRunning && !this.stoppingRun)
             this.pi.sendMessage(restartMessage("resumed", goal), { triggerTurn: false });
         this.startOrJoin("resumed");
     }
@@ -300,6 +304,7 @@ export class GoalHost {
         const { ctx } = this.requireSession();
         const running = this.isRunning;
         this.pause({ cause: "user" }, { afterRun: this.runActive });
+        this.stoppingRun = this.runActive;
         if (running) ctx.abort();
     }
 
@@ -571,8 +576,12 @@ export class GoalHost {
         this.storingObjective = undefined;
         this.tellPause();
         const goal = this.activeGoal;
+        const stopped = this.stoppingRun;
+        this.stoppingRun = false;
 
-        if (event.aborted) {
+        // The pause that stopped the run is told already. A goal that is active by now was set,
+        // changed or resumed since, and starts below.
+        if (event.aborted && !stopped) {
             if (goal) {
                 this.abortUndecided = true;
                 setTimeout(() => this.checkAbort());
