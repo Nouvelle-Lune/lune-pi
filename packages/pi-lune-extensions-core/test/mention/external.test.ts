@@ -47,17 +47,18 @@ test("Codex uses response text once and excludes desktop context, analysis and t
         { role: "assistant", text: "Answer" },
     ]);
     assert.equal(parsed.session.source, "codex");
-    assert.equal(parsed.session.firstMessage, "Question");
+    assert.equal(parsed.session.firstRequest, "Question");
     assert.equal(parsed.session.messageCount, 2);
     assert.equal(parsed.session.modified.toISOString(), "2026-02-02T01:00:00.000Z");
 });
 
-test("Codex replacement history supplies the readable summary and replaces compacted conversation", () => {
+test("Codex replacement history replaces the copied conversation while the whole one stays searchable", () => {
     const parsed = parseCodexSession(
         jsonl([
             codexMeta(ID),
             codexMessage("user", "Ancient request"),
             codexMessage("assistant", "Ancient answer"),
+            codexMessage("user", "Retained request"),
             {
                 type: "compacted",
                 payload: {
@@ -79,7 +80,9 @@ test("Codex replacement history supplies the readable summary and replaces compa
         { role: "summary", text: "Summary of the plan" },
         { role: "assistant", text: "Latest answer" },
     ]);
-    assert.doesNotMatch(parsed.session.allMessagesText, /Ancient|OPAQUE/);
+    assert.equal(parsed.text, "Ancient request\nAncient answer\nRetained request\nLatest answer");
+    assert.equal(parsed.session.messageCount, 4);
+    assert.equal(parsed.session.firstRequest, "Ancient request");
 });
 
 test("Codex turn rollback removes a compaction made by the discarded turn", () => {
@@ -117,6 +120,115 @@ test("Codex turn rollback removes a compaction made by the discarded turn", () =
         parsed.messages.map((message) => message.text),
         ["First", "Keep", "Replacement", "New answer"],
     );
+    assert.equal(parsed.text, "First\nKeep\nReplacement\nNew answer");
+});
+
+test("Codex rollback across a compaction removes the rolled-back turns from the searchable text", () => {
+    const parsed = parseCodexSession(
+        jsonl([
+            codexMeta(ID),
+            codexMessage("user", "First"),
+            codexMessage("assistant", "Keep"),
+            codexMessage("user", "Discard before"),
+            {
+                type: "compacted",
+                payload: {
+                    message: "Summary",
+                    replacement_history: [codexMessage("user", "First").payload],
+                },
+            },
+            codexMessage("user", "Discard after"),
+            { type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 2 } },
+            codexMessage("user", "Replacement"),
+        ]),
+        "/codex/session.jsonl",
+    )!;
+
+    assert.equal(parsed.text, "First\nKeep\nReplacement");
+    assert.equal(parsed.session.messageCount, 3);
+});
+
+test("Codex takes replacement messages as said when the rollout starts with the compaction", () => {
+    const parsed = parseCodexSession(
+        jsonl([
+            codexMeta(ID),
+            {
+                type: "compacted",
+                payload: {
+                    message: "Summary",
+                    replacement_history: [
+                        codexMessage("user", "Earlier request").payload,
+                        codexMessage("user", "Summary").payload,
+                    ],
+                },
+            },
+            codexMessage("user", "Continue"),
+        ]),
+        "/codex/session.jsonl",
+    )!;
+
+    assert.equal(parsed.text, "Earlier request\nSummary\nContinue");
+    assert.equal(parsed.session.firstRequest, "Earlier request");
+    assert.equal(parsed.session.messageCount, 2);
+});
+
+test("Codex adds replacement messages a fork carried over, without doubling those already said", () => {
+    const parsed = parseCodexSession(
+        jsonl([
+            codexMeta(ID),
+            codexMessage("user", "Fork request"),
+            {
+                type: "compacted",
+                payload: {
+                    message: "Summary",
+                    replacement_history: [
+                        codexMessage("user", "Parent request").payload,
+                        codexMessage("assistant", "Parent answer").payload,
+                        codexMessage("user", "Fork request").payload,
+                        codexMessage("user", "Summary").payload,
+                    ],
+                },
+            },
+            codexMessage("user", "Continue"),
+        ]),
+        "/codex/session.jsonl",
+    )!;
+
+    assert.deepEqual(parsed.messages, [
+        { role: "user", text: "Parent request" },
+        { role: "assistant", text: "Parent answer" },
+        { role: "user", text: "Fork request" },
+        { role: "summary", text: "Summary" },
+        { role: "user", text: "Continue" },
+    ]);
+    // Carried-over messages are older than what the fork itself said.
+    assert.equal(parsed.text, "Parent request\nParent answer\nFork request\nContinue");
+    assert.equal(parsed.session.messageCount, 4);
+});
+
+test("Codex takes a fork's carried-over request as older than the fork's own", () => {
+    const carried = "Older request carried over from the parent";
+    const own = "Newest request typed in the fork itself";
+    const parsed = parseCodexSession(
+        jsonl([
+            codexMeta(ID),
+            codexMessage("user", own),
+            {
+                type: "compacted",
+                payload: {
+                    message: "Summary",
+                    replacement_history: [
+                        codexMessage("user", carried).payload,
+                        codexMessage("user", own).payload,
+                    ],
+                },
+            },
+        ]),
+        "/codex/session.jsonl",
+    )!;
+
+    assert.equal(parsed.session.firstRequest, carried);
+    assert.equal(parsed.session.lastRequest, own);
 });
 
 test("Codex empty tasks do not consume user turns during rollback", () => {
@@ -160,6 +272,9 @@ test("Codex retains a readable compaction summary when replacement items contain
         { role: "summary", text: "Readable summary" },
         { role: "user", text: "Continue" },
     ]);
+    assert.equal(parsed.text, "Readable summary\nContinue");
+    assert.equal(parsed.session.messageCount, 1);
+    assert.equal(parsed.session.firstRequest, "Continue");
 });
 
 test("Codex rejects unsupported rollouts and malformed JSONL with the file and line", () => {
@@ -230,6 +345,7 @@ test("Claude Code reconnects the preserved segment after its summary without rev
                 ...claudeMessage(ID, "boundary", null, "user", "unused"),
                 type: "system",
                 subtype: "compact_boundary",
+                logicalParentUuid: "tail",
                 compactMetadata: {
                     preservedSegment: { headUuid: "head", tailUuid: "tail", anchorUuid: "summary" },
                 },
@@ -248,6 +364,88 @@ test("Claude Code reconnects the preserved segment after its summary without rev
         { role: "assistant", text: "Retained answer" },
         { role: "user", text: "Continue" },
     ]);
+    assert.equal(parsed.text, "Ancient\nRetained request\nRetained answer\nContinue");
+    assert.equal(parsed.session.messageCount, 4);
+});
+
+const compactBoundary = (logicalParentUuid: string) => ({
+    ...claudeMessage(ID, "boundary", null, "user", "unused"),
+    type: "system",
+    subtype: "compact_boundary",
+    logicalParentUuid,
+    compactMetadata: {},
+});
+const compactSummary = claudeMessage(ID, "summary", "boundary", "user", "Plan summary", {
+    isCompactSummary: true,
+});
+
+test("Claude Code keeps what was said before a compaction searchable, without abandoned or sidechain text", () => {
+    const parsed = parseClaudeSession(
+        jsonl([
+            claudeMessage(ID, "u", null, "user", "Ancient request"),
+            claudeMessage(ID, "gone", "u", "assistant", "Abandoned"),
+            claudeMessage(ID, "a", "u", "assistant", "Ancient answer"),
+            claudeMessage(ID, "side", "a", "assistant", "SIDECHAIN", { isSidechain: true }),
+            compactBoundary("a"),
+            compactSummary,
+            claudeMessage(ID, "new", "summary", "user", "Continue"),
+        ]),
+        "/claude/session.jsonl",
+    )!;
+
+    assert.deepEqual(parsed.messages, [
+        { role: "summary", text: "Plan summary" },
+        { role: "user", text: "Continue" },
+    ]);
+    assert.equal(parsed.text, "Ancient request\nAncient answer\nContinue");
+    assert.equal(parsed.session.messageCount, 3);
+    assert.equal(parsed.session.firstRequest, "Ancient request");
+});
+
+test("Claude Code reads a session whose compaction names an entry that is not in the file", () => {
+    const parsed = parseClaudeSession(
+        jsonl([
+            compactBoundary("not-in-file"),
+            compactSummary,
+            claudeMessage(ID, "new", "summary", "user", "Continue"),
+        ]),
+        "/claude/session.jsonl",
+    )!;
+
+    // Nothing older is readable, so the summary is what the session starts with.
+    assert.equal(parsed.text, "Plan summary\nContinue");
+    assert.equal(parsed.session.messageCount, 1);
+});
+
+test("Claude Code keeps preserved messages searchable when the compaction names a missing entry", () => {
+    const parsed = parseClaudeSession(
+        jsonl([
+            claudeMessage(ID, "head", null, "user", "Retained request"),
+            claudeMessage(ID, "tail", "head", "assistant", "Retained answer"),
+            {
+                ...compactBoundary("not-in-file"),
+                compactMetadata: {
+                    preservedSegment: { headUuid: "head", tailUuid: "tail", anchorUuid: "summary" },
+                },
+            },
+            compactSummary,
+            claudeMessage(ID, "new", "summary", "user", "Continue"),
+        ]),
+        "/claude/session.jsonl",
+    )!;
+
+    assert.deepEqual(parsed.messages, [
+        { role: "summary", text: "Plan summary" },
+        { role: "user", text: "Retained request" },
+        { role: "assistant", text: "Retained answer" },
+        { role: "user", text: "Continue" },
+    ]);
+    const lines = parsed.text.split("\n");
+    for (const text of ["Retained request", "Retained answer", "Continue"]) {
+        assert.equal(lines.filter((line) => line === text).length, 1, text);
+    }
+    assert.equal(parsed.session.messageCount, 3);
+    assert.equal(parsed.session.firstRequest, "Retained request");
 });
 
 test("Claude Code reports broken parent chains and cycles rather than returning a partial conversation", () => {
@@ -400,7 +598,7 @@ test("an invalid Codex title index is silent and does not hide valid session mes
 
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0]!.name, undefined);
-    assert.equal(sessions[0]!.firstMessage, "Valid question");
+    assert.equal(sessions[0]!.firstRequest, "Valid question");
     assert.deepEqual(errors, []);
     await writeFile(index, jsonl([{ id: ID, thread_name: "Repaired title" }]));
     assert.equal((await catalog.reload())[0]!.name, "Repaired title");

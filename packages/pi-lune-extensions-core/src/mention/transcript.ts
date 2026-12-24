@@ -1,10 +1,6 @@
 import { readFileSync } from "node:fs";
 import { contentText } from "@earendil-works/pi-ai";
-import {
-    parseSessionEntries,
-    SessionManager,
-    type SessionInfo,
-} from "@earendil-works/pi-coding-agent";
+import { parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import { parseExternalSession } from "./external.ts";
 import {
     ExternalSessionParseError,
@@ -74,7 +70,7 @@ export function buildTranscript(session: LocalSession): SessionTranscript {
     return { markdown: fitToLimit(transcriptHeader(session), blocks), leafId };
 }
 
-function piConversation(session: SessionInfo): {
+function piConversation(session: LocalSession): {
     messages: ConversationMessage[];
     leafId: string | null;
 } {

@@ -14,16 +14,15 @@ import {
     type Mention,
 } from "./mention.ts";
 import { ExternalSessionParseError, type LocalSession } from "./session.ts";
+import { REFERENCE_DIRECTORY } from "./text.ts";
 import { buildTranscript } from "./transcript.ts";
 
 export interface MentionOptions {
     /**
-     * Bytes the session index may keep, asked again on every load of the session list.
-     * Without it, or when it rejects, the index keeps INDEX_BUDGET_BYTES.
+     * Bytes of message text to keep searchable, asked again on every load of the session list.
+     * Without it, or when it rejects, INDEX_BUDGET_MB applies.
      */
     indexBudget?(ctx: ExtensionContext): Promise<number>;
-    /** Characters kept per text field, asked again on every session-list load. */
-    indexTextLimit?(ctx: ExtensionContext): Promise<number>;
 }
 
 /**
@@ -52,12 +51,11 @@ export function installMentions(
                 if (catalog !== sessions) return;
                 ctx.ui.notify(`Session list failed: ${errorMessage(error)}`, "error");
             };
-            const { indexBudget, indexTextLimit } = options;
+            const { indexBudget } = options;
             const sessions = new SessionCatalog(
                 ctx.sessionManager.getSessionDir(),
                 report,
                 indexBudget && (() => indexBudget(ctx)),
-                indexTextLimit && (() => indexTextLimit(ctx)),
             );
             catalog = sessions;
             if (ctx.mode !== "tui") return;
@@ -151,7 +149,7 @@ class TranscriptCache {
 
 async function writeTranscript(session: LocalSession): Promise<TranscriptFiles> {
     const content = await readFile(session.path);
-    const directory = resolve(tmpdir(), "pi-lune-session-refs");
+    const directory = resolve(tmpdir(), REFERENCE_DIRECTORY);
     await mkdir(directory, { recursive: true });
     // Hash the full snapshot: metadata can change without moving the active branch's leaf, and
     // Antigravity keeps the title and project outside the file.

@@ -1,7 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { date, jsonl, sessionId, string, type JsonObject } from "./jsonl.ts";
-import type { ConversationMessage, ExternalSession } from "./session.ts";
-import { cleanBody, cleanLine } from "./text.ts";
+import {
+    spoken,
+    withoutRestatements,
+    type ConversationMessage,
+    type ExternalSession,
+} from "./session.ts";
+import { cleanBody } from "./text.ts";
 
 /** One main conversation from Antigravity's conversation list. */
 export interface AgyConversation {
@@ -58,8 +63,7 @@ export function parseAgySession(
     // A compaction summary replaces everything before it, user requests included.
     const summary = steps.findLastIndex((step) => step.message.role === "summary");
     const messages = steps.slice(Math.max(summary, 0)).map((step) => step.message);
-    // The summary restates the requests, but the first one still names the conversation.
-    const firstRequest = steps.find((step) => step.message.role === "user")?.message.text;
+    const { text, counts } = spoken(withoutRestatements(steps.map((step) => step.message)));
     return {
         session: {
             source: "agy",
@@ -68,10 +72,10 @@ export function parseAgySession(
             cwd: "",
             created,
             modified,
-            messageCount: messages.filter((message) => message.role !== "summary").length,
-            firstMessage: cleanLine(firstRequest ?? ""),
-            allMessagesText: messages.map((message) => message.text).join("\n"),
+            name: undefined,
+            ...counts,
         },
+        text,
         messages,
         leafId,
     };

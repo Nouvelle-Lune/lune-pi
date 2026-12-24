@@ -1,9 +1,8 @@
 /**
- * The default size of the session index. Kept free of runtime imports, because Core's settings
- * declare it as their default and the settings screen loads them.
+ * The default for the message text kept searchable, in megabytes. Kept free of runtime imports,
+ * because Core's settings declare it as their default and the settings screen loads them.
  */
-export const INDEX_BUDGET_MB = 4;
-export const SESSION_TEXT_LIMIT = 8_000;
+export const INDEX_BUDGET_MB = 256;
 
 /** Megabytes (MiB) to bytes. */
 export function megabytes(size: number): number {

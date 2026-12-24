@@ -25,8 +25,22 @@ All notable changes are documented here using
   keyword starts, and sessions with the keywords in their title, project or source come first.
   A keyword now matches from the start of a word, so `@@cap` no longer finds `recap`. Camel-case
   words are also found by their parts, and Chinese and Japanese text by pairs of characters. A
-  space continues the keywords while the list is open. The word index is built in memory in
-  short slices; the session index file does not change.
+  space continues the keywords while the list is open. When no session has every keyword, `@@`
+  lists those with the most, if that is at least half, so one misremembered word no longer empties
+  the list.
+- **`@` and `@@` rows tell sessions apart.** After the title, a row shows your newest request, or
+  the matching text when an `@@` keyword is only in the messages. Unnamed sessions are titled by
+  what you wrote, not by the image path, reference copy or skill text in front of it.
+- **All sessions are searched in full.** The session index moved from a JSON file to the SQLite
+  database `<agentDir>/lune-cache/session-index.db`. Pi no longer loads and rewrites the whole
+  index, so the old limits of 4 MB and 8,000 characters per session, which hid older sessions and
+  the later part of long ones, are gone. The first start after the update reads every session file
+  again, which can take several seconds, and removes the old file. Pi must run on Node.js.
+- **BREAKING:** **Session cache size** now bounds the message text that `@@` can search (default
+  256 MB, up to 4096), and **Session text limit** is gone. Beyond the size, the oldest sessions
+  stay listed and are found by title, project and source. A size you saved before is reset to the
+  default, because it was chosen for the old file; set it again under **Core › Mention** if you
+  want another one.
 - **Neutral styling in `/lune-core-settings`.** Panel rules and split dividers use `borderMuted`,
   titles, active tabs and selected labels use bold body text while keeping `accent` on the focus
   prefix, and preview headers use uppercase muted labels (`PREVIEW` / `PREVIEW · UNSAVED`). Footer
@@ -34,6 +48,9 @@ All notable changes are documented here using
 
 ### Fixed
 
+- **`@@` finds what was said before a compaction.** Claude Code, Codex and Antigravity sessions
+  were searchable only from their last compaction on; now the whole conversation is. The reference
+  copy that a mention sends still holds the compacted conversation.
 - **Session references open correctly in Pi 1.11.** Core now sends the transcript’s absolute
   path without a leading `@`, which Pi’s file tools treat as part of the filename. The
   `@` and `@@` completion shortcuts are unchanged.

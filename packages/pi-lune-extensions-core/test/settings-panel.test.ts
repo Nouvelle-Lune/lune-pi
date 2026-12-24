@@ -17,7 +17,8 @@ import {
     type TUI,
 } from "@earendil-works/pi-tui";
 import luneCore from "../src/extension.ts";
-import { coreSettings } from "../src/core/settings.ts";
+import { coreSettings, MENTION_CACHE_MAX_MB } from "../src/core/settings.ts";
+import { INDEX_BUDGET_MB } from "../src/mention/budget.ts";
 import { isolateExternalSessions } from "./harness/session-fixtures.ts";
 import { defineSettings, assertSettingsSchema } from "../src/settings/index.ts";
 import { acquireSettings } from "../src/settings/advanced.ts";
@@ -338,44 +339,37 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         assert.equal(core.handlers.get("session_shutdown")?.size, 0);
     });
 
-    test("Core lists both Mention settings and edits them inside the menu", async (t) => {
+    test("Core lists the Mention cache size and edits it inside the menu", async (t) => {
         const { ctx, ui, releases, root, sandbox } = await fixture(t);
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
         const opening = core.commands.get("lune-core-settings")!.handler("core", core.context);
 
-        assert.match(ui.text(), /Mention →\s+cache 4 MB · text 8000 chars/);
+        assert.match(ui.text(), new RegExp(`Mention →\\s+cache ${INDEX_BUDGET_MB} MB`));
         assert.doesNotMatch(ui.text(), /Session cache size/);
         ui.press(keys.enter);
         assert.match(ui.text(), /Lune settings › Mention/);
-        assert.match(ui.text(), /Session cache size\s+4 MB/);
-        assert.match(ui.text(), /Session text limit\s+8000 characters/);
+        assert.match(ui.text(), new RegExp(`Session cache size\\s+${INDEX_BUDGET_MB} MB`));
+        assert.doesNotMatch(ui.text(), /Session text limit/);
         ui.press(keys.enter);
         ui.press(keys.end);
-        ui.press(keys.backspace);
+        for (const _ of String(INDEX_BUDGET_MB)) ui.press(keys.backspace);
         ui.press("8");
         await ui.save();
 
         assert.match(ui.text(), /Session cache size\s+8 MB/);
-        ui.press(keys.down);
-        ui.press(keys.enter);
-        ui.press(keys.end);
-        for (let i = 0; i < 4; i++) ui.press(keys.backspace);
-        ui.press("12000");
-        await ui.save();
-        assert.match(ui.text(), /Session text limit\s+12000 characters/);
-        const expected = { $version: 2, mention: { cacheSizeMB: 8, textLimit: 12000 } };
+        const expected = { $version: 3, mention: { cacheSizeMB: 8 } };
         const actual = JSON.parse(
             await readFile(sandbox.settingsFile(coreSettings, "global"), "utf8"),
         );
         assert.deepEqual(actual, expected);
         ui.press(keys.escape);
-        assert.match(ui.text(), /Mention →\s+cache 8 MB · text 12000 chars/);
+        assert.match(ui.text(), /Mention →\s+cache 8 MB/);
         ui.press(keys.escape);
         await opening;
     });
 
-    test("a Core cache size outside 1 to 64 MB is rejected and nothing is saved", async (t) => {
+    test("a Core cache size outside its bounds is rejected and nothing is saved", async (t) => {
         const { ctx, ui, releases, root, sandbox } = await fixture(t);
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
@@ -384,8 +378,8 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         ui.press(keys.enter);
         ui.press(keys.end);
-        ui.press(keys.backspace);
-        for (const key of "100") ui.press(key);
+        for (const _ of String(INDEX_BUDGET_MB)) ui.press(keys.backspace);
+        for (const key of String(MENTION_CACHE_MAX_MB + 1)) ui.press(key);
         ui.press(keys.enter);
 
         assert.match(ui.text(), /Invalid value for Session cache size/);
@@ -407,13 +401,12 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         ui.press(keys.scope);
 
-        assert.match(ui.text(), /Session cache size\s+4 MB · global only/);
-        assert.match(ui.text(), /Session text limit\s+8000 characters · global only/);
+        assert.match(
+            ui.text(),
+            new RegExp(`Session cache size\\s+${INDEX_BUDGET_MB} MB · global only`),
+        );
         ui.press(keys.enter);
         assert.match(ui.text(), /Session cache size can only be set globally/);
-        ui.press(keys.down);
-        ui.press(keys.enter);
-        assert.match(ui.text(), /Session text limit can only be set globally/);
         await assert.rejects(readFile(sandbox.settingsFile(coreSettings, "project"), "utf8"), {
             code: "ENOENT",
         });

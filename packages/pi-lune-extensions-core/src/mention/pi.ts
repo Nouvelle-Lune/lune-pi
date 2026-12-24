@@ -3,13 +3,13 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { SessionFile } from "./session-index.ts";
-import type { LocalSession } from "./session.ts";
+import type { ReadSession } from "./session.ts";
+import type { SessionFile } from "./session-store.ts";
+import { requestEnds } from "./text.ts";
 
 /**
- * Pi session files whose sessions have the fields `SessionManager.listAll` builds.
- * listAll keeps no cache and reads every file again on each call; these are read through
- * the index.
+ * Pi session files, read as `SessionManager.listAll` reads them. listAll keeps no cache and
+ * reads every file again on each call; these are read through the session store.
  */
 export class PiSessions {
     private readonly sessionDir: string;
@@ -94,18 +94,18 @@ async function withStats(paths: readonly string[], signal: AbortSignal): Promise
     return files.filter((file) => file !== undefined);
 }
 
-/** Pi's buildSessionInfo, field for field; undefined where it returns null. */
+/** Reads what Pi's buildSessionInfo does; undefined where it returns null. */
 async function readSession(
     path: string,
     stats: Stats,
     signal: AbortSignal,
-): Promise<LocalSession | undefined> {
+): Promise<ReadSession | undefined> {
     let header: Record<string, unknown> | undefined;
     let name: string | undefined;
     let messageCount = 0;
-    let firstMessage = "";
     let lastActivity: number | undefined;
     const texts: string[] = [];
+    const requests: string[] = [];
     const lines = createInterface({
         input: createReadStream(path, { encoding: "utf8", signal }),
         crlfDelay: Infinity,
@@ -133,29 +133,29 @@ async function readSession(
         const text = textOf(message["content"]);
         if (!text) continue;
         texts.push(text);
-        if (!firstMessage && message["role"] === "user") firstMessage = text;
+        if (message["role"] === "user") requests.push(text);
     }
     if (!header) return undefined;
     const headerTime =
         typeof header["timestamp"] === "string" ? timeOf(header["timestamp"]) : undefined;
-    const parent = header["parentSession"];
     return {
-        source: "pi",
-        path,
-        id: header["id"] as string,
-        cwd: typeof header["cwd"] === "string" ? header["cwd"] : "",
-        name,
-        parentSessionPath: typeof parent === "string" ? parent : undefined,
-        created: new Date(header["timestamp"] as string),
-        modified:
-            lastActivity !== undefined && lastActivity > 0
-                ? new Date(lastActivity)
-                : headerTime !== undefined
-                  ? new Date(headerTime)
-                  : stats.mtime,
-        messageCount,
-        firstMessage: firstMessage || "(no messages)",
-        allMessagesText: texts.join(" "),
+        session: {
+            source: "pi",
+            path,
+            id: header["id"] as string,
+            cwd: typeof header["cwd"] === "string" ? header["cwd"] : "",
+            name,
+            created: new Date(header["timestamp"] as string),
+            modified:
+                lastActivity !== undefined && lastActivity > 0
+                    ? new Date(lastActivity)
+                    : headerTime !== undefined
+                      ? new Date(headerTime)
+                      : stats.mtime,
+            messageCount,
+            ...requestEnds(requests),
+        },
+        text: texts.join(" "),
     };
 }
 

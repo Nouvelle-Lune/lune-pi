@@ -38,9 +38,9 @@ test("Antigravity keeps user requests and assistant text and skips every other s
     assert.equal(parsed.session.source, "agy");
     assert.equal(parsed.session.id, ID);
     assert.equal(parsed.session.path, PATH);
-    assert.equal(parsed.session.firstMessage, "Question");
+    assert.equal(parsed.session.firstRequest, "Question");
     assert.equal(parsed.session.messageCount, 2);
-    assert.doesNotMatch(parsed.session.allMessagesText, /TOOL-OUTPUT|SYSTEM-REMINDER|API-ERROR/);
+    assert.doesNotMatch(parsed.text, /TOOL-OUTPUT|SYSTEM-REMINDER|API-ERROR/);
 });
 
 test("Antigravity unwraps a multi-line request, strips trailing blocks and keeps unwrapped text as is", () => {
@@ -69,7 +69,7 @@ test("Antigravity rewind drops the steps the new branch replaced", () => {
         parsed.messages.map((message) => message.text),
         ["First", "Kept answer", "Replacement request", "Replacement answer"],
     );
-    assert.doesNotMatch(parsed.session.allMessagesText, /Discarded/);
+    assert.doesNotMatch(parsed.text, /Discarded/);
     assert.equal(parsed.leafId, "3");
 });
 
@@ -87,7 +87,7 @@ test("Antigravity rewind to an index before an earlier kept step removes every l
     );
 });
 
-test("Antigravity compaction keeps the last summary and later messages while the first request names the session", () => {
+test("Antigravity compaction copies the last summary and later messages while the whole conversation stays searchable", () => {
     const parsed = parse([
         agyUser(0, "Ancient request"),
         agyStep(1, "PLANNER_RESPONSE", "Ancient answer"),
@@ -103,9 +103,21 @@ test("Antigravity compaction keeps the last summary and later messages while the
         { role: "user", text: "Latest request" },
         { role: "assistant", text: "Latest answer" },
     ]);
-    assert.equal(parsed.session.messageCount, 2);
-    assert.equal(parsed.session.firstMessage, "Ancient request");
-    assert.doesNotMatch(parsed.session.allMessagesText, /Ancient|First summary|Middle/);
+    assert.equal(parsed.session.messageCount, 5);
+    assert.equal(parsed.session.firstRequest, "Ancient request");
+    assert.equal(parsed.session.lastRequest, "Latest request");
+    assert.equal(
+        parsed.text,
+        "Ancient request\nAncient answer\nMiddle request\nLatest request\nLatest answer",
+    );
+});
+
+test("Antigravity counts a summary as text only when the transcript starts with it", () => {
+    const parsed = parse([agyStep(0, "CHECKPOINT", "Carried summary"), agyUser(1, "Continue")])!;
+
+    assert.equal(parsed.text, "Carried summary\nContinue");
+    assert.equal(parsed.session.messageCount, 1);
+    assert.equal(parsed.session.firstRequest, "Continue");
 });
 
 test("Antigravity rewinding past a checkpoint discards the checkpoint", () => {
@@ -153,7 +165,7 @@ test("Antigravity returns nothing for an empty transcript and rejects invalid st
 test("parseExternalSession reaches Antigravity, returns undefined for a bad file and needs the id", () => {
     const content = jsonl([agyUser(0, "Question")]);
 
-    assert.equal(parseExternalSession("agy", content, PATH, ID)?.session.firstMessage, "Question");
+    assert.equal(parseExternalSession("agy", content, PATH, ID)?.session.firstRequest, "Question");
     assert.equal(parseExternalSession("agy", "broken\n", PATH, ID), undefined);
     assert.throws(() => parseExternalSession("agy", content, PATH), /needs its conversation id/);
 });
@@ -208,7 +220,7 @@ test("the catalog lists main Antigravity conversations with their title and firs
     assert.equal(byId.get(ID)!.cwd, "/Users/x/my project");
     assert.equal(byId.get(ID)!.path, agyTranscriptPath(env.agyHome, ID));
     assert.equal(byId.get(ID_2)!.name, undefined);
-    assert.equal(byId.get(ID_2)!.firstMessage, "Unnamed question");
+    assert.equal(byId.get(ID_2)!.firstRequest, "Unnamed question");
     assert.equal(byId.get(ID_2)!.cwd, "");
     assert.deepEqual(env.errors, []);
 });
@@ -283,7 +295,7 @@ test("a title or workspace change in the database shows on the next reload witho
 
     assert.equal(second.name, "New title");
     assert.equal(second.cwd, "/work/new");
-    assert.equal(second.firstMessage, "Question");
+    assert.equal(second.firstRequest, "Question");
     assert.deepEqual(env.errors, []);
 });
 
@@ -317,7 +329,7 @@ test("an unreadable transcript is silently excluded and read again after it is r
 
     await writeFile(transcript, jsonl(steps("Repaired")));
 
-    assert.equal((await env.catalog.reload())[0]!.firstMessage, "Repaired");
+    assert.equal((await env.catalog.reload())[0]!.firstRequest, "Repaired");
     assert.deepEqual(env.errors, []);
 });
 

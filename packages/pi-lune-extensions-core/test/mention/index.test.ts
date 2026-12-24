@@ -17,6 +17,7 @@ import {
     type ExtensionAPI,
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 import { ResourceScope } from "../../src/resources/index.ts";
 import { installMentions } from "../../src/mention/index.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
@@ -660,7 +661,7 @@ test("a temp directory that was removed is recreated on the next mention", async
     assert.match(await readFile(second, "utf8"), /\[User\]: request /);
 });
 
-test("the indexBudget option limits the listed sessions and is asked again on every session start", async (t) => {
+test("the indexBudget option limits the searchable text and is asked again on every session start", async (t) => {
     let budget = 1;
     const contexts: unknown[] = [];
     const env = await setup(t, {
@@ -670,17 +671,34 @@ test("the indexBudget option limits the listed sessions and is asked again on ev
         },
     });
     await env.writeSession(ID_A);
-    const text = `look at @session:${ID_A}`;
+    const underlying: AutocompleteProvider = {
+        getSuggestions: async () => null,
+        applyCompletion: (lines, cursorLine, cursorCol) => ({ lines, cursorLine, cursorCol }),
+    };
+    /** `answer` stands only in the message text, not in the title. */
+    const searchText = async () => {
+        const factory = env.providers.at(-1) as (
+            current: AutocompleteProvider,
+        ) => AutocompleteProvider;
+        const result = await factory(underlying).getSuggestions(["@@answer"], 0, 8, {
+            signal: new AbortController().signal,
+            force: false,
+        });
+        return result?.items.length ?? 0;
+    };
 
     await env.call("session_start", {});
-    const refused = await env.call("input", { text });
+    const cramped = await searchText();
+    const mentioned = (await env.call("input", { text: `@session:${ID_A}` })) as {
+        action: string;
+    };
     budget = 64 * 1024 * 1024;
     await env.call("session_start", {});
-    const accepted = (await env.call("input", { text })) as { action: string };
+    const roomy = await searchText();
 
-    assert.deepEqual(refused, { action: "handled" });
-    assert.match(env.notices[0]!.message, /^Prompt not sent\. No local session matches/);
-    assert.equal(accepted.action, "transform");
+    assert.equal(cramped, 0);
+    assert.equal(mentioned.action, "transform", "a session without its text stays listed");
+    assert.equal(roomy, 1);
     assert.ok(contexts.length >= 2);
     assert.ok(contexts.every((ctx) => typeof (ctx as { mode?: unknown }).mode === "string"));
 });

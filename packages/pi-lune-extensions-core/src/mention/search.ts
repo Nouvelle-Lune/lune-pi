@@ -1,43 +1,24 @@
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { SOURCE_NAMES, type LocalSession } from "./session.ts";
-import { projectName, SEPARATOR, sessionTitle } from "./text.ts";
+import { cleanLine, projectName, SEPARATOR, sessionTitle } from "./text.ts";
 
-/** BM25's usual term-frequency saturation and length normalization. */
-const K1 = 1.2;
-const B = 0.75;
-/** A word that only starts with a keyword counts this much of a word equal to it. */
-const PREFIX_WEIGHT = 0.5;
 /**
- * About one list row. An unnamed session shows its first message as the title, and only the
+ * About one list row. An unnamed session shows its first request as the title, and only the
  * part a row can show counts as title; all of it is in the message text.
  */
 const TITLE_CHARACTERS = 200;
-/** prepareSearch() gives the event loop a turn after indexing for this long. */
-const SLICE_MS = 8;
 
-interface Field {
-    /** How much one word here counts against one word of the message text. */
-    weight: number;
-    /** Title, project and source; a keyword found in one of them ranks the session higher. */
-    metadata: boolean;
-    text(session: LocalSession): string;
+/** Title, project and source; a keyword found in one of them ranks the session higher. */
+export function metadataFields(session: LocalSession): [string, string, string] {
+    return [
+        sessionTitle(session).slice(0, TITLE_CHARACTERS),
+        projectName(session),
+        // The key too: `[agy]` is the tag shown, Antigravity the name.
+        `${session.source} ${SOURCE_NAMES[session.source]}`,
+    ];
 }
 
-const FIELDS: readonly Field[] = [
-    {
-        weight: 4,
-        metadata: true,
-        text: (session) => sessionTitle(session).slice(0, TITLE_CHARACTERS),
-    },
-    { weight: 2, metadata: true, text: projectName },
-    // The key too: `[agy]` is the tag shown, Antigravity the name.
-    {
-        weight: 2,
-        metadata: true,
-        text: (session) => `${session.source} ${SOURCE_NAMES[session.source]}`,
-    },
-    { weight: 1, metadata: false, text: (session) => session.allMessagesText },
-];
+/** How much one word in each metadata field, and then in the message text, counts. */
+export const FIELD_WEIGHTS = [4, 2, 2, 1] as const;
 
 const KEYWORD_SEPARATOR = new RegExp(`${SEPARATOR}+`, "u");
 const CJK_LETTER = String.raw`(?=[\p{L}\p{N}])[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}]`;
@@ -98,182 +79,151 @@ function pushPairs(found: string[], run: string): void {
     found.push(characters.at(-1)!);
 }
 
-/** A session's distinct words, sorted, with how often each occurs in each field. */
-interface IndexedSession {
-    words: readonly string[];
-    /** One array per field, aligned with `words`. */
-    counts: readonly Uint32Array[];
-    /** Words per field, for BM25's length normalization. */
-    lengths: readonly number[];
-}
-
-// The catalog keeps a session's object across reloads while its file is unchanged, so a
-// reload indexes only the new and changed sessions.
-const indexed = new WeakMap<LocalSession, IndexedSession>();
-
-function indexOf(session: LocalSession): IndexedSession {
-    let entry = indexed.get(session);
-    if (!entry) {
-        entry = indexSession(session);
-        indexed.set(session, entry);
-    }
-    return entry;
-}
-
-function indexSession(session: LocalSession): IndexedSession {
-    const fields = FIELDS.map((field) => words(field.text(session)));
-    const sorted = [...new Set(fields.flat())].sort();
-    const positions = new Map(sorted.map((word, position) => [word, position]));
-    const counts = fields.map((found) => {
-        const count = new Uint32Array(sorted.length);
-        for (const word of found) count[positions.get(word)!]! += 1;
-        return count;
-    });
-    return { words: sorted, counts, lengths: fields.map((found) => found.length) };
-}
-
-function searchable(session: LocalSession): boolean {
-    return session.messageCount > 0;
+/** One session's match for a keyword word. */
+export interface WordMatch {
+    score: number;
+    /** Whether the title, project or source holds it. */
+    metadata: boolean;
 }
 
 /**
- * Indexes the sessions not indexed yet, a slice at a time, so that typing stays responsive
- * while a large list is read the first time. Stops early when `signal` aborts; the sessions
- * done so far stay indexed for the next call.
- */
-export async function prepareSearch(
-    sessions: readonly LocalSession[],
-    signal: AbortSignal,
-): Promise<void> {
-    let sliceStart = performance.now();
-    for (const session of sessions) {
-        if (signal.aborted) return;
-        if (!searchable(session) || indexed.has(session)) continue;
-        indexOf(session);
-        if (performance.now() - sliceStart < SLICE_MS) continue;
-        await nextTurn();
-        sliceStart = performance.now();
-    }
-}
-
-/** One keyword word's matches: BM25F score and metadata flag by session position. */
-type WordMatches = Map<number, { score: number; metadata: boolean }>;
-
-/**
- * Keyword search over the title, project, source and message text of each session, ranked
- * by BM25F. Spaces separate keywords.
+ * Keyword search over the title, project, source and message text of each session. Spaces
+ * separate keywords. `matcher` looks a word up in the word index, where it matches the words
+ * it starts, and scores each session by BM25.
  *
- * Every keyword must match. A keyword matches the words it starts, so the list narrows as
- * each word is typed, and a whole word counts more than a longer one. A keyword that starts
- * a session id matches that session first. Sessions whose title, project or source hold more
- * of the keywords come before those that need the message text, so `codex` lists the Codex
- * sessions first. Equal results keep the list's newest-first order.
- *
- * Sessions are indexed on first use; prepareSearch() does that ahead in slices.
+ * Sessions with every keyword are listed. When no session has them all, those with the most
+ * are, as long as that is at least half: one misremembered word must not empty the list.
+ * A keyword that starts a session id matches that session first. Sessions whose title, project
+ * or source hold more of the keywords come before those that need the message text, so `codex`
+ * lists the Codex sessions first. Equal results keep the order of `sessions`.
  */
-export function searchSessions(
+export function rankSessions(
     sessions: readonly LocalSession[],
     query: string,
-    excludePath: string | undefined,
+    matcher: (word: string) => (session: LocalSession) => WordMatch | undefined,
 ): LocalSession[] {
-    const listed = sessions.filter(
-        (session) => searchable(session) && session.path !== excludePath,
-    );
-    const keywords = query.split(KEYWORD_SEPARATOR).flatMap((keyword) => {
+    const keywords = keywordsOf(query);
+    if (keywords.length === 0) return [...sessions];
+
+    const ranks = sessions.map((session) => ({
+        session,
+        keywords: 0,
+        metadataKeywords: 0,
+        isId: false,
+        score: 0,
+    }));
+    for (const keyword of keywords) {
+        const matchers = keyword.words.map(matcher);
+        for (const rank of ranks) {
+            const isId = startsId(rank.session, keyword);
+            const found = matchers.map((match) => match(rank.session));
+            if (!isId && found.some((match) => match === undefined)) continue;
+            rank.keywords += 1;
+            rank.isId ||= isId;
+            if (isId || found.every((match) => match?.metadata)) rank.metadataKeywords += 1;
+            rank.score += found.reduce((sum, match) => sum + (match?.score ?? 0), 0);
+        }
+    }
+    const most = ranks.reduce((left, rank) => Math.max(left, rank.keywords), 0);
+    if (most * 2 < keywords.length) return [];
+    return ranks
+        .filter((rank) => rank.keywords === most)
+        .sort(
+            (left, right) =>
+                Number(right.isId) - Number(left.isId) ||
+                right.metadataKeywords - left.metadataKeywords ||
+                right.score - left.score,
+        )
+        .map((rank) => rank.session);
+}
+
+interface Keyword {
+    /** As typed, for session ids, whose punctuation separates words. */
+    id: string;
+    words: readonly string[];
+}
+
+function keywordsOf(query: string): Keyword[] {
+    return query.split(KEYWORD_SEPARATOR).flatMap((keyword) => {
         // Punctuation alone neither narrows nor ranks.
         const found = words(keyword, false);
         return found.length > 0 ? [{ id: keyword.toLowerCase(), words: found }] : [];
     });
-    if (keywords.length === 0) return listed;
-
-    const index = listed.map(indexOf);
-    const norms = lengthNorms(index);
-    const scores = new Map<number, number>(listed.map((_, position) => [position, 0]));
-    const metadataKeywords = new Array<number>(listed.length).fill(0);
-    const idMatches = new Set<number>();
-    for (const keyword of keywords) {
-        const matches = keyword.words.map((word) => wordMatches(index, norms, word));
-        for (const [position, score] of scores) {
-            const isId = listed[position]!.id.toLowerCase().startsWith(keyword.id);
-            const found = matches.map((match) => match.get(position));
-            if (!isId && found.some((match) => match === undefined)) {
-                scores.delete(position);
-                continue;
-            }
-            if (isId) idMatches.add(position);
-            if (isId || found.every((match) => match?.metadata)) {
-                metadataKeywords[position]! += 1;
-            }
-            scores.set(
-                position,
-                found.reduce((sum, match) => sum + (match?.score ?? 0), score),
-            );
-        }
-    }
-    return [...scores]
-        .sort(
-            ([left, leftScore], [right, rightScore]) =>
-                Number(idMatches.has(right)) - Number(idMatches.has(left)) ||
-                metadataKeywords[right]! - metadataKeywords[left]! ||
-                rightScore - leftScore ||
-                left - right,
-        )
-        .map(([position]) => listed[position]!);
 }
 
-/** Per session and field, BM25's divisor for a field longer or shorter than average. */
-function lengthNorms(index: readonly IndexedSession[]): number[][] {
-    const averages = FIELDS.map((_, field) => {
-        const total = index.reduce((sum, entry) => sum + entry.lengths[field]!, 0);
-        return Math.max(1, total / Math.max(1, index.length));
-    });
-    return index.map((entry) =>
-        entry.lengths.map((length, field) => 1 - B + (B * length) / averages[field]!),
-    );
+function startsId(session: LocalSession, keyword: Keyword): boolean {
+    return session.id.toLowerCase().startsWith(keyword.id);
+}
+
+/** Text before the first keyword of an excerpt; narrow lists cut the end of a row. */
+const EXCERPT_LEAD = 12;
+/** Keywords this close together show in one excerpt, and about what a wide row can hold. */
+const EXCERPT_CHARACTERS = 160;
+/** Occurrences of one keyword to compare; a common word fills a long session. */
+const EXCERPT_OCCURRENCES = 500;
+
+/**
+ * The message text around the keywords that the title, project and source do not hold, where
+ * the most of them stand together. It shows why a session is listed when its row would not.
+ * Undefined when the row already holds every keyword that matched.
+ */
+export function excerptAround(
+    session: LocalSession,
+    query: string,
+    readText: () => string,
+): string | undefined {
+    const shown = metadataFields(session).flatMap((field) => words(field));
+    const hidden = keywordsOf(query)
+        .filter((keyword) => !startsId(session, keyword))
+        .flatMap((keyword) => keyword.words)
+        .filter((word) => !shown.some((other) => other.startsWith(word)));
+    if (hidden.length === 0) return undefined;
+    const text = readText();
+    const found = [...new Set(hidden)]
+        .flatMap((word) => occurrences(text, word).map((at) => ({ at, word })))
+        .sort((left, right) => left.at - right.at);
+    if (found.length === 0) return undefined;
+
+    let best = 0;
+    let bestCount = 0;
+    const inWindow = new Map<string, number>();
+    let end = 0;
+    for (let start = 0; start < found.length; start += 1) {
+        const limit = found[start]!.at + EXCERPT_CHARACTERS - EXCERPT_LEAD;
+        for (; end < found.length && found[end]!.at < limit; end += 1) {
+            const { word } = found[end]!;
+            inWindow.set(word, (inWindow.get(word) ?? 0) + 1);
+        }
+        if (inWindow.size > bestCount) {
+            best = found[start]!.at;
+            bestCount = inWindow.size;
+        }
+        const { word } = found[start]!;
+        const left = inWindow.get(word)! - 1;
+        if (left === 0) inWindow.delete(word);
+        else inWindow.set(word, left);
+    }
+    const from = Math.max(0, best - EXCERPT_LEAD);
+    // Start at a whole word when one starts within the lead.
+    const lead = text.slice(from, best);
+    const rest = text.slice(best, from + EXCERPT_CHARACTERS);
+    if (from === 0) return cleanLine(lead + rest);
+    return `…${cleanLine(lead.replace(/^\S*\s+/u, "") + rest)}`;
 }
 
 /**
- * The sessions with a word that `word` starts, scored by BM25F. All such words count as one
- * term, so a short keyword is not counted once for each word it starts.
+ * Where words that `word` starts stand in `text`, or else where it stands inside one, as a
+ * part of a camel-case word does. Empty for text that matched only once normalized.
  */
-function wordMatches(
-    index: readonly IndexedSession[],
-    norms: readonly number[][],
-    word: string,
-): WordMatches {
-    const matches: WordMatches = new Map();
-    index.forEach((entry, position) => {
-        let frequency = 0;
-        let metadata = false;
-        for (let at = lowerBound(entry.words, word); at < entry.words.length; at += 1) {
-            const candidate = entry.words[at]!;
-            if (!candidate.startsWith(word)) break;
-            const factor = candidate === word ? 1 : PREFIX_WEIGHT;
-            FIELDS.forEach((field, number) => {
-                const count = entry.counts[number]![at]!;
-                if (count === 0) return;
-                frequency += (factor * field.weight * count) / norms[position]![number]!;
-                metadata ||= field.metadata;
-            });
+function occurrences(text: string, word: string): number[] {
+    const starts = HAS_CJK.test(word) ? word : `(?<![\\p{L}\\p{M}\\p{N}])${word}`;
+    for (const pattern of [starts, word]) {
+        const found: number[] = [];
+        for (const match of text.matchAll(new RegExp(pattern, "giu"))) {
+            found.push(match.index);
+            if (found.length === EXCERPT_OCCURRENCES) break;
         }
-        if (frequency > 0) matches.set(position, { score: frequency, metadata });
-    });
-    const total = index.length;
-    const idf = Math.log(1 + (total - matches.size + 0.5) / (matches.size + 0.5));
-    for (const match of matches.values()) {
-        match.score = (idf * match.score * (K1 + 1)) / (K1 + match.score);
+        if (found.length > 0) return found;
     }
-    return matches;
-}
-
-/** The first position whose value is not below `value`. */
-function lowerBound(sorted: readonly string[], value: string): number {
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (sorted[middle]! < value) low = middle + 1;
-        else high = middle;
-    }
-    return low;
+    return [];
 }

@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import type {
-    AutocompleteItem,
-    AutocompleteProvider,
-    AutocompleteSuggestions,
+import {
+    visibleWidth,
+    type AutocompleteItem,
+    type AutocompleteProvider,
+    type AutocompleteSuggestions,
 } from "@earendil-works/pi-tui";
 import { createMentionAutocomplete, SESSION_TRIGGER } from "../../src/mention/autocomplete.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
@@ -174,7 +175,8 @@ test("external sessions appear in @ and @@ with source labels, body search and s
         return age.index + age[0].length;
     });
     assert.equal(new Set(ageEnds).size, 1, `age columns differ: ${ageEnds.join(",")}`);
-    assert.deepEqual(values(await env.suggest("@@Searchable")), [
+    // Which of two equal body matches comes first is not part of this test.
+    assert.deepEqual(values(await env.suggest("@@Searchable"))!.sort(), [
         `@claude:${id.slice(0, 13)}`,
         `@codex:${id.slice(0, 13)}`,
     ]);
@@ -252,8 +254,95 @@ test("a bare @ lists the three newest sessions in front of the files", async (t)
     assert.deepEqual(result?.items[0], {
         value: "@session:newest-sessio",
         label: "[pi]      1h  web",
-        description: "Fix the login",
+        description: "Fix the login › question newest-session-2",
     });
+});
+
+test("a row shows no detail that is empty or repeats the title", async (t) => {
+    const unnamed: SessionSpec = { id: "unnamed-session-01", text: "tidy the cache" };
+    const imageOnly: SessionSpec = {
+        id: "picture-session-01",
+        name: "Screenshot review",
+        text: "/tmp/shots/a.png",
+        ageMs: 2 * HOUR,
+    };
+    // No prompt with words: the title is the id.
+    const silentUser: SessionSpec = {
+        id: "answer-session-001",
+        text: "",
+        more: "an answer",
+        ageMs: 3 * HOUR,
+    };
+    const env = await environment(t, { sessions: [unnamed, imageOnly, silentUser], files: [] });
+
+    const actual = (await env.suggest("@@"))!.items.map((item) => item.description);
+
+    assert.deepEqual(actual, ["tidy the cache", "Screenshot review", "answer-session-001"]);
+});
+
+test("an @@ row shows the matched message text, or the newest request when the title holds the keyword", async (t) => {
+    const session: SessionSpec = {
+        id: "match-session-0001",
+        name: "Cache plan",
+        text: "start on the eviction policy",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+
+    const inText = (await env.suggest("@@quokka"))!.items[0]!.description;
+    const inTitle = (await env.suggest("@@cache"))!.items[0]!.description;
+
+    assert.match(inText!, /^Cache plan › .*the quokka strategy wins/);
+    assert.equal(inTitle, "Cache plan › start on the eviction policy");
+});
+
+test("a wide title is cut before a detail, and shown whole when it holds the keywords", async (t) => {
+    const name = "Investigate why the nightly export job sometimes stalls on large accounts";
+    const session: SessionSpec = {
+        id: "wide-session-00001",
+        name,
+        text: "look at the export worker",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const row = async (text: string) => (await env.suggest(text))!.items[0]!.description!;
+
+    const plain = await row("@@");
+    const inText = await row("@@quokka");
+    const inTitle = await row("@@accounts");
+
+    for (const [description, detail] of [
+        [plain, "look at the export worker"],
+        [inText, "quokka"],
+    ] as const) {
+        const [title, rest] = description.split(" › ");
+        assert.ok(title!.endsWith("…"), title);
+        assert.ok(visibleWidth(title!) <= 36, title);
+        assert.ok(name.startsWith(title!.slice(0, -1)), title);
+        assert.ok(rest!.includes(detail), rest);
+    }
+    assert.equal(inTitle, name);
+});
+
+test("a row still renders its title and newest request after the catalog is disposed", async (t) => {
+    const session: SessionSpec = {
+        id: "late-session-00001",
+        name: "Cache plan",
+        text: "start on the eviction policy",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const rows = [
+        (await env.suggest("@"))!.items[0]!,
+        (await env.suggest("@@"))!.items[0]!,
+        (await env.suggest("@@quokka"))!.items[0]!,
+    ];
+
+    env.catalog.dispose();
+    const actual = rows.map((row) => row.description);
+
+    const expected = "Cache plan › start on the eviction policy";
+    assert.deepEqual(actual, [expected, expected, expected]);
 });
 
 test("files whose name contains the query come before the session rows, other files after", async (t) => {
