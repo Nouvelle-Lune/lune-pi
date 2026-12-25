@@ -72,6 +72,9 @@ All notable changes are documented here using
 
 ### Fixed
 
+- **Malformed session files no longer break shutdown on Node.js 24.** Reading a Pi session now
+  closes its file before returning, so stopping Pi right after discarding one no longer raises an
+  uncaught abort error.
 - **`@@` finds what was said before a compaction.** Claude Code, Codex and Antigravity sessions
   were searchable only from their last compaction on; now the whole conversation is. The reference
   copy that a mention sends still holds the compacted conversation.

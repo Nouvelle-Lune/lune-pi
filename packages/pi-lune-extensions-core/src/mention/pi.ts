@@ -106,34 +106,50 @@ async function readSession(
     let lastActivity: number | undefined;
     const texts: string[] = [];
     const requests: string[] = [];
-    const lines = createInterface({
-        input: createReadStream(path, { encoding: "utf8", signal }),
-        crlfDelay: Infinity,
-    });
-    for await (const line of lines) {
-        const entry = parseLine(line);
-        if (!entry) continue;
-        if (!header) {
-            if (entry["type"] !== "session" || typeof entry["id"] !== "string") return undefined;
-            header = entry;
-            continue;
+    signal.throwIfAborted();
+    const input = createReadStream(path, { encoding: "utf8" });
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    // Node's stream signal option can leave its listener behind on an early return, so abort
+    // through this listener and remove it before returning.
+    const abort = () => {
+        input.destroy();
+        lines.close();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+        for await (const line of lines) {
+            signal.throwIfAborted();
+            const entry = parseLine(line);
+            if (!entry) continue;
+            if (!header) {
+                if (entry["type"] !== "session" || typeof entry["id"] !== "string") {
+                    return undefined;
+                }
+                header = entry;
+                continue;
+            }
+            if (entry["type"] === "session_info") {
+                const value = entry["name"];
+                name = (typeof value === "string" ? value.trim() : "") || undefined;
+            }
+            if (entry["type"] !== "message") continue;
+            messageCount++;
+            const message = entry["message"];
+            if (!isRecord(message) || !("content" in message)) continue;
+            if (message["role"] !== "user" && message["role"] !== "assistant") continue;
+            const timestamp = message["timestamp"];
+            const activity = typeof timestamp === "number" ? timestamp : timeOf(entry["timestamp"]);
+            if (activity !== undefined) lastActivity = Math.max(lastActivity ?? 0, activity);
+            const text = textOf(message["content"]);
+            if (!text) continue;
+            texts.push(text);
+            if (message["role"] === "user") requests.push(text);
         }
-        if (entry["type"] === "session_info") {
-            const value = entry["name"];
-            name = (typeof value === "string" ? value.trim() : "") || undefined;
-        }
-        if (entry["type"] !== "message") continue;
-        messageCount++;
-        const message = entry["message"];
-        if (!isRecord(message) || !("content" in message)) continue;
-        if (message["role"] !== "user" && message["role"] !== "assistant") continue;
-        const timestamp = message["timestamp"];
-        const activity = typeof timestamp === "number" ? timestamp : timeOf(entry["timestamp"]);
-        if (activity !== undefined) lastActivity = Math.max(lastActivity ?? 0, activity);
-        const text = textOf(message["content"]);
-        if (!text) continue;
-        texts.push(text);
-        if (message["role"] === "user") requests.push(text);
+        signal.throwIfAborted();
+    } finally {
+        signal.removeEventListener("abort", abort);
+        lines.close();
+        input.destroy();
     }
     if (!header) return undefined;
     const headerTime =
