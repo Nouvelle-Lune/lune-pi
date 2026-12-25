@@ -113,12 +113,17 @@ function userRequest(content: string): string {
 
 const CONVERSATIONS_QUERY =
     "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth FROM conversation_summaries";
+/**
+ * SQLite locks the list for some milliseconds when several readers open it at the same moment, as
+ * Pis that start together do.
+ */
+const BUSY_TIMEOUT_MS = 2_000;
 
 /** Lists main conversations only: a subagent's transcript is its parent's tool work. */
 export async function readAgyConversations(path: string): Promise<AgyConversationList> {
     // Imported only where Antigravity is installed: Node 22 prints an experimental warning.
     const { DatabaseSync } = await import("node:sqlite");
-    const db = new DatabaseSync(path, { readOnly: true });
+    const db = new DatabaseSync(path, { readOnly: true, timeout: BUSY_TIMEOUT_MS });
     let rows: Record<string, unknown>[];
     try {
         rows = db.prepare(CONVERSATIONS_QUERY).all();

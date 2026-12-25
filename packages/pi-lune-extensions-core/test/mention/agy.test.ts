@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { Worker } from "node:worker_threads";
 import { parseExternalSession } from "../../src/mention/external.ts";
 import { parseAgySession } from "../../src/mention/agy.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
@@ -307,6 +309,38 @@ test("an unchanged conversation list keeps the same session objects across reloa
     const second = (await env.catalog.reload())[0]!;
 
     assert.strictEqual(second, first);
+});
+
+// Another thread must hold the lock: the read blocks this one.
+async function lockList(t: TestContext, database: string, ms: number): Promise<void> {
+    const holder = new Worker(
+        `
+const { parentPort, workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(workerData.database);
+db.exec("BEGIN EXCLUSIVE");
+parentPort.postMessage("locked");
+setTimeout(() => db.close(), workerData.ms);
+`,
+        { eval: true, workerData: { database, ms } },
+    );
+    const exited = new Promise((resolve) => holder.once("exit", resolve));
+    t.after(() => exited);
+    await once(holder, "message");
+}
+
+test("a conversation list that is locked for a moment is still read without an error", async (t) => {
+    const env = await catalogFixture(t);
+    await writeAgyHome(env.agyHome, [{ id: ID, steps: steps("Question") }]);
+    await lockList(t, env.database, 300);
+
+    const sessions = await env.catalog.reload();
+
+    assert.deepEqual(
+        sessions.map((session) => session.id),
+        [ID],
+    );
+    assert.deepEqual(env.errors, []);
 });
 
 test("removing the conversation database removes the Antigravity sessions on the next reload", async (t) => {
