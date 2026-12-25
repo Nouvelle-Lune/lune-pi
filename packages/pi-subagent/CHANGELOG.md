@@ -4,6 +4,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions and reports stay, and a message to an archived run restores it. A worktree is removed only when nothing in it differs from its base commit, untracked and ignored files included; the next message to the run creates it again. The archive follows the session branch.

@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-ask-question",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Ask the user questions for pi via tool and command",
     "type": "module",
     "files": [

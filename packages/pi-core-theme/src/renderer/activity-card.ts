@@ -169,6 +169,7 @@ export class ActivityCard implements Component {
             this.hovered,
             this.hoveredOutput,
             seat?.lead,
+            seat?.opens,
             ...(seat ? this.activity.entries.map(({ id }) => id && seat.nameOf?.(id)) : []),
         ];
         const previous = this.rendered?.key;
@@ -198,7 +199,8 @@ export class ActivityCard implements Component {
         this.header.reset();
         this.hints.length = 0;
         this.outputRows.clear();
-        const line = ledgerLine(theme, row, Math.max(1, leadRoom(safeWidth, SHOW_MORE)));
+        const room = Math.max(1, leadRoom(safeWidth, SHOW_MORE));
+        const line = ledgerLine(theme, row, room, { heads: slot.opens });
         return [
             this.interaction
                 ? this.header.render(theme, safeWidth, 0, this.hovered, line, undefined, "right")

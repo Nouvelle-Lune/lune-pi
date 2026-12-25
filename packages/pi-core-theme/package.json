@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-core-theme",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Opt-in Lune appearance for Pi: pixel-moon header, ten palettes and Lune tool cards",
     "type": "module",
     "files": [

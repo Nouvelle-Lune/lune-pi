@@ -2,11 +2,11 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-recap.svg)](https://www.npmjs.com/package/@lune_99/pi-recap) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-recap.svg)](https://www.npmjs.com/package/@lune_99/pi-recap) [![license](https://img.shields.io/npm/l/@lune_99/pi-recap.svg)](LICENSE)
 
-![Lune Recap preview](docs/recap-widget.png)
+![A recap above the editor: the tide table works late in the evening again, and 3 tests pass. Next: choose how it marks a tide after midnight](docs/recap-widget.png)
 
-**A short reminder for returning to a [Pi](https://pi.dev) session: the goal, the progress and what needs attention next.**
+**The one who remembers where you stopped in your [Pi](https://pi.dev) session.**
 
-Lune Recap brings the thread back into focus after you step away. Run `/recap` for a reminder near the editor, or enable automatic recaps to have one ready when you return.
+You step away, you come back, and the thread is gone. Recap hands it to you in a few lines: the goal, the progress, and what needs attention next. Run `/recap` when you want one, or turn on automatic recaps to have one ready when you return. Each recap is a separate model request, so it can cost money.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ After the current task and pending prompts finish, run:
 
 ## Automatic recap
 
-![Lune Recap settings](docs/recap-settings.png)
+![The Recap tab of the Lune settings with its defaults: automatic recap off, a delay of 180 seconds, 3 retries and 3 lines](docs/recap-settings.png)
 
 Open `/lune-core-settings recap` and turn on **Automatic recap**. It defaults to off; `/recap` works independently of that switch.
 
@@ -70,7 +70,6 @@ npm test
 npm run typecheck
 npm run tui:demo
 npm run tui:smoke
-npm run docs:images # regenerate docs/*.svg + docs/*.png (needs rsvg-convert)
 ```
 
 ## License

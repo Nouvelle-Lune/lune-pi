@@ -2,11 +2,13 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-core-theme.svg)](https://www.npmjs.com/package/@lune_99/pi-core-theme) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-core-theme.svg)](https://www.npmjs.com/package/@lune_99/pi-core-theme) [![license](https://img.shields.io/npm/l/@lune_99/pi-core-theme.svg)](LICENSE)
 
-![Lune Core Theme preview](docs/theme-overview.png)
+![A Pi session with Lune Core Theme: the crescent moon, one turn on a thin line with a row for each kind of action, and the answer](docs/theme-overview.png)
 
-**A moonlit workspace for [Pi](https://pi.dev), with compact tool cards, rich diffs and a pixel-moon header.**
+**The one who draws: a moonlit page for [Pi](https://pi.dev), with one row for each kind of work.**
 
-Lune Core Theme makes a busy session easier to read. Scan tool activity in a few rows, open the output you need, and see file changes side by side. Ten palettes, dark and light, carry one set of colors from the header through the whole conversation: seven moonlit ones and three in the style of Claude Code, Cursor and Codex.
+Core Theme likes few words. It turns the work between two replies into rows such as `Read 3 files`, keeps edits under their own heading, and opens a row to its calls, output or diff when you ask. Ten palettes, dark and light, carry one set of colors from the header through the whole conversation: seven moonlit ones and three in the style of Claude Code, Cursor and Codex.
+
+It does not repaint your terminal uninvited: the theme is off until you turn it on.
 
 ## Quick start
 
@@ -36,25 +38,25 @@ Open `/lune-core-settings core-theme` and turn **Core theme** on in the **Theme*
 
 ## Rich diffs
 
-![Lune Core Theme split diff](docs/theme-diff.png)
+![An edit opened in the transcript: removed lines in red and added lines in green, with syntax highlighting and the changed words marked](docs/theme-diff.png)
 
 Choose automatic, split or unified diffs in the Theme tab. Tune indicators, wrapping and preview limits, or leave selected tools with their native renderers.
 
 ## Palettes
 
-| Dark                                                                      | Light                                                                        | Aurora                                                                          |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [![Dark](docs/palettes/pi-core-dark.png)](docs/palettes/pi-core-dark.png) | [![Light](docs/palettes/pi-core-light.png)](docs/palettes/pi-core-light.png) | [![Aurora](docs/palettes/pi-core-aurora.png)](docs/palettes/pi-core-aurora.png) |
+| Night                                                                      | Day                                                                        | Aurora                                                                          | Eclipse                                                                            |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [![Night](docs/palettes/pi-core-dark.png)](docs/palettes/pi-core-dark.png) | [![Day](docs/palettes/pi-core-light.png)](docs/palettes/pi-core-light.png) | [![Aurora](docs/palettes/pi-core-aurora.png)](docs/palettes/pi-core-aurora.png) | [![Eclipse](docs/palettes/pi-core-eclipse.png)](docs/palettes/pi-core-eclipse.png) |
 
-| Eclipse                                                                            | Nebula                                                                          | Dawn                                                                      |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [![Eclipse](docs/palettes/pi-core-eclipse.png)](docs/palettes/pi-core-eclipse.png) | [![Nebula](docs/palettes/pi-core-nebula.png)](docs/palettes/pi-core-nebula.png) | [![Dawn](docs/palettes/pi-core-dawn.png)](docs/palettes/pi-core-dawn.png) |
+| Nebula                                                                          | Dawn                                                                      | Mist                                                                      |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [![Nebula](docs/palettes/pi-core-nebula.png)](docs/palettes/pi-core-nebula.png) | [![Dawn](docs/palettes/pi-core-dawn.png)](docs/palettes/pi-core-dawn.png) | [![Mist](docs/palettes/pi-core-mist.png)](docs/palettes/pi-core-mist.png) |
 
-| Mist                                                                      |
-| ------------------------------------------------------------------------- |
-| [![Mist](docs/palettes/pi-core-mist.png)](docs/palettes/pi-core-mist.png) |
+| Claude Code                                                                                    | Cursor                                                                          | Codex                                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [![Claude Code](docs/palettes/pi-core-claude-code.png)](docs/palettes/pi-core-claude-code.png) | [![Cursor](docs/palettes/pi-core-cursor.png)](docs/palettes/pi-core-cursor.png) | [![Codex](docs/palettes/pi-core-codex.png)](docs/palettes/pi-core-codex.png) |
 
-These screenshots show actual Pi sessions in Ghostty, with each palette enabled from startup and **Palette background** on. The Claude Code, Cursor and Codex styles are not pictured yet.
+Each picture shows a real Pi session that started with this palette and with **Palette background** on.
 
 Choose a palette in the Theme tab, or **Inherit Pi theme** to keep your current one:
 
@@ -75,11 +77,11 @@ Each palette tints the crescent and thinking levels along its own gradient and k
 
 The interface follows the same design language in every palette. User prompts open the turn as `╭─ YOU ❯` with the time they were sent, beside a rail that fades from the accent color to grey, and stay at the top of the fullscreen view while their turn is on screen. Each assistant turn connects thinking, tools, groups and diffs along a vertical Lunar Spine (`◐` → `│` → `╰─`) into indented replies. Open cards sit on the raised surface inside the spine, and a hovered row or hint on the active surface, in body text. Cards right-align their metadata and `[+] more` / `[-] less` disclosure hints. The `Thinking` header animates with the active theme's accent color while streaming and uses that color when thinking ends. Individual call rows signal status through their leading mark alone while group headers summarize `N failed` and `N waiting`, input and output sections are uppercase labels with a hairline rule, and the rounded composer frame (`╭─╮` / `│ ❯ │`) joins seamlessly with Lune Dock when active. Turn **Palette background** on to paint the terminal background and default text in the palette's colors, so a light palette stays light on a dark terminal profile and the other way around; left off, the palette keeps your terminal's colors.
 
-![Lune Core Theme light palette](docs/theme-light.png)
-
 Turning **Core theme** off restores Pi's native header, tool rendering, preceding palette and terminal colors.
 
 ## Theme settings
+
+![The Theme tab of the Lune settings, with a small preview of the header](docs/theme-settings.png)
 
 The Theme tab groups options under **Style**, **Diff** and **UI**. Choose a narrative row per kind of action, the legacy individual cards or native tools; adjust preview sizes and diff layouts; and select the palette you want.
 
@@ -94,7 +96,6 @@ npm install
 COLORTERM=truecolor npm test
 npm run typecheck
 npm run dev
-npm run docs:images # regenerate docs/*.svg + docs/*.png (needs rsvg-convert)
 ```
 
 ## License

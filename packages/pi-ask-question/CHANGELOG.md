@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Lune tool cards for the question tools.** `ask_user_questions` and `withdraw_user_questions`

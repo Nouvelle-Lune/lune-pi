@@ -17,6 +17,8 @@ import {
     createGrepToolDefinition,
     createLsToolDefinition,
     createPowerShellToolDefinition,
+    BashExecutionComponent,
+    BranchSummaryMessageComponent,
     type ExtensionAPI,
     type ExtensionContext,
     type ExtensionToolContext,
@@ -5519,6 +5521,288 @@ test("a notice after the turn closed keeps a blank gap above it and no rail", (t
     assert.doesNotMatch(added.join("\n"), /[│╭╰]/);
 });
 
+/** The whole transcript, without disclosure hints or the width of gaps and rules. */
+const spineRows = (runtime: TurnFixture) =>
+    trimmed(runtime).map((row) =>
+        row
+            .replace(` ${SHOW_MORE}`, "")
+            .trimEnd()
+            .replace(/ {2,}/g, "  ")
+            .replace(/─{4,}/g, "────"),
+    );
+/** A turn that worked and replied, so a notice added next arrives after it closed. */
+const closedTurn = (t: TestContext) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addAssistant(runtime, turnMessage([{ type: "text", text: "All done." }], "stop"));
+    return { runtime, clock };
+};
+const addReply = (runtime: TurnFixture) =>
+    addAssistant(runtime, turnMessage([{ type: "text", text: "Fine." }], "stop"));
+const TOLD_ROW = " ● Finished 1 shell  npm test";
+const WORKED_ROWS = ["", " ◐ Thought for 1.0s  plan", " ● Ran 1 command  a"];
+const CLOSED_ROWS = [...WORKED_ROWS, " ╰─━──── 1 call", "  All done."];
+/** The same turn once it goes on: its reply stands on the rail and no closing row is left above. */
+const REOPENED_ROWS = [...WORKED_ROWS, " │", " │ All done.", " │"];
+
+test("a notice the agent answers reopens the closed turn, which only the last reply closes", async (t) => {
+    const cases: {
+        name: string;
+        notices?: string[];
+        follow: (turn: ReturnType<typeof closedTurn>) => void;
+        expected: string[];
+    }[] = [
+        {
+            name: "with a thought and a call",
+            follow: ({ runtime, clock }) => {
+                addStep(runtime, clock, { thought: "look", command: "b", elapsed: 900 });
+                addReply(runtime);
+            },
+            expected: [
+                TOLD_ROW,
+                " │",
+                " ✻ Thought for 0.9s  look",
+                " ● Ran 1 command  b",
+                " ╰─━━──── 2 calls",
+                "  Fine.",
+            ],
+        },
+        {
+            name: "with text only",
+            follow: ({ runtime }) => void addReply(runtime),
+            expected: [TOLD_ROW, " ╰─━──── 1 call", "  Fine."],
+        },
+        {
+            name: "with a message that only calls a tool",
+            follow: ({ runtime }) => {
+                addCalling(runtime, ["bash"]);
+                runtime.add("bash", { command: "b" }, undefined, false);
+                addReply(runtime);
+            },
+            expected: [TOLD_ROW, " ● Ran 1 command  b", " ╰─━━──── 2 calls", "  Fine."],
+        },
+        {
+            name: "for several notices at once",
+            notices: ["npm test", "npm run lint"],
+            follow: ({ runtime }) => void addReply(runtime),
+            expected: [TOLD_ROW, " ● Finished 1 shell  npm run lint", " ╰─━──── 1 call", "  Fine."],
+        },
+    ];
+    for (const { name, notices = ["npm test"], follow, expected } of cases)
+        await t.test(name, (t) => {
+            const turn = closedTurn(t);
+            for (const entry of notices) addNotice(turn.runtime, [entry]);
+            // Rendered before the answer, as on screen, so the closed turn has to be redrawn.
+            spineRows(turn.runtime);
+            follow(turn);
+            const actual = spineRows(turn.runtime);
+            assert.deepEqual(actual, [...REOPENED_ROWS, ...expected]);
+        });
+});
+
+for (const entries of [["npm test"], ["npm test", "npm run lint"]]) {
+    test(`${entries.length} unanswered notice(s) leave the closed turn as it was`, (t) => {
+        const { runtime } = closedTurn(t);
+        for (const entry of entries) addNotice(runtime, [entry]);
+        const actual = spineRows(runtime);
+        assert.deepEqual(actual.slice(0, CLOSED_ROWS.length), CLOSED_ROWS);
+        const below = actual.slice(CLOSED_ROWS.length).filter((row) => row !== "");
+        const expected = entries.map((entry) => ` ● Finished 1 shell  ${entry}`);
+        assert.deepEqual(below, expected);
+    });
+}
+
+for (const stopReason of ["aborted", "error"]) {
+    test(`a turn cut off by "${stopReason}" goes on when a notice wakes the agent`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+        addAssistant(runtime, turnMessage([{ type: "text", text: "Partial" }], stopReason));
+        addNotice(runtime);
+        addStep(runtime, clock, { thought: "look", command: "b", elapsed: 900 });
+        addReply(runtime);
+        const actual = spineRows(runtime);
+        assert.doesNotMatch(actual.join("\n"), /╭─●/);
+        const notice = actual.indexOf(TOLD_ROW);
+        assert.equal(actual[notice - 1], " │", actual.join("\n"));
+        const expected = [
+            TOLD_ROW,
+            " │",
+            " ✻ Thought for 0.9s  look",
+            " ● Ran 1 command  b",
+            " ╰─━━──── 2 calls",
+            "  Fine.",
+        ];
+        assert.deepEqual(actual.slice(notice), expected);
+        assert.equal(footRows(actual).length, 1, actual.join("\n"));
+    });
+}
+
+test("a second notice the agent answers reopens the turn again", (t) => {
+    const { runtime } = closedTurn(t);
+    addNotice(runtime);
+    addReply(runtime);
+    addNotice(runtime, ["npm run lint"]);
+    addReply(runtime);
+    const actual = spineRows(runtime);
+    const expected = [
+        ...REOPENED_ROWS,
+        TOLD_ROW,
+        " │",
+        " │ Fine.",
+        " │",
+        " ● Finished 1 shell  npm run lint",
+        " ╰─━──── 1 call",
+        "  Fine.",
+    ];
+    assert.deepEqual(actual, expected);
+});
+
+test("a reopened turn counts its working time without the wait for the notice", (t) => {
+    const runtime = fixture(t, "narrative");
+    addUser(runtime);
+    const opening = addCalling(runtime, ["bash"]);
+    runtime.add("bash", { command: "a" }, undefined, false);
+    /** A reply `at` ms after the turn opened, which took a second to write. */
+    const replyAt = (at: number) => {
+        const reply = replyTo(opening);
+        reply.timestamp = opening.timestamp + at;
+        reply.durationMs = 1000;
+        return addAssistant(runtime, reply);
+    };
+    replyAt(3000);
+    addNotice(runtime);
+    replyAt(60_000);
+    const actual = footRows(spineRows(runtime));
+    // Four seconds up to the first reply and one for the second.
+    const expected = [" ╰─━──── 1 call · 5.0s"];
+    assert.deepEqual(actual, expected);
+});
+
+for (const status of ["failed", "done"] as const) {
+    for (const source of ["a background shell", "an agent with its own id"] as const) {
+        test(`a notice reporting ${source} ${status} after the reply ${status === "failed" ? "marks" : "leaves"} the call that started it`, (t) => {
+            const runtime = fixture(t, "narrative");
+            t.after(
+                registerToolPresenters({
+                    lune_spawn: {
+                        version: 1,
+                        presentHeading: () => ({
+                            summary: "review",
+                            subjects: [{ id: "agent-1", label: "review" }],
+                        }),
+                    },
+                }),
+            );
+            addUser(runtime);
+            const shell = source === "a background shell";
+            const name = shell ? "bash" : "lune_spawn";
+            const opening = addCalling(runtime, [name]);
+            const args = shell ? { command: "sleep 9", mode: "background" } : {};
+            const card = runtime.add(name, args, undefined, false);
+            const { toolCallId } = card as unknown as { toolCallId: string };
+            addAssistant(runtime, replyTo(opening));
+            addNotice(runtime, [""], shell ? toolCallId : "agent-1", status);
+            addReply(runtime);
+            const actual = footRows(spineRows(runtime));
+            const told = status === "failed" ? "1 call · 1 failed" : "1 call";
+            assert.deepEqual(actual, [` ╰─━──── ${told}`]);
+        });
+    }
+}
+
+test("a notice with no turn to go on with starts its own spine", async (t) => {
+    const cases: { name: string; before: (runtime: TurnFixture) => void }[] = [
+        { name: "first in the session", before: () => {} },
+        {
+            name: "after a voice closed the work",
+            before: (runtime) => {
+                addCalling(runtime, ["bash"]);
+                runtime.add("bash", { command: "a" }, undefined, false);
+                addVoice(runtime, WAITING);
+            },
+        },
+    ];
+    for (const { name, before } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            before(runtime);
+            const above = spineRows(runtime);
+            addNotice(runtime);
+            addStep(runtime, clock, { thought: "look", command: "b", elapsed: 900 });
+            addReply(runtime);
+            const actual = spineRows(runtime);
+            const expected = [
+                ...above,
+                "",
+                " ╭─● Finished 1 shell  npm test",
+                " │",
+                " ◐ Thought for 0.9s  look",
+                " ● Ran 1 command  b",
+                " ╰─━──── 1 call",
+                "  Fine.",
+            ];
+            assert.deepEqual(actual, expected);
+        });
+});
+
+test("a notice right under a user message carries its rail into the reply", (t) => {
+    const { runtime } = closedTurn(t);
+    addUser(runtime);
+    addNotice(runtime);
+    addReply(runtime);
+    const actual = spineRows(runtime);
+    const asked = actual.findIndex((row) => row.startsWith(" ╭─ YOU"));
+    assert.ok(asked >= 0, actual.join("\n"));
+    const expected = [TOLD_ROW, " │", " ◐ Fine."];
+    assert.deepEqual(actual.slice(asked + 1), expected);
+});
+
+test("an open notice in a reopened turn hangs its box from the rail", (t) => {
+    const { runtime } = closedTurn(t);
+    const notice = addNotice(runtime);
+    clickLabel(notice, SHOW_MORE);
+    const alone = spineRows(runtime).slice(CLOSED_ROWS.length + 1);
+    assert.ok(alone.length > 1, "the box is open");
+    for (const row of alone) assert.match(row, /^│ /);
+
+    addReply(runtime);
+    const actual = spineRows(runtime);
+    const box = actual.slice(REOPENED_ROWS.length, -2);
+    assert.equal(box.length, alone.length, actual.join("\n"));
+    for (const row of box) assert.match(row, /^ │ │ /);
+    assert.deepEqual(actual.slice(-2), [" ╰─━──── 1 call", "  Fine."]);
+});
+
+test("an open notice that starts its own spine turns its box into the rail", (t) => {
+    const runtime = fixture(t, "narrative");
+    const notice = addNotice(runtime);
+    clickLabel(notice, SHOW_MORE);
+    addReply(runtime);
+    const actual = spineRows(runtime);
+    const box = actual.slice(
+        actual.findIndex((row) => row !== ""),
+        actual.indexOf(" ◐ Fine."),
+    );
+    assert.match(box[0]!, /^ ╭ │ /);
+    for (const row of box.slice(1, -1)) assert.match(row, /^ │ │ /);
+    assert.equal(box.at(-1), " │", actual.join("\n"));
+});
+
+test("a notice followed by a new user message leaves the closed turn as it was", (t) => {
+    const { runtime } = closedTurn(t);
+    addNotice(runtime);
+    addUser(runtime);
+    const actual = spineRows(runtime);
+    const asked = actual.findIndex((row) => row.startsWith(" ╭─ YOU"));
+    assert.ok(asked >= 0, actual.join("\n"));
+    const above = actual.slice(0, asked);
+    while (above.at(-1) === "") above.pop();
+    assert.deepEqual(above, [...CLOSED_ROWS, "", TOLD_ROW]);
+});
+
 /** Two commands with a notice between them, all inside one open turn. */
 const noticeRound = (t: TestContext) => {
     const runtime = fixture(t, "narrative");
@@ -7037,4 +7321,431 @@ test("a voice another extension got wrong neither throws nor breaks its rows", (
                 assert.ok(!row.includes("\x1b[9m") && !row.includes("example.invalid"), row);
             }
     }
+});
+
+// ---------------------------------------------------------------------------------------------
+// The line of a turn past whatever stands between two of its rows
+// ---------------------------------------------------------------------------------------------
+/** A rail or a mark in column 1, with column 0 left blank. */
+const ON_LINE = /^ [│╭├╰◐◓◑◒✻●✕○◇]/;
+/** One turn's box, from the user's row to its closing row, holds one unbroken line. */
+const assertOneBox = (rows: readonly string[], holds: readonly string[]) => {
+    const shown = rows.join("\n");
+    const opener = rows.findIndex((row) => row.startsWith(" ╭─ YOU"));
+    const foot = rows.findIndex((row) => row.startsWith(" ╰─"));
+    assert.ok(opener >= 0 && foot > opener, shown);
+    assert.equal(footRows(rows).length, 1, shown);
+    const box = rows.slice(opener, foot + 1);
+    for (const row of box) assert.match(row, ON_LINE, shown);
+    for (const text of holds) assert.ok(box.join("\n").includes(text), `${text}\n${shown}`);
+    const after = rows.slice(foot + 1).filter((row) => row.trim() !== "");
+    assert.deepEqual(
+        after.map((row) => row.trim()),
+        ["Fine."],
+        shown,
+    );
+};
+/** Pi's status line: a spacer and one line of text, outside every message. */
+const addStatus = (runtime: TurnFixture, text = "Status line") => {
+    runtime.chat.addChild(new Spacer(1));
+    const status = new Text(text, 1, 0);
+    runtime.chat.addChild(status);
+    return status;
+};
+/** A custom message of another extension, which Core Theme is told nothing about. */
+const addForeignCard = (runtime: TurnFixture) => {
+    const card = new CustomMessageComponent(noticeMessage("other"));
+    runtime.chat.addChild(card);
+    return card;
+};
+/** A message that only failed: no content, just Pi's error row. */
+const addFailure = (runtime: TurnFixture) => {
+    const message = turnMessage([], "error");
+    message.errorMessage = "overloaded";
+    addAssistant(runtime, message);
+};
+
+test("the line of a turn runs past everything between two of its rows", async (t) => {
+    type Turn = { runtime: TurnFixture; work: (command: string) => void };
+    const cases: { name: string; build: (turn: Turn) => void; holds: string[] }[] = [
+        {
+            name: "a status line in the middle of the work",
+            build: ({ runtime, work }) => {
+                work("a");
+                addStatus(runtime);
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["Status line"],
+        },
+        {
+            name: "a status line after a closed reply",
+            build: ({ runtime, work }) => {
+                work("a");
+                addAssistant(runtime, turnMessage([{ type: "text", text: "Done." }], "stop"));
+                addStatus(runtime);
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["Done.", "Status line"],
+        },
+        {
+            name: "Pi's bash execution",
+            build: ({ runtime, work }) => {
+                work("a");
+                const bash = new BashExecutionComponent("make all", runtime.tui as never);
+                bash.setComplete(0, false);
+                runtime.chat.addChild(bash);
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["make all"],
+        },
+        {
+            name: "a custom message of another extension",
+            build: ({ runtime, work }) => {
+                work("a");
+                addForeignCard(runtime);
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["notice text"],
+        },
+        {
+            name: "a failed message right after the user's",
+            build: ({ runtime, work }) => {
+                addFailure(runtime);
+                work("a");
+                addReply(runtime);
+            },
+            holds: ["overloaded"],
+        },
+        {
+            name: "a failed message in the middle of the work",
+            build: ({ runtime, work }) => {
+                work("a");
+                addFailure(runtime);
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["overloaded"],
+        },
+        {
+            name: "half an answer that failed, then a retry",
+            build: ({ runtime, work }) => {
+                work("a");
+                addAssistant(runtime, turnMessage([{ type: "text", text: "Half" }], "error"));
+                addReply(runtime);
+            },
+            holds: ["Half"],
+        },
+        {
+            name: "an aborted reply, then a notice",
+            build: ({ runtime, work }) => {
+                work("a");
+                addAssistant(runtime, turnMessage([{ type: "text", text: "Half" }], "aborted"));
+                addNotice(runtime);
+                addReply(runtime);
+            },
+            holds: ["Half", "npm test"],
+        },
+        {
+            name: "a reply, then more work nothing told of",
+            build: ({ runtime, work }) => {
+                work("a");
+                addAssistant(runtime, turnMessage([{ type: "text", text: "Done." }], "stop"));
+                work("b");
+                addReply(runtime);
+            },
+            holds: ["Done."],
+        },
+        {
+            name: "a notice before the agent's first message",
+            build: ({ runtime, work }) => {
+                addNotice(runtime);
+                work("a");
+                addReply(runtime);
+            },
+            holds: ["npm test"],
+        },
+        {
+            name: "two notices before the agent's first message",
+            build: ({ runtime, work }) => {
+                addNotice(runtime);
+                addNotice(runtime, ["npm run lint"]);
+                work("a");
+                addReply(runtime);
+            },
+            holds: ["npm test", "npm run lint"],
+        },
+        {
+            name: "an entry Pi splices in before a message under way",
+            build: ({ runtime, work }) => {
+                work("a");
+                const message = turnMessage([{ type: "text", text: "Fine." }], "stop");
+                const reply = addAssistant(runtime, message);
+                const { children } = runtime.chat;
+                children.splice(children.indexOf(reply), 0, new Text("Extension entry", 1, 0));
+                reply.updateContent(message);
+            },
+            holds: ["Extension entry"],
+        },
+    ];
+    for (const { name, build, holds } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            const work = (command: string) =>
+                void addStep(runtime, clock, { thought: "next", command, elapsed: 1000 });
+            build({ runtime, work });
+            for (const width of [120, 40]) {
+                const actual = lines(runtime.chat, width);
+                for (const row of actual) assert.ok(visibleWidth(row) <= width, `${width}: ${row}`);
+                // A narrow row may wrap what a case looks for, so only the wide one is searched.
+                assertOneBox(actual, width === 120 ? holds : []);
+            }
+        });
+});
+
+for (const boundary of ["a branch summary", "a closing voice"] as const) {
+    test(`${boundary} ends the box, so work after it does not join the turn above`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        addUser(runtime);
+        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+        addReply(runtime);
+        if (boundary === "a closing voice") addVoice(runtime, WAITING);
+        else
+            runtime.chat.addChild(
+                new BranchSummaryMessageComponent(
+                    { role: "branchSummary", summary: "left", fromId: "a", timestamp: 1 },
+                    getMarkdownTheme(),
+                ),
+            );
+        const above = lines(runtime.chat);
+        addStep(runtime, clock, { thought: "look", command: "b", elapsed: 900 });
+        addReply(runtime);
+        const actual = lines(runtime.chat);
+        assert.deepEqual(actual.slice(0, above.length), above, "the turn above stays closed");
+        const feet = footRows(actual.map((row) => row.trimEnd()));
+        assert.ok(feet.at(-1)!.endsWith(" 1 call"), actual.join("\n"));
+        assert.match(actual[above.length]!, /^ *$| ╭/, actual.join("\n"));
+    });
+}
+
+/** A component of another extension that fills the width it gets and notes what reaches it. */
+class Foreign implements Component {
+    readonly widths: number[] = [];
+    readonly events: { x: number; width: number }[] = [];
+    private readonly rows: readonly string[] | undefined;
+    constructor(rows?: readonly string[]) {
+        this.rows = rows;
+    }
+    invalidate() {}
+    render(width: number): string[] {
+        this.widths.push(width);
+        return this.rows ? [...this.rows] : ["=".repeat(width)];
+    }
+    handleMouse({ x, width }: TuiMouseEvent) {
+        this.events.push({ x, width });
+        return undefined;
+    }
+}
+/** A user message and one call, so what is added next stands inside an open turn. */
+const openTurn = (t: TestContext) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addUser(runtime);
+    const work = (command: string) =>
+        void addStep(runtime, clock, { thought: "next", command, elapsed: 1000 });
+    work("a");
+    return { runtime, work };
+};
+const add = <Value extends Component>(runtime: TurnFixture, component: Value) => {
+    runtime.chat.addChild(component);
+    return component;
+};
+
+test("what follows the last reply stays outside the box at full width", (t) => {
+    const { runtime } = openTurn(t);
+    addReply(runtime);
+    const before = lines(runtime.chat);
+    const status = new Text("Status line", 1, 0);
+    const card = new CustomMessageComponent(noticeMessage("other"));
+    const probe = new Foreign();
+    const expected = [status, card, probe].flatMap((component) => lines(component));
+    for (const component of [status, card, probe]) add(runtime, component);
+    const actual = lines(runtime.chat);
+    assert.deepEqual(actual, [...before, ...expected]);
+    assert.equal(probe.widths.at(-1), 120);
+});
+
+for (const inside of [true, false]) {
+    test(`a clickable component ${inside ? "moved aside by the line" : "outside a turn"} gets the mouse relative to itself`, (t) => {
+        const { runtime, work } = openTurn(t);
+        if (!inside) addReply(runtime);
+        const probe = add(runtime, new Foreign());
+        if (inside) work("b");
+        lines(runtime.chat);
+        click(probe, 0, 10);
+        const actual = { rendered: probe.widths.at(-1), event: probe.events.at(-1) };
+        const expected = inside
+            ? { rendered: 117, event: { x: 7, width: 117 } }
+            : { rendered: 120, event: { x: 10, width: 120 } };
+        assert.deepEqual(actual, expected);
+    });
+}
+
+const KITTY_ROW = "\x1b_Gf=100,a=T;iVBORw0KGgo=\x1b\\";
+const ITERM_ROW = "\x1b]1337;File=inline=1:iVBORw0KGgo=\x07";
+
+test("a picture row keeps its whole sequence, behind the rail or in its own place", (t) => {
+    const { runtime, work } = openTurn(t);
+    const aside = add(runtime, new Foreign([KITTY_ROW, ITERM_ROW]));
+    // An assistant message sits on the line itself; this one draws pictures from the gutter on.
+    const seated = assistantOf([{ type: "text", text: "picture" }]);
+    seated.render = () => [KITTY_ROW, ITERM_ROW];
+    add(runtime, seated);
+    work("b");
+    const rail = spineRail(runtime.theme);
+    const actual = { aside: aside.render(120), seated: seated.render(120) };
+    const expected = {
+        aside: [rail + KITTY_ROW, rail + ITERM_ROW],
+        seated: [KITTY_ROW, ITERM_ROW],
+    };
+    assert.deepEqual(actual, expected);
+});
+
+test("a frozen component between two pieces of work draws by itself", (t) => {
+    const { runtime, work } = openTurn(t);
+    const frozen = Object.freeze(new Foreign(["frozen row"]));
+    add(runtime, frozen);
+    work("b");
+    const rows = lines(runtime.chat);
+    assert.ok(rows.includes("frozen row"), rows.join("\n"));
+    assert.equal(frozen.widths.at(-1), 120);
+});
+
+test("disposing gives every passed component its own drawing back, and a new mount draws the line again", async (t) => {
+    const { runtime, work } = openTurn(t);
+    const status = addStatus(runtime);
+    const probe = add(runtime, new Foreign(["probe row"]));
+    const patched = new Foreign();
+    const ownRender = () => ["own row"];
+    patched.render = ownRender;
+    add(runtime, patched);
+    work("b");
+    addReply(runtime);
+    const drawn = lines(runtime.chat);
+    for (const text of ["Status line", "probe row", "own row"])
+        assert.ok(drawn.find((row) => row.includes(text))!.startsWith(" │ "), drawn.join("\n"));
+
+    runtime.mounted.dispose();
+
+    for (const component of [status, probe]) {
+        assert.equal(Object.hasOwn(component, "render"), false);
+        assert.equal(Object.hasOwn(component, "handleMouse"), false);
+    }
+    assert.equal(patched.render, ownRender);
+    assert.equal(Object.hasOwn(patched, "handleMouse"), false);
+    assert.doesNotMatch(lines(runtime.chat).join("\n"), /[╭│╰]/);
+
+    await remount(t, runtime);
+    const again = lines(runtime.chat);
+    for (const text of ["Status line", "probe row", "own row"])
+        assert.ok(again.find((row) => row.includes(text))!.startsWith(" │ "), again.join("\n"));
+});
+
+test('switching to "on" takes the rails off foreign components and switching back returns them', async (t) => {
+    const { runtime, work } = openTurn(t);
+    const status = addStatus(runtime);
+    const probe = add(runtime, new Foreign(["probe row"]));
+    work("b");
+    addReply(runtime);
+    const foreign = () => [status, probe].map((component) => lines(component)[0]!.trimEnd());
+    const narrative = [" │  Status line", " │ probe row"];
+    assert.deepEqual(foreign(), narrative);
+    await switchMode(runtime, runtime.mounted, "on");
+    assert.deepEqual(foreign(), [" Status line", "probe row"]);
+    await switchMode(runtime, runtime.mounted, "narrative");
+    assert.deepEqual(foreign(), narrative);
+});
+
+test("a passed component returns the same rows until it draws new ones", (t) => {
+    const { runtime, work } = openTurn(t);
+    const status = addStatus(runtime);
+    work("b");
+    const first = status.render(120);
+    assert.ok(stripVTControlCharacters(first[0]!).startsWith(" │ "), first[0]);
+    assert.equal(status.render(120), first);
+});
+
+const trimmedLines = (component: Component, width = 120) =>
+    lines(component, width).map((row) => row.trimEnd());
+
+test("what has nothing below it yet stands beside the line only while the agent works", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addUser(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const added = [new Spacer(1), addStatus(runtime), addForeignCard(runtime)];
+    /** The rows the status and the card draw by themselves. */
+    const alone = (width: number) =>
+        [
+            added[0]!,
+            new Text("Status line", 1, 0),
+            new CustomMessageComponent(noticeMessage("other")),
+        ].flatMap((component) => trimmedLines(component, width));
+    const beside = alone(117).map((row) => ` │ ${row}`.trimEnd());
+    const running = trimmedLines(runtime.chat).slice(-beside.length);
+    assert.deepEqual(running, beside);
+
+    runtime.emit("agent_end", {});
+
+    const expected = alone(120);
+    const stopped = trimmedLines(runtime.chat).slice(-expected.length);
+    assert.deepEqual(stopped, expected);
+});
+
+/** A bash call the user excluded from the theme, so Pi draws its own card. */
+const addExcluded = (runtime: TurnFixture) => {
+    setConfig({ ...config, excludeRenderers: ["bash"] });
+    addCalling(runtime, ["bash"]);
+    return runtime.add("bash", { command: "npm test" }, undefined, false);
+};
+/** The rows Pi's card draws by itself, whatever wraps the component. */
+const ownRows = (card: ToolExecutionComponent, width: number) =>
+    (Object.getPrototypeOf(card) as ToolExecutionComponent).render.call(card, width);
+
+for (const place of ["after other work", "right under the user message"] as const) {
+    test(`an excluded tool's card ${place} stands beside the line and stays there`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        addUser(runtime);
+        if (place === "after other work")
+            addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+        const card = addExcluded(runtime);
+        const rail = spineRail(runtime.theme);
+        const expected = ownRows(card, 117).map((row) => rail + row);
+        const last = card.render(120);
+        assert.deepEqual(last, expected);
+
+        addReply(runtime);
+
+        const followed = card.render(120);
+        assert.deepEqual(followed, expected);
+    });
+}
+
+test('an excluded tool\'s card is unchanged in the "on" display', (t) => {
+    const runtime = fixture(t, "on");
+    addUser(runtime);
+    const card = addExcluded(runtime);
+    const expected = ownRows(card, 120);
+    const actual = card.render(120);
+    assert.deepEqual(actual, expected);
+    addReply(runtime);
+    assert.deepEqual(card.render(120), expected);
 });

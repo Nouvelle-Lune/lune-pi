@@ -1,7 +1,9 @@
 import {
     AssistantMessageComponent,
     CustomMessageComponent,
+    SkillInvocationMessageComponent,
     ToolExecutionComponent,
+    UserMessageComponent,
     type ExtensionContext,
     type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
@@ -81,6 +83,7 @@ import {
     SPINE_GUTTER,
     SPINE_JOINS,
     SPINE_OPENS,
+    SPINE_STARTS,
     SpineConnector,
     spineEnd,
     SpineGap,
@@ -92,6 +95,7 @@ import {
     type VoiceSeat,
 } from "./spine.ts";
 import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import { holdLine, releaseLine, type SpineLineHost } from "./spine-line.ts";
 import { turnTrace, type TraceStage, type TurnWork } from "./turn-trace.ts";
 import { pinVoice, voiceRows } from "./voice.ts";
 
@@ -346,6 +350,7 @@ export function installTranscriptGroups(
         return call && callVoice(call);
     };
     spine.voiceOf = (component) => noticeVoice(component) ?? lastVoice(component);
+    spine.tells = (component) => !!hear(component);
     /**
      * Where the work ends that a call's voice closed: the call's round and the messages it runs
      * through. Undefined when the voice closed nothing, or the run went on after it.
@@ -1358,6 +1363,8 @@ export function installTranscriptGroups(
     /** Whether a notice stands on the rail of the turn it came in. */
     const seatedInside = (notice: Component) =>
         noticeVoice(notice)?.place === "opens" ? spine.joins(notice) : spine.role(notice).continued;
+    /** Whether a notice woke the agent again, below the reply its turn had ended with. */
+    const resumes = (notice: Component) => !!spine.role(notice).resumes;
     /** The row that ends the spine below a voice, with what the work above it came to. */
     const voiceFoot = (work: TurnWork, width: number) => {
         const palette = context.ui.theme;
@@ -1374,7 +1381,7 @@ export function installTranscriptGroups(
         const lead = continued ? SPINE_JOINS : SPINE_OPENS;
         const drew = (rows: number) => spine.drew(notice, rows);
         if (place !== "closes" || !continued)
-            return { lead, rail: continued || place === "opens", drew };
+            return { lead, rail: continued || place === "opens" || spine.runsOn(notice), drew };
         const at = siblingsOf(notice);
         const work = at && workOf(notice, at.siblings, at.at, at.at);
         return work
@@ -1390,20 +1397,36 @@ export function installTranscriptGroups(
             // A blank row like Pi's spacer, until the notice seats itself inside a turn.
             const gap = new SpineConnector(
                 () => context.ui.theme,
-                () => (active && noticeVoice(notice) && seatedInside(notice) ? "rail" : "blank"),
+                () =>
+                    active && seatedInside(notice) && (noticeVoice(notice) || resumes(notice))
+                        ? "rail"
+                        : "blank",
             );
             gap.collapse = () =>
                 active &&
                 narrative() &&
                 seats.has(notice) &&
                 seatedInside(notice) &&
-                !noticeVoice(notice);
-            gap.fade = () => (noticeVoice(notice)?.quiet ? undefined : BRANCH_FADE);
+                !noticeVoice(notice) &&
+                !resumes(notice);
+            gap.fade = () => {
+                const voice = noticeVoice(notice);
+                return voice && !voice.quiet ? BRANCH_FADE : undefined;
+            };
             notice.children[0] = gap;
         }
         const seat = voice && voiceSeat(notice, voice, continued, width);
+        const opens = !continued && spine.runsOn(notice);
+        if (opens) spine.drew(notice, 1);
         const draw = () => {
-            const slot: SpineSlot = { lead, continued, seated: false, nameOf, voice: seat };
+            const slot: SpineSlot = {
+                lead,
+                continued: continued || opens,
+                opens,
+                seated: false,
+                nameOf,
+                voice: seat,
+            };
             const lines: string[] = withSpineSlot(slot, () => baseNoticeRender.call(notice, width));
             return { slot, lines };
         };
@@ -1416,14 +1439,48 @@ export function installTranscriptGroups(
     const seatNotice = (notice: Container, width: number): string[] => {
         const teller = tellers.get(notice);
         if (teller && groups.has(teller) && teller.shows(notice)) return [];
-        const continued = seatedInside(notice);
-        return drawNotice(notice, width, continued ? spineRail(context.ui.theme) : " ");
+        const theme = context.ui.theme;
+        const lead = seatedInside(notice)
+            ? spineRail(theme)
+            : spine.runsOn(notice)
+              ? spineRail(theme, 1, SPINE_STARTS)
+              : " ";
+        return drawNotice(notice, width, lead);
     };
     const seatedNoticeRender = function (this: Container, width: number): string[] {
         if (!active || !narrative()) return baseNoticeRender.call(this, width);
         return seatNotice(this, width);
     };
     noticePrototype.render = seatedNoticeRender;
+    /** Whether a component draws its place on the spine, or leaves the gutter blank for the line. */
+    const seated = (component: Component) =>
+        component instanceof AssistantMessageComponent ||
+        component instanceof Spacer ||
+        component instanceof SpineConnector ||
+        component instanceof UserMessageComponent ||
+        component instanceof SkillInvocationMessageComponent ||
+        isToolGroup(component) ||
+        owned(component) ||
+        seats.has(component) ||
+        !!noticeVoice(component) ||
+        silent(component);
+    const line: SpineLineHost = {
+        theme: () => context.ui.theme,
+        passes: (component) => {
+            if (!active || !narrative()) return false;
+            const pass = spine.pass(component);
+            if (pass === "waiting") return turn.running();
+            return pass === "through" || (pass === "row" && !seated(component));
+        },
+        seated,
+        starts: (component) => {
+            if (component instanceof Spacer || spine.joins(component)) return false;
+            const { continued, asked } = spine.role(component);
+            return !continued && !asked;
+        },
+    };
+    /** How many children each container had when its turns were last followed. */
+    const synced = new WeakMap<Container, number>();
     const syncSpine = (parent: Container) => {
         if (
             parent instanceof ToolGroup ||
@@ -1432,7 +1489,9 @@ export function installTranscriptGroups(
         )
             return;
         spine.sync(parent, isToolGroup, groupable, narrative() ? turnEnds(parent) : undefined);
+        synced.set(parent, parent.children.length);
         parent.children.forEach((child, index) => {
+            if (spine.pass(child)) holdLine(child, line);
             const gap = parent.children[index - 1];
             if (!(gap instanceof Spacer) || gap instanceof SpineGap) return;
             const kind = () => {
@@ -1596,30 +1655,45 @@ export function installTranscriptGroups(
         let counted = true;
         let began: number | undefined;
         let ended: number | undefined;
+        // What the turn worked until each reply it went on after; the wait in between is no work.
+        const stretches: (number | undefined)[] = [];
+        const stretch = () => {
+            if (began === undefined) return;
+            stretches.push(ended === undefined ? undefined : ended - began);
+            began = undefined;
+        };
+        // A shell or agent that failed later marks the call that set it to work.
+        const report = ({ status, subjects = [] }: LedgerCall) => {
+            if (status !== "failed") return;
+            const step = steps.find((entry) => subjects.some(({ id }) => entry.ids.includes(id)));
+            if (step) step.failed = true;
+        };
         for (const sibling of siblings.slice(first, end)) {
-            if (sibling instanceof AssistantMessageComponent) {
+            if (sibling instanceof CustomMessageComponent) {
+                const heard = hear(sibling);
+                if (heard) activityCalls(context.ui.theme, heard.activity, nameOf).forEach(report);
+            } else if (sibling instanceof AssistantMessageComponent) {
                 const { lastMessage } = sibling as unknown as { lastMessage?: AssistantMessage };
                 if (!lastMessage) continue;
                 const { timestamp, durationMs } = lastMessage;
                 began ??= timestamp;
                 ended = durationMs === undefined ? undefined : timestamp + durationMs;
+                if (spine.runsOn(sibling)) stretch();
             } else if (sibling instanceof ToolGroup)
                 for (const { call, notice } of sibling.calls()) {
-                    const ids = (call.subjects ?? []).map(({ id }) => id);
                     if (notice) {
-                        // A shell or agent that failed later marks the call that set it to work.
-                        if (call.status !== "failed") continue;
-                        const step = steps.find((entry) =>
-                            ids.some((id) => entry.ids.includes(id)),
-                        );
-                        if (step) step.failed = true;
+                        report(call);
                         continue;
                     }
                     const work = call.stage ?? (call.background ? "run" : toolStage(call.name));
                     steps.push({
                         stage: call.phrase === SKILLS ? "skill" : work,
                         failed: call.status === "failed",
-                        ids,
+                        // A shell goes by the id of the call that started it.
+                        ids: [
+                            ...(call.id ? [call.id] : []),
+                            ...(call.subjects ?? []).map(({ id }) => id),
+                        ],
                     });
                     if (isFileEdit(baseName(call.name)) && call.status === "done") {
                         files.add(call.summary);
@@ -1640,11 +1714,16 @@ export function installTranscriptGroups(
             }
         }
         if (!steps.length) return undefined;
+        stretch();
         return {
             steps,
             files: files.size,
             lines: files.size && counted ? lines : undefined,
-            elapsedMs: began === undefined || ended === undefined ? undefined : ended - began,
+            elapsedMs: stretches.length
+                ? stretches.reduce((sum, ms) =>
+                      sum === undefined || ms === undefined ? undefined : sum + ms,
+                  )
+                : undefined,
         };
     };
     const installed = {
@@ -1698,6 +1777,16 @@ export function installTranscriptGroups(
     prototype.removeChild = installed.removeChild;
     prototype.clear = installed.clear;
     return {
+        /**
+         * Follows the turns again once a message shows something new. Pi also puts entries of
+         * extensions before a message under way, without a word to the container.
+         */
+        followMessage(component: Component) {
+            const parent = active ? spine.place(component)?.parent : undefined;
+            if (!parent || rebuilding) return;
+            if (spine.stale(component) || synced.get(parent) !== parent.children.length)
+                syncSpine(parent);
+        },
         /** Whether a narrative round above tells this message's live thought as its last row. */
         tellsThought(component: Component) {
             if (!crossable(component)) return false;
@@ -1783,7 +1872,10 @@ export function installTranscriptGroups(
         dispose() {
             active = false;
             spine.voiceOf = () => undefined;
+            spine.tells = () => false;
             ungroup();
+            // Once every row a round had taken in is back in its place.
+            walkTranscript(getTui(), releaseLine);
             if (toolPrototype.render === bridgedToolRender)
                 toolPrototype.render = originalToolRender;
             if (toolPrototype.handleMouse === liftedToolMouse)

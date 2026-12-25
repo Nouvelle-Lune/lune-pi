@@ -2,11 +2,13 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-shell-inspector.svg)](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-shell-inspector.svg)](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) [![license](https://img.shields.io/npm/l/@lune_99/pi-shell-inspector.svg)](https://github.com/Nouvelle-Lune/lune-pi/blob/main/packages/pi-shell-inspector/LICENSE)
 
-![Lune Shell Inspector preview](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-shell-inspector/assets/preview.png)
+![The Shell Inspector over a session: two running jobs on the left, and the live output of the selected one on the right](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-shell-inspector/assets/preview.png)
 
-**Managed background shells for [Pi](https://pi.dev), with a live dock and an interactive `/shell` inspector.**
+**The night watch for long commands in [Pi](https://pi.dev).**
 
-Lune Shell Inspector lets Pi keep long-running commands visible and manageable without changing the normal foreground `bash` experience. Commands that need an immediate result stay in the foreground; independent work can run in the background while the agent continues.
+Builds, checks and servers can take their time. Shell Inspector stays awake for them: they run in the background while the agent continues, `/shell` shows their live output, and the agent is told when one ends. Commands that need an immediate result stay in the foreground, with Pi's normal `bash` behavior.
+
+The watch ends with the session: when the Pi session shuts down, its running jobs are stopped.
 
 ## Quick start
 
@@ -50,6 +52,8 @@ Run this command in the foreground because I need the result before continuing.
 - **Follows the Pi session.** Shell state is restored with the active session branch, and running jobs are stopped when their owning Pi session shuts down.
 
 ## Moving a foreground command to the background
+
+![Animation: a command runs, the hint for Cmd+B appears, the command becomes a background shell, the agent goes on, and the result comes back](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/move-to-background.gif)
 
 A foreground `bash` call keeps the agent waiting until the command ends. Once a command has run for a few seconds, the dock shows `cmd+b to move to background`. Press `Cmd+B` and every running foreground command moves into a background shell:
 

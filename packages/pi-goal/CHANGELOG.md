@@ -4,6 +4,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Added
 
 - **Goals.** `/goal <objective>` keeps the agent working until it reports evidence that the goal is met, says that it needs you, or declares a wait. If it stops without one of these, Pi asks it to go on. `/goal edit`, `pause`, `resume` and `clear` control the goal, and `Esc` pauses it.

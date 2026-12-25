@@ -5,6 +5,8 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Antigravity sessions in `@` and `@@`.** Core now lists conversations of the Antigravity CLI

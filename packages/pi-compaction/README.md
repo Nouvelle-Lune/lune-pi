@@ -2,11 +2,11 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-compaction.svg)](https://www.npmjs.com/package/@lune_99/pi-compaction) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-compaction.svg)](https://www.npmjs.com/package/@lune_99/pi-compaction) [![license](https://img.shields.io/npm/l/@lune_99/pi-compaction.svg)](LICENSE)
 
-![Lune Compaction preview](docs/compaction-settings.png)
+![The Compaction tab of the Lune settings, here with the review of tool history turned on](docs/compaction-settings.png)
 
-**A model of your choice for [Pi](https://pi.dev) compaction, with optional tool-history review.**
+**The one who packs the bag when a [Pi](https://pi.dev) session gets long.**
 
-Lune Compaction lets summaries follow your session model or use a separate one. Turn on tool-history review to remove disposable output before summarizing, while Pi keeps its normal compaction workflow and session checkpoints.
+A long session has to travel lighter. Lune Compaction lets you choose the model that writes the summary: the one of your session or a separate one. Turn on the review of tool history, and it first leaves out output that is no longer useful, then tells you what it left out. Pi keeps its normal compaction workflow and session checkpoints.
 
 ## Quick start
 
@@ -57,9 +57,9 @@ Choose **Follow session model** to use the current model and effort. Selecting a
 
 ## Tool-history review
 
-An example review entry, collapsed and expanded:
+A review entry in the transcript, opened, above Pi's own compaction entry:
 
-![Lune Compaction review entry](docs/compaction-review.png)
+![The opened Tool review entry: the classifier model, 3 of 13 calls reviewed and removed, 10 protected, and the size before and after](docs/compaction-review.png)
 
 While the classifier and summary run, one row above the editor shows progress (including active summary retries); it disappears when the compaction ends. The result is saved as a transcript entry at the point of the compaction, after the retained messages; in the live session that is directly above Pi's compaction summary. It scrolls away with the conversation and is still there after a reload. Press `Ctrl+O` to expand it, as with tool output. Sizes are the characters of the messages entering the summary: `truncation` is what the 2,000-character cap on each tool result removed (matching Pi's `serializeConversation` limit), and `classifier` is what the classifier's decisions removed after that. Tier-1 soft compaction saves a compact `Soft compact` transcript entry recording the mode, masked/kept/protected counts and token reduction. Review and soft compaction never modify the raw on-disk tool transcript.
 
@@ -69,7 +69,6 @@ While the classifier and summary run, one row above the editor shows progress (i
 npm install
 npm test
 npm run typecheck
-npm run docs:images # regenerate docs/*.svg + docs/*.png (needs rsvg-convert)
 ```
 
 ## License
