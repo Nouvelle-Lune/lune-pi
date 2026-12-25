@@ -190,6 +190,7 @@ export function createThemeRendererHost(
                     tellsThought: groups.tellsThought,
                     leadsRound: groups.leadsRound,
                     turnWork: groups.turnWork,
+                    followMessage: groups.followMessage,
                 },
                 () => turnStart,
             );

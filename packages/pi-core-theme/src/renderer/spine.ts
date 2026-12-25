@@ -28,6 +28,8 @@ export const SPINE_INDENT = "   ";
 export const SPINE_OPENS = "╭─";
 export const SPINE_JOINS = "├─";
 export const SPINE_CLOSES = "╰─";
+/** Where the rail starts beside an open box, which has an edge of its own to stand clear of. */
+export const SPINE_STARTS = "╭";
 
 /** Opens a turn, in the place its rail starts from. */
 export const OPENING_MOON = "◐";
@@ -123,7 +125,8 @@ export class SpineGap extends Spacer {
     }
 }
 
-export type SpineProseMode = "standalone" | "rail" | "indented";
+/** `opening` words start the turn's spine and `standalone` ones are all there is to it. */
+export type SpineProseMode = "standalone" | "opening" | "rail" | "indented";
 
 /**
  * Wraps an assistant prose component to align with the Lunar Spine gutter while preserving
@@ -182,7 +185,7 @@ export class SpineProse implements Component {
         )
             return cached.rows;
         const first =
-            currentMode === "standalone"
+            currentMode === "standalone" || currentMode === "opening"
                 ? this.innerPad
                     ? ` ${theme.fg("accent", OPENING_MOON)}`
                     : spineMoon(theme)
@@ -192,7 +195,7 @@ export class SpineProse implements Component {
                       : spineRail(theme)
                   : " ".repeat(gutter);
         const rest =
-            currentMode === "rail"
+            currentMode === "rail" || currentMode === "opening"
                 ? this.innerPad
                     ? ` ${theme.fg("border", "│")}`
                     : spineRail(theme)
@@ -241,6 +244,8 @@ export interface SpineSlot {
     readonly lead: string;
     /** True when the notice arrives while a turn is still open. */
     readonly continued: boolean;
+    /** True when the notice starts a turn of its own, so its row turns into the rail below it. */
+    readonly opens?: boolean;
     /** Set by the surface that took the slot, so the notice drops Pi's gap above it. */
     seated: boolean;
     /** What the transcript calls the subject an entry reports on, once a call has named it. */
@@ -277,8 +282,10 @@ export function spineSlot(): SpineSlot | undefined {
 export interface SpineRole {
     /** True when an earlier thinking block or tool call in the same turn already opened the spine. */
     readonly continued: boolean;
-    /** The user message right above, whose rail runs down to this component. */
+    /** The user message or notice right above, whose rail runs down to this component. */
     readonly asked?: Component;
+    /** True for a notice that woke the agent again, so the turn above it goes on. */
+    readonly resumes?: boolean;
 }
 
 /** The thinking run heading a narrative turn: the turn's first thought, which tells the rest. */
@@ -322,6 +329,32 @@ function asks(component: Component): boolean {
     );
 }
 
+/** What the spine runs on to below a component that would end it: more work, or a closing voice. */
+type SpineWay = "work" | "voice";
+/**
+ * The line runs past a component to a row below it, waits for one while the agent works, or stops
+ * at a `row` of the turn, which it stands beside if that draws no mark of its own.
+ */
+type SpinePass = "through" | "waiting" | "row";
+
+/** What an assistant message shows, and whether its turn waits on more after it. */
+function shapeOf(component: AssistantMessageComponent) {
+    const { lastMessage: message, hasToolCalls } = component as unknown as {
+        lastMessage?: AssistantMessage;
+        hasToolCalls?: boolean;
+    };
+    const has = (type: string, shown: (block: AssistantMessage["content"][number]) => boolean) =>
+        message?.content.some((block) => block.type === type && shown(block)) ?? false;
+    const thinks = has("thinking", (block) => block.type === "thinking" && !!block.thinking.trim());
+    const says = has("text", (block) => block.type === "text" && !!block.text.trim());
+    const calls = !!hasToolCalls || has("toolCall", () => true);
+    const draws = thinks || says || calls;
+    return { thinks, says, draws, open: message ? !closesTurn(message) : calls };
+}
+
+/** Where a compaction or a branch took the place of the transcript above it. */
+const isSummary = (component: Component) => !!component.constructor?.name?.includes("Summary");
+
 /** Tracks opening vs continuation spine roles across a transcript container's children. */
 export class SpineTracker {
     private readonly roles = new WeakMap<Component, SpineRole>();
@@ -331,10 +364,14 @@ export class SpineTracker {
     private readonly skills = new WeakMap<Component, SkillInvocationMessageComponent>();
     private readonly words = new WeakMap<Component, UserMessageComponent>();
     private readonly places = new WeakMap<Component, { parent: Container; index: number }>();
-    private readonly runningOn = new WeakSet<Component>();
+    private readonly runningOn = new WeakMap<Component, SpineWay>();
+    private readonly passed = new WeakMap<Component, SpinePass>();
+    private readonly followed = new WeakMap<Component, string>();
     private version = 0;
     /** The voice a notice speaks with, or a round last did, in a transcript that tells voices. */
     voiceOf: (component: Component) => LuneVoice | undefined = () => undefined;
+    /** Whether a notice tells itself as a row on the spine, in a transcript that has such rows. */
+    tells: (component: Component) => boolean = () => false;
 
     get revision(): number {
         return this.version;
@@ -380,11 +417,32 @@ export class SpineTracker {
     }
 
     /**
-     * Whether a message that closed its turn has a voice right below it that says why the work
-     * stopped, so the spine runs on to that voice.
+     * Whether the spine runs on below a component that would end it by itself: a message that
+     * closed its turn, to whatever the agent did next, or a notice with no turn above it, to the
+     * work it woke the agent for.
      */
-    runsOn(message: Component): boolean {
-        return this.runningOn.has(message);
+    runsOn(component: Component): boolean {
+        return this.runningOn.has(component);
+    }
+
+    /** Whether a voice right below a message says why its work stopped. */
+    voicedBelow(message: Component): boolean {
+        return this.runningOn.get(message) === "voice";
+    }
+
+    /** How the line of a turn goes by a component, if it does. */
+    pass(component: Component): SpinePass | undefined {
+        return this.passed.get(component);
+    }
+
+    /** Whether a message now shows something other than when its turn was last followed. */
+    stale(component: Component): boolean {
+        const known = this.followed.get(component);
+        return (
+            known !== undefined &&
+            component instanceof AssistantMessageComponent &&
+            known !== JSON.stringify(shapeOf(component))
+        );
     }
 
     /** Whether the work below a component is what it asked for. */
@@ -454,7 +512,7 @@ export class SpineTracker {
                 this.version++;
             } else if (!(child instanceof Spacer) && !(child instanceof CustomMessageComponent)) {
                 lead = undefined;
-                if (child.constructor?.name?.includes("Summary")) open = false;
+                if (isSummary(child)) open = false;
             }
             const notice = child instanceof CustomMessageComponent;
             if (ends(child) || (notice && this.voiceOf(child)?.place === "closes")) {
@@ -464,6 +522,33 @@ export class SpineTracker {
         });
     }
 
+    /** What comes next in the turn of each component, if anything does before the turn ends. */
+    private below(
+        children: readonly Component[],
+        isTool: (component: Component) => boolean,
+    ): (SpineWay | undefined)[] {
+        const ways: (SpineWay | undefined)[] = [];
+        let way: SpineWay | undefined;
+        for (let index = children.length - 1; index >= 0; index--) {
+            const child = children[index]!;
+            ways[index] = way;
+            if (this.opensWork(child)) way = this.joins(child) ? "work" : undefined;
+            else if (isSummary(child)) way = undefined;
+            else if (this.voiceOf(child)?.place === "closes") way = "voice";
+            else if (isTool(child)) way = "work";
+            else if (child instanceof AssistantMessageComponent && shapeOf(child).draws)
+                way = "work";
+        }
+        return ways;
+    }
+
+    /**
+     * Finds what each component is to the turn it stands in. A turn runs from the message or voice
+     * that opens it to the next one: whatever the agent does in between goes on with it, in any
+     * order, and whatever else stands there is run past. Only a summary or a closing voice ends it
+     * earlier. Each row that goes on is linked to the one before it, and the line passes everything
+     * between the two.
+     */
     sync(
         parent: Container,
         isToolGroup: (component: Component) => boolean,
@@ -471,93 +556,123 @@ export class SpineTracker {
         ends: (component: Component) => boolean = () => false,
     ): boolean {
         this.follow(parent, (child) => isToolGroup(child) || inRound(child), ends);
+        const { children } = parent;
+        const isTool = (child: Component) =>
+            child instanceof ToolExecutionComponent || isToolGroup(child);
+        const below = this.below(children, isTool);
+        // Whether the agent showed work since the turn opened, so what comes next goes on with it.
         let inTurn = false;
-        // Whether the last turn row still waits on more: a notice arriving now sits inside it.
+        // Whether the last turn row still waits on more.
         let open = false;
-        // The user message or voice that came last, whose rail runs on into what follows it.
+        // The user message, voice or notice that came last, whose rail runs on into what follows it.
         let asked: Component | undefined;
-        // The message right above that closed its turn, which a voice may still go on from.
-        let closing: Component | undefined;
-        const goesOn = new Set<Component>();
+        // The messages since the last row that ended the turn, until another row shows they did not.
+        let closers: Component[] = [];
+        // Where the last row of the turn stands.
+        let last: number | undefined;
+        const goesOn = new Map<Component, SpineWay>();
+        const passes = new Map<Component, SpinePass>();
         let changed = false;
-        const assign = (child: Component, continued: boolean) => {
+        const assign = (child: Component, continued: boolean, resumes = false) => {
             const previous = this.roles.get(child);
-            if (previous?.continued !== continued || previous.asked !== asked) {
-                this.roles.set(child, { continued, asked });
+            if (
+                previous?.continued !== continued ||
+                previous.asked !== asked ||
+                !!previous.resumes !== resumes
+            ) {
+                this.roles.set(child, { continued, asked, resumes });
                 changed = true;
             }
-            asked = undefined;
         };
-        for (const child of parent.children) {
+        /** Makes a component the last row of the turn, on one line with the row before it. */
+        const link = (index: number, way: SpineWay = "work") => {
+            for (const message of closers) goesOn.set(message, way);
+            closers = [];
+            for (let at = last ?? index; at < index; at++) passes.set(children[at]!, "through");
+            last = index;
+        };
+        const end = () => {
+            inTurn = open = false;
+            asked = last = undefined;
+            closers = [];
+        };
+        /** Whether the turn has a last row that waits on the agent. */
+        const waits = () => last !== undefined && !closers.length && (open || !inTurn);
+        for (const [index, child] of children.entries()) {
             if (this.opensWork(child)) {
                 // A message that joins a turn steers it instead of opening one.
-                if (!this.joins(child)) {
-                    inTurn = false;
-                    open = false;
-                }
+                if (!this.joins(child)) end();
+                link(index);
                 asked = child;
-                closing = undefined;
                 continue;
             }
             if (child instanceof AssistantMessageComponent) {
-                const above = asked;
+                const shape = shapeOf(child);
+                this.followed.set(child, JSON.stringify(shape));
                 assign(child, inTurn);
-                const internal = child as unknown as {
-                    lastMessage?: AssistantMessage;
-                    hasToolCalls?: boolean;
-                };
-                const message = internal.lastMessage;
-                const hasThinking =
-                    message?.content.some(
-                        (block) => block.type === "thinking" && !!block.thinking.trim(),
-                    ) ?? false;
-                const hasTools =
-                    !!internal.hasToolCalls ||
-                    (message?.content.some((block) => block.type === "toolCall") ?? false);
-                const hasText =
-                    message?.content.some(
-                        (block) => block.type === "text" && !!block.text.trim(),
-                    ) ?? false;
-                if (hasThinking || hasTools) inTurn = true;
-                else if (hasText && !hasTools) inTurn = false;
-                open = message ? !closesTurn(message) : hasTools;
-                closing = open ? undefined : child;
-                // A message that only calls tools draws nothing, so its first call comes right
-                // under the user message.
-                if (hasTools && !hasThinking && !hasText) asked = above;
-                if (ends(child)) inTurn = open = false;
+                if (shape.draws) {
+                    link(index);
+                    inTurn = true;
+                }
+                open = shape.open;
+                // With no row above it, there is no line for a message that draws none to go on.
+                if (!open && last !== undefined) closers.push(child);
+                // A message that says nothing draws nothing, so what follows comes right under
+                // the user message.
+                if (shape.thinks || shape.says) asked = undefined;
+                if (ends(child)) end();
                 continue;
             }
-            if (child instanceof ToolExecutionComponent || isToolGroup(child)) {
+            if (isTool(child)) {
                 assign(child, inTurn);
-                inTurn = open = !ends(child);
-                closing = undefined;
-                if (open && this.voiceOf(child)) asked = child;
+                link(index);
+                passes.set(child, "row");
+                inTurn = open = true;
+                asked = this.voiceOf(child) ? child : undefined;
+                if (ends(child)) end();
                 continue;
             }
             if (child instanceof CustomMessageComponent) {
                 const voice = this.voiceOf(child);
-                const closes = voice?.place === "closes";
                 // A voice that tells why the work stopped still belongs to the turn that did.
-                if (closes && !open && closing) goesOn.add(closing);
-                assign(child, open || (closes && !!closing));
-                // A notice after the turn closed starts the next stretch on its own.
-                if (!open || closes) inTurn = open = false;
-                if (voice && open) asked = child;
-                closing = undefined;
+                if (voice?.place === "closes") {
+                    const inside = open || inTurn || closers.length > 0;
+                    assign(child, inside);
+                    if (inside) link(index, "voice");
+                    end();
+                    continue;
+                }
+                const waiting = waits();
+                const way = below[index];
+                const inside = waiting || (!!way && last !== undefined);
+                // A card that is no row of the turn only stands beside its line.
+                if (!voice && !this.tells(child)) {
+                    assign(child, inside && inTurn);
+                    continue;
+                }
+                // One that came in after the reply, and that the agent then went on with.
+                const resumes = inside && !waiting;
+                // With no turn above it, the work it woke the agent for starts from it.
+                const starts = !inside && way === "work";
+                assign(child, inside, resumes);
+                // One nobody went on with stands by itself.
+                if (inside || starts) link(index);
+                if (starts) goesOn.set(child, "work");
+                if (resumes) open = true;
+                asked = starts || (inside && (voice || !inTurn)) ? child : undefined;
                 continue;
             }
-            if (child.constructor?.name?.includes("Summary")) {
-                inTurn = false;
-                open = false;
-                asked = undefined;
-                closing = undefined;
-            }
+            if (isSummary(child)) end();
         }
-        for (const child of parent.children) {
-            if (this.runningOn.has(child) === goesOn.has(child)) continue;
-            if (goesOn.has(child)) this.runningOn.add(child);
+        if (waits()) for (const child of children.slice(last! + 1)) passes.set(child, "waiting");
+        for (const child of children) {
+            const way = goesOn.get(child);
+            const pass = passes.get(child);
+            if (this.runningOn.get(child) === way && this.passed.get(child) === pass) continue;
+            if (way) this.runningOn.set(child, way);
             else this.runningOn.delete(child);
+            if (pass) this.passed.set(child, pass);
+            else this.passed.delete(child);
             changed = true;
         }
         if (changed) this.version++;

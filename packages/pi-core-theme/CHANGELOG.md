@@ -31,7 +31,11 @@ All notable changes are documented here using
   `⎿ Added 3 lines, removed 1 line in src/a.ts`, with its own `[+] more`; a running one reads
   `⎿ Writing src/b.ts…`. A notice from a Lune extension that
   no call came before, such as a subagent's reply that starts a turn, shows as its own row, and
-  `[+] more` opens the full notice there or in the opened list. A
+  `[+] more` opens the full notice there or in the opened list. One spine runs without a gap from
+  your message to the last thing the agent did after it: a result that wakes the agent after its
+  reply, an error before another try, a status line, and a card of another extension all stand
+  beside it. Its closing row counts all of the work but not the wait. A notice that wakes the
+  agent with no message above it starts a spine of its own: `╭─● Finished 1 shell`. A
   background-shell card shows only its job line. The row that closes a turn's spine tells the
   whole turn: one `━` per call in the color of its stage, then its totals, such as
   `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`. Each turn has one

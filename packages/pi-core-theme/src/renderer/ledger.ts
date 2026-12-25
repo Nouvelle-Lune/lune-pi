@@ -68,6 +68,8 @@ export interface LedgerRow {
 export interface RowPlace {
     /** The row starts its turn's spine, with nothing above for it to branch off. */
     readonly opens?: boolean;
+    /** The row heads a turn as a user message does, so the rail below it starts from a corner. */
+    readonly heads?: boolean;
     /** The row belongs to an opened list, which tells each call by itself. */
     readonly listed?: boolean;
 }
@@ -412,9 +414,10 @@ export function ledgerLine(
               total === 1 ? kind.one : kind.many,
           )}`;
     const names = rowNames(row, subjects);
+    const corner = place.heads ? theme.fg("accent", SPINE_OPENS) : "";
     return spineRow(
         {
-            node: stageNode(theme, rowStatus(row, subjects), stage),
+            node: `${corner}${stageNode(theme, rowStatus(row, subjects), stage)}`,
             label: `${verb}${count}`,
             names: (room) => fitNames(theme, names, room),
             right: rowMeta(theme, row, subjects),

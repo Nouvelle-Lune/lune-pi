@@ -61,11 +61,14 @@ export interface Rounds {
     leadsRound(assistant: Component): boolean;
     /** What the turn the message closes did, if it did any work. */
     turnWork(assistant: Component): TurnWork | undefined;
+    /** Follows the turns again if the message shows something new. */
+    followMessage(assistant: Component): void;
 }
 const NO_ROUNDS: Rounds = {
     tellsThought: () => false,
     leadsRound: () => false,
     turnWork: () => undefined,
+    followMessage: () => undefined,
 };
 
 /** Thinking run assembly and plain-text preview, with Lune lifecycle and native prose. */
@@ -528,7 +531,7 @@ export function installThinking(
                         () => {
                             const hasPriorSpine = spine.role(this).continued || priorThinking;
                             if (moreAfter || unfinished())
-                                return hasPriorSpine ? "rail" : "standalone";
+                                return hasPriorSpine ? "rail" : "opening";
                             return hasPriorSpine ? "indented" : "standalone";
                         },
                         this.outputPad,
@@ -583,17 +586,20 @@ export function installThinking(
         }
         // A voice right below already says why Pi stopped, so Pi's own notice steps aside.
         const cut = message.stopReason === "aborted" || message.stopReason === "error";
-        const told = () => cut && narrative() && spine.runsOn(this);
+        const told = () => cut && narrative() && spine.voicedBelow(this);
         for (const component of skeleton!.tail) {
-            const gap = new SpineConnector(themeOf, () => "blank");
+            const gap = new SpineConnector(themeOf, () => (unfinished() ? "rail" : "blank"));
             gap.collapse = told;
+            const beside = new SpineProse(component, themeOf, () => "rail", this.outputPad);
             parts.push(gap, {
-                render: (width) => (told() ? [] : component.render(width)),
+                render: (width) =>
+                    told() ? [] : (unfinished() ? beside : component).render(width),
                 invalidate: () => component.invalidate(),
             });
         }
         this.contentContainer.children = parts;
         hostVisibility.set(this, this.hideThinkingBlock);
+        rounds.followMessage(this);
     };
     prototype.updateContent = updateContent;
     const refresh = (timestamp?: number) => {
