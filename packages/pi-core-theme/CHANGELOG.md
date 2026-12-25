@@ -161,9 +161,15 @@ All notable changes are documented here using
   sums up each round of tool calls better. A saved `compact` becomes `narrative` on the next
   start. This upgrades every saved Theme settings file, and Core Theme 0.2.0 rejects upgraded
   files: to go back to it, remove `lune-settings/pi-core-theme.json` first.
+- **Unused parts of the diff view.** Its code for formats and options that neither Pi nor a Lune
+  package uses is gone, which leaves about a third. Diffs look the same, except that `⋮` marks
+  left-out lines on terminals under 18 columns. The undocumented environment variable `DIFF_THEME`
+  has no effect anymore.
 
 ### Fixed
 
+- **Split diffs of long replacements show the new text.** When most of a long file was overwritten, the
+  new side of its diff could show line numbers without their text.
 - **Diffs keep emoji and rare characters whole.** An edit that replaced one emoji by a similar one,
   such as 😀 by 😁, showed `��`.
 - **Long pasted commands no longer crash Pi.** Pasting a text of more than about 255 characters that starts with `/` or `~/`, such as a long slash command, made Pi exit. The paste is now ordinary text.

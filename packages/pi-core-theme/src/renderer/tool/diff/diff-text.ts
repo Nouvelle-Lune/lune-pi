@@ -1,36 +1,24 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-    return count === 1 ? singular : plural;
-}
+
 export function splitWriteContentLines(content: string): string[] {
-    if (!content) {
-        return [];
-    }
-    const normalized = content.replace(/\r/g, "");
-    const lines = normalized.split("\n");
-    if (lines.length > 0 && lines[lines.length - 1] === "") {
-        lines.pop();
-    }
+    if (!content) return [];
+    const lines = content.split("\n");
+    if (lines.at(-1) === "") lines.pop();
     return lines;
 }
+
 export function normalizeCodeWhitespace(text: string): string {
     return text.replace(/\t/g, "    ");
 }
+
+/** Exactly `width` columns: cut or filled with blanks. */
 export function fitToWidth(text: string, width: number): string {
-    const trimmed = truncateToWidth(text, width, "");
-    const gap = Math.max(0, width - visibleWidth(trimmed));
-    return gap > 0 ? `${trimmed}${" ".repeat(gap)}` : trimmed;
+    const cut = truncateToWidth(text, width, "");
+    return `${cut}${" ".repeat(width - visibleWidth(cut))}`;
 }
+
+/** The rows `text` takes in `width` columns; without word wrap, only the part that fits. */
 export function wrapToWidth(text: string, width: number, wordWrap: boolean): string[] {
-    if (width <= 0) {
-        return [""];
-    }
-    if (!wordWrap) {
-        return [fitToWidth(text, width)];
-    }
-    const wrapped = wrapTextWithAnsi(text, width);
-    if (wrapped.length === 0) {
-        return [fitToWidth("", width)];
-    }
-    return wrapped.map((line) => fitToWidth(line, width));
+    const lines = wordWrap ? wrapTextWithAnsi(text, width) : [text];
+    return lines.map((line) => fitToWidth(line, width));
 }

@@ -3,7 +3,6 @@ import { Value } from "typebox/value";
 import { themeSchema } from "../settings.ts";
 
 export type Config = Static<typeof themeSchema>;
-export type DiffViewMode = Config["diffViewMode"];
 export type DiffIndicatorMode = Config["diffIndicatorMode"];
 export type ToolDisplayConfig = Pick<
     Config,
@@ -17,7 +16,6 @@ export type ToolDisplayConfig = Pick<
 >;
 
 export const DEFAULT_CONFIG = Value.Default(themeSchema, {}) as Config;
-export const DEFAULT_TOOL_DISPLAY_CONFIG: ToolDisplayConfig = getToolDisplayConfig(DEFAULT_CONFIG);
 
 // Pi owns one interactive transcript per process; only its active TUI session may publish values.
 export const config: Config = { ...DEFAULT_CONFIG, mode: "off" };

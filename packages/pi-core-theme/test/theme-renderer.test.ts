@@ -3167,6 +3167,8 @@ test("write diff stats refresh when a reused details object or its arguments cha
     const otherContent = summary("a\nc\n", details);
     details.luneThemeWrite.previousContent = "a\nb\n";
     const otherPrevious = summary("a\nc\n", details);
+    // A file that did not exist has no previous content.
+    Reflect.deleteProperty(details.luneThemeWrite, "previousContent");
     details.luneThemeWrite.fileExistedBeforeWrite = false;
     const created = summary("a\nc\n", details);
 
@@ -3458,7 +3460,25 @@ test("active thinking follows the current theme accent while streaming and when 
     assert.ok(settled.includes(expectedHeading));
 });
 
-test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hunks, and hoverText disclosure", (t) => {
+/** The foreground color codes that a terminal applies to the characters of a part of a row. */
+function foregrounds(row: string, part: RegExp) {
+    const colors: string[] = [];
+    let current = "default";
+    let text = "";
+    for (const [token, parameters] of row.matchAll(/\x1b\[([\d;]*)m|[^\x1b]/gu)) {
+        if (parameters === undefined) {
+            text += token;
+            colors.push(current);
+        } else if (parameters.startsWith("38;")) current = parameters;
+        else if (parameters === "" || parameters === "0" || parameters === "39")
+            current = "default";
+    }
+    const match = part.exec(text);
+    assert.ok(match, `${part} is in the row`);
+    return new Set(colors.slice(match.index, match.index + match[0].length));
+}
+
+test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, and hoverText disclosure", (t) => {
     const runtime = fixture(t);
     setConfig({ ...config, diffViewMode: "split", expandedPreviewMaxLines: 8 });
     const before = Array.from({ length: 40 }, (_, index) => `const line_${index} = "old";`).join(
@@ -3480,14 +3500,13 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
     const rendered = card.render(120);
     const plainRows = rendered.map(stripVTControlCharacters);
     assert.ok(plainRows.some((row) => row.includes("OLD") && row.includes("NEW")));
-    assert.ok(
-        rendered.some((row) => row.includes(runtime.theme.fg("borderMuted", "─┬─"))),
+    const hairline = /[─┬]*─┬─[─┬]*/;
+    const topRow = rendered[plainRows.findIndex((row) => hairline.test(row))]!;
+    assert.deepEqual(
+        foregrounds(topRow, hairline),
+        foregrounds(runtime.theme.fg("borderMuted", "─"), /─/),
         "split top hairline uses borderMuted",
     );
-    const hunkRow = rendered.find((row) => stripVTControlCharacters(row).includes("@@"));
-    if (hunkRow) {
-        assert.ok(hunkRow.includes(runtime.theme.fg("muted", "@@")), "@@ hunk header uses muted");
-    }
     const diffHintRow = plainRows.findIndex((row) =>
         row.includes("[+] more diff · open full diff"),
     );
@@ -3511,6 +3530,79 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
         "hovered diff disclosure uses hoverText on surfaceActive",
     );
 });
+
+for (const { name, opened, diffWordWrap } of [
+    { name: "an opened", opened: true, diffWordWrap: true },
+    { name: "a collapsed", opened: false, diffWordWrap: true },
+    { name: "an opened unwrapped", opened: true, diffWordWrap: false },
+    { name: "a collapsed unwrapped", opened: false, diffWordWrap: false },
+]) {
+    test(`${name} side-by-side card shows the new line beside every old line of a long replacement`, (t) => {
+        const runtime = fixture(t);
+        setConfig({
+            ...config,
+            diffWordWrap,
+            editDiffCollapsedLines: DEFAULT_CONFIG.editDiffCollapsedLines,
+        });
+        // Far longer than either preview.
+        const numbers = Array.from({ length: 100 }, (_, index) => index + 101);
+        const diff = [
+            ...numbers.map((number) => `-${number} old_${number}`),
+            ...numbers.map((number) => `+${number} new_${number}`),
+        ].join("\n");
+        const card = runtime.add(
+            "edit",
+            { path: "notes.txt" },
+            { content: [{ type: "text", text: "updated" }], details: { diff } },
+        );
+        if (opened) clickDisclosure(card);
+        const rows = lines(card, 160);
+
+        const shown = rows.flatMap((row) => /old_(\d+)/.exec(row)?.[1] ?? []);
+        const beside = rows.flatMap((row) => /old_(\d+)\b.*\bnew_\1\b/.exec(row)?.[1] ?? []);
+        assert.ok(shown.length > 10, "The preview shows replaced lines");
+        assert.deepEqual(beside, shown);
+    });
+}
+
+test("an edit result with a diff in another format than Pi's still shows the text of its lines", (t) => {
+    const runtime = fixture(t);
+    setConfig({ ...config, editDiffCollapsedLines: DEFAULT_CONFIG.editDiffCollapsedLines });
+    const diffLines = ["@@ -1 +1 @@", "-const limit = 1;", "+const limit = 2;"];
+    const card = runtime.add(
+        "edit",
+        { path: "file.ts" },
+        {
+            content: [{ type: "text", text: "updated" }],
+            details: { diff: diffLines.join("\n") },
+        },
+    );
+    for (const width of [80, 160]) {
+        const rendered = lines(card, width).join("\n");
+        for (const line of diffLines) assert.ok(rendered.includes(line), `${width}: ${line}`);
+    }
+});
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`an edit card in ${mode} display claims no line counts for a diff in another format than Pi's`, (t) => {
+        const runtime = fixture(t, mode);
+        const diff = "@@ -1 +1 @@\n-const limit = 1;\n+const limit = 2;";
+        const card = runtime.add(
+            "edit",
+            { path: "file.ts" },
+            { content: [{ type: "text", text: "updated" }], details: { diff } },
+        );
+        const counts = /\+\d+ -\d+|\b(added|removed) \d+ lines?\b/i;
+
+        const collapsed = output(card);
+        clickDisclosure(card);
+        const opened = output(card);
+
+        assert.ok(opened.includes("+const limit = 2;"), "The card opened to its diff");
+        assert.doesNotMatch(collapsed, counts);
+        assert.doesNotMatch(opened, counts);
+    });
+}
 
 /** One character of a mark at an explicit rise from the accent to full moonlight. */
 const raisedChar = (theme: Theme, char: string, rise: number) =>

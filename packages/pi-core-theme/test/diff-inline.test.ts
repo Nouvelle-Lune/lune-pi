@@ -5,7 +5,7 @@ import { parseDiff } from "../src/renderer/tool/diff/diff-parse.ts";
 
 /** The highlighted text on each side of a one-line replacement. */
 function highlighted(before: string, after: string) {
-    const rows = buildSplitRows(parseDiff(`-1|${before}\n+1|${after}`).entries);
+    const rows = buildSplitRows(parseDiff(`-1 ${before}\n+1 ${after}`));
     const highlights = buildInlineHighlightMap(rows);
     const texts = (line: (typeof rows)[number]["left"]) =>
         (highlights.get(line!) ?? []).map(({ start, end }) => line!.content.slice(start, end));
