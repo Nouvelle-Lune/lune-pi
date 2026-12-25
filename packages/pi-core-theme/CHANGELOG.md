@@ -5,10 +5,6 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
-### Fixed
-
-- **Answered questions stop waiting in the transcript.** A pending tool row whose subject a later record settles now shows the settled state and verb instead of keeping its waiting detail.
-
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -205,6 +201,8 @@ All notable changes are documented here using
   without joining the whole conversation. Scrolling still pins the nearest earlier question.
 - **Pi handles bare URLs and Markdown file links.** On Pi 1.11, link targets stay as written
   for session-relative paths and Show link URLs. Lune still links inline code and tool output.
+- **Answered questions stop waiting in the transcript.** A pending tool row whose subject a later
+  record settles now shows the settled state and verb instead of keeping its waiting detail.
 
 ## [0.2.0] - 2026-11-28
 

@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **Answered question rows settle.** In continue mode the pending `ask_user_questions` row now reads `Asked 1 question` with its final answer count once the follow-up answer or skip arrives, instead of staying at `Asking` and `2 waiting · /question`.
-
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -51,6 +47,9 @@
   reads it with your next message.
 - **An answer cannot take the place of what you type.** An answer that started a run while Pi was still
   preparing your message made Pi reject that message, and its text was gone. The answer now waits.
+- **Answered question rows settle.** In continue mode the pending `ask_user_questions` row now reads
+  `Asked 1 question` with its final answer count once the follow-up answer or skip arrives, instead
+  of staying at `Asking` and `2 waiting · /question`.
 
 ## [0.2.0] - 2026-11-28
 

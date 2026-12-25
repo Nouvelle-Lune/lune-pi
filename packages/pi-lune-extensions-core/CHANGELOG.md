@@ -5,10 +5,6 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
-### Added
-
-- **Records can report on subjects.** `LuneRecord` accepts the same `subjects` as tool headings, so a non-tool message such as an answered question can settle the call that named the same subject.
-
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -40,6 +36,8 @@ All notable changes are documented here using
   displays keep the plain look. See [the guide](docs/panel.md#the-wheel).
 - **Color swatches for choices.** A choice can carry `swatch`, the colors that tell it best, and the
   wheel shows them beside its label.
+- **Records can report on subjects.** `LuneRecord` accepts the same `subjects` as tool headings, so
+  a non-tool message such as an answered question can settle the call that named the same subject.
 
 ### Changed
 
