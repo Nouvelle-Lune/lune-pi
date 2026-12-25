@@ -206,6 +206,7 @@ export function runHost(agentDir: string, theme: Theme = fakeTheme()): RunHost {
         idleUnloadMs: () => undefined,
         onChange: () => undefined,
         onTurnEnd: () => undefined,
+        recordUsage: () => undefined,
     };
 }
 

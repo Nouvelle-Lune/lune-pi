@@ -29,7 +29,8 @@ Text starts one column after its bar, with the label attached to its number; a g
 only the padding behind it. A slot with no data yet stays blank: a fresh session shows only context
 use and `(auto)`, and the others fill their own columns once Pi reports tokens, cache or cost.
 Slots that often stay blank, such as cache writes for providers that do not report them, sit on
-the left, so their blank columns join the gap after the directory.
+the left, so their blank columns join the gap after the directory. Tokens, cache and cost are totals of
+the whole session on every branch, as in Pi's footer, and include the runs of Lune Subagent.
 
 The model and speed are flush right. The divider before them continues one of the info row's bars,
 with any spare padding between the divider and model, never after the speed. It takes the rightmost

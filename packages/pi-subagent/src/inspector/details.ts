@@ -70,7 +70,7 @@ export function detailRows(run: Run, theme: Theme, width: number): string[] {
             `${formatTokens(run.usage.cacheWrite)}`,
     );
     line(`Total ${formatTokens(run.usage.total)} tokens · $${run.usage.cost.toFixed(3)}`);
-    line("Not included in the main session's totals.", "muted");
+    line("The main session's totals include each turn once it has ended.", "muted");
 
     const turn = run.lastTurn;
 

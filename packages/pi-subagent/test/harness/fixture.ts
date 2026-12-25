@@ -42,7 +42,7 @@ export interface TurnBoundary {
     continue?: boolean;
 }
 
-/** The ExtensionAPI members the package uses; `appendEntry` writes to the real parent session. */
+/** The ExtensionAPI members the package uses; the `append*` ones write to the real parent session. */
 export class FakePi {
     readonly sent: SentMessage[] = [];
     private waiters: Array<() => void> = [];
@@ -55,6 +55,10 @@ export class FakePi {
 
     appendEntry = (customType: string, data?: unknown): void => {
         this.parent.appendCustomEntry(customType, data);
+    };
+
+    appendUsage: ExtensionAPI["appendUsage"] = ({ kind, provider, model, usage, note }) => {
+        this.parent.appendUsage(kind, provider, model, usage, note);
     };
 
     on = (event: string, handler: (event: unknown) => unknown): (() => void) => {

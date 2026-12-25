@@ -37,7 +37,7 @@ import { runSessionFile, runWorktreePath } from "../paths.ts";
 import { displayLine } from "../render/text.ts";
 import { assertNotMarked } from "./guide.ts";
 import { REPORT_TOOL_NAME } from "./report-tool.ts";
-import { createRunFile } from "./run-file.ts";
+import { createRunFile, type ModelUsage } from "./run-file.ts";
 import {
     Run,
     type RunChange,
@@ -261,6 +261,12 @@ export class RunManager implements RunHost {
             this.notifyWithChanges(run, notice, worktree);
         } else {
             this.notify(run, notice);
+        }
+    }
+
+    recordUsage(run: Run, used: readonly ModelUsage[]): void {
+        for (const { provider, model, usage } of used) {
+            this.pi.appendUsage({ kind: "subagent", provider, model, usage, note: run.title });
         }
     }
 

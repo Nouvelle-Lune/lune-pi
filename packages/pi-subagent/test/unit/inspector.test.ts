@@ -128,7 +128,7 @@ test("the details view shows start values, workspace, usage and the task", (t) =
     assert.match(text, /Worktree: \/wt\nBase commit: abc123/);
     assert.match(text, /Input 2\.0k · output 100/);
     assert.match(text, /Total 2\.1k tokens · \$0\.250/);
-    assert.match(text, /Not included in the main session's totals\./);
+    assert.match(text, /The main session's totals include each turn once it has ended\./);
     assert.match(text, /^failed · 4\.2s$/m);
     assert.doesNotMatch(text, /unreported/i);
     assert.match(text, /Stopped by: user/);

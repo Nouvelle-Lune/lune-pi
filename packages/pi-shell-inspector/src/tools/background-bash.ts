@@ -21,13 +21,13 @@ const backgroundOps = createLocalBashOperations();
 /**
  * Session entry of the assistant message whose tool round runs this call.
  *
- * Pi stores the assistant message before its tools run, and in a sequential round the results of
- * the earlier calls after it. The anchor skips those results, so `/tree` to the assistant message
- * keeps every shell of its round. A leaf that is not a tool result is the anchor as it is.
+ * Pi stores the assistant message before its tools run. After it come the results of the round's
+ * earlier calls and whatever extensions save meanwhile. The anchor skips all of them, so `/tree` to
+ * the assistant message keeps every shell of its round.
  */
 export function findToolRoundEntryId(ctx: ExtensionContext): string | undefined {
     let entry = ctx.sessionManager.getLeafEntry();
-    while (entry?.type === "message" && entry.message.role === "toolResult" && entry.parentId) {
+    while (entry?.parentId && (entry.type !== "message" || entry.message.role === "toolResult")) {
         entry = ctx.sessionManager.getEntry(entry.parentId);
     }
     return entry?.id;

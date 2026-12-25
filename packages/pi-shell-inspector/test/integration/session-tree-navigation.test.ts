@@ -152,6 +152,24 @@ describe("pi-shell-inspector /tree navigation", () => {
             assert.equal(session.manager.getJob("J3")!.anchorEntryId, ids.a2);
         });
 
+        it("keeps a job on /tree to its round's assistant message when extensions saved entries before it started", async () => {
+            log.sessionManager.appendUsage("subagent", "provider", "model", {
+                input: 1,
+                output: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 2,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            });
+            log.sessionManager.appendCustomEntry("another-extension", {});
+            await startJob("J3");
+
+            await navigateTree(session.host, session.ctx, log, ids.a2);
+
+            assert.equal(session.manager.getJob("J3")?.status, "running");
+            assert.equal(session.manager.getJob("J3")?.anchorEntryId, ids.a2);
+        });
+
         it("anchors a job started right after the assistant message on that message", async () => {
             assert.equal(session.manager.getJob("J1")!.anchorEntryId, ids.a1);
             assert.equal(session.manager.getJob("J2")!.anchorEntryId, ids.a2);
