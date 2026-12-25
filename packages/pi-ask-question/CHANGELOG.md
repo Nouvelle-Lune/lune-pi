@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Answered question rows settle.** In continue mode the pending `ask_user_questions` row now reads `Asked 1 question` with its final answer count once the follow-up answer or skip arrives, instead of staying at `Asking` and `2 waiting · /question`.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

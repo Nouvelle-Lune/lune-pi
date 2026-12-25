@@ -21,6 +21,7 @@ import {
 import type { ActivityInteraction } from "./activity-card.ts";
 import { renderBlocks } from "./blocks.ts";
 import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
+import { spineSlot } from "./spine.ts";
 import { animationFrame } from "./tool/activity.ts";
 import { singleLine } from "./tool/summary.ts";
 
@@ -62,6 +63,7 @@ export class RecordCard implements Component {
     render(width: number): string[] {
         let title = "";
         try {
+            spineSlot()?.report?.(this.record);
             title = singleLine(this.record?.title);
             const key = [
                 width,

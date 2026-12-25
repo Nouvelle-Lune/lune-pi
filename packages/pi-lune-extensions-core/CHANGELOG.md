@@ -5,6 +5,10 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Records can report on subjects.** `LuneRecord` accepts the same `subjects` as tool headings, so a non-tool message such as an answered question can settle the call that named the same subject.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -22,8 +22,10 @@ import {
 import { config, configRevision } from "../config/config.ts";
 import type {
     LuneActivity,
+    LuneRecord,
     LuneToolHeadingPresentation,
     LuneToolPresenter,
+    LuneToolSubject,
     LuneVoice,
 } from "@lune_99/pi-lune-extensions-core/theme";
 import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
@@ -279,6 +281,40 @@ export function installTranscriptGroups(
     /** What each call and subject goes by, so a later notice can name what a call started. */
     const names = new Map<string, string>();
     const nameOf = (id: string) => names.get(id);
+    /** Subject states that notice records reported, by notice, to settle the calls that named them. */
+    const reports = new Map<Component, readonly LuneToolSubject[]>();
+    let reportVersion = 0;
+    const noteReport = (component: Component, record: LuneRecord) => {
+        const subjects = Array.isArray(record?.subjects)
+            ? record.subjects.filter(
+                  (subject): subject is LuneToolSubject =>
+                      !!subject && typeof subject.id === "string" && subject.id.length > 0,
+              )
+            : [];
+        const known = reports.get(component);
+        if (
+            known &&
+            known.length === subjects.length &&
+            subjects.every(
+                (subject, index) =>
+                    known[index] === subject ||
+                    (known[index]!.id === subject.id &&
+                        known[index]!.label === subject.label &&
+                        known[index]!.status === subject.status &&
+                        known[index]!.detail === subject.detail),
+            )
+        )
+            return;
+        if (subjects.length) reports.set(component, subjects);
+        else reports.delete(component);
+        reportVersion++;
+    };
+    const reportedSubject = (id: string) => {
+        let found: LuneToolSubject | undefined;
+        for (const subjects of reports.values())
+            for (const subject of subjects) if (subject.id === id) found = subject;
+        return found;
+    };
     // What drew nothing for the asking has no activity to tell; Pi rebuilds it when that changes.
     const mute = new WeakSet<Component>();
     /** The voice each surface answered with, and those that turned out to draw nothing at all. */
@@ -290,6 +326,7 @@ export function installTranscriptGroups(
         const surface = component.children.at(-1);
         if (!surface || mute.has(surface)) return undefined;
         let heard: Heard | undefined;
+        let record: LuneRecord | undefined;
         const slot: SpineSlot = {
             lead: "",
             continued: true,
@@ -298,8 +335,12 @@ export function installTranscriptGroups(
                 if (activity.told) heard = { activity, open };
             },
             hear: (voice) => voices.set(surface, voice),
+            report: (value) => {
+                record = value;
+            },
         };
         const drawn = withSpineSlot(slot, () => surface.render(1));
+        if (record) noteReport(component, record);
         if (heard) return heard;
         mute.add(surface);
         if (!drawn.length && !voices.has(surface)) blank.add(surface);
@@ -381,6 +422,7 @@ export function installTranscriptGroups(
     };
     const forget = (component: Component) => {
         tellers.delete(component);
+        if (reports.delete(component)) reportVersion++;
         if (component instanceof ToolGroup) {
             groups.delete(component);
             for (const child of component.children) forget(child);
@@ -436,6 +478,7 @@ export function installTranscriptGroups(
             width: number;
             colors: unknown;
             config: number;
+            reportVersion: number;
             continued: boolean;
             hover: boolean;
             hoverVersion: number;
@@ -630,6 +673,7 @@ export function installTranscriptGroups(
                 cached.width === width &&
                 cached.colors === colors &&
                 cached.config === configVersion &&
+                cached.reportVersion === reportVersion &&
                 cached.continued === continued &&
                 cached.hover === hovered &&
                 // Collapsed rows only show this group's hover; any other target would rebuild
@@ -836,6 +880,7 @@ export function installTranscriptGroups(
                 width,
                 colors,
                 config: configVersion,
+                reportVersion,
                 continued,
                 hover: hovered,
                 hoverVersion: hover.version,
@@ -1233,7 +1278,22 @@ export function installTranscriptGroups(
         for (const { id, label } of heading?.subjects ?? []) if (label) names.set(id, label);
         const skill = args && skills.called(name, args, context.cwd);
         const written = skill?.name ?? heading?.summary;
-        return {
+        const subjects = heading?.subjects?.map((subject) => {
+            const reported = reportedSubject(subject.id);
+            const merged = reported
+                ? {
+                      ...subject,
+                      ...reported,
+                      status: reported.status ?? subject.status,
+                      detail: reported.detail,
+                  }
+                : subject;
+            return {
+                ...merged,
+                label: subject.label ?? reported?.label ?? nameOf(subject.id),
+            };
+        });
+        const told: LedgerCall = {
             ...rest,
             name,
             phrase: skill ? SKILLS : heading?.told && toldPhrase(heading.told),
@@ -1243,11 +1303,18 @@ export function installTranscriptGroups(
             // A summary its owner wrote is already the name to tell the call by.
             brief: written === undefined ? brief : undefined,
             detail: heading?.detail || undefined,
-            subjects: heading?.subjects?.map((subject) => ({
-                ...subject,
-                label: subject.label ?? nameOf(subject.id),
-            })),
+            subjects,
         };
+        // A waiting call whose subjects all settled, such as a question answered by a later
+        // record, reads as settled instead of waiting on an answer that already came.
+        if (
+            subjects?.length &&
+            isLive(told.status) &&
+            subjects.every(({ status }) => status !== undefined && !isLive(status))
+        ) {
+            told.status = subjects.some(({ status }) => status === "failed") ? "failed" : "done";
+        }
+        return told;
     };
     const isToolGroup = (component: Component) => component instanceof ToolGroup;
     const inRound = (component: Component) => isToolGroup(component) || groupable(component);

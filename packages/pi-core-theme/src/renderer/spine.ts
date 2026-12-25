@@ -16,7 +16,7 @@ import {
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type { LuneActivity, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
+import type { LuneActivity, LuneRecord, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import { narrative, stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 
@@ -257,6 +257,8 @@ export interface SpineSlot {
     readonly ask?: (activity: LuneActivity, open: boolean) => void;
     /** Asked the same way, a voice answers here, as it is never one of a round's rows. */
     readonly hear?: (voice: LuneVoice) => void;
+    /** Asked while a record draws, so a subject it reports on settles the calls that named it. */
+    readonly report?: (record: LuneRecord) => void;
     /** Where the notice stands if it is a voice. */
     readonly voice?: VoiceSeat;
 }

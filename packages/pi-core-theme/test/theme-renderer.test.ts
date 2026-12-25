@@ -95,6 +95,8 @@ import { createThemeRendererHost } from "../src/renderer/index.ts";
 import {
     luneThemeRenderer,
     registerToolPresenters,
+    ThemedCard,
+    type LuneRecord,
     type LuneVoice,
 } from "@lune_99/pi-lune-extensions-core/theme";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
@@ -5711,6 +5713,76 @@ for (const status of ["failed", "done"] as const) {
         });
     }
 }
+
+test("an answer record settles the waiting call that asked the same question", (t) => {
+    const runtime = fixture(t, "narrative");
+    t.after(
+        registerToolPresenters({
+            ask_user_questions: {
+                version: 1,
+                presentHeading: () => ({
+                    stage: "agent",
+                    summary: "Storage · Auth",
+                    status: "waiting",
+                    detail: "2 waiting · /question",
+                    detailTone: "warning",
+                    subjects: [
+                        {
+                            id: "abcd",
+                            label: "Storage · Auth",
+                            status: "waiting",
+                            detail: "2 waiting · /question",
+                        },
+                    ],
+                }),
+            },
+        }),
+    );
+    addUser(runtime);
+    addCalling(runtime, ["ask_user_questions"]);
+    runtime.add("ask_user_questions", { questions: [] }, undefined, false);
+    const waiting = spineRows(runtime).join("\n");
+    assert.match(waiting, /Asking 1 question/);
+    assert.match(waiting, /waiting · \/question/);
+
+    const message = noticeMessage();
+    const record: LuneRecord = {
+        title: "Questions answered",
+        stage: "agent",
+        status: "done",
+        summary: "Storage · Auth",
+        detail: "2/2 answered",
+        detailTone: "success",
+        subjects: [
+            {
+                id: "abcd",
+                label: "Storage · Auth",
+                status: "done",
+                detail: "2/2 answered",
+            },
+        ],
+        blocks: [{ kind: "qa", items: [] }],
+    };
+    const card = new CustomMessageComponent(
+        message,
+        (_message, options) =>
+            new ThemedCard("renderRecord", () => record, {
+                expanded: options.expanded,
+                key: message,
+                theme: runtime.theme,
+                plain: new Text("Questions answered", 0, 0),
+            }),
+    );
+    runtime.chat.addChild(card);
+
+    const rows = spineRows(runtime);
+    const transcript = rows.join("\n");
+    assert.doesNotMatch(transcript, /Asking/);
+    assert.doesNotMatch(transcript, /waiting · \/question/);
+    const settled = rows.find((row) => /Asked 1 question/.test(row));
+    assert.ok(settled, transcript);
+    assert.match(settled, /2\/2 answered/);
+});
 
 test("a notice with no turn to go on with starts its own spine", async (t) => {
     const cases: { name: string; before: (runtime: TurnFixture) => void }[] = [

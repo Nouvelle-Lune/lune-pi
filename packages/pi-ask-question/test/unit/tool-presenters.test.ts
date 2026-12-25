@@ -64,6 +64,14 @@ describe("ask_user_questions presenter", () => {
             status: "waiting",
             detail: "2 waiting · /question",
             detailTone: "warning",
+            subjects: [
+                {
+                    id: "abcd",
+                    label: "Storage · Auth",
+                    status: "waiting",
+                    detail: "2 waiting · /question",
+                },
+            ],
         });
     });
 

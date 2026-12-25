@@ -196,6 +196,8 @@ export interface LuneRecord {
     readonly summary?: string;
     readonly detail?: string;
     readonly detailTone?: LuneTone;
+    /** What it reports on, such as the request an answer settles. */
+    readonly subjects?: readonly LuneToolSubject[];
     readonly blocks: readonly LuneToolBlock[];
     readonly collapsedBlocks?: readonly LuneToolBlock[];
     readonly fullOutput?: { readonly title?: string; readonly text: string };

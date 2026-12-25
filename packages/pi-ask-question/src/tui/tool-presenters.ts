@@ -8,6 +8,7 @@ import type {
     LuneToolMetaItem,
     LuneToolPresenter,
     LuneToolPresenterContext,
+    LuneToolSubject,
 } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { formatAnswer, singleLine } from "../core/question-format.ts";
@@ -167,25 +168,32 @@ const askPresenter: LuneToolPresenter = {
         const details = askDetails(context);
         const summary = askSummary(context.args);
         const count = rawQuestionCount(context.args);
+        const waiting = (detail: string): LuneToolHeadingPresentation => ({
+            stage: "agent",
+            summary,
+            status: "waiting",
+            detail,
+            detailTone: "warning",
+            ...(details?.requestId === undefined
+                ? {}
+                : {
+                      subjects: [
+                          {
+                              id: details.requestId,
+                              label: summary,
+                              status: "waiting",
+                              detail,
+                          } satisfies LuneToolSubject,
+                      ],
+                  }),
+        });
 
         switch (details?.status) {
             case "waiting":
             case "pending":
-                return {
-                    stage: "agent",
-                    summary,
-                    status: "waiting",
-                    detail: count > 0 ? `${count} waiting · /question` : "waiting · /question",
-                    detailTone: "warning",
-                };
+                return waiting(count > 0 ? `${count} waiting · /question` : "waiting · /question");
             case "interrupted":
-                return {
-                    stage: "agent",
-                    summary,
-                    status: "waiting",
-                    detail: "interrupted · /question",
-                    detailTone: "warning",
-                };
+                return waiting("interrupted · /question");
             case "answered": {
                 const total = details.questions.length;
                 const answered = answeredCount(details.questions, details.answers);

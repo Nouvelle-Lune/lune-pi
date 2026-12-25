@@ -98,16 +98,32 @@ function answerRecord(details: AskQuestionAnswerMessageDetails | undefined): Lun
         });
     }
 
+    const summary = answerSummary(questions);
+    const detail = skipped
+        ? "skipped"
+        : `${answeredCount(questions, answers)}/${questions.length} answered`;
+    const requestId = typeof details?.requestId === "string" ? details.requestId : undefined;
+
     return {
         title: skipped ? "Questions skipped" : "Questions answered",
         stage: "agent",
         // A skip settles the request like an answer does; the detail says which one happened.
         status: "done",
-        summary: answerSummary(questions),
-        detail: skipped
-            ? "skipped"
-            : `${answeredCount(questions, answers)}/${questions.length} answered`,
+        summary,
+        detail,
         detailTone: skipped ? "warning" : "success",
+        ...(requestId === undefined
+            ? {}
+            : {
+                  subjects: [
+                      {
+                          id: requestId,
+                          label: summary,
+                          status: "done" as const,
+                          detail,
+                      },
+                  ],
+              }),
         blocks: [{ kind: "qa", items }],
     };
 }

@@ -130,6 +130,14 @@ describe("answer message record", () => {
             summary: "Storage · Auth",
             detail: "2/2 answered",
             detailTone: "success",
+            subjects: [
+                {
+                    id: "abcd",
+                    label: "Storage · Auth",
+                    status: "done",
+                    detail: "2/2 answered",
+                },
+            ],
             blocks: [
                 {
                     kind: "qa",

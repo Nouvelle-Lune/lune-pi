@@ -92,8 +92,9 @@ pi.on("session_shutdown", release);
   the theme's default, and so does the whole call when a presenter throws.
 - **Check what you read.** A call is drawn while the model still writes its arguments, and `details`
   may come from an older version of your extension.
-- **`subjects` ties calls together.** Calls and entries about the same thing, such as one background
-  job, share its `id`, so a narrative transcript tells it once.
+- **`subjects` ties calls together.** Calls, entries and records about the same thing, such as one
+  background job, share its `id`, so a narrative transcript tells it once; a record's subject state
+  replaces what its earlier call reported.
 - **`told` and `voice` are for the narrative display.** `told` words the call as a step, such as
   `Set 1 wakeup`. With `voice` the finished call speaks up instead.
 - **Register when your extension loads and release in `session_shutdown`.** A subagent loads your

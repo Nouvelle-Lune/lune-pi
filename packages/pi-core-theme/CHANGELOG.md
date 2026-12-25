@@ -5,6 +5,10 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Fixed
+
+- **Answered questions stop waiting in the transcript.** A pending tool row whose subject a later record settles now shows the settled state and verb instead of keeping its waiting detail.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
