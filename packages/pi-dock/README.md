@@ -6,7 +6,7 @@
 
 **A keyboard-operated dock for [Pi](https://pi.dev), with Lune tools and session statistics in one place.**
 
-Lune Dock brings running shells, pending questions and session usage below the editor. Select a module and press Enter to open its panel, then return to the dock when you close it. Your model, working directory and context use stay alongside the tools.
+Lune Dock brings running shells, subagents, your goal, pending questions and session usage below the editor. Select a module and press Enter to open its panel, then return to the dock when you close it. Your model, working directory and context use stay alongside the tools.
 
 ## Quick start
 
@@ -22,14 +22,14 @@ Then start Pi normally:
 pi
 ```
 
-Dock starts enabled with the `boxed` style (unifying seamlessly with Lune Core Theme's rounded composer frame). Lune Shell Inspector and Lune Ask Question add their modules when installed.
+Dock starts enabled with the `boxed` style (unifying seamlessly with Lune Core Theme's rounded composer frame). Lune Shell Inspector, Subagent, Goal and Ask Question add their modules when installed.
 
 ## What it does
 
-- **Brings Lune's signals together.** Shell Inspector shows job activity; Ask Question shows pending requests. Each module opens its existing panel directly.
+- **Brings Lune's signals together.** Shell Inspector shows its jobs, Subagent its runs, Goal how the goal stands, and Ask Question the pending requests. Each module opens its existing panel directly.
 - **Gets you there from the keyboard.** Press Down in an empty editor, choose a module with Left/Right, and press Enter. Closing the panel returns focus to the dock.
 - **Stays quiet.** A module with nothing to tell is left out until something happens or you focus the dock. A module at work turns its moon and counts the seconds.
-- **Keeps the session in view.** The model, thinking level and response decode speed sit right-aligned beside the modules. Speed counts only the time after the first token, and errors, cancellations and burst-delivered responses are left out. It stays hidden until a reliable measurement exists, then keeps the last measured value after completion or cancellation. It is highlighted during generation and dim afterward. The next row carries the working directory, branch, tokens, cache, cost and context use.
+- **Keeps the session in view.** The model, thinking level and response decode speed sit right-aligned beside the modules. Speed counts only the time after the first token, and errors, cancellations and burst-delivered responses are left out. It stays hidden until a reliable measurement exists, then keeps the last measured value after completion or cancellation. It is highlighted during generation and dim afterward. The next row carries the working directory, branch, tokens, cache, cost and context use. Like Pi's own footer, the totals include the runs of Lune Subagent.
 - **Holds the numbers steady.** Usage statistics sit on a fixed grid, so new or changing values never move a bar or a label. The divider before the right-aligned model follows the same grid.
 - **Fits the space you have.** Narrow terminals hide the whole speed segment before shortening the model, and shorten the directory to its project folder before they drop whole statistic slots. The git branch stays. A crowded module row scrolls around your selection.
 - **Lets you choose the density.** Pick a style, adjust module detail, hide modules or change their order. Settings apply immediately and persist across sessions.

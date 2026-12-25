@@ -228,5 +228,5 @@ npm run dev
 
 `npm run dev` loads only the installed Core dependency's Pi entry and the theme,
 keeping the shared settings command available. Thinking color
-assertions expect a truecolor terminal. Format changed TypeScript with
-`bash .scripts/format-ts.sh`.
+assertions expect a truecolor terminal. Format changed files with `npm run format` at the
+repository root.

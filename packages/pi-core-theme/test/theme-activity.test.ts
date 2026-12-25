@@ -427,7 +427,7 @@ test("waiting status has lower priority than running and failed, higher than can
         {
             calls: [
                 { name: "ask_user_questions", status: "waiting" },
-                { name: "goal_wait", status: "needs_input" },
+                { name: "subagent_status", status: "needs_input" },
             ],
         },
         [],

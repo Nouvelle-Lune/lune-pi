@@ -23,7 +23,7 @@ See what the agent did, decide with context, keep long commands in reach, and pi
   <img alt="Pi with Lune: the pixel-moon header, a compact tool transcript with a side-by-side diff, the editor, and the session Dock at the bottom" src="docs/previews/workspace-dark.png">
 </picture>
 
-<p align="center"><sub>One Pi session with all seven extensions. Tool calls stay compact, the diff is in view, and the Dock keeps session state on one line.</sub></p>
+<p align="center"><sub>One Pi session with Core Theme, Dock, Ask Question, Shell Inspector, Compaction and Recap. Tool calls stay compact, the diff is in view, and the Dock keeps session state on one line.</sub></p>
 
 <br>
 
@@ -33,7 +33,7 @@ Pi is the coding agent. Lune is a set of extensions for it. You keep Pi's agent 
 
 |                            |                                                                                                                   |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| **Read the work**          | Each tool call is one compact line. Open it to see the arguments, output and a highlighted diff.                  |
+| **Read the work**          | One row for each kind of action, such as `Read 3 files`. Open it to see the calls, their output and the diffs.    |
 | **Decide with context**    | The agent asks structured questions with options, previews and room for your own answer.                          |
 | **Keep commands in reach** | Long shell jobs run in the background. Watch their live output, then let the result go back to the agent.         |
 | **Return to the thread**   | Choose how the context is compacted, and get a short recap of the goal and progress when you come back.           |
@@ -55,7 +55,7 @@ You can install all ten packages, or only the ones you want.
 
 ### Read the work at a glance
 
-A busy transcript is easier to scan when each step is one line. Click a tool card, or press `ctrl+o`, to expand it. Edits show a split or unified diff with syntax highlighting, and long output stays folded until you ask for it.
+A busy transcript is easier to scan when the work between two replies takes one row for each kind of action. Click a row, or press `ctrl+o`, to open it. Edits show a split or unified diff with syntax highlighting, and long output stays folded until you ask for it.
 
 <img alt="Expanded tool cards: the edit arguments, a side-by-side diff of retryPolicy from 1 to 3 attempts, and the output of node run.mjs" src="docs/previews/tools-expanded.png">
 
@@ -91,7 +91,7 @@ After `/compact`, the transcript shows the compaction result. Expand it to read 
 
 <img alt="A compaction block in the transcript: compacted from 5,649 tokens" src="docs/previews/compaction-result.png">
 
-All Lune settings live in one panel. These are the Compaction and Theme tabs.
+The settings live in one panel, except for the two of Shell Inspector, which are in [a JSON file](packages/pi-shell-inspector/README.md#settings). These are the Compaction and Theme tabs.
 
 <img alt="Compaction settings in the Lune settings panel" src="docs/previews/compaction.png">
 
@@ -99,7 +99,7 @@ All Lune settings live in one panel. These are the Compaction and Theme tabs.
 
 </details>
 
-<sub>The screenshots and recording are native captures of Pi in Ghostty. A scripted offline provider gives repeatable model replies. Pi runs the agent loop, file edits, shell commands and all seven extensions normally. See [Preview assets](docs/previews/README.md).</sub>
+<sub>The screenshots and recording are native captures of Pi in Ghostty. A scripted offline provider gives repeatable model replies. Pi runs the agent loop, file edits, shell commands and the extensions normally. See [Preview assets](docs/previews/README.md).</sub>
 
 <br>
 
@@ -144,7 +144,7 @@ Core Theme is off by default. Run `/lune-core-settings core-theme`, enable **Cor
 
 | To do this                     | Use                                                |
 | ------------------------------ | -------------------------------------------------- |
-| Open all Lune settings         | `/lune-core-settings`                              |
+| Open the Lune settings         | `/lune-core-settings`                              |
 | Expand or collapse tool output | `ctrl+o`                                           |
 | Look at what is in the context | `/context`                                         |
 | Open a pending question again  | `/question`                                        |
@@ -164,18 +164,18 @@ Compaction is on by default. Tool-history review and automatic recaps are off un
 
 Each package has its own README with all settings and behavior.
 
-| Package                                                                                                  | What it gives you                                                                                                                             |
-| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[Core Theme](packages/pi-core-theme/README.md)**<br><sub>`@lune_99/pi-core-theme`</sub>                | Compact, expandable tool cards, highlighted split and unified diffs, the pixel-moon header, `/context`, and ten palettes.                     |
-| **[Dock](packages/pi-dock/README.md)**<br><sub>`@lune_99/pi-dock`</sub>                                  | A keyboard-operated row for cooperating extensions, the model, the working directory and session statistics. Five styles.                     |
-| **[Ask Question](packages/pi-ask-question/README.md)**<br><sub>`@lune_99/pi-ask-question`</sub>          | Asynchronous structured questions with options, Markdown previews, written answers, and a review step before you submit.                      |
-| **[Shell Inspector](packages/pi-shell-inspector/README.md)**<br><sub>`@lune_99/pi-shell-inspector`</sub> | Background shell jobs, a live output inspector with job controls, and results sent back to the agent.                                         |
-| **[Compaction](packages/pi-compaction/README.md)**<br><sub>`@lune_99/pi-compaction`</sub>                | Your choice of summary model and thinking level for `/compact`, with optional review of tool history.                                         |
-| **[Recap](packages/pi-recap/README.md)**<br><sub>`@lune_99/pi-recap`</sub>                               | A short reminder above the editor with the goal, progress, blocker and next step.                                                             |
-| **[Subagent](packages/pi-subagent/README.md)**<br><sub>`@lune_99/pi-subagent`</sub>                      | Delegated tasks in separate Pi sessions with a fresh context, optional Git worktrees, reports back to the agent, and the `/agents` inspector. |
-| **[Goal](packages/pi-goal/README.md)**<br><sub>`@lune_99/pi-goal`</sub>                                  | A goal the agent works on until it is met or needs you, and one-shot wakeups to wait without model calls.                                     |
-| **[Memory](https://github.com/Nouvelle-Lune/lune-memory#readme)**<br><sub>`@lune_99/lune-memory`</sub>   | One project memory for Pi, Claude Code, Codex and Antigravity: session search over MCP, a session summary at start, and background Dreaming.  |
-| **[Core](packages/pi-lune-extensions-core/README.md)**<br><sub>`@lune_99/pi-lune-extensions-core`</sub>  | Shared settings, settings panels, lifecycle cleanup, Dock contracts and `@` session mentions. Other extension authors can use it too.         |
+| Package                                                                                                  | What it gives you                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **[Core Theme](packages/pi-core-theme/README.md)**<br><sub>`@lune_99/pi-core-theme`</sub>                | Compact, expandable tool cards, highlighted split and unified diffs, the pixel-moon header, `/context`, and ten palettes.                        |
+| **[Dock](packages/pi-dock/README.md)**<br><sub>`@lune_99/pi-dock`</sub>                                  | A keyboard-operated row for cooperating extensions, the model, the working directory and session statistics. Five styles.                        |
+| **[Ask Question](packages/pi-ask-question/README.md)**<br><sub>`@lune_99/pi-ask-question`</sub>          | Asynchronous structured questions with options, Markdown previews, written answers, and a review step before you submit.                         |
+| **[Shell Inspector](packages/pi-shell-inspector/README.md)**<br><sub>`@lune_99/pi-shell-inspector`</sub> | Background shell jobs, a live output inspector with job controls, and results sent back to the agent.                                            |
+| **[Compaction](packages/pi-compaction/README.md)**<br><sub>`@lune_99/pi-compaction`</sub>                | Your choice of summary model and thinking level for `/compact`, with optional review of tool history.                                            |
+| **[Recap](packages/pi-recap/README.md)**<br><sub>`@lune_99/pi-recap`</sub>                               | A short reminder above the editor with the goal, progress, blocker and next step.                                                                |
+| **[Subagent](packages/pi-subagent/README.md)**<br><sub>`@lune_99/pi-subagent`</sub>                      | Delegated tasks in separate Pi sessions with a fresh context, optional Git worktrees, reports back to the agent, and the `/agents` inspector.    |
+| **[Goal](packages/pi-goal/README.md)**<br><sub>`@lune_99/pi-goal`</sub>                                  | A goal the agent works on until it is met or needs you, and one-shot wakeups to wait without model calls.                                        |
+| **[Memory](https://github.com/Nouvelle-Lune/lune-memory#readme)**<br><sub>`@lune_99/lune-memory`</sub>   | One project memory for Pi, Claude Code, Codex and Antigravity: session search over MCP, a session summary at start, and background Dreaming.     |
+| **[Core](packages/pi-lune-extensions-core/README.md)**<br><sub>`@lune_99/pi-lune-extensions-core`</sub>  | Shared settings and panels, message delivery, the contracts of Dock and theme, and `@` session mentions. Other extension authors can use it too. |
 
 <br>
 
@@ -209,7 +209,7 @@ npm run check
 
 | Command                | What it does                                                 |
 | ---------------------- | ------------------------------------------------------------ |
-| `npm run build`        | Build Core, Recap and Memory                                 |
+| `npm run build`        | Build Core and Recap                                         |
 | `npm run format`       | Format source, configuration and documentation with Prettier |
 | `npm run format:check` | Check formatting without changing files                      |
 | `npm run lint`         | Lint TypeScript and JavaScript with ESLint                   |

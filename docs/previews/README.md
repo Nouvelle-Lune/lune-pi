@@ -1,6 +1,6 @@
 # Preview assets
 
-The previews are native screenshots and a window recording of Pi running all seven monorepo plugins in Ghostty. The model replies use Pi's official offline faux provider. File edits, shell processes, tool rendering, panels, keyboard input, Recap and compaction execute through their normal runtime paths.
+The previews are native screenshots and a window recording of Pi in Ghostty, running Core, Core Theme, Dock, Ask Question, Shell Inspector, Compaction and Recap. The model replies use Pi's official offline faux provider. File edits, shell processes, tool rendering, panels, keyboard input, Recap and compaction execute through their normal runtime paths.
 
 ## Regenerate
 

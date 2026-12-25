@@ -23,7 +23,6 @@ const HINT_RANK = 0;
 
 export class ShellDock {
     private refreshTimer: ReturnType<typeof setInterval> | undefined;
-    private selected = false;
     private ctx: ExtensionContext | undefined;
     private readonly manager: ShellManager;
     private readonly runs: ForegroundRuns | undefined;
@@ -53,19 +52,6 @@ export class ShellDock {
         this.ctx = ctx;
     }
 
-    setSelected(selected: boolean): void {
-        if (this.selected === selected) {
-            return;
-        }
-
-        this.selected = selected;
-        this.render();
-    }
-
-    isSelected(): boolean {
-        return this.selected;
-    }
-
     render(): void {
         if (!this.ctx || !this.ctx.hasUI) {
             return;
@@ -81,7 +67,6 @@ export class ShellDock {
                 : undefined;
 
         if (jobs.length === 0 && moveHint === undefined) {
-            this.selected = false;
             this.ctx.ui.setWidget(WIDGET_ID, undefined);
             return;
         }
@@ -127,7 +112,6 @@ export class ShellDock {
             return;
         }
 
-        this.selected = false;
         this.ctx.ui.setWidget(WIDGET_ID, undefined);
     }
 }

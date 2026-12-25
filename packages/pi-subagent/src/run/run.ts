@@ -163,8 +163,6 @@ export class Run implements RunEventTarget {
     readonly runningTools = new Map<string, RunningTool>();
     /** A retry or compaction in progress. */
     activity: string | undefined;
-    /** Bumped on every change, so views can cache what they derive from the run. */
-    revision = 0;
     /** The unchanged worktree was removed; the next turn recreates it at the base commit. */
     worktreeRemoved = false;
 
@@ -1115,7 +1113,6 @@ export class Run implements RunEventTarget {
     }
 
     private changed(change: RunChange): void {
-        this.revision += 1;
         this.host.onChange(this, change);
     }
 }

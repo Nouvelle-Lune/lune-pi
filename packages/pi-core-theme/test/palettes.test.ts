@@ -168,10 +168,7 @@ test("toolStage maps built-in and Lune tools by base name across all stages and 
         ["subagent_archive", "agent"],
         ["ask_user_questions", "agent"],
         ["withdraw_user_questions", "agent"],
-        ["goal_complete", "agent"],
-        ["goal_blocked", "agent"],
-        ["goal_wait", "agent"],
-        ["lune.goal_complete", "agent"],
+        ["lune.ask_user_questions", "agent"],
     ];
     for (const [name, expected] of stagedTools) assert.equal(toolStage(name), expected, name);
     for (const name of ["mcp__server__tool", "constructor", "toString", "__proto__", "", "read."])

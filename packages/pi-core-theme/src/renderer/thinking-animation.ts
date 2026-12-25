@@ -382,6 +382,6 @@ export class TurnAnimation {
                 settled || standing ? this.color(wave - index * WAVE_SPREAD) : this.scramble;
             text += color + char;
         }
-        return `${theme.bold(`${this.color(wave + STAR_LEAD)}${star}[39m`)} ${text}[39m`;
+        return `${theme.bold(`${this.color(wave + STAR_LEAD)}${star}\x1b[39m`)} ${text}\x1b[39m`;
     }
 }

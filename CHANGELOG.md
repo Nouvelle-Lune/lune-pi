@@ -12,6 +12,7 @@
 - **Memory package in the workspace.** Add `@lune_99/lune-memory` under `packages/lune-memory` to the npm workspace, the shared lockfile and the root build. The root checks now cover it with the other packages, ESLint uses browser globals for its settings page, and the root README lists it with the family and its install line.
 - **Check against the lowest accepted Core.** `npm run core:check` compiles each package against the lowest Core version that it accepts, once npm has that version. In the workspace every package uses the Core beside it, so nothing else noticed when a package needed something that the published Core lacks. `npm run check` and CI run it.
 - **Lint for imports from Pi.** ESLint rejects the modules of Pi that an installed extension does not get. In the workspace they are found, because Pi is a development dependency, so no test noticed that Recap 0.2.0 could not load on other machines.
+- **Map of the connections between packages.** `CONTRIBUTING.md` lists where the packages meet at run time, which following imports does not show.
 - **Native workspace recordings.** Add real Ghostty screenshots, a full Pi walkthrough and a GIF extracted from the recording, including all seven current themes. A repeatable capture script drives the actual plugin workflows with an offline model provider.
 
 ### Changed
@@ -27,12 +28,15 @@
 
 - **Preview capture from a local skill.** Move the README screenshot and recording pipeline out of `tools/` into the repository-level `capture-readme-previews` skill, drop the root `docs:previews` script, and point the preview guides at the skill. The capture code regenerates maintainer assets rather than shipping with any package, so it no longer belongs in the workspace.
 - **Package publishing policy.** The agent guide now prohibits creating GitHub Releases when publishing new versions.
+- **One test run for all packages.** `npm test` runs the tests of all packages side by side instead of one package after the other, which takes about half the time.
 - **Lint skips agent worktrees.** ESLint ignores `.claude/`, so `npm run check` also works in a checkout that holds worktrees.
 - **Pi SDK 1.11.0 development baseline.** Pin the Pi SDK to 1.11.0 in all workspaces. The packages now require the same version, which each of them lists as a breaking change.
 
 ### Removed
 
 - **Review workflow.** Remove `review-workflow/` with its scripts, documents and review records. Nothing has used it since the agent guide stopped asking for a review ledger, and Git history keeps it.
+- **Local formatter scripts.** Remove `.scripts/format-ts.sh` from Core and Core Theme and the rule in the agent guide that asked for it. The scripts needed files that exist on one machine only, and `npm run format` does the same.
+- **CI workflow inside Core.** GitHub runs only the workflows of the repository root, so this one had no effect.
 - **Lune Memory workspace.** Lune Memory now builds in its own repository. The `lune-pi` lockfile covers the remaining Pi packages. [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory)
 
 [Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/commits/dev

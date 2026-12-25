@@ -70,11 +70,6 @@ export function freezeValue<T>(value: T): T {
     return value;
 }
 
-/** Current stored-data version: one more than the number of shipped migrations. */
-export function settingsVersion(definition: SettingsDefinition<TObject>): number {
-    return (definition.migrations?.length ?? 0) + 1;
-}
-
 /**
  * Resolve only required object-property paths, avoiding ambiguous optional bindings.
  * Arrays are editable as whole values, not traversed by index. Empty/unknown paths

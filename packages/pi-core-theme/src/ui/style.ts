@@ -181,9 +181,6 @@ const TOOL_STAGES = new Map<string, Stage>([
     ["subagent_archive", "agent"],
     ["ask_user_questions", "agent"],
     ["withdraw_user_questions", "agent"],
-    ["goal_complete", "agent"],
-    ["goal_blocked", "agent"],
-    ["goal_wait", "agent"],
 ]);
 
 /** Built-in and Lune tools by base name, so namespaced calls such as `fs.read` keep their stage. */

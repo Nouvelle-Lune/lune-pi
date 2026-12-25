@@ -54,8 +54,6 @@ export type ValueSource = "call" | "definition" | "parent" | "settings" | "defau
 export const AUTO_TIERS = ["light", "standard", "complex", "deep"] as const;
 export type AutoTier = (typeof AUTO_TIERS)[number];
 
-/** How much an auto run's task must reason, from the least; it sets the thinking level. */
-
 export interface RunWorktree {
     repoRoot: string;
     path: string;

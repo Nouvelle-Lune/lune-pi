@@ -379,7 +379,6 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |
 | `extension.ts`, `src/extension.ts`          | Native Pi entry, the shared settings command and Core's Settings/Panel ownership         |
 | `test/harness/`                             | Isolated Settings fixtures and temporary storage                                         |
-| `.github/workflows/ci.yml`                  | CI: `npm ci`, typecheck, tests and a package dry run                                     |
 | `test/tui/`                                 | The offline interactive demo and its mock provider                                       |
 
 Keep business workflows in their own extensions. Use intentional package exports rather
@@ -389,18 +388,12 @@ Before changing ownership or shared protocols, review the
 
 ### Format and validate
 
-After changing TypeScript or TSX, run the required formatter, then the checks:
+Run `npm run format` and `npm run lint` at the repository root, then the checks of this package here:
 
 ```sh
-bash .scripts/format-ts.sh
 npm run typecheck
 npm test
 ```
-
-The formatter currently uses `/opt/homebrew/bin/node` and
-`$HOME/.config/editor-format/format.mjs`. These are local tooling prerequisites, not npm
-package dependencies. If either is missing, report the formatter check as blocked; do not
-silently skip it or alter the script to make validation pass.
 
 `npm test` performs a fresh build through `pretest`. `npm run typecheck` checks both source
 and tests; `npm run build` produces JavaScript and declarations in `dist`. The build clears
