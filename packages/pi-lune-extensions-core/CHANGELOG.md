@@ -27,6 +27,14 @@ All notable changes are documented here using
   global names behind it are the ones that Core Theme and the other packages used before, so older
   versions of them still take part. See [the guide](docs/theme.md).
 
+- **Settings turn like a wheel.** While Lune Core Theme uses its `narrative` tool display, the
+  selected setting in `/lune-core-settings` keeps its place and the others turn past it, quieter the
+  further away they are. Choices turn the same way beside the name of their setting, `•` marks what
+  you changed, and the preview and description stand beside the wheel. Keys are the same, and other
+  displays keep the plain look. See [the guide](docs/panel.md#the-wheel).
+- **Color swatches for choices.** A choice can carry `swatch`, the colors that tell it best, and the
+  wheel shows them beside its label.
+
 ### Changed
 
 - **BREAKING:** **Pi 1.11.0 or newer.** The optional Pi peers now ask for `^1.11.0`, the version that

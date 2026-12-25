@@ -10,6 +10,7 @@ import { Value } from "typebox/value";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
+    CURSOR_MARKER,
     Input,
     SelectList,
     fuzzyFilter,
@@ -27,6 +28,24 @@ import {
     type SettingsChoiceSource,
     type SettingsPanelField,
 } from "./section.ts";
+import type { WheelRow, WheelTurn } from "./wheel.ts";
+
+/** Rows of a list that are on screen at once. */
+export const LIST_ROWS = 8;
+/** Rows a description may take before it is cut. */
+export const DESCRIPTION_ROWS = 3;
+const PROMPT = "> ";
+const SEARCH_PLACEHOLDER = "Type to search";
+
+/** An input without a prompt of its own, since each look of the panel draws another one. */
+export function createInput(): Input {
+    return new Input({ prompt: "" });
+}
+
+/** The plain prompt before an input. */
+export function renderPrompt(input: Component, width: number): string[] {
+    return input.render(Math.max(0, width - PROMPT.length)).map((line) => PROMPT + line);
+}
 
 /** A key and what it does; the key reads as body text and only its action is muted. */
 export type KeyHint = readonly [key: string, action: string];
@@ -62,7 +81,7 @@ export class SettingsChoiceEditor implements Component, Focusable {
     private visible: SettingsChoice[] = [];
     private selection: unknown[] = [];
     private list?: SelectList;
-    private search = new Input();
+    private search = createInput();
     private candidateScope?: string;
     private controller?: AbortController;
     private disposed = false;
@@ -177,21 +196,16 @@ export class SettingsChoiceEditor implements Component, Focusable {
                 choice.searchText ??
                 `${choice.label} ${choice.badge ?? ""} ${choice.description ?? ""}`,
         );
-        const inline = this.source.rowLayout === "inline" || this.source.multiple;
-        const current = valueAtScope(this.field.inspect(), this.scope);
-        const checked = (choice: SettingsChoice) =>
-            this.source.multiple
-                ? this.selection.some((value) => isDeepStrictEqual(value, choice.value))
-                : isDeepStrictEqual(choice.value, current);
+        const { inline } = this;
         this.list = new SelectList(
             this.visible.map((choice, index) => ({
                 value: String(index),
                 label: inline
-                    ? `${checked(choice) ? "✓ " : "  "}${choice.label}${choice.badge ? ` ${this.theme.fg("muted", `[${choice.badge}]`)}` : ""}`
+                    ? `${this.isChecked(choice) ? "✓ " : "  "}${choice.label}${choice.badge ? ` ${this.theme.fg("muted", `[${choice.badge}]`)}` : ""}`
                     : choice.label,
                 description: inline ? undefined : (choice.disabled ?? choice.description),
             })),
-            8,
+            LIST_ROWS,
             {
                 selectedPrefix: (text) => this.theme.fg("accent", text),
                 selectedText: (text) => this.theme.bold(this.theme.fg("text", text)),
@@ -210,6 +224,16 @@ export class SettingsChoiceEditor implements Component, Focusable {
         this.list.onSelect = () => {
             void this.submit();
         };
+    }
+    /** Rows that hold a long identity show their details below the list. */
+    private get inline(): boolean {
+        return this.source.rowLayout === "inline" || !!this.source.multiple;
+    }
+    /** Whether a choice is part of the unsaved selection, or the value in use. */
+    private isChecked({ value }: SettingsChoice): boolean {
+        return this.source.multiple
+            ? this.selection.some((selected) => isDeepStrictEqual(selected, value))
+            : isDeepStrictEqual(value, valueAtScope(this.field.inspect(), this.scope));
     }
     // Keep the full selection outside visible results so search/range changes cannot erase saved values.
     private toggle(): void {
@@ -285,7 +309,7 @@ export class SettingsChoiceEditor implements Component, Focusable {
         this.renderAgain();
     }
     // Scope, candidate range and progress are metadata; only the field label is emphasized.
-    private get titleMeta(): string[] {
+    get titleMeta(): string[] {
         return [
             this.scope,
             ...(this.candidateScope ? [this.candidateScope] : []),
@@ -326,28 +350,63 @@ export class SettingsChoiceEditor implements Component, Focusable {
     renderHelp(width: number): string {
         return fitKeyHints(this.theme, this.hintTiers(), width);
     }
+    /** What inline rows leave out about the highlighted choice. */
+    private get details(): string[] {
+        const selected = this.inline ? this.getSelectedChoice() : undefined;
+        return [selected?.description, selected?.disabled].filter((text): text is string => !!text);
+    }
+    /** Says why there is nothing to choose, once that is known. */
+    private get emptyMessage(): string | undefined {
+        return this.busy || this.error || this.choices.length
+            ? undefined
+            : this.source.emptyMessage;
+    }
+    /** The same choices and search for the wheel. */
+    get turning(): { rows: readonly WheelRow[]; selected: number; turn: WheelTurn; empty: string } {
+        const rows = this.visible.map((choice): WheelRow => {
+            const { badge, disabled, label, swatch } = choice;
+            const checked = this.isChecked(choice);
+            return {
+                value: label,
+                ...(checked ? { mark: "set" } : this.source.multiple ? { mark: "unset" } : {}),
+                ...(disabled && { blocked: true, notes: [disabled] }),
+                ...(badge && { badge }),
+                ...(swatch && { swatch }),
+            };
+        });
+        return {
+            rows,
+            selected: Number(this.list?.getSelectedItem()?.value ?? 0),
+            turn: { name: this.field.label, search: (width) => this.renderSearch(width) },
+            empty: this.emptyMessage ?? (this.busy || this.error ? "" : "No matches."),
+        };
+    }
+    /** Why the last action failed, for a look that draws it beside the choices. */
+    get failure(): string {
+        return this.error;
+    }
+    private renderSearch(width: number): string {
+        if (this.search.getValue()) return this.search.render(width).join("");
+        const marker = this.isFocused ? CURSOR_MARKER : "";
+        return marker + this.theme.fg("dim", truncateToWidth(SEARCH_PLACEHOLDER, width));
+    }
     // The panel owns the surrounding frame when it composes a selector with a preview.
     renderBody(width: number): string[] {
-        const selected = this.getSelectedChoice();
-        const details =
-            this.source.rowLayout === "inline" || this.source.multiple
-                ? [selected?.description, selected?.disabled].filter(
-                      (text): text is string => !!text,
-                  )
-                : [];
+        const { details, emptyMessage } = this;
         return [
-            ...this.search.render(width),
-            ...(!this.busy && !this.error && !this.choices.length && this.source.emptyMessage
-                ? [this.theme.fg("muted", this.source.emptyMessage)]
-                : []),
+            ...renderPrompt(this.search, width),
+            ...(emptyMessage ? [this.theme.fg("muted", emptyMessage)] : []),
             ...(this.list?.render(width) ?? []),
             // Inline identities move details below the list; keep that slot when absent.
-            ...(this.source.rowLayout === "inline" || this.source.multiple
+            ...(this.inline
                 ? [
                       "",
                       ...(details.length
                           ? details.flatMap((text) =>
-                                wrapTextWithAnsi(this.theme.fg("muted", text), width).slice(0, 3),
+                                wrapTextWithAnsi(this.theme.fg("muted", text), width).slice(
+                                    0,
+                                    DESCRIPTION_ROWS,
+                                ),
                             )
                           : [""]),
                   ]
@@ -360,7 +419,10 @@ export class SettingsChoiceEditor implements Component, Focusable {
         if (width === 0) return [];
         const rule = this.theme.fg("borderMuted", "─".repeat(width));
         const description = this.field.description
-            ? wrapTextWithAnsi(this.theme.fg("muted", this.field.description), width).slice(0, 3)
+            ? wrapTextWithAnsi(this.theme.fg("muted", this.field.description), width).slice(
+                  0,
+                  DESCRIPTION_ROWS,
+              )
             : [];
         return [
             rule,
