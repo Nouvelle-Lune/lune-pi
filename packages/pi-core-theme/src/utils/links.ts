@@ -25,6 +25,11 @@ export function hyperlinksEnabled(): boolean {
     return getCapabilities().hyperlinks;
 }
 
+/** The absolute path a tool means, with `~/` read as the home directory. */
+export function localPath(path: string, cwd: string): string {
+    return path.startsWith("~/") ? join(homedir(), path.slice(1)) : resolve(cwd, path);
+}
+
 /** A file URL for an explicit local reference to an existing file or directory. */
 export function fileHref(path: string, cwd: string): string | undefined {
     const target = path.replace(location, "");
@@ -37,9 +42,7 @@ export function fileHref(path: string, cwd: string): string | undefined {
         /[\u0000-\u001f\u007f]/.test(path)
     )
         return undefined;
-    const absolute = target.startsWith("~/")
-        ? join(homedir(), target.slice(1))
-        : resolve(cwd, target);
+    const absolute = localPath(target, cwd);
     return existsSync(absolute) ? pathToFileURL(absolute).href : undefined;
 }
 
@@ -50,18 +53,11 @@ export function webHref(value: string): string | undefined {
     return wholeUrl.test(value) && trimUrl(value) === value ? value : undefined;
 }
 
-/** Replace HTTP(S) URLs in plain text, leaving trailing punctuation outside the replacement. */
-export function replaceLinks(
-    value: string,
-    render: (text: string, href: string) => string,
-): string {
+/** Tool output is plain text, so Pi's Markdown autolinks do not apply. */
+export function linkText(value: string): string {
+    if (!hyperlinksEnabled()) return value;
     return value.replace(urlPattern, (match) => {
         const text = trimUrl(match);
-        return text ? render(text, text) + match.slice(text.length) : match;
+        return text ? hyperlink(text, text) + match.slice(text.length) : match;
     });
-}
-
-/** Plain text gains OSC 8 links only for HTTP(S) URLs. */
-export function linkText(value: string): string {
-    return hyperlinksEnabled() ? replaceLinks(value, hyperlink) : value;
 }

@@ -19,10 +19,13 @@ import { afterEach, describe, it } from "node:test";
 
 import { DEFAULT_MAX_LINES, truncateTail } from "@earendil-works/pi-coding-agent";
 
+import { appendRetainedOutput, emptyJobOutput } from "../../src/shell/job-output.ts";
+import { readJobScreen } from "../harness.ts";
 import {
     ShellManager,
     type ShellJob,
     type ShellJobOutcome,
+    type ShellManagerEvent,
 } from "../../src/shell/shell-manager.ts";
 
 /** Start a running job and return the controller stored with it. */
@@ -53,6 +56,11 @@ const failed = (error: string, exitCode?: number): ShellJobOutcome => ({
     exitCode,
 });
 const killed = (error?: string): ShellJobOutcome => ({ type: "killed", error });
+const killedByAgent = (): ShellJobOutcome => ({
+    type: "killed",
+    error: "Shell killed by agent",
+    byAgent: true,
+});
 
 /**
  * The job's screen once the emulator has executed everything written to it so far.
@@ -177,6 +185,50 @@ describe("ShellManager", () => {
                 1,
                 "the job must already be stored when listeners run",
             );
+        });
+    });
+
+    describe("startJob adopting a process that already runs", () => {
+        it("keeps the given start time and the output printed so far, and its screen replays it", async () => {
+            const manager = new ShellManager();
+            const output = emptyJobOutput();
+            appendRetainedOutput(output, "first line\nsecond line\n");
+            const startedAt = Date.now() - 60_000;
+
+            manager.startJob({
+                id: "adopted",
+                command: "make",
+                cwd: "/work",
+                controller: new AbortController(),
+                startedAt,
+                output,
+            });
+
+            const job = manager.getJob("adopted");
+            assert.ok(job);
+            assert.equal(job.startedAt, startedAt);
+            assert.equal(job.output, output, "the job must own the given output object");
+            const screen = (await readJobScreen(manager, "adopted")).join("\n");
+            assert.ok(screen.includes("first line"));
+            assert.ok(screen.includes("second line"));
+        });
+
+        it("appends later chunks after the adopted output", async () => {
+            const manager = new ShellManager();
+            const output = emptyJobOutput();
+            appendRetainedOutput(output, "early\n");
+            manager.startJob({
+                id: "adopted",
+                command: "make",
+                cwd: "/work",
+                controller: new AbortController(),
+                output,
+            });
+
+            manager.appendOutput("adopted", "late\n");
+
+            const actual = manager.getJobOutput("adopted");
+            assert.equal(actual, "early\nlate\n");
         });
     });
 
@@ -355,6 +407,37 @@ describe("ShellManager", () => {
             assert.equal(job.lastActivityAt, job.finishedAt, "the finish is the last activity");
         });
 
+        it("marks the kill event byAgent only when the agent's outcome asks for it", () => {
+            // Contract: `byAgent` is present (as true) on the kill the agent requested and absent,
+            // not false or undefined, on every other kill, so listeners can tell them apart.
+            const cases = [
+                { label: "agent", outcome: killedByAgent() },
+                { label: "user", outcome: killed("Shell killed by user") },
+                { label: "default reason", outcome: killed() },
+            ] as const;
+
+            for (const { label, outcome } of cases) {
+                const manager = new ShellManager();
+                startRunningJob(manager, { id: "job-a" });
+                const actual: ShellManagerEvent[] = [];
+                manager.subscribe((event) => actual.push(event));
+
+                manager.settleJob("job-a", outcome);
+
+                const expected: ShellManagerEvent[] = [
+                    "byAgent" in outcome
+                        ? { type: "job-killed", id: "job-a", byAgent: true }
+                        : { type: "job-killed", id: "job-a" },
+                ];
+                assert.deepEqual(actual, expected, `the ${label} kill must emit the exact event`);
+                assert.equal(
+                    "byAgent" in actual[0]!,
+                    "byAgent" in outcome,
+                    `the ${label} kill must only carry byAgent when requested`,
+                );
+            }
+        });
+
         it("uses a default reason when a kill carries none", () => {
             const manager = new ShellManager();
             startRunningJob(manager, { id: "job-a" });
@@ -464,7 +547,7 @@ describe("ShellManager", () => {
             // entered once. A completed, failed or already killed job refuses a second kill - the
             // agent's repeated request, like the runner's late abort rejection - without another
             // event, counter move or rewrite of the recorded outcome.
-            const outcomes = [completed(0), failed("boom", 3), killed("Shell killed by agent")];
+            const outcomes = [completed(0), failed("boom", 3), killedByAgent()];
 
             for (const outcome of outcomes) {
                 const manager = new ShellManager();
@@ -480,7 +563,7 @@ describe("ShellManager", () => {
                 manager.subscribe((event) => events.push(event.type));
 
                 assert.equal(
-                    manager.settleJob("job-a", killed("Shell killed by agent")),
+                    manager.settleJob("job-a", killedByAgent()),
                     false,
                     `a ${settled.status} job must refuse another kill`,
                 );

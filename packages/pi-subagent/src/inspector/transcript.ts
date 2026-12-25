@@ -2,10 +2,10 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { LuneActivityStatus } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { reportColor } from "../notify/notification-box.ts";
-import type { LuneActivityStatus } from "../render/lune-theme.ts";
-import { displayLine, displayLines } from "../render/text.ts";
+import { argsSummary, clipSummary, displayLine, displayLines } from "../render/text.ts";
 import { isUserMessage, stripUserMarker } from "../run/guide.ts";
 import { REPORT_TOOL_NAME } from "../run/report-tool.ts";
 import type { Run, RunningTool } from "../run/run.ts";
@@ -326,7 +326,7 @@ export class TranscriptRenderer {
             case "bashExecution":
                 return [
                     ...wrapTextWithAnsi(
-                        this.theme.fg("toolTitle", `$ ${clip(message.command)}`),
+                        this.theme.fg("toolTitle", `$ ${clipSummary(message.command)}`),
                         width,
                     ),
                     ...this.excerpt(message.output, width, "toolOutput", "head"),
@@ -509,7 +509,7 @@ export class TranscriptRenderer {
         const draft = progress === "running" || progress === "cancelled";
         const mark =
             progress === "running"
-                ? this.theme.fg("warning", "writing")
+                ? this.theme.fg("muted", "writing")
                 : progress === "cancelled"
                   ? this.theme.fg("muted", "not sent")
                   : undefined;
@@ -617,10 +617,11 @@ interface BlockContext {
 }
 
 const STATUS_STYLE: Record<LuneActivityStatus, [ThemeColor, string]> = {
-    running: ["warning", "◐"],
+    running: ["muted", "◐"],
     done: ["success", "●"],
     failed: ["error", "✕"],
-    cancelled: ["muted", "○"],
+    cancelled: ["dim", "○"],
+    waiting: ["warning", "?"],
 };
 
 /**
@@ -672,32 +673,7 @@ function append(target: string[], rows: readonly string[]): void {
 
 /** The words that identify a call: its command, path or pattern, else its arguments as JSON. */
 export function toolSummary(call: ToolCall): string {
-    const args = call.arguments as Record<string, unknown>;
-
-    for (const key of [
-        "command",
-        "path",
-        "file_path",
-        "pattern",
-        "query",
-        "url",
-        "runId",
-        "task",
-    ]) {
-        const value = args[key];
-
-        if (typeof value === "string" && value.trim() !== "") {
-            return clip(value);
-        }
-    }
-
-    return clip(JSON.stringify(args) ?? "");
-}
-
-function clip(text: string): string {
-    const line = displayLine(text);
-
-    return visibleWidth(line) > 80 ? `${line.slice(0, 79)}…` : line;
+    return argsSummary(call.arguments);
 }
 
 function resultText(result: ToolResult): string {

@@ -17,7 +17,6 @@ Read `CONTRIBUTING.md` before changing code. Preserve package ownership and the 
 - Use English comments only for non-obvious constraints and reasons.
 - Do not add silent fallbacks or compatibility with replaced behavior.
 - Keep npm package names, public APIs, and versions stable unless the task changes them explicitly.
-- After changing TypeScript in a package with `.scripts/format-ts.sh`, run `bash .scripts/format-ts.sh` from that package directory. Do not modify formatter scripts without an explicit user request.
 
 ## Code Comments
 

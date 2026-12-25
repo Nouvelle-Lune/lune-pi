@@ -6,6 +6,7 @@ import {
 import { registerSettingsPanel } from "@lune_99/pi-lune-extensions-core/panel";
 import { ResourceScope } from "@lune_99/pi-lune-extensions-core/resources";
 import { bindSettings } from "@lune_99/pi-lune-extensions-core/settings";
+import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { addExtensionTools, loadToolCatalog, type ToolCatalog } from "./catalog.ts";
 import { formatDefinitionProblems, loadAllDefinitions, renderRoster } from "./definitions.ts";
@@ -14,7 +15,8 @@ import { listExtensionTools } from "./extension-tools.ts";
 import { openSubagentInspector } from "./inspector/inspector.ts";
 import { allowedModelRefs } from "./models.ts";
 import { renderRunNotificationBox } from "./notify/notification-box.ts";
-import { RUN_NOTIFICATION_TYPE, type RunNotificationDetails } from "./notify/notifier.ts";
+import { RUN_NOTIFICATION_TYPE, type RunNotificationDetails } from "./notify/run-notification.ts";
+import { subagentToolPresenters } from "./render/tool-presenters.ts";
 import { RunManager } from "./run/run-manager.ts";
 import { createSubagentPanel } from "./settings/panel.ts";
 import { autoModelSettings, subagentSettings } from "./settings/schema.ts";
@@ -29,10 +31,20 @@ export default function (pi: ExtensionAPI): void {
     const resources = new ResourceScope();
     const settings = resources.use(bindSettings(pi, subagentSettings));
 
+    resources.defer(registerToolPresenters(subagentToolPresenters));
+
     resources.use(
         registerSettingsPanel(
             createSubagentPanel({
                 catalog: () => toolCatalog,
+                skills: () =>
+                    pi
+                        .getCommands()
+                        .filter((command) => command.source === "skill")
+                        .map(({ name, description }) => ({
+                            name: name.replace(/^skill:/, ""),
+                            description,
+                        })),
                 onEdit: (previousFile, edited) =>
                     manager?.applyDefinitionEdit(previousFile, edited),
             }),
@@ -107,6 +119,9 @@ export default function (pi: ExtensionAPI): void {
             modelSelection: async (startCtx) =>
                 (await settings.view(startCtx)).get("allowedModels"),
             autoOnly: async (startCtx) => (await settings.view(startCtx)).get("autoOnly"),
+            requestLimit: async (startCtx) =>
+                (await settings.view(startCtx)).get("maxRequests") || undefined,
+            unloadAfterMs: () => view.get("unloadIdleAfter") * 60_000 || undefined,
         });
         manager.restore();
         toolCatalog = addExtensionTools(catalog, extensionTools());
@@ -158,22 +173,16 @@ export default function (pi: ExtensionAPI): void {
     });
 
     pi.on("before_agent_start", (event) => {
-        manager?.resumeNotifications();
-
         // The same text on every turn, so Pi's section diff sends no patch and the cache holds.
         if (roster) {
             event.systemPromptOptions.sections.subagents = roster;
         }
     });
 
-    pi.on("agent_settled", (event) => {
-        manager?.mainAgentSettled(event.aborted);
-    });
-
     pi.on("session_before_tree", async (event, ctx) => manager?.beforeTree(event, ctx));
 
-    pi.on("session_tree", () => {
-        manager?.afterTree();
+    pi.on("session_tree", (event) => {
+        manager?.afterTree(event.oldLeafId);
         dock.refresh();
     });
 

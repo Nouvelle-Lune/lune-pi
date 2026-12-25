@@ -27,6 +27,7 @@ const TERMINAL_ROWS = 40;
 
 const theme = {
     fg: (_color: string, text: string) => text,
+    bg: (_color: string, text: string) => text,
     bold: (text: string) => text,
 } as unknown as Theme;
 

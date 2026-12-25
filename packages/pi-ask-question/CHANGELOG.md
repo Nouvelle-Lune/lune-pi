@@ -2,6 +2,55 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Lune tool cards for the question tools.** `ask_user_questions` and `withdraw_user_questions`
+  register structured Core Theme presenters, so the transcript shows an `agent`-stage heading with
+  the waiting, answered or skipped outcome and an expanded card listing the questions and answers
+  instead of raw arguments. The presenters are registered per load, released on `session_shutdown`,
+  and the tools keep their own renderers while the theme is off.
+
+- **Collapsible answer record.** The follow-up answer message draws as a Lune record while Core
+  Theme is active: a single summary row that opens the stored Q&A when expanded, and the
+  existing standalone row otherwise. Replayed answers whose holes come back as `null`, and a theme
+  renderer that throws, now fall back instead of taking the transcript down.
+
+- **`/question` panel theme tokens.** The panel title, question prompt and active tab use Core
+  Theme's palette-bound tokens when it is active, including the `agent` stage colour and the
+  `surfaceActive` tab surface; without the theme the panel renders exactly as before.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The package named no version before and is tested with this one.
+  Update Pi first, or stay on Ask Question 0.2.0.
+- **Ask leaves the Dock while nothing is pending.** The shared Dock shows the module when a question
+  waits, and otherwise only while the Dock has focus.
+- **Withdraw prompt checks every user message.** The `withdraw_user_questions` guidelines now ask
+  the model to inspect each pending request before replying to a user message and withdraw only the
+  requests that message answers, cancels or invalidates, while keeping deferred requests and
+  unrelated chat. The pending and interrupted tool results describe a panel answer as a follow-up
+  instead of promising one unconditionally, and the `reason` field suggests recording the chat
+  answer.
+
+- **Aligned `/question` panel and answer styling.** The panel and preview box now use rounded
+  `╭─╮` / `╰─╯` corners with `borderMuted` internal rules, neutral `userMessageBg` active tabs,
+  body-text option and answer labels (reserving `accent` for the `›` cursor), and body-text/muted
+  ranked footer key hints.
+
+### Fixed
+
+- **Your answer reaches the agent after an interruption.** An answer that you gave while the agent
+  worked was lost when you then pressed Esc or edited queued messages. It now goes to the agent at the
+  end of its current turn. After Esc it appears in the transcript without starting the agent, which
+  reads it with your next message.
+- **An answer cannot take the place of what you type.** An answer that started a run while Pi was still
+  preparing your message made Pi reject that message, and its text was gone. The answer now waits.
+- **Answered question rows settle.** In continue mode the pending `ask_user_questions` row now reads
+  `Asked 1 question` with its final answer count once the follow-up answer or skip arrives, instead
+  of staying at `Asking` and `2 waiting · /question`.
+
 ## [0.2.0] - 2026-11-28
 
 > The scoped `@lune_99/pi-ask-question@0.1.0` release on 2026-10-16 already shipped the Lune Dock integration, Dock protocol, Draft 3 snapshot and simplified Dock entries below. The `0.1.0` section after this one describes the earlier unscoped `pi-ask-question@0.1.0` release.

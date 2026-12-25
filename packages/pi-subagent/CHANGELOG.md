@@ -4,6 +4,53 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Archive finished runs.** The `subagent_archive` tool and the `a` and `A` keys in `/agents` hide settled runs from the run lists. An archived run no longer counts in the Dock and no longer shows in the `subagent_status` list. `/agents` keeps it behind an `<n> archived` row. Sessions and reports stay, and a message to an archived run restores it. A worktree is removed only when nothing in it differs from its base commit, untracked and ignored files included; the next message to the run creates it again. The archive follows the session branch.
+- **Custom agent shown in /agents.** A custom agent's run has an Agent row below its heading, with the agent's name and `project` for a project agent, for example `Agent test-writer · project`. The run list keeps the same marks for every run. Runs that earlier versions wrote show the row too.
+- **Structured subagent tool results.** The five `subagent_*` tools return typed `details` beside their text: start values, delivery outcomes, run lists and reports, stop state and archived IDs. Core Theme and other surfaces can render them.
+- **Core Theme rendering for the subagent tools.** With Core Theme loaded, all five tools draw a semantic heading and expanded card, including a waiting mark for `needs_input` runs. Without Core Theme the tools keep their own renderers. In the theme's `narrative` tool display, everything about a run, from its start to its end-of-turn notice, shares one row, such as `● Worked with 2 agents   …`. A notice that starts a turn shows as `● Heard from 1 agent   …`, and `[+] more` opens it.
+- **Preloaded skills.** The `skills` field of an agent definition puts the full text of the named skills in the run's system prompt, so the run follows them without having to find and read them first. A missing skill fails the start. The settings panel and the `create-lune-subagent` skill know the field.
+- **Request limit.** `maxRequests` in a definition, or **Request limit** in the Subagents settings, limits the model requests of one turn. At the limit the run is told to report; if it keeps working, it is stopped after three more requests. The notice says that the limit was reached. There is no limit by default.
+- **Progress of a running run.** `subagent_status` shows how many tools the current turn has called and which are running now, with their main argument and time.
+- **Worktree changes in reports.** The end-of-turn notice of a worktree run gives the worktree's path, its base commit and a one-line summary of changed files, commits and untracked files.
+- **`/agents` follows the theme palette.** The inspector uses Core Theme's ink, agent stage and active-surface tokens when it publishes them, and keeps its neutral standalone styling otherwise.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The package accepted Pi 1.3.0 before and is tested with this version. Update Pi first, or stay on Subagent 0.2.0.
+- **The session's cost includes its runs.** When a turn of a run ends, its tokens and cost are added to the main session, so Pi's footer, `/session` and Lune Dock show what the work cost in total. These numbers are therefore higher than before. Turns that ended with an earlier version are not added, and neither is the request that chooses the model of an `auto` run.
+- **Reports after an interruption show at once.** When you interrupted the main agent, a waiting report went along with your next message, and a notification said so. It now appears in the transcript right away, without starting the agent, which reads it with your next message.
+- **Idle runs are unloaded.** A finished run closes its session after 10 minutes, which frees its memory and MCP connections. The next message opens it again with its whole conversation. **Unload idle runs after** in the Subagents settings changes the time, and 0 turns it off. A run that uses a tool of an extension with a shutdown handler stays loaded.
+- **Reports are marked as subagent output.** Text that a run wrote reaches the main agent inside a random tag, with a note that a subagent wrote it. A report can therefore no longer pass for your message. The cards in the transcript look the same.
+- **The Dock names the agent at work.** With one running run, the Dock shows its title and clock,
+  such as `◓ Agents · Review retry policy · 12s`, instead of `1 running`. Several still show as a
+  count. The mark turns through the moon's phases, and the item leaves the shared Dock while there
+  are no runs.
+- **Aligned `/agents` inspector, Dock and notice styling.** The inspector frame uses rounded
+  `╭─╮` / `╰─╯` corners with `borderMuted` inner rules, neutral `userMessageBg` selection rows
+  with ANSI-safe scrollbars, uppercase detail section rules and body-text/muted footer key hints.
+  Running states render in `warning` with `◐`, interrupted runs in `dim` with `○`, and waiting /
+  `needs_input` prompts in `accent` (mapping to the theme's `waiting` activity status), matching
+  the Dock status markers across panels and notices.
+- **Goal tools stay with the main agent.** Runs are no longer offered the `goal` and `wakeup` tools of `@lune_99/pi-goal`. They steer the session you are in, and a run has nothing that could wake it.
+
+### Fixed
+
+- **A copied report is not lost.** `c` in `/agents` put the report into Pi's queue while the agent worked, and Esc emptied that queue.
+- **One report arrives once.** With `/compact` during a run of the main agent, a report could reach it twice.
+- **A report cannot take the place of what you type.** A report that started a run while Pi was still preparing your message made Pi reject that message, and its text was gone. The report now waits.
+- **A theme that fails to draw a notice cannot end Pi.** The notice keeps its plain look instead.
+- **No work after shutdown.** A message that was on its way to a run while the main session shut down could open the run again and send a model request. It is now refused.
+- **Stop takes effect at once.** Stopping a run in the moment before its first model request had no effect: the turn ran to its end, and the main agent got no notice of it. The turn now ends as `interrupted` without a request.
+- **Interrupting a start or a message.** Interrupting the main agent while `subagent_start` or `subagent_send` opened a run's session still started the work. Nothing is started or sent now.
+- **Runs after a crash.** A run whose turn was cut off by a crash showed the report of the turn before it, such as a question that was already answered. It now shows the cut-off turn as `interrupted`, with the text it had written so far.
+- **Very long reports.** A report had no size limit in the main agent's context. A summary, reason or question over 50,000 characters is now cut, with the path of a file that has all of it.
+- **The user's mark is reserved.** A task or message from the main agent that starts with `[From the user]` was treated as yours by the run. It is now refused.
+- **MCP tools of a continued run.** A run with the default tools lost the MCP tools that a server exposes directly when it was opened again. It now keeps them.
+
 ## [0.2.0] - 2026-11-28
 
 > **⚠️ Breaking: `subagent_start` now requires `task` and starts one run per call.**

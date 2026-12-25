@@ -4,15 +4,23 @@ import { themeSettings } from "./settings.ts";
 import { createPalette } from "./palette.ts";
 import { paletteNames, palettes } from "./palettes/index.ts";
 import { renderEditDiffResult } from "./renderer/tool/diff/diff-edit-render.ts";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { parseColor, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Config } from "./config/config.ts";
-import { CallList } from "./ui/call-list.ts";
 import { Disclosure } from "./ui/disclosure.ts";
 import { renderToolLine } from "./renderer/tool/presentation.ts";
+import { changeCounts, changeTitle } from "./renderer/narrative.ts";
+import { spineRail } from "./renderer/spine.ts";
+import { thoughtRow } from "./renderer/spine-row.ts";
+import { ledgerLine, ledgerRows } from "./renderer/ledger.ts";
+import { leadRoom } from "./ui/disclosure.ts";
+import { CHANGE_LEAD } from "./renderer/cards.ts";
+import { SHOW_MORE } from "./ui/style.ts";
 
 const sampleDiff =
     "  1 export function greet(name: string) {\n- 2   return 'Hi ' + name;\n+ 2   return `Hello, ${name}!`;\n  3 }";
+/** The crescent of a palette from its lit edge down, as the header tints it. */
+const MOON = ["moon1", "moon2", "moon3", "moon4", "moon5"] as const;
 const diffPreview = ({ values, theme }: { values: Config; theme: Theme }): Component =>
     renderEditDiffResult(
         { diff: sampleDiff, firstChangedLine: 2 },
@@ -45,27 +53,68 @@ export function createThemePanel(header: HeaderOptions) {
                           },
             }),
             field("mode", {
-                label: "Style · Tool display",
+                label: "Tool display",
+                group: "Style",
                 description:
-                    "On shows individual cards and groups; compact summarizes tool rounds; off restores native Pi rendering. Requires Core theme to be enabled.",
+                    "Narrative tells the work between the replies as one row per kind of action, with each change under its own heading; on is the legacy display of individual cards and groups; off restores native Pi rendering. Requires Core theme to be enabled.",
                 choices: [
-                    { value: "on", label: "on", description: "Lune cards and rich diffs" },
-                    { value: "compact", label: "compact", description: "Collapsed tool rounds" },
+                    {
+                        value: "narrative",
+                        label: "narrative",
+                        description: "One row per kind of action, and change summaries",
+                    },
+                    {
+                        value: "on",
+                        label: "on",
+                        description: "Legacy: one Lune card per call; a later release removes it",
+                    },
                     { value: "off", label: "off", description: "Native Pi tools" },
                 ],
                 preview: ({ value, theme }) => ({
                     invalidate() {},
                     render: (width) =>
-                        value === "compact"
+                        value === "narrative"
                             ? [
-                                  new CallList().renderHeader(
+                                  new Disclosure().render(
                                       theme,
                                       width,
-                                      "tools",
-                                      ["done", "done", "done"],
+                                      0,
                                       false,
+                                      thoughtRow(
+                                          theme,
+                                          { elapsedMs: 4200, about: "Find the greeting" },
+                                          leadRoom(width, SHOW_MORE),
+                                      ),
+                                      SHOW_MORE,
+                                      "right",
+                                  ),
+                                  ...ledgerRows([
+                                      { name: "read", status: "done", summary: "src/greet.ts" },
+                                      { name: "read", status: "done", summary: "src/app.ts" },
+                                      { name: "bash", status: "done", summary: "npm test" },
+                                  ]).map((row) => ledgerLine(theme, row, width)),
+                                  new Disclosure().render(
+                                      theme,
+                                      width,
+                                      3,
                                       false,
-                                      " ",
+                                      changeTitle(
+                                          theme,
+                                          {
+                                              status: "done",
+                                              verb: "Update",
+                                              stage: "edit",
+                                              path: "src/greet.ts",
+                                          },
+                                          leadRoom(width, SHOW_MORE),
+                                      ),
+                                      SHOW_MORE,
+                                      "right",
+                                  ),
+                                  truncateToWidth(
+                                      `${spineRail(theme)}${theme.fg("dim", CHANGE_LEAD)}${changeCounts(theme, 1, 1)}`,
+                                      width,
+                                      "",
                                   ),
                               ]
                             : value === "off"
@@ -93,11 +142,40 @@ export function createThemePanel(header: HeaderOptions) {
                                             detail: "12 lines",
                                         })}`,
                                     ),
+                                    new Disclosure().render(
+                                        theme,
+                                        width,
+                                        1,
+                                        false,
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "edit",
+                                            summary: "src/greet.ts",
+                                            status: "done",
+                                            durationMs: 12,
+                                            detail: `${theme.fg("toolDiffAdded", "+1")} ${theme.fg("toolDiffRemoved", "-1")}`,
+                                        })}`,
+                                    ),
+                                    new Disclosure().render(
+                                        theme,
+                                        width,
+                                        2,
+                                        false,
+                                        ` ${renderToolLine(theme, width, {
+                                            name: "bash",
+                                            summary: "npm test",
+                                            status: "done",
+                                            durationMs: 842,
+                                            detail: "24 lines",
+                                        })}`,
+                                    ),
                                 ],
                 }),
             }),
             field("palette", {
-                label: "Style · Color palette",
+                label: "Color palette",
+                group: "Style",
+                // Too many to step through one by one, and each is best judged by its preview.
+                editor: "select",
                 description:
                     "Lune palettes tint the crescent, transcript and code. Inherit keeps the active Pi theme; disabling Core restores the preceding palette.",
                 choices: [
@@ -106,97 +184,150 @@ export function createThemePanel(header: HeaderOptions) {
                         value,
                         label: palettes[value].label,
                         description: palettes[value].description,
+                        swatch: MOON.map((name) =>
+                            parseColor(palettes[value].definition.vars[name]),
+                        ),
                     })),
                 ],
-                preview: ({ value, theme }) =>
-                    createLuneHeader(
-                        value === "inherit" ? theme : createPalette(value, theme),
-                        header,
-                    ),
+                preview: ({ value, theme }) => {
+                    const resolved = value === "inherit" ? theme : createPalette(value, theme);
+                    const previewHeader = createLuneHeader(resolved, header);
+                    return {
+                        invalidate() {
+                            previewHeader.invalidate();
+                        },
+                        render: (width) => [
+                            ...previewHeader.render(width).slice(0, 6),
+                            truncateToWidth(
+                                ` ${renderToolLine(resolved, Math.max(1, width - 1), {
+                                    name: "read",
+                                    summary: "src/greet.ts",
+                                    status: "done",
+                                    durationMs: 8,
+                                })}`,
+                                width,
+                                "",
+                            ),
+                            truncateToWidth(
+                                ` ${renderToolLine(resolved, Math.max(1, width - 1), {
+                                    name: "bash",
+                                    summary: "npm test",
+                                    status: "done",
+                                    durationMs: 420,
+                                })}`,
+                                width,
+                                "",
+                            ),
+                        ],
+                    };
+                },
             }),
             field("paletteBackground", {
-                label: "Style · Palette background",
+                label: "Palette background",
+                group: "Style",
                 description:
                     "Paint the terminal background and default text with the palette's own colors, so dark and light palettes look right on any terminal profile. Off keeps the terminal's colors.",
             }),
             field("excludeRenderers", {
-                label: "Style · Native tools",
+                label: "Native tools",
+                group: "Style",
                 description:
                     "Tool names to leave with their original renderer. Self-framed extension tools retain their own interactions automatically.",
                 editor: "json",
             }),
             field("toolLabelClip", {
-                label: "Style · Summary width",
+                label: "Summary width",
+                group: "Style",
                 description: "Maximum summary columns; 0 uses the available terminal width.",
             }),
             field("diffViewMode", {
-                label: "Diff · Layout",
+                label: "Layout",
+                group: "Diff",
                 description:
                     "Auto selects split on wide terminals and unified on narrow terminals.",
                 preview: diffPreview,
             }),
             field("diffIndicatorMode", {
-                label: "Diff · Indicators",
+                label: "Indicators",
+                group: "Diff",
                 description: "Choose subtle color bars, classic plus/minus markers, or no markers.",
                 preview: diffPreview,
             }),
             field("diffSplitMinWidth", {
-                label: "Diff · Split threshold",
+                label: "Split threshold",
+                group: "Diff",
                 description: "Minimum terminal width for automatic side-by-side diffs.",
                 preview: diffPreview,
             }),
             field("editDiffCollapsedLines", {
-                label: "Diff · Edit preview",
+                label: "Edit preview",
+                group: "Diff",
                 description: "Visible edit diff lines while collapsed; 0 keeps only change counts.",
                 preview: diffPreview,
             }),
             field("writeDiffCollapsedLines", {
-                label: "Diff · Write preview",
+                label: "Write preview",
+                group: "Diff",
                 description:
                     "Visible write diff lines while collapsed; 0 keeps the creation or overwrite summary.",
                 preview: diffPreview,
             }),
             field("diffWordWrap", {
-                label: "Diff · Wrap lines",
+                label: "Wrap lines",
+                group: "Diff",
                 description: "Wrap long changed lines instead of clipping them.",
                 preview: diffPreview,
             }),
             field("expandedInputMaxLines", {
-                label: "UI · Input preview",
+                label: "Input preview",
+                group: "UI",
                 description: "Maximum input lines rendered inside an expanded card.",
             }),
             field("expandedOutputMaxLines", {
-                label: "UI · Output preview",
+                label: "Output preview",
+                group: "UI",
                 description: "Maximum output lines rendered inside an expanded card.",
             }),
             field("expandedPreviewMaxLines", {
-                label: "UI · Preview budget",
+                label: "Preview budget",
+                group: "UI",
                 description:
                     "Maximum expanded diff lines; call lists always reveal every call when expanded.",
             }),
             field("expandedCardBackground", {
-                label: "UI · Expanded surface",
+                label: "Expanded surface",
+                group: "UI",
                 description: "Semantic palette surface for expanded cards.",
             }),
             field("previewLines", {
-                label: "UI · Group preview",
+                label: "Group preview",
+                group: "UI",
                 description:
                     "Collapsed call summaries (up to five calls); 0 hides calls. Thinking keeps at least one live preview line.",
             }),
             field("animationIntervalMs", {
-                label: "UI · Activity refresh",
+                label: "Activity refresh",
+                group: "UI",
                 description:
-                    "Tool activity interval, with a 300ms minimum. Thinking has an independent 30fps clock; idle views run no timer.",
+                    "Tool activity interval, with a 300ms minimum. Thinking shimmer runs on an independent 30fps clock; idle views run no timer.",
             }),
             field("fullscreenMouse", {
-                label: "UI · Mouse interactions",
+                label: "Mouse interactions",
+                group: "UI",
                 description:
                     "Hints open detail; click any expanded panel to close it. Hidden-output rows open the full-output browser. Drag selection and navigation remain native.",
             }),
             field("showStartupHeader", {
-                label: "UI · Lune header",
+                label: "Lune header",
+                group: "UI",
                 description: "Show the existing Lune crescent logo and keyboard hints.",
                 preview: ({ theme }) => createLuneHeader(theme, header),
+            }),
+            field("imagePlaceholders", {
+                label: "Image placeholders",
+                group: "UI",
+                description:
+                    "Show image files as [Image #n] in the input box, sent messages and tool rows. The model still gets the paths. Turn off to see the paths.",
             }),
         ],
     });

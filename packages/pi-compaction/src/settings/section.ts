@@ -150,6 +150,56 @@ export function createCompactionPanel(getTools: ExtensionAPI["getAllTools"]) {
                     },
                 },
             }),
+            field("preserveFailureSignals", {
+                label: "Preserve failure signals",
+                description:
+                    "Append anti-elongation guidance to summary instructions so unresolved errors, failing tests, and ruled-out dead ends survive compaction.",
+            }),
+            field("summaryMaxRetries", {
+                label: "Summary retry attempts",
+                description:
+                    "Automatic retry attempts for transient summary stream errors (0–6, default 3). Set to 0 to fail immediately without retrying.",
+            }),
+            field("jevMinResultChars", {
+                label: "Jev minimum result size",
+                description:
+                    "Skip Jev preprocessing on tool results shorter than this character count (default 500).",
+            }),
+            field("softCompactionMode", {
+                label: "Soft compaction (Tier 1)",
+                description:
+                    "Threshold-gated observation masking via context_edit before full summarization. off disables it; heuristic masks stale large tool outputs at zero cost; jev keeps classifier-valued outputs verbatim.",
+                choices: [
+                    { value: "off", label: "off" },
+                    { value: "heuristic", label: "heuristic" },
+                    { value: "jev", label: "jev" },
+                ],
+            }),
+            field("softCompactionDropThreshold", {
+                label: "Soft compaction confidence",
+                description:
+                    "Classifier confidence threshold for Jev soft compaction (0–1, default 0.6).",
+            }),
+            field("softCompactionMinChars", {
+                label: "Soft compaction min chars",
+                description:
+                    "Minimum character length for a stale tool output to be eligible for Tier-1 observation masking (default 1500).",
+            }),
+            field("softCompactionTriggerRatio", {
+                label: "Soft compaction trigger",
+                description:
+                    "Context window fraction at which Tier-1 soft compaction evaluates stale tool outputs (0–1, default 0.85).",
+            }),
+            field("softCompactionMaxPostRatio", {
+                label: "Soft compaction target ceiling",
+                description:
+                    "Maximum post-mask fraction of trigger tokens required to commit a Tier-1 pass (0–1, default 0.5). Passes that cannot reach this ceiling leave the KV cache untouched for Tier-2.",
+            }),
+            field("softCompactionMaxConsecutivePasses", {
+                label: "Soft compaction pass cap",
+                description:
+                    "Maximum consecutive Tier-1 passes before requiring a Tier-2 summary checkpoint (default 2).",
+            }),
         ],
     });
 }

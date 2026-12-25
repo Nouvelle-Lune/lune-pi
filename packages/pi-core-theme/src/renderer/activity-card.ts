@@ -7,21 +7,62 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import type { LuneActivity, LuneActivityEntry } from "../protocol.ts";
-import { Disclosure } from "../ui/disclosure.ts";
+import type { LuneActivity, LuneActivityEntry } from "@lune_99/pi-lune-extensions-core/theme";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
-import { branch, meta, statusMark } from "../ui/style.ts";
+import {
+    branch,
+    hoverText,
+    meta,
+    SHOW_MORE,
+    stageText,
+    statusMark,
+    toolStage,
+    uniformStage,
+    validStage,
+} from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
+import { framedRow, HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "./cards.ts";
+import { isLive, ledgerLine, type LedgerCall, type LedgerRow } from "./ledger.ts";
+import { narrative, toldPhrase } from "./narrative.ts";
+import { SPINE_GUTTER, spineRail, spineSlot, type SpineSlot } from "./spine.ts";
 import { animationFrame, overallStatus } from "./tool/activity.ts";
-import { attentionCounts, renderToolLine } from "./tool/presentation.ts";
+import { attentionCounts, formatDuration, renderToolLine } from "./tool/presentation.ts";
 
 // Bodies start under the entry name, past the tree branch and status mark.
 const BODY_INDENT = "    ";
 // Collapsed rows hang under the heading, past the tree gutter.
 const ROW_INDENT = "   ";
+
+/**
+ * An activity's entries as ledger calls. `nameOf` gives the name an earlier call told an entry's
+ * subject by, so a finished shell keeps the label it started with.
+ */
+export function activityCalls(
+    theme: Theme,
+    { entries, told, stage }: LuneActivity,
+    nameOf?: (id: string) => string | undefined,
+): LedgerCall[] {
+    const phrase = told && toldPhrase(told);
+    return entries.map(({ id, name, summary = "", status, detail, durationMs, ...entry }) => {
+        const said = told?.named ? summary : undefined;
+        const label = told?.named ? name : ((id && nameOf?.(id)) ?? summary);
+        return {
+            name,
+            status,
+            summary: said ? `${label}: ${said}` : label,
+            phrase,
+            stage: validStage(entry.stage) ?? validStage(stage),
+            ...(id && { subjects: [{ id, label, said, status, detail, durationMs }] }),
+            detail:
+                !id && entries.length === 1
+                    ? meta(theme, [detail, formatDuration(durationMs)]) || undefined
+                    : undefined,
+        };
+    });
+}
 
 interface ActivityState {
     /** Pi's global expand toggle when the state was last synced. */
@@ -79,6 +120,8 @@ export class ActivityCard implements Component {
         { target: object; title: string; content: OutputContent }
     >();
     private rendered: { key: unknown[]; lines: string[] } | undefined;
+    /** Columns the open card sits right of, while it hangs from the spine rail. */
+    private indent = 0;
 
     /** Without a surface key the card has no click targets and follows Pi's expand toggle alone. */
     constructor(
@@ -108,6 +151,15 @@ export class ActivityCard implements Component {
     }
     render(width: number): string[] {
         const running = this.activity.entries.some((entry) => entry.status === "running");
+        // A narrative transcript seats the card on its spine: collapsed as one ledger row, open as
+        // its box hung from the rail inside a turn.
+        const slot = narrative() ? spineSlot() : undefined;
+        if (slot?.ask) {
+            slot.ask(this.activity, this.state.expanded);
+            return [];
+        }
+        const seat = slot && (!this.state.expanded || slot.continued) ? slot : undefined;
+        if (seat) seat.seated = true;
         const key = [
             width,
             this.theme.colors,
@@ -116,16 +168,51 @@ export class ActivityCard implements Component {
             this.state.expanded,
             this.hovered,
             this.hoveredOutput,
+            seat?.lead,
+            seat?.opens,
+            ...(seat ? this.activity.entries.map(({ id }) => id && seat.nameOf?.(id)) : []),
         ];
         const previous = this.rendered?.key;
         if (previous?.every((value, index) => value === key[index])) return this.rendered!.lines;
-        const lines = this.lines(width);
+        this.indent = seat && this.state.expanded ? SPINE_GUTTER : 0;
+        const lines = seat ? this.seated(width, seat) : this.lines(width);
         this.rendered = { key, lines };
         return lines;
     }
-    handleMouse(event: TuiMouseEvent) {
+    /** The card on the spine: one ledger row while collapsed, the open box beside the rail. */
+    private seated(width: number, slot: SpineSlot): string[] {
+        if (this.state.expanded) {
+            const rail = spineRail(this.theme);
+            return this.lines(Math.max(1, width - SPINE_GUTTER)).map(
+                (line, index) => `${index === 0 ? slot.lead : rail}${line}`,
+            );
+        }
+        const theme = this.theme;
+        const safeWidth = Math.max(1, width - 1);
+        const { title } = this.activity;
+        const calls = activityCalls(theme, this.activity, slot.nameOf);
+        const row: LedgerRow = {
+            phrase: calls[0]?.phrase ?? { done: title, live: title, one: "", many: "", bare: true },
+            live: calls.some((call) => isLive(call.status)),
+            calls,
+        };
+        this.header.reset();
+        this.hints.length = 0;
+        this.outputRows.clear();
+        const room = Math.max(1, leadRoom(safeWidth, SHOW_MORE));
+        const line = ledgerLine(theme, row, room, { heads: slot.opens });
+        return [
+            this.interaction
+                ? this.header.render(theme, safeWidth, 0, this.hovered, line, undefined, "right")
+                : truncateToWidth(line, safeWidth, ""),
+        ];
+    }
+    handleMouse(pointer: TuiMouseEvent) {
         const interaction = this.interaction;
         if (!interaction || !config.fullscreenMouse) return undefined;
+        const event = this.indent
+            ? { ...pointer, x: pointer.x - this.indent, width: pointer.width - this.indent }
+            : pointer;
         const { hover } = interaction;
         const expanded = this.state.expanded;
         const output = this.outputRows.get(event.y);
@@ -159,33 +246,84 @@ export class ActivityCard implements Component {
     private lines(width: number): string[] {
         const theme = this.theme;
         const expanded = this.state.expanded;
-        const inner = Math.max(1, width - 3);
-        const { entries } = this.activity;
+        const safeWidth = Math.max(1, width - 1);
+        const inner = Math.max(1, expanded ? width - 3 : safeWidth - ROW_INDENT.length);
+        const { entries, title, stage, summary } = this.activity;
         const statuses = entries.map((entry) => entry.status);
-        const title = `${statusMark(overallStatus(statuses), theme)} ${theme.bold(theme.fg("toolTitle", this.activity.title))}`;
-        const counts = meta(theme, [this.activity.summary, ...attentionCounts(theme, statuses)]);
-        const heading = counts ? `${title}  ${counts}` : title;
+        const entryStages = entries.map(
+            (entry) => validStage(entry.stage) ?? toolStage(entry.name),
+        );
+        const headingStage = validStage(stage) ?? uniformStage(entryStages);
+        const styledTitle = headingStage
+            ? stageText(theme, headingStage, title)
+            : theme.fg("toolTitle", title);
+        const lead = `${statusMark(overallStatus(statuses), theme)} ${theme.bold(styledTitle)}`;
+        const counts = meta(theme, [summary, ...attentionCounts(theme, statuses)]);
+        const heading = counts ? `${lead}  ${counts}` : lead;
+        // A narrative transcript hangs a collapsed card's entries under its heading, without output.
+        const told = narrative() && !expanded;
         const frame = (row: string) =>
             expanded
                 ? framedRow(theme, row, width)
-                : truncateToWidth(`${ROW_INDENT}${row}`, width, "");
+                : truncateToWidth(`${ROW_INDENT}${row}`, safeWidth, "");
         this.header.reset();
         this.hints.length = 0;
         this.outputRows.clear();
         const lines = [
             expanded
-                ? framedRow(theme, heading, width)
+                ? framedRow(
+                      theme,
+                      this.interaction
+                          ? openHint(theme, inner, heading, undefined, "right")
+                          : heading,
+                      width,
+                  )
                 : this.interaction
-                  ? this.header.render(theme, width, 0, this.hovered, heading)
-                  : truncateToWidth(heading, width, "…"),
+                  ? this.header.render(
+                        theme,
+                        safeWidth,
+                        0,
+                        this.hovered,
+                        heading,
+                        undefined,
+                        "right",
+                    )
+                  : truncateToWidth(heading, safeWidth, "…"),
         ];
+        if (told) {
+            const entryWidth = Math.max(1, safeWidth - RESULT_INDENT.length);
+            for (const [index, entry] of entries.entries())
+                lines.push(
+                    truncateToWidth(
+                        `${index === 0 ? theme.fg("dim", RESULT_LEAD) : RESULT_INDENT}${renderToolLine(
+                            theme,
+                            entryWidth,
+                            {
+                                ...entry,
+                                stage: entryStages[index],
+                                bold: false,
+                                summary: entry.summary ?? "",
+                            },
+                            "",
+                        )}`,
+                        safeWidth,
+                        "",
+                    ),
+                );
+            return lines;
+        }
         for (const [index, entry] of entries.entries()) {
             lines.push(
                 frame(
                     renderToolLine(
                         theme,
                         inner,
-                        { ...entry, summary: entry.summary ?? "" },
+                        {
+                            ...entry,
+                            stage: entryStages[index],
+                            bold: false,
+                            summary: entry.summary ?? "",
+                        },
                         `${branch(theme, index === entries.length - 1)} `,
                     ),
                 ),
@@ -208,20 +346,19 @@ export class ActivityCard implements Component {
                             ? readFile(entry.fullOutputPath, "utf8")
                             : (entry.output ?? ""),
                 });
-                const hovered = this.interaction?.hover.has(target);
+                const text = truncateToWidth(HIDDEN_OUTPUT, bodyWidth, "");
                 lines.push(
                     frame(
                         BODY_INDENT +
-                            theme.fg(
-                                hovered ? "accent" : "dim",
-                                truncateToWidth(HIDDEN_OUTPUT, bodyWidth, ""),
-                            ),
+                            (this.interaction?.hover.has(target)
+                                ? hoverText(theme, text)
+                                : theme.fg("dim", text)),
                     ),
                 );
                 continue;
             }
             if (!body.hidden) continue;
-            const label = `… ${body.hidden} ${body.partial ? "earlier " : ""}${body.hidden === 1 ? "line" : "lines"}`;
+            const label = `[+] ${body.hidden} ${body.partial ? "earlier " : ""}${body.hidden === 1 ? "line" : "lines"}`;
             if (!this.interaction) {
                 const hint = `${label} · ${this.expandKey()} to expand`;
                 lines.push(
@@ -234,7 +371,7 @@ export class ActivityCard implements Component {
             lines.push(
                 hint.render(
                     theme,
-                    width,
+                    safeWidth,
                     lines.length,
                     this.hovered,
                     ROW_INDENT + BODY_INDENT,
@@ -263,7 +400,9 @@ export class ActivityCard implements Component {
                 : output.length
             : config.previewLines;
         const visible = output.slice(output.length - Math.min(output.length, cap));
-        rows.push(...visible.map((row) => theme.fg("toolOutput", row)));
+        rows.push(
+            ...visible.map((row) => theme.fg(this.state.expanded ? "text" : "toolOutput", row)),
+        );
         return { rows, hidden: output.length - visible.length, partial: visible.length > 0 };
     }
 }

@@ -1,5 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 const LEFT_PANE_RATIO = 0.28;
 const LEFT_PANE_MIN_WIDTH = 22;
@@ -66,30 +67,57 @@ export interface FrameParts {
 export function assembleFrame(theme: Theme, geometry: PaneGeometry, parts: FrameParts): string[] {
     const { bodyHeight, innerWidth, leftWidth, rightWidth } = geometry;
     const border = (text: string): string => theme.fg("border", text);
+    /** Inner rules and the pane divider sit a step behind the frame they belong to. */
+    const hairline = (text: string): string => theme.fg("borderMuted", text);
     const edge = border("│");
+    const divider = hairline("│");
     const lines = [
-        border(`┌${"─".repeat(innerWidth)}┐`),
+        border(`╭${"─".repeat(innerWidth)}╮`),
         edge + pad(parts.header, innerWidth) + edge,
-        border(`├${"─".repeat(leftWidth)}┬${"─".repeat(rightWidth)}┤`),
+        border("├") + hairline(`${`─`.repeat(leftWidth)}┬${`─`.repeat(rightWidth)}`) + border("┤"),
     ];
 
     for (let row = 0; row < bodyHeight; row++) {
         lines.push(
             edge +
                 pad(parts.left[row] ?? "", leftWidth) +
-                edge +
+                divider +
                 pad(parts.right[row] ?? "", rightWidth) +
                 edge,
         );
     }
 
     lines.push(
-        border(`├${"─".repeat(leftWidth)}┴${"─".repeat(rightWidth)}┤`),
+        border("├") + hairline(`${`─`.repeat(leftWidth)}┴${`─`.repeat(rightWidth)}`) + border("┤"),
         edge + pad(parts.footer, innerWidth) + edge,
-        border(`└${"─".repeat(innerWidth)}┘`),
+        border(`╰${"─".repeat(innerWidth)}╯`),
     );
 
     return lines;
+}
+
+/**
+ * Paints a whole row with the neutral raised surface the other Lune surfaces use for selection.
+ *
+ * The last column stays unpainted: the scrollbar paint replaces it, and a background reset cut
+ * there would corrupt the escape sequence.
+ */
+export function paintSelectedRow(theme: Theme, row: string, tokens?: LuneThemeTokens): string {
+    // Core Theme's own token keeps the selection on the palette's active surface.
+    if (tokens) {
+        return tokens.paintRow(row, "surfaceActive");
+    }
+
+    const body = row.endsWith(" ") ? row.slice(0, -1) : row;
+    // Reapply the background across ANSI resets while keeping the scrollbar column unpainted.
+    const painted = body
+        .split(/(\x1b\[[\d;:]*m)/)
+        .map((part, index) =>
+            index % 2 === 0 && part.length > 0 ? theme.bg("userMessageBg", part) : part,
+        )
+        .join("");
+
+    return `${painted}${row.slice(body.length)}`;
 }
 
 /** Thumb of a bar over `height` rows showing `total` rows from `start`; undefined when all fit. */
@@ -110,10 +138,12 @@ export function paintScrollbar(
     // Both panes reserve their last column as padding, so the bar never covers text.
     return rows.map((line, row) => {
         const onThumb = row >= top && row < top + size;
+        // A row may end with an escape sequence rather than the padding column, and slicing its
+        // last character would cut that sequence in half.
+        const body = line.endsWith(" ")
+            ? line.slice(0, -1)
+            : truncateToWidth(line, Math.max(0, visibleWidth(line) - 1), "");
 
-        return (
-            line.slice(0, -1) +
-            theme.fg(onThumb ? "scrollbarThumb" : "scrollbarTrack", onThumb ? "┃" : "│")
-        );
+        return body + theme.fg(onThumb ? "scrollbarThumb" : "scrollbarTrack", onThumb ? "┃" : "│");
     });
 }

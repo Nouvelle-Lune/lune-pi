@@ -1,7 +1,23 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
+import type { ForegroundRunView } from "../foreground-runs.ts";
 import { collapseShellCommand, fitShellCommand } from "../shell-command.ts";
-import type { ShellJob, ShellJobStatus } from "../shell-manager.ts";
+import type { ShellJob } from "../shell-manager.ts";
+
+/** A running foreground command as an inspector row: the user can move it to a background shell. */
+export interface ForegroundRow extends ForegroundRunView {
+    readonly status: "foreground";
+    readonly label?: undefined;
+}
+
+/** One row of the inspector's list. */
+export type InspectorRow = Readonly<ShellJob> | ForegroundRow;
+
+export type RowStatus = InspectorRow["status"];
+
+export function isForegroundRow(row: InspectorRow): row is ForegroundRow {
+    return row.status === "foreground";
+}
 
 export type ThemeColor = Parameters<Theme["fg"]>[0];
 
@@ -46,17 +62,37 @@ export class CommandPreviews {
     }
 }
 
-export function statusColor(status: ShellJobStatus): ThemeColor {
+export function statusColor(status: RowStatus): ThemeColor {
     switch (status) {
-        case "running":
+        case "foreground":
             return "accent";
+        case "running":
+            return "warning";
         case "completed":
             return "success";
         case "failed":
             return "error";
         case "killed":
-            return "muted";
+            return "dim";
     }
+}
+
+export function statusMarker(status: RowStatus): string {
+    switch (status) {
+        case "foreground":
+        case "running":
+            return "◐";
+        case "killed":
+            return "○";
+        case "completed":
+        case "failed":
+            return "●";
+    }
+}
+
+/** What the details pane says under a foreground command: where it runs and for how long. */
+export function foregroundMeta(row: ForegroundRow): string {
+    return [row.cwd, formatDuration(Date.now() - row.startedAt)].join(" · ");
 }
 
 export function jobMeta(job: Readonly<ShellJob>): string {
@@ -69,7 +105,7 @@ export function jobMeta(job: Readonly<ShellJob>): string {
     return parts.join(" · ");
 }
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
     if (ms < 1000) {
         return `${ms}ms`;
     }

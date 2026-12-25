@@ -246,3 +246,9 @@ test("editing a missing folder entry fails instead of creating a file", (t) => {
     assert.throws(() => editDefinitionFile(ghost, "model", "a/b", []), /ENOENT/);
     assert.deepEqual(readdirSync(dir), []);
 });
+
+test("a number is written unquoted, so it is read back as a number", () => {
+    const actual = setFrontmatterField(FILE, "maxRequests", 12);
+
+    assert.match(actual, /\nmaxRequests: 12\n---/);
+});

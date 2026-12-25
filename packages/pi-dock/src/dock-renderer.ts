@@ -26,10 +26,12 @@ function renderCellText(entry: VisibleDockItem, mode: LuneDockDisplayMode, width
 }
 
 function highlight(theme: Theme, text: string): string {
+    // The focus pill keeps Pi's midnight-blue `selectedBg` on purpose: Core Theme's `surfaceActive`
+    // is a neutral grey, and the accent pointer needs the saturated ground to stay legible.
     // Reapply selection after ANSI style changes so plugin resets cannot clear its background.
     return text
         .split(/(\x1b\[[\d;:]*m)/)
-        .map((part, index) => (index % 2 === 0 ? theme.bg("selectedBg", part) : part))
+        .map((part, index) => (index % 2 === 0 ? (part ? theme.bg("selectedBg", part) : "") : part))
         .join("");
 }
 
@@ -84,10 +86,14 @@ export class DockView {
         const available = Math.max(0, width - overhead);
         const pointer = selected >= 0 ? highlight(theme, theme.fg("accent", "❯")) : "";
 
-        const cells = entries.slice(this.start, end).map((entry, index) => {
+        const visible = entries.slice(this.start, end);
+        // Cells that fit side by side keep their full text; only a crowded row shares out its width.
+        const whole = visible.map((entry) => renderCellText(entry, mode, available));
+        const fits = whole.reduce((sum, text) => sum + visibleWidth(text), 0) <= available;
+        const cells = visible.map((entry, index) => {
             // Leftmost cells absorb the remainder so allocation stays independent of the selection.
             const allocated = Math.floor(available / count) + (index < available % count ? 1 : 0);
-            const text = renderCellText(entry, mode, allocated);
+            const text = fits ? whole[index]! : renderCellText(entry, mode, allocated);
             const active = entry.id === selectedId;
             // Reuse the gutter or separator's final blank column instead of adding space to a cell.
             const prefix =
@@ -96,8 +102,8 @@ export class DockView {
                         ? pointer
                         : " "
                     : active
-                      ? theme.fg("dim", " │") + pointer
-                      : theme.fg("dim", " │ ");
+                      ? theme.fg("borderMuted", " │") + pointer
+                      : theme.fg("borderMuted", " │ ");
             return prefix + (active ? highlight(theme, text) : text);
         });
 

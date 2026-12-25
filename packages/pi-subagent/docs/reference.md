@@ -21,8 +21,10 @@ Pi asks whether to trust a project only when the project has resources that Pi i
 | `model`       | No       | `provider/id`, or `auto` for the model of the task's tier. Default: the main agent's model.                                                                  |
 | `thinking`    | No       | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Default: the main agent's level. Omit with `model: auto`, which routes both model and thinking. |
 | `isolation`   | No       | `shared` or `worktree`. Default: `shared`.                                                                                                                   |
+| `skills`      | No       | Skills to load in full at the start, as a comma-separated string or a list of names. Default: none.                                                          |
+| `maxRequests` | No       | The most model requests one turn may take, a whole number of at least 1. Default: the **Request limit** setting.                                             |
 
-The body is added to the end of Pi's system prompt; it does not replace it. Definitions load when a session starts, so a new or changed file takes effect after `/new` or `/reload`. Edits in the [settings panel](#settings) are the exception: their model, thinking, tools and isolation apply to the next run at once. A file with invalid frontmatter, an unknown field, a missing field or a name that another file in the same folder uses is reported and not loaded.
+The body is added to the end of Pi's system prompt; it does not replace it. Definitions load when a session starts, so a new or changed file takes effect after `/new` or `/reload`. Edits in the [settings panel](#settings) are the exception: everything but the name and description applies to the next run at once. A file with invalid frontmatter, an unknown field, a missing field or a name that another file in the same folder uses is reported and not loaded.
 
 The main agent sees the loaded agents as a `subagents` section of its system prompt, one `- name: description` line each, in name order. A project definition shows as `- name (project): description`.
 
@@ -98,7 +100,7 @@ the tests and report the commands, the results and the files you changed.
 
 ## Starting a run
 
-`subagent_start` starts one run per call. It requires `task` and accepts an optional `title`, plus either an agent or the settings of an inline run. A call that names an agent gives only `task` and `title`: the agent runs with the model, thinking, tools and isolation of its definition, and the main agent cannot change them. A call that names an agent and sets `model`, `thinking`, `tools` or `isolation` starts nothing. To change a role's settings, edit its definition.
+`subagent_start` starts one run per call. It requires `task` and accepts an optional `title`, plus either an agent or the settings of an inline run. A call that names an agent gives only `task` and `title`: the agent runs with the settings of its definition, and the main agent cannot change them. A call that names an agent and sets `model`, `thinking`, `tools` or `isolation` starts nothing. To change a role's settings, edit its definition.
 
 With **Auto mode only** on in [settings](#settings), the schema has no `model` or `thinking` parameters, and every inline run routes both automatically through `model: auto`. An inline call that still sets another model or a thinking level starts nothing. Agent runs keep the model of their definition.
 
@@ -115,7 +117,7 @@ For fixed or inherited models, each value comes from the first source that sets 
 - The run always gets the `report` tool as well. A selected tool that the run does not have fails the start; MCP tools are waited for until their server connects.
 - A run started from a definition shows with the definition's name. Inline runs are named `run-1`, `run-2` and so on.
 - The optional `title` labels a run in the `/agents` inspector, the Dock and its end-of-turn notice. The inspector and Dock show the title in place of the name.
-- The task is the run's first message, unchanged. The run's system prompt is Pi's own, then the definition body, then a short fixed guide for subagents.
+- The task is the run's first message, unchanged. The run's system prompt is Pi's own, then the definition body, then the definition's [skills](#skills), then a short fixed guide for subagents.
 
 ### Auto model
 
@@ -153,6 +155,21 @@ A run can select a tool that one of your user or project extensions registers in
 - An extension that fails to load, or that does not register the selected tool in the run's working directory, fails the start.
 - A run that continues after you resume the session loads the extensions of its tools again, as the main session has them at that time. When the main session no longer has one of its tools, the run cannot continue.
 
+### Skills
+
+A run finds the skills of Pi's skill folders and packages for its working directory, and Pi lists them in its system prompt by name and description. A skill that an extension adds while it runs is missing. The run still has to decide to read one. The `skills` field of a definition puts the full text of the named skills in the system prompt instead, so the run follows them from its first request.
+
+- Names are exact. A skill that the run does not find fails the start, and the error lists the ones it finds.
+- A skill that is hidden from the model, with `disable-model-invocation`, can be named too.
+- The run keeps the text it started with. A later change to the skill file applies to new runs only.
+- The text counts toward the context of every request. Name only the skills that the role always needs.
+
+### Request limit
+
+`maxRequests` in a definition, or the **Request limit** setting for every other run, limits the model requests of one turn. Requests that fail and are retried do not count, and each new turn starts from zero. There is no limit by default.
+
+When a turn reaches its limit and is still working, the run is told to start nothing new and to report: `done` if the task is complete, otherwise `blocked` with what is finished and what is left. It has three more requests for that. A turn that keeps working after them is stopped and becomes `interrupted`. In both cases the notice says that the limit was reached, and `subagent_send` continues the run in a new turn.
+
 ### Parallel starts
 
 Issue a separate `subagent_start` call for each independent task. These calls can run in parallel, each with its own run ID, progress and result. A failed start does not stop another call or undo a run that started.
@@ -162,18 +179,23 @@ Issue a separate `subagent_start` call for each independent task. These calls ca
 - **`shared`** uses the main agent's working directory. The run sees uncommitted changes and shares files with the main agent.
 - **`worktree`** creates a Git worktree for the run, detached at the current `HEAD` commit, in `~/.pi/agent/lune-subagents/worktrees/`. It does not contain uncommitted, untracked or ignored files. A run in a repository subdirectory works in the same subdirectory of the worktree.
 
-The package never merges, commits or deletes a worktree. Its changes stay there until the main agent or you review and integrate them. Remove a worktree with `git worktree remove` once you no longer need the run.
+The package never merges or commits a worktree's changes. They stay there until the main agent or you review and integrate them. Each end-of-turn notice of a worktree run gives the path, the base commit and a summary of what differs from it, for example `Worktree changes: 3 files changed, +120 −4 · 1 commit · 2 untracked paths`.
+
+Archiving a run removes its worktree when nothing in it differs from the base commit: no commit, no changed file, and no untracked or ignored file. A message to the run creates the worktree again at the same commit. Any other worktree stays, and the package never deletes it. Remove it with `git worktree remove` once you no longer need the run.
 
 ## Tools
 
 Every tool that takes a run addresses it by the ID that `subagent_start` returned: eight hexadecimal characters, such as `8416992c`. A run's title and name identify it only in the inspector, the Dock and notices; a tool given either one fails, and the error lists the branch's run IDs.
 
-| Tool              | Parameters                                                                                                                                                                        | Effect                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `subagent_start`  | required `task`; optional `agent`, `title`; for inline runs `model`, `thinking` (both absent with Auto mode only; `thinking` is invalid with `model: auto`), `tools`, `isolation` | Creates one run and returns its ID, workspace and start values.                          |
-| `subagent_send`   | `runId`, `message`                                                                                                                                                                | Steers a running run, or starts a new turn in an idle, failed or interrupted run.        |
-| `subagent_status` | optional `runId`                                                                                                                                                                  | Reads one run, or every run on the current branch, with token usage and the last report. |
-| `subagent_stop`   | `runId`                                                                                                                                                                           | Stops the current turn. The run becomes `interrupted`; its session and worktree stay.    |
+| Tool               | Parameters                                                                                                                                                                        | Effect                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subagent_start`   | required `task`; optional `agent`, `title`; for inline runs `model`, `thinking` (both absent with Auto mode only; `thinking` is invalid with `model: auto`), `tools`, `isolation` | Creates one run and returns its ID, workspace and start values.                                                                                      |
+| `subagent_send`    | `runId`, `message`                                                                                                                                                                | Steers a running run, or starts a new turn in an idle, failed or interrupted run. A message to an archived run restores it.                          |
+| `subagent_status`  | optional `runId`                                                                                                                                                                  | Reads one run, archived or not, or every unarchived run on the current branch, with token usage, the progress of a running turn and the last report. |
+| `subagent_stop`    | `runId`                                                                                                                                                                           | Stops the current turn. The run becomes `interrupted`; its session and worktree stay.                                                                |
+| `subagent_archive` | `runIds`, at least one                                                                                                                                                            | Archives settled runs of the current branch. Sessions and reports stay; an unchanged worktree is removed.                                            |
+
+`subagent_archive` hides settled runs from your run list and from `subagent_status` without a `runId`. It archives only runs that are not running, and it archives each run once. The result has one line per ID, in the order of the call: `Archived`, `Already archived`, or `Not archived` with the reason. A line for each worktree follows: removed because it was [unchanged](#workspace-isolation), or kept with its path and changes. A call that refuses every ID fails with those lines. A run that failed to load, and a read-only run, can be archived. `subagent_status` with a `runId` still reads an archived run, and shows who archived it.
 
 ## Reports and states
 
@@ -187,40 +209,47 @@ A run ends each turn with the `report` tool:
 
 A turn that ends normally without a report shows as `done` in the Dock, notifications and `/agents`. A turn whose last reply hit the token limit or left no text shows no task status, only its state, because its work may not be finished. The main agent still gets the run's last message, marked as having no task status. A run never asks you directly: the main agent answers a question when it can and asks you when only you can.
 
-If that last message exceeds 20,000 characters, the notice and `subagent_status` for that run keep the first 20,000 and append the omitted count and the absolute path to a Markdown copy of the full reply. The main agent can read that file to recover the rest. Copies live in `pi-lune-subagent-responses/` under the system temporary directory, with a separate filename for each run and reply content; they remain available until the system cleans them up. If writing a copy fails, the truncation hint says the file is unavailable and the run records an error diagnostic.
+If that last message exceeds 20,000 characters, the notice and `subagent_status` for that run keep the first 20,000 and append the omitted count and the absolute path to a Markdown copy of the full reply. The main agent can read that file to recover the rest. Copies live in `pi-lune-subagent-responses/` under the system temporary directory, with a separate filename for each run and reply content; they remain available until the system cleans them up. A report is cut in the same way when its summary, reason or question exceeds 50,000 characters. If writing a copy fails, the truncation hint says the file is unavailable and the run records an error diagnostic.
 
 A message that reaches a run while it reports, for example a steer message from the main agent or from you, continues the same turn, and the run reports again. The last report is the turn's report. The main agent also gets the earlier reports of the turn in the same message, and `subagent_status` shows them.
 
-Each report message is confirmed in the main session. A message that is still missing after a run of the main agent ended is sent again. When you interrupt the main agent in Pi's interactive mode, Pi clears the queued messages, so a report message that waited in the queue goes with your next message instead, and a notification says so. After two retries without success, an error notification says that `subagent_status` still returns the results.
+Pi gives a report message to the main agent as a user message. Everything the run wrote in it therefore sits inside a tag, such as `<subagent-output-6c780356>`, and the message starts by saying that a subagent wrote that text. The tag is random and new for each message, so a report cannot close it and pass off the rest as your words. `subagent_status` with a `runId` and `subagent_stop` mark a report in the same way. The cards in the transcript show the text without the tags.
 
-The run state describes the session, not the task: `running`, `idle`, `failed` (the last turn ended with an error after Pi's retries) or `interrupted` (stopped, or the main session shut down). An `idle` run can be `blocked`.
+A report reaches a working main agent at the end of its current turn, and starts an idle one. When you interrupt the main agent, a report that was waiting appears in the transcript without starting it again; the agent reads it with your next message.
+
+The run state describes the session, not the task: `running`, `idle`, `failed` (the last turn ended with an error after Pi's retries) or `interrupted` (stopped, or the main session shut down). For a `running` run, `subagent_status` also shows how many tools the turn has called and which are running, with their main argument and time. An `idle` run can be `blocked`.
 
 ## Dock and `/agents`
 
-The Dock counts the runs of the current branch by status, for example `◐ Agents · 2 running · 1 needs input`. The statuses are `running`, `needs input`, `blocked`, `failed`, `interrupted`, `done` and `idle`. A run of another branch counts too while it runs, for example after you kept it running when you left its branch, and while its report waits for that branch. The line says how many such runs there are. The full Dock level also names the run that changed last, for example `latest: reviewer done`. Without runs every level shows only `○ Agents`, as Shell and Ask do.
+The Dock counts the unarchived runs of the current branch by status, for example `◐ Agents · 2 running · 1 needs input`. A single running run shows its title and clock instead of the count, for example `◐ Agents · Review retry policy · 12s`. The statuses are `running`, `needs input`, `blocked`, `failed`, `interrupted`, `done` and `idle`. A run of another branch counts too while it runs, for example after you kept it running when you left its branch, and while its report waits for that branch. The line says how many such runs there are. The full Dock level also names the run that changed last, for example `latest: reviewer done`, unless the line already names it. Archived runs are not counted, and archiving a run clears its alert. With only archived runs, every level shows what it shows without runs: only `○ Agents`, as Shell and Ask do, and only while the shared Dock has focus.
 
 The Dock never cuts its line. When the cell is too narrow, it leaves out complete parts, the least urgent first, so the `failed`, `blocked` and `needs input` counts stay longest. Then only `◐ Agents` shows, then only the marker.
 
-The marker shows the most urgent state: a red `✕` for a failed or blocked turn, `?` when a run needs input, `◐` while a run works, a gray `●` when runs are failed or blocked, a green `●` for other runs, and `○` without runs. The red `✕` shows for 10 seconds after the turn ends, or until you open the run in the inspector; a later failed turn shows it again. Without the Lune Dock host, the same line shows as a row below the editor, followed by `/agents to open`.
+The marker shows the most urgent state: a red `✕` for a failed or blocked turn, `?` when a run needs input, a turning moon (`◐`) while a run works, a gray `●` when runs are failed or blocked, a green `●` for other runs, and `○` without runs. The red `✕` shows for 10 seconds after the turn ends, or until you open the run in the inspector; a later failed turn shows it again. Without the Lune Dock host, the same line shows as a row below the editor, followed by `/agents to open`.
 
-Run `/agents` to open the inspector. The current branch's runs are on the left, followed by dimmed runs of other branches. Each row shows the run's title and one status at the right, as the Dock counts it: the report of an idle run (`done`, `needs_input` or `blocked`), and otherwise its state. A narrow list cuts only the title. An accent `›` and a bold title mark the selected run. The inspector reopens on the run that was selected when it closed; a new session starts on the first run. The selected run's live transcript is on the right, below the run's heading. The heading shows the run's name, ID, state and report, and `read-only` for a run that cannot be continued. Below them, it shows the model and thinking level that the run's requests use, for example `Model anthropic/claude-opus-5-5 · high`. For a live run, the model and level come from its session, where Pi limits the level to what the model supports. Otherwise, they are the run's start values. A narrow pane leaves out heading parts or wraps the model; it never cuts them.
+Run `/agents` to open the inspector. The current branch's unarchived runs are on the left, followed by dimmed runs of other branches. When any run is archived, an `<n> archived` row follows them. It shows `show` or `hide` in the status column. Enter or a click on it shows or hides the archived runs below it, in start order, with a dimmed marker and a muted title. The manager remembers the open state until the session ends; it starts closed. The header counts only unarchived runs in `<n> on this branch` and `<n> on other branches`, and adds `<n> archived`. Each row shows the run's title and one status at the right, as the Dock counts it: the report of an idle run (`done`, `needs_input` or `blocked`), and otherwise its state. A narrow list cuts only the title. The marker before the title matches the status color: `◐` while the run works, `○` when interrupted, and `●` otherwise. Every run of another branch has a dimmed `↪`. An accent `›` and a bold title mark the selected run. The inspector reopens on the run that was selected when it closed; a new session starts on the first run. The selected run's live transcript is on the right, below the run's heading. The heading shows the run's title, ID, state and report, and `read-only` for a run that cannot be continued. A run of a custom agent has an Agent row below the heading. It shows the agent's name, and `project` when the definition is from the project, for example `Agent test-writer · project`. An inline run has no Agent row. Below the heading and the Agent row, the Model row shows the model and thinking level that the run's requests use, for example `Model anthropic/claude-opus-5-5 · high`. For a live run, the model and level come from its session, where Pi limits the level to what the model supports. Otherwise, they are the run's start values. A narrow pane leaves out heading parts. In the Agent and Model rows, it drops the label first and then wraps the text; it never cuts them.
 
 For a run with `model: auto`, the model row ends with the tier and its share, for example `Model anthropic/claude-haiku-5-5 · medium · auto complex 71%`. When the classifier was unsure and the run used a higher tier, the row shows that tier without a share. A task rated high risk adds `high risk` to the row. When the classifier failed, the row ends with `auto failed`, and the top of the log shows the error. The top of the run's log shows the classifier's answer: the share of each tier, the chosen tier and its model, the high-risk probability with its threshold and any floor it set, and the rated thinking level. This block scrolls with the log.
 
-| Action                            | Keys                               |
-| --------------------------------- | ---------------------------------- |
-| Select run                        | `↑` / `↓` or `k` / `j`             |
-| Scroll transcript                 | `Shift+↑` / `Shift+↓` or `K` / `J` |
-| Jump to oldest / follow newest    | `Home` / `End`                     |
-| Write to the run                  | `Enter`, type, `Enter` to send     |
-| Show details                      | `d`                                |
-| Stop the run's turn               | `x`                                |
-| Copy a report from another branch | `c`                                |
-| Close                             | `Esc`                              |
+| Action                                     | Keys                               |
+| ------------------------------------------ | ---------------------------------- |
+| Select run                                 | `↑` / `↓` or `k` / `j`             |
+| Scroll transcript                          | `Shift+↑` / `Shift+↓` or `K` / `J` |
+| Jump to oldest / follow newest             | `Home` / `End`                     |
+| Write to the run                           | `Enter`, type, `Enter` to send     |
+| Show details                               | `d`                                |
+| Stop the run's turn                        | `x`                                |
+| Copy a report from another branch          | `c`                                |
+| Archive or restore the run                 | `a`                                |
+| Archive every settled run already reported | `A`                                |
+| Show or hide archived runs                 | `Enter` on the archived row        |
+| Close                                      | `Esc`                              |
 
-A message you write reaches the run marked as coming from you. A running run gets it as a steer message; otherwise it starts a new turn. The main agent does not get your message when you send it. It gets your messages, in order, with that turn's report, so it can read the report as an answer to you. A message longer than 20,000 characters is cut in the middle there; the run itself gets all of it. Until the turn ends, `subagent_status` shows the messages of the turn in progress.
+`a` archives the selected run when it is settled, and restores it when it is archived. On a running run it shows a warning and changes nothing. `A` archives, in one step, every unarchived run in the list that is settled and whose last report has reached the main agent. It keeps a run that is running, or whose report still waits in the queue, in the outbox or for its branch, so a report never leaves the list unseen. Both keys remove the [unchanged worktrees](#workspace-isolation) of the runs they archive, and a notice says so. After the selected run leaves the list, the row that took its place is selected, else the row before it, else the archived row. Enter on an archived run opens the write field as for any run.
 
-The details view shows the start values and where each came from, the workspace, the token usage and the run's diagnostics. A run's tokens are not added to the main session's totals.
+A message you write reaches the run marked as coming from you. The main agent cannot use that mark: a task or message of its own that starts with it is refused. A running run gets it as a steer message; otherwise it starts a new turn. The main agent does not get your message when you send it. It gets your messages, in order, with that turn's report, so it can read the report as an answer to you. A message longer than 20,000 characters is cut in the middle there; the run itself gets all of it. Until the turn ends, `subagent_status` shows the messages of the turn in progress.
+
+The details view shows the start values and where each came from, the workspace, the token usage and the run's diagnostics. When a turn ends, its tokens and cost are added to the main session's totals, so Pi's footer, `/session` and the Dock include them. Turns that ended with an earlier version of this package are not added afterwards.
 
 The transcript is a compact log. Each tool call takes one row with its status and time, and an edit also shows the lines it added and removed, for example `● edit src/a.ts · +12 −3 · 0.2s`. A failed call adds the first lines of its error, and a running call the last lines of its output. A finished thought takes one row, for example `Thinking · 42 lines`. Assistant text, your messages, the main agent's messages and reports show in full. A report call shows `writing` while its arguments stream and until the run records it, and `not sent` when it was stopped first. Until then its status and summary are dimmed. A recorded report still reaches the main agent only when the turn ends.
 
@@ -230,13 +259,15 @@ With the Lune theme on, the report messages in the main transcript render as its
 
 Run `/lune-core-settings subagents` to open the Subagents section of Lune settings. It needs Lune Core's extension; settings are saved per scope, global or project, like other Lune settings.
 
-| Setting          | Meaning                                                                                                                                                                                                                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Allowed models   | A multi-select list from Pi's scoped models. A nonempty selection replaces the session's default allowed list for new runs; an empty list follows Pi's scope.                                                                                                                          |
-| Classifier model | The Pi classifier for `model: auto`. None: auto runs use the main agent's model and thinking.                                                                                                                                                                                          |
-| Auto mode only   | Off by default. On: `subagent_start` has no `model` or `thinking` parameters, and inline runs route both automatically. Custom agents keep their definition's model.                                                                                                                   |
-| Auto tiers       | A menu with one model per task tier, Light, Standard, Complex and Deep, from the subagent allowed set. A tier without a model uses the next tier up, then the main agent's model. The menu also sets the High-risk floor (Off, Standard, Complex or Deep) and the High-risk threshold. |
-| Custom agents    | A menu of agent definitions: your user agents at global scope, the project's at project scope.                                                                                                                                                                                         |
+| Setting                | Meaning                                                                                                                                                                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Allowed models         | A multi-select list from Pi's scoped models. A nonempty selection replaces the session's default allowed list for new runs; an empty list follows Pi's scope.                                                                                                                          |
+| Classifier model       | The Pi classifier for `model: auto`. None: auto runs use the main agent's model and thinking.                                                                                                                                                                                          |
+| Auto mode only         | Off by default. On: `subagent_start` has no `model` or `thinking` parameters, and inline runs route both automatically. Custom agents keep their definition's model.                                                                                                                   |
+| Unload idle runs after | Minutes a finished run stays loaded, 10 by default. 0 keeps it loaded until the main session ends. See [Sessions and branches](#sessions-and-branches).                                                                                                                                |
+| Request limit          | Model requests one turn of a run may take. 0, the default, sets no limit. A definition's `maxRequests` comes first. See [Request limit](#request-limit).                                                                                                                               |
+| Auto tiers             | A menu with one model per task tier, Light, Standard, Complex and Deep, from the subagent allowed set. A tier without a model uses the next tier up, then the main agent's model. The menu also sets the High-risk floor (Off, Standard, Complex or Deep) and the High-risk threshold. |
+| Custom agents          | A menu of agent definitions: your user agents at global scope, the project's at project scope.                                                                                                                                                                                         |
 
 In **Allowed models**, Space toggles a model and Enter saves. Changes update the `subagent_start`
 model options for new runs immediately. A saved selection replaces the
@@ -246,7 +277,7 @@ stay listed for removal; unavailable models cannot start new runs, and a selecti
 unavailable models does not fall back to Pi's list. Clear the selection to restore Pi's default.
 The main agent's inherited model and the model of an existing or resumed run are unchanged.
 
-In **Custom agents**, Enter opens an agent, and its page edits the name, description, model, thinking level, tools and isolation. Each change is written to the definition file at once; comments and the body stay. Ctrl+R removes an optional field, so the run's default applies again. Renaming an agent renames a file named after it. Model, thinking, tools and isolation apply to the next run; the name and description reach the main agent after `/reload`, because its agent list stays fixed for the session. MCP tools are not listed in the tools menu, but selected MCP tools stay in the file. A file that does not load is listed with its problem and must be fixed by hand.
+In **Custom agents**, Enter opens an agent, and its page edits the name, description, model, thinking level, tools, isolation, skills and request limit. Each change is written to the definition file at once; comments and the body stay. Ctrl+R removes an optional field, so the run's default applies again. Renaming an agent renames a file named after it. The name and description reach the main agent after `/reload`, because its agent list stays fixed for the session; everything else applies to the next run. MCP tools are not listed in the tools menu, but selected MCP tools stay in the file. A file that does not load is listed with its problem and must be fixed by hand.
 
 The **Thinking** selector offers only levels supported by a fixed or inherited model. With
 `model: auto`, only the automatic default is offered: the classifier chooses a supported level for
@@ -258,7 +289,9 @@ unsupported saved level stays visible as a disabled entry until replaced or rese
 
 ## Sessions and branches
 
-- **Shutdown.** When the main session ends, for any reason, running runs stop and become `interrupted`. `subagent_send` continues them later from their session file, in the same working directory. A missing worktree fails the continuation.
+- **Shutdown.** When the main session ends, for any reason, running runs stop and become `interrupted`. `subagent_send` continues them later from their session file, in the same working directory. A missing worktree fails the continuation, unless archiving removed it unchanged. When the main session's process dies before a run could record its turn, the run shows that turn as `interrupted` too, with the text it had written so far.
+- **Idle runs.** A finished run stays loaded for the time in **Unload idle runs after**, so a quick follow-up starts at once. Then its session closes, which frees its memory and its MCP connections. The run stays in the lists with its transcript, and the next message opens it again with its whole conversation. A run that uses a tool of an extension with a shutdown handler stays loaded, because closing the session could end work that only the extension knows of.
 - **Branches.** A run belongs to the branch that started it. When you leave a branch with running runs, Pi asks once whether to keep or stop them. A report from a run on another branch waits until you return to that branch.
+- **Archive.** An archive entry is a custom entry of the main session; it never reaches the model. A run is archived when the last entry on the active branch that names it archives it, so the archive follows the branch: a branch without the entry shows the run unarchived. Archiving changes what the lists show, and removes a worktree only when it is unchanged. It never stops a run, deletes a session or a changed worktree, or holds back a report. A message to an archived run, from you or from the main agent, restores it once the run has accepted the message.
 - **Fork and clone.** Runs of the original session show read-only after `/fork` or `/clone`. Start a new run to continue that work.
 - **Storage.** Run sessions are in `~/.pi/agent/lune-subagents/sessions/<session ID>/`, outside Pi's sessions folder, so `/resume` does not list them.

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
+
 import { detailRows } from "../../src/inspector/details.ts";
 import { TranscriptRenderer, toolSummary } from "../../src/inspector/transcript.ts";
 import { markUserMessage } from "../../src/run/guide.ts";
@@ -15,13 +17,6 @@ import {
     turn,
     userMessage,
 } from "./support.ts";
-
-const RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-const globals = globalThis as Record<symbol, unknown>;
-
-afterEach(() => {
-    delete globals[RENDERER_KEY];
-});
 
 function conversation(): AgentMessage[] {
     return [
@@ -81,14 +76,16 @@ test("a message the user wrote through the inspector is shown without its marker
 test("with Core Theme published the transcript still draws plain rows and never asks for a card", (t) => {
     let calls = 0;
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: () => {
-            calls += 1;
+    t.after(
+        publishThemeRenderer({
+            version: 1,
+            renderActivity: () => {
+                calls += 1;
 
-            return { render: () => ["CARD"], invalidate() {} };
-        },
-    };
+                return { render: () => ["CARD"], invalidate() {} };
+            },
+        }),
+    );
 
     const run = restoredRun(tempAgentDir(t), "r1", { messages: conversation(), turns: [turn()] });
 
@@ -128,13 +125,23 @@ test("the details view shows start values, workspace, usage and the task", (t) =
     assert.match(text, /Worktree: \/wt\nBase commit: abc123/);
     assert.match(text, /Input 2\.0k · output 100/);
     assert.match(text, /Total 2\.1k tokens · \$0\.250/);
-    assert.match(text, /Not included in the main session's totals\./);
+    assert.match(text, /The main session's totals include each turn once it has ended\./);
     assert.match(text, /^failed · 4\.2s$/m);
     assert.doesNotMatch(text, /unreported/i);
     assert.match(text, /Stopped by: user/);
     assert.match(text, /Error: boom/);
-    assert.match(text, /Definition body\nBe strict\./);
-    assert.match(text, /Task\nReview it\./);
+    assert.match(text, /DEFINITION BODY ─+\nBe strict\./);
+    assert.match(text, /TASK ─+\nReview it\./);
+});
+
+test("details section headers use uppercase muted label followed by a borderMuted hairline filling width", (t) => {
+    const run = restoredRun(tempAgentDir(t), "r1", {
+        snapshot: { task: "Review it." },
+        turns: [turn()],
+    });
+
+    const rows = detailRows(run, fakeTheme({ tag: true }), 40);
+    assert.equal(rows[0], `<muted:RUN> <borderMuted:${"─".repeat(36)}>`);
 });
 
 test("the details view shows done for an idle turn without a report and only the state when stopped or cut short", (t) => {
@@ -171,5 +178,5 @@ test("the details view of an unreadable run stops after the load error", (t) => 
 
     assert.match(text, /Inherited from session p through \/fork or \/clone\./);
     assert.match(text, /The run file could not be read: The run file is missing/);
-    assert.doesNotMatch(text, /Usage/);
+    assert.doesNotMatch(text, /Usage/i);
 });

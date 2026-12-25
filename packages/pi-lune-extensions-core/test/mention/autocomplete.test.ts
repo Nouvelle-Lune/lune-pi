@@ -3,19 +3,23 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import type {
-    AutocompleteItem,
-    AutocompleteProvider,
-    AutocompleteSuggestions,
+import {
+    visibleWidth,
+    type AutocompleteItem,
+    type AutocompleteProvider,
+    type AutocompleteSuggestions,
 } from "@earendil-works/pi-tui";
 import { createMentionAutocomplete, SESSION_TRIGGER } from "../../src/mention/autocomplete.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
 import { PiSessions } from "../../src/mention/pi.ts";
 import {
+    agyStep,
+    agyUser,
     claudeMessage,
     codexMeta,
     codexMessage,
     jsonl,
+    writeAgyHome,
 } from "../harness/external-session-fixtures.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
@@ -53,6 +57,8 @@ async function environment(
         providerPrefix?: string;
         current?: string;
         load?: boolean;
+        /** Completion triggers the wrapped provider declares, besides `@`. */
+        triggerCharacters?: string[];
     } = {},
 ) {
     const root = await mkdtemp(path.join(os.tmpdir(), "mention-autocomplete-"));
@@ -94,6 +100,7 @@ async function environment(
     };
     const applied = { lines: ["applied by the underlying provider"], cursorLine: 0, cursorCol: 7 };
     const provider: AutocompleteProvider = {
+        triggerCharacters: options.triggerCharacters,
         async getSuggestions(lines, cursorLine, cursorCol, request) {
             underlying.suggestionCalls.push([lines, cursorLine, cursorCol, request]);
             // The prefix pi's own provider would report for the text before the cursor.
@@ -168,13 +175,47 @@ test("external sessions appear in @ and @@ with source labels, body search and s
         return age.index + age[0].length;
     });
     assert.equal(new Set(ageEnds).size, 1, `age columns differ: ${ageEnds.join(",")}`);
-    assert.deepEqual(values(await env.suggest("@@Searchable")), [
+    // Which of two equal body matches comes first is not part of this test.
+    assert.deepEqual(values(await env.suggest("@@Searchable"))!.sort(), [
         `@claude:${id.slice(0, 13)}`,
         `@codex:${id.slice(0, 13)}`,
     ]);
     assert.deepEqual(values(await env.suggest("@@codex")), [`@codex:${id.slice(0, 13)}`]);
     const result = env.mention.applyCompletion(["@"], 0, 1, plain!.items[1]!, "@");
     assert.deepEqual(result.lines, [`@claude:${id.slice(0, 13)} `]);
+});
+
+test("Antigravity sessions show an [agy] row in the same columns and match @@agy and @@antigravity", async (t) => {
+    const env = await environment(t, { sessions: [{ id: "pi-source-session001" }] });
+    const id = "01a14931-31bb-7000-8000-eeeeeeeeeeee";
+    await writeAgyHome(env.agyHome, [
+        {
+            id,
+            title: "Plan the rollout",
+            workspaces: ["file:///work/rollout"],
+            steps: [agyUser(0, "Rollout question"), agyStep(1, "PLANNER_RESPONSE", "Answer")],
+        },
+    ]);
+    await env.catalog.reload();
+
+    const plain = await env.suggest("@");
+
+    const labels = plain!.items.map((item) => item.label);
+    assert.deepEqual(labels.map((label) => label.split(" ")[0]).sort(), ["[agy]", "[pi]"]);
+    const agyRow = labels.find((label) => label.startsWith("[agy]"))!;
+    assert.match(agyRow, /rollout/);
+    const agyItem = plain!.items.find((item) => item.label.startsWith("[agy]"))!;
+    assert.match(agyItem.description ?? "", /Plan the rollout/);
+    // The tag column keeps its width, so the agy row's age ends where the pi row's does.
+    const ageEnds = labels.map((label) => {
+        const age = /\d+[a-z]+(?= {2})/.exec(label)!;
+        return age.index + age[0].length;
+    });
+    assert.equal(new Set(ageEnds).size, 1, `age columns differ: ${ageEnds.join(",")}`);
+    assert.deepEqual(values(await env.suggest("@@agy")), [`@agy:${id.slice(0, 13)}`]);
+    assert.deepEqual(values(await env.suggest("@@antigravity")), [`@agy:${id.slice(0, 13)}`]);
+    const result = env.mention.applyCompletion(["@"], 0, 1, agyItem, "@");
+    assert.deepEqual(result.lines, [`@agy:${id.slice(0, 13)} `]);
 });
 
 test("text without an @ token goes to the underlying provider and its answer comes back as is", async (t) => {
@@ -213,8 +254,95 @@ test("a bare @ lists the three newest sessions in front of the files", async (t)
     assert.deepEqual(result?.items[0], {
         value: "@session:newest-sessio",
         label: "[pi]      1h  web",
-        description: "Fix the login",
+        description: "Fix the login › question newest-session-2",
     });
+});
+
+test("a row shows no detail that is empty or repeats the title", async (t) => {
+    const unnamed: SessionSpec = { id: "unnamed-session-01", text: "tidy the cache" };
+    const imageOnly: SessionSpec = {
+        id: "picture-session-01",
+        name: "Screenshot review",
+        text: "/tmp/shots/a.png",
+        ageMs: 2 * HOUR,
+    };
+    // No prompt with words: the title is the id.
+    const silentUser: SessionSpec = {
+        id: "answer-session-001",
+        text: "",
+        more: "an answer",
+        ageMs: 3 * HOUR,
+    };
+    const env = await environment(t, { sessions: [unnamed, imageOnly, silentUser], files: [] });
+
+    const actual = (await env.suggest("@@"))!.items.map((item) => item.description);
+
+    assert.deepEqual(actual, ["tidy the cache", "Screenshot review", "answer-session-001"]);
+});
+
+test("an @@ row shows the matched message text, or the newest request when the title holds the keyword", async (t) => {
+    const session: SessionSpec = {
+        id: "match-session-0001",
+        name: "Cache plan",
+        text: "start on the eviction policy",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+
+    const inText = (await env.suggest("@@quokka"))!.items[0]!.description;
+    const inTitle = (await env.suggest("@@cache"))!.items[0]!.description;
+
+    assert.match(inText!, /^Cache plan › .*the quokka strategy wins/);
+    assert.equal(inTitle, "Cache plan › start on the eviction policy");
+});
+
+test("a wide title is cut before a detail, and shown whole when it holds the keywords", async (t) => {
+    const name = "Investigate why the nightly export job sometimes stalls on large accounts";
+    const session: SessionSpec = {
+        id: "wide-session-00001",
+        name,
+        text: "look at the export worker",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const row = async (text: string) => (await env.suggest(text))!.items[0]!.description!;
+
+    const plain = await row("@@");
+    const inText = await row("@@quokka");
+    const inTitle = await row("@@accounts");
+
+    for (const [description, detail] of [
+        [plain, "look at the export worker"],
+        [inText, "quokka"],
+    ] as const) {
+        const [title, rest] = description.split(" › ");
+        assert.ok(title!.endsWith("…"), title);
+        assert.ok(visibleWidth(title!) <= 36, title);
+        assert.ok(name.startsWith(title!.slice(0, -1)), title);
+        assert.ok(rest!.includes(detail), rest);
+    }
+    assert.equal(inTitle, name);
+});
+
+test("a row still renders its title and newest request after the catalog is disposed", async (t) => {
+    const session: SessionSpec = {
+        id: "late-session-00001",
+        name: "Cache plan",
+        text: "start on the eviction policy",
+        more: "the quokka strategy wins",
+    };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const rows = [
+        (await env.suggest("@"))!.items[0]!,
+        (await env.suggest("@@"))!.items[0]!,
+        (await env.suggest("@@quokka"))!.items[0]!,
+    ];
+
+    env.catalog.dispose();
+    const actual = rows.map((row) => row.description);
+
+    const expected = "Cache plan › start on the eviction policy";
+    assert.deepEqual(actual, [expected, expected, expected]);
 });
 
 test("files whose name contains the query come before the session rows, other files after", async (t) => {
@@ -367,6 +495,100 @@ test("@@query after other text replaces only the @@ token", async (t) => {
         cursorLine: 0,
         cursorCol: `foo ${mentionValue(session)} `.length,
     });
+    assert.equal(env.underlying.suggestionCalls.length, 0);
+});
+
+test("a space continues the @@ query: every keyword must match and the prefix covers them all", async (t) => {
+    const both: SessionSpec = { id: "both-sessions-01", name: "alpha plan", more: "bravo notes" };
+    const onlyFirst: SessionSpec = { id: "first-sessions-1", name: "alpha other" };
+    const env = await environment(t, { sessions: [both, onlyFirst], files: [] });
+    const text = "@@alpha bravo";
+
+    const result = (await env.suggest(text))!;
+    const applied = env.mention.applyCompletion(
+        [text],
+        0,
+        text.length,
+        result.items[0]!,
+        result.prefix,
+    );
+    const trailing = await env.suggest(`${text} `);
+
+    assert.deepEqual(values(result), [mentionValue(both)]);
+    assert.equal(result.prefix, text);
+    assert.deepEqual(applied.lines, [`${mentionValue(both)} `]);
+    // A trailing space keeps the query open and does not change the matches.
+    assert.deepEqual(values(trailing), [mentionValue(both)]);
+    assert.equal(trailing?.prefix, `${text} `);
+    assert.equal(env.underlying.suggestionCalls.length, 0);
+});
+
+test("@@ keywords after other text start the prefix at the @@", async (t) => {
+    const session: SessionSpec = { id: "alpha-session-1", name: "alpha beta" };
+    const env = await environment(t, { sessions: [session], files: [] });
+    const text = "foo @@alp be";
+
+    const result = (await env.suggest(text))!;
+    const applied = env.mention.applyCompletion(
+        [text],
+        0,
+        text.length,
+        result.items[0]!,
+        result.prefix,
+    );
+
+    assert.equal(result.prefix, "@@alp be");
+    assert.deepEqual(applied.lines, [`foo ${mentionValue(session)} `]);
+});
+
+for (const [name, text] of [
+    ["a folder", "@@plan ./src/"],
+    ["another @ token", "@@plan @fi"],
+    ["a quote", '@@plan "my'],
+] as const) {
+    test(`a later @@ word with ${name} is left to the underlying provider`, async (t) => {
+        const env = await environment(t, {
+            sessions: [{ id: "plan-sessions-01", name: "plan src fi my" }],
+            files: [file("fi.ts")],
+        });
+
+        const result = await env.suggest(text);
+
+        assert.equal(env.underlying.suggestionCalls.length, 1);
+        assert.ok(!result?.prefix.startsWith(SESSION_TRIGGER));
+        assert.ok(!values(result)?.some((value) => value.startsWith("@@")));
+    });
+}
+
+test("the provider's trigger character ends the @@ keywords, and is a keyword without being one", async (t) => {
+    const session: SessionSpec = { id: "plan-sessions-01", name: "plan topic" };
+    const text = "@@plan #t";
+    const trigger = await environment(t, {
+        sessions: [session],
+        files: [],
+        triggerCharacters: ["#"],
+    });
+    const plain = await environment(t, { sessions: [session], files: [] });
+
+    const delegated = await trigger.suggest(text);
+    const searched = await plain.suggest(text);
+
+    assert.equal(trigger.underlying.suggestionCalls.length, 1);
+    assert.ok(!delegated?.prefix.startsWith(SESSION_TRIGGER));
+    // Without the trigger, `#t` is an ordinary keyword that starts `topic`.
+    assert.equal(plain.underlying.suggestionCalls.length, 0);
+    assert.deepEqual(values(searched), [mentionValue(session)]);
+    assert.equal(searched?.prefix, text);
+});
+
+test("the first @@ keyword may contain a slash and still searches sessions", async (t) => {
+    const session: SessionSpec = { id: "feat-sessions-01", name: "feat/xyz login" };
+    const env = await environment(t, { sessions: [session], files: [file("a.ts")] });
+
+    const result = await env.suggest("@@feat/x");
+
+    assert.deepEqual(values(result), [mentionValue(session)]);
+    assert.equal(result?.prefix, "@@feat/x");
     assert.equal(env.underlying.suggestionCalls.length, 0);
 });
 

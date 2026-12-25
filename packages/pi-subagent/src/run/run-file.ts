@@ -13,9 +13,11 @@ import {
 import {
     RUN_ENTRY_TYPE,
     TURN_ENTRY_TYPE,
+    WORKTREE_ENTRY_TYPE,
     type RunSnapshot,
     type RunUsage,
     type TurnRecord,
+    type WorktreeEntryData,
 } from "./types.ts";
 
 /**
@@ -44,15 +46,22 @@ export function createRunFile(
     return SessionManager.open(file, dirname(file));
 }
 
+/** A turn that the parent process did not live to record, as far as it got. */
+export interface UnfinishedTurn {
+    startedAt: string;
+    /** When its last message was written. */
+    endedAt: string;
+    messages: AgentMessage[];
+}
+
 export interface RunFileState {
     snapshot: RunSnapshot;
     lastTurn: TurnRecord | undefined;
     turns: number;
-    /**
-     * A message follows the last recorded turn end: the parent stopped while the turn ran, before
-     * the run could record how it ended.
-     */
-    unfinishedTurn: boolean;
+    /** Set when messages follow the last recorded turn end. */
+    unfinishedTurn: UnfinishedTurn | undefined;
+    /** The run's unchanged worktree was removed and has not been recreated since. */
+    worktreeRemoved: boolean;
     usage: RunUsage;
 }
 
@@ -73,7 +82,8 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
     let snapshot: RunSnapshot | undefined;
     let lastTurn: TurnRecord | undefined;
     let turns = 0;
-    let messageAfterTurn = false;
+    let unfinishedTurn: UnfinishedTurn | undefined;
+    let worktreeRemoved = false;
 
     for (const entry of entries) {
         if (entry.type === "custom" && entry.customType === RUN_ENTRY_TYPE && !snapshot) {
@@ -81,12 +91,18 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
         } else if (entry.type === "custom" && entry.customType === TURN_ENTRY_TYPE) {
             lastTurn = parseTurnRecord(entry.data, file);
             turns += 1;
-            messageAfterTurn = false;
-        } else if (
-            entry.type === "message" &&
-            (entry.message.role === "user" || entry.message.role === "assistant")
-        ) {
-            messageAfterTurn = true;
+            unfinishedTurn = undefined;
+        } else if (entry.type === "custom" && entry.customType === WORKTREE_ENTRY_TYPE) {
+            worktreeRemoved = (entry.data as WorktreeEntryData | undefined)?.removed === true;
+        } else if (entry.type === "message") {
+            if (entry.message.role === "user" || entry.message.role === "assistant") {
+                unfinishedTurn ??= { startedAt: entry.timestamp, endedAt: "", messages: [] };
+            }
+
+            if (unfinishedTurn) {
+                unfinishedTurn.endedAt = entry.timestamp;
+                unfinishedTurn.messages.push(entry.message);
+            }
         }
     }
 
@@ -98,12 +114,44 @@ export function readRunEntries(entries: readonly SessionEntry[], file: string): 
         snapshot,
         lastTurn,
         turns,
-        unfinishedTurn: messageAfterTurn,
+        unfinishedTurn,
+        worktreeRemoved,
         usage: usageFromEntries(entries),
     };
 }
 
-/** The run's own token usage; it is never added to the parent session's totals. */
+/** The model an entry names, as Pi's own cost breakdown reads it, and the usage it carries. */
+interface EntryUsage {
+    model?: { provider: string; id: string };
+    usage: Usage;
+}
+
+/** Undefined for an entry without usage. Pi's getSessionStats() counts the same entries. */
+function entryUsage(entry: SessionEntry): EntryUsage | undefined {
+    if (entry.type === "usage") {
+        return { model: { provider: entry.provider, id: entry.model }, usage: entry.usage };
+    }
+
+    if (entry.type === "compaction" || entry.type === "branch_summary") {
+        return entry.usage && { usage: entry.usage };
+    }
+
+    if (entry.type !== "message") {
+        return undefined;
+    }
+
+    const { message } = entry;
+
+    if (message.role === "assistant") {
+        const id = message.responseModel ?? message.model;
+
+        return { model: { provider: message.provider, id }, usage: message.usage };
+    }
+
+    return message.role === "toolResult" && message.usage ? { usage: message.usage } : undefined;
+}
+
+/** Everything the run used so far. */
 export function usageFromEntries(entries: readonly SessionEntry[]): RunUsage {
     const totals: RunUsage = {
         input: 0,
@@ -113,38 +161,84 @@ export function usageFromEntries(entries: readonly SessionEntry[]): RunUsage {
         total: 0,
         cost: 0,
     };
-    const add = (usage: Usage | undefined): void => {
-        if (!usage) {
-            return;
-        }
 
-        totals.input += usage.input;
-        totals.output += usage.output;
-        totals.cacheRead += usage.cacheRead;
-        totals.cacheWrite += usage.cacheWrite;
-        totals.cost += usage.cost.total;
-    };
-
-    // The same entries Pi's own getSessionStats() counts.
     for (const entry of entries) {
-        if (entry.type === "usage") {
-            add(entry.usage);
-        } else if (entry.type === "compaction" || entry.type === "branch_summary") {
-            add(entry.usage);
-        } else if (entry.type === "message") {
-            const message = entry.message;
+        const usage = entryUsage(entry)?.usage;
 
-            if (message.role === "assistant") {
-                add(message.usage);
-            } else if (message.role === "toolResult") {
-                add((message as { usage?: Usage }).usage);
-            }
+        if (usage) {
+            totals.input += usage.input;
+            totals.output += usage.output;
+            totals.cacheRead += usage.cacheRead;
+            totals.cacheWrite += usage.cacheWrite;
+            totals.cost += usage.cost.total;
         }
     }
 
     totals.total = totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
 
     return totals;
+}
+
+/** What one model used. */
+export interface ModelUsage {
+    provider: string;
+    model: string;
+    usage: Usage;
+}
+
+/**
+ * What the run used after its last recorded turn, by model. Usage without a model, such as that of a
+ * summary, counts for `runModel`.
+ *
+ * The turn entries in the run file are the only bounds, so usage counts once, however often the file
+ * is opened. A turn that was cut off with the parent process has no entry and counts with the next.
+ */
+export function usageSinceLastTurn(
+    entries: readonly SessionEntry[],
+    runModel: { provider: string; id: string },
+): ModelUsage[] {
+    const lastTurn = entries.findLastIndex(
+        (entry) => entry.type === "custom" && entry.customType === TURN_ENTRY_TYPE,
+    );
+    const byModel = new Map<string, ModelUsage>();
+
+    for (const entry of entries.slice(lastTurn + 1)) {
+        const used = entryUsage(entry);
+
+        // A request that failed or was cut can have a reply without any usage.
+        if (!used || (used.usage.totalTokens === 0 && used.usage.cost.total === 0)) {
+            continue;
+        }
+
+        const { provider, id } = used.model ?? runModel;
+        const key = `${provider}/${id}`;
+        const previous = byModel.get(key)?.usage;
+
+        byModel.set(key, {
+            provider,
+            model: id,
+            usage: previous ? addUsage(previous, used.usage) : used.usage,
+        });
+    }
+
+    return [...byModel.values()];
+}
+
+function addUsage(first: Usage, second: Usage): Usage {
+    return {
+        input: first.input + second.input,
+        output: first.output + second.output,
+        cacheRead: first.cacheRead + second.cacheRead,
+        cacheWrite: first.cacheWrite + second.cacheWrite,
+        totalTokens: first.totalTokens + second.totalTokens,
+        cost: {
+            input: first.cost.input + second.cost.input,
+            output: first.cost.output + second.cost.output,
+            cacheRead: first.cost.cacheRead + second.cost.cacheRead,
+            cacheWrite: first.cost.cacheWrite + second.cost.cacheWrite,
+            total: first.cost.total + second.cost.total,
+        },
+    };
 }
 
 /** Every message of the run, in order; a run session never branches. */
@@ -172,6 +266,7 @@ function parseSnapshot(data: unknown, file: string): RunSnapshot {
         typeof snapshot.model !== "string" ||
         typeof snapshot.cwd !== "string" ||
         !Array.isArray(snapshot.tools) ||
+        (snapshot.skills !== undefined && !Array.isArray(snapshot.skills)) ||
         (snapshot.isolation !== "shared" && snapshot.isolation !== "worktree")
     ) {
         throw new Error(`The run file has an invalid ${RUN_ENTRY_TYPE} entry: ${file}`);

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 
-import type { LuneDockSnapshot } from "@lune_99/pi-lune-extensions-core/dock";
+import { DOCK_TICK_MS, type LuneDockSnapshot } from "@lune_99/pi-lune-extensions-core/dock";
 import { createDockRegistry, type DockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
 
 import { DockComponent, DockController, WIDGET_ID } from "../../src/dock-controller.ts";
@@ -20,6 +20,7 @@ import {
     createSessionContext,
     createTestContext,
     createUsage,
+    identityTheme,
     keys,
     settle,
     textComponent,
@@ -47,6 +48,11 @@ function registerContribution(
         activate: options.activate ?? (() => undefined),
     });
 }
+
+const idleSnapshot = (text: string): LuneDockSnapshot => ({
+    ...textSnapshot(text),
+    state: "idle",
+});
 
 function componentOf(ui: FakeDockUi): DockComponent {
     assert.ok(
@@ -82,10 +88,10 @@ describe("dock controller", () => {
 
         const lines = componentOf(ui).render(100);
 
-        assert.equal(lines.length, 5, "rule, dock row, rule, info row, rule");
+        assert.equal(lines.length, 5, "top border, dock row, divider, info row, bottom border");
         assert.match(
             dockRowOf(componentOf(ui)),
-            /^ 2 shells │ 1 question +│ +claude-test • medium$/,
+            /^│ 2 shells │ 1 question +│ +claude-test · medium │$/,
         );
         assert.deepEqual(
             ui.widgetCalls
@@ -112,7 +118,7 @@ describe("dock controller", () => {
             assert.ok(visibleWidth(line) <= 14, `row exceeds terminal width: ${line}`);
         }
         assert.match(
-            dockRowOf(component, 14),
+            stripTerminalSequences(lines[0]!),
             /^‹2 ❯modu/,
             "the dock row must keep the focus mark beside the scrolled-in cell",
         );
@@ -174,9 +180,98 @@ describe("dock controller", () => {
         controller.configure(createControllerSettings({ hidden: ["shells"] }));
         const component = componentOf(ui);
 
-        assert.equal(dockRowOf(component, 80).trim(), "claude-test • medium", "no cell may remain");
+        assert.equal(dockRowOf(component, 80).trim(), "claude-test · medium", "no cell may remain");
         assert.equal(ui.sendInput(keys.down), undefined);
         assert.equal(ui.tui.focusedComponent, editor);
+    });
+
+    it("leaves an idle item out of the row until the dock has focus", async () => {
+        const { ui, ctx, registry } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => idleSnapshot("shells"),
+        });
+        registerContribution(registry, ctx.ui, "questions");
+        await settle();
+        const component = componentOf(ui);
+
+        assert.match(dockRowOf(component), /^│ questions +│/);
+        focusDock(ui);
+        assert.match(dockRowOf(component), /^│ shells │❯questions +│/);
+        component.handleInput(keys.escape);
+        assert.match(dockRowOf(component), /^│ questions +│/);
+    });
+
+    it("starts focus on the first item that is not idle, also over an idle selection", async () => {
+        const { ui, ctx, registry, controller } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => idleSnapshot("shells"),
+        });
+        registerContribution(registry, ctx.ui, "agents", {
+            snapshot: () => idleSnapshot("agents"),
+        });
+        registerContribution(registry, ctx.ui, "questions");
+        await settle();
+
+        const component = focusDock(ui);
+        assert.equal(controller.selectedId, "questions");
+        component.handleInput(keys.home);
+        component.handleInput(keys.escape);
+        focusDock(ui);
+
+        assert.equal(controller.selectedId, "questions");
+    });
+
+    it("enters focus on the first item when every item is idle", async () => {
+        const { ui, ctx, registry, controller } = createTestContext();
+        for (const id of ["shells", "agents"])
+            registerContribution(registry, ctx.ui, id, { snapshot: () => idleSnapshot(id) });
+        await settle();
+
+        const component = focusDock(ui);
+
+        assert.equal(controller.selectedId, "shells");
+        assert.match(dockRowOf(component), /❯shells │ agents/);
+    });
+
+    it("redraws once a tick while an item runs, and stops when none runs", async (t) => {
+        t.mock.timers.enable({ apis: ["setInterval"] });
+        const { ui, ctx, registry } = createTestContext();
+        let publish!: (snapshot: LuneDockSnapshot) => void;
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => ({ ...textSnapshot("shells"), state: "running" }),
+            subscribe: (listener) => {
+                publish = listener;
+                return () => {};
+            },
+        });
+        await settle();
+        const redraws = (ms: number) => {
+            const before = ui.tui.renderRequests;
+            t.mock.timers.tick(ms);
+            return ui.tui.renderRequests - before;
+        };
+
+        assert.equal(redraws(DOCK_TICK_MS - 1), 0);
+        assert.equal(redraws(1), 1);
+        assert.equal(redraws(DOCK_TICK_MS), 1);
+        publish(textSnapshot("settled"));
+        await settle();
+        assert.equal(redraws(DOCK_TICK_MS * 3), 0);
+    });
+
+    it("stops redrawing a running item once detached", async (t) => {
+        t.mock.timers.enable({ apis: ["setInterval"] });
+        const { ui, ctx, registry, controller } = createTestContext();
+        registerContribution(registry, ctx.ui, "shells", {
+            snapshot: () => ({ ...textSnapshot("shells"), state: "running" }),
+        });
+        await settle();
+
+        controller.detach();
+        const before = ui.tui.renderRequests;
+        t.mock.timers.tick(DOCK_TICK_MS * 3);
+
+        assert.equal(ui.tui.renderRequests, before);
     });
 
     it("moves the selection with Left and Right and wraps around both ends", () => {
@@ -380,7 +475,7 @@ describe("dock controller", () => {
         release();
         await settle();
 
-        assert.equal(dockRowOf(component).trim(), "claude-test • medium", "no cell may remain");
+        assert.match(dockRowOf(component), /^│ +claude-test · medium │$/, "no cell may remain");
         assert.equal(component.focused, false, "an empty dock must release keyboard focus");
         assert.equal(ui.tui.focusedComponent, editor);
     });
@@ -402,7 +497,7 @@ describe("dock controller", () => {
         await settle();
 
         assert.equal(ui.tui.getFocusedComponent(), overlay);
-        assert.equal(dockRowOf(component).trim(), "claude-test • medium", "no cell may remain");
+        assert.match(dockRowOf(component), /^│ +claude-test · medium │$/, "no cell may remain");
 
         ui.tui.overlay = false;
         ui.tui.setFocus(component);
@@ -651,13 +746,13 @@ describe("dock controller footer", () => {
 
         const first = component.render(120).map(stripTerminalSequences);
 
-        assert.match(first[1]!, /\(openai\) gpt-test$/);
+        assert.match(first[1]!, /\(openai\) gpt-test │$/);
         assert.match(first[3]!, /\/work\/project .*\(feature\)/);
         assert.match(
             first[3]!,
-            / │ ↑1\.5k ↓20 {3}│ \$0\.500 {2}│ {2}80k\/200k · 40\.0% │ \(auto\)$/,
+            / │ ↑1\.5k ↓20 {3}│ \$0\.500 {2}│ {2}80k\/200k · 40\.0% │ \(auto\) │$/,
         );
-        assert.equal(first[4], " 3 warnings");
+        assert.match(first[4]!, /^│ 3 warnings +│$/);
 
         session.sessionManager.appendMessage(
             assistantMessage(createUsage({ input: 500, cost: 0.25 })),
@@ -679,7 +774,7 @@ describe("dock controller footer", () => {
         assert.doesNotMatch(ruleUnderCells(), /enter open/);
 
         focusDock(ui);
-        assert.match(ruleUnderCells(), /←→ select · enter open · esc back/);
+        assert.match(ruleUnderCells(), /←→ select {2}enter open {2}esc back/);
 
         component.handleInput(keys.escape);
         assert.doesNotMatch(ruleUnderCells(), /enter open/);
@@ -793,7 +888,7 @@ describe("dock controller settings", () => {
         const { ui, ctx, registry, controller } = createTestContext();
         for (const id of ["first", "second"]) registerContribution(registry, ctx.ui, id);
         await settle();
-        assert.match(dockRowOf(componentOf(ui)), /^ first │ second/);
+        assert.match(dockRowOf(componentOf(ui)), /^│ first │ second/);
 
         controller.configure(createControllerSettings({ order: { first: 1 } }));
         assert.match(dockRowOf(componentOf(ui)), /^ second │ first/);
@@ -865,7 +960,7 @@ describe("dock controller settings", () => {
             assert.doesNotMatch(text(), /enter open/, `${style} unfocused`);
 
             focusDock(ui);
-            assert.match(text(), /enter open · esc back/, `${style} focused`);
+            assert.match(text(), /enter open {2}esc back/, `${style} focused`);
 
             component.handleInput(keys.escape);
             assert.doesNotMatch(text(), /enter open/, `${style} after Escape`);
@@ -991,5 +1086,143 @@ describe("dock controller footer ownership by style", () => {
         const info = componentOf(ui).render(120).map(stripTerminalSequences)[3];
 
         assert.match(info!, /\(feature\)/);
+    });
+});
+
+describe("composer deck protocol", () => {
+    const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
+
+    interface PublishedDeck {
+        version: number;
+        attachesToComposer(): boolean;
+        renderFocusRule(
+            innerWidth: number,
+            theme: typeof identityTheme,
+            ruleColor?: (text: string) => string,
+        ): string | undefined;
+    }
+
+    function withDeckSymbolCleanup(run: () => void): void {
+        const globals = globalThis as Record<symbol, unknown>;
+        const hadOwn = Object.prototype.hasOwnProperty.call(globals, DOCK_DECK_SYMBOL);
+        const previous = globals[DOCK_DECK_SYMBOL];
+        try {
+            run();
+        } finally {
+            if (hadOwn) globals[DOCK_DECK_SYMBOL] = previous;
+            else delete globals[DOCK_DECK_SYMBOL];
+        }
+    }
+
+    it("publishes DOCK_DECK_SYMBOL on TUI attach, requires footerData, and flips across styles", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ui, ctx, controller } = createTestContext();
+            controller.detach();
+            let pendingFactory: Parameters<typeof ui.setFooter>[0];
+            const originalSetFooter = ui.setFooter.bind(ui);
+            ui.setFooter = (factory) => {
+                pendingFactory = factory;
+            };
+
+            controller.attach(ctx);
+            const deck = globals[DOCK_DECK_SYMBOL] as PublishedDeck | undefined;
+            assert.equal(deck?.version, 1);
+            assert.equal(
+                deck?.attachesToComposer(),
+                false,
+                "cannot attach before footerData is provided",
+            );
+
+            ui.setFooter = originalSetFooter;
+            ui.setFooter(pendingFactory);
+            assert.equal(deck?.attachesToComposer(), true);
+
+            for (const [style, expected] of [
+                ["boxed", true],
+                ["ruled", false],
+                ["compact", false],
+                ["minimal", false],
+                ["classic", false],
+                ["boxed", true],
+            ] as const) {
+                controller.configure(createControllerSettings({ style }));
+                assert.equal(deck?.attachesToComposer(), expected, `style=${style}`);
+            }
+
+            controller.detach();
+            assert.equal(globals[DOCK_DECK_SYMBOL], undefined);
+            assert.equal(deck?.attachesToComposer(), false);
+        });
+    });
+
+    it("does not publish in non-TUI mode and preserves a foreign deck on detach", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ctx, controller } = createTestContext();
+            controller.detach();
+
+            controller.attach({ ...ctx, mode: "rpc" });
+            assert.equal(globals[DOCK_DECK_SYMBOL], undefined);
+
+            controller.attach(ctx);
+            assert.ok(globals[DOCK_DECK_SYMBOL]);
+
+            const foreign = {
+                version: 1,
+                attachesToComposer: () => false,
+                renderFocusRule: () => undefined,
+            };
+            globals[DOCK_DECK_SYMBOL] = foreign;
+            controller.detach();
+            assert.equal(globals[DOCK_DECK_SYMBOL], foreign);
+        });
+    });
+
+    it("exposes renderFocusRule only while focused with a selected contribution", () => {
+        withDeckSymbolCleanup(() => {
+            const globals = globalThis as Record<symbol, unknown>;
+            const { ui, ctx, registry, controller } = createTestContext();
+            const deck = globals[DOCK_DECK_SYMBOL] as PublishedDeck | undefined;
+            assert.ok(deck);
+
+            // Focused with no contributions -> selectedId is undefined, so no focus rule.
+            const emptyComponent = componentOf(ui);
+            emptyComponent.focused = true;
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
+            emptyComponent.focused = false;
+
+            registerContribution(registry, ctx.ui, "shells");
+            assert.equal(
+                deck.renderFocusRule(76, identityTheme),
+                undefined,
+                "unfocused dock returns undefined",
+            );
+
+            const component = focusDock(ui);
+            assert.equal(controller.selectedId, "shells");
+            const wide = stripTerminalSequences(deck.renderFocusRule(76, identityTheme)!);
+            assert.match(wide, /^─+ ←→ select {2}enter open {2}esc back ─$/);
+            assert.equal(visibleWidth(wide), 76);
+
+            const narrow = stripTerminalSequences(deck.renderFocusRule(20, identityTheme)!);
+            assert.match(narrow, /^─+ enter open ─$/);
+            assert.equal(visibleWidth(narrow), 20);
+
+            const customRule = deck.renderFocusRule(
+                30,
+                identityTheme,
+                (text) => `<rule>${text}</rule>`,
+            )!;
+            assert.ok(customRule.startsWith("<rule>─"));
+            assert.ok(customRule.endsWith("<rule>─</rule>"));
+
+            component.handleInput(keys.escape);
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
+
+            focusDock(ui);
+            controller.detach();
+            assert.equal(deck.renderFocusRule(76, identityTheme), undefined);
+        });
     });
 });

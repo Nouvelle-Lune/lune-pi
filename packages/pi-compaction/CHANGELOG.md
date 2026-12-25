@@ -5,6 +5,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Tier-1 threshold-gated soft compaction (`context_edit`).** Added an optional `turn_end`
+  observation-masking pass (`softCompactionMode`: `off` default, `heuristic`, or `jev`) that masks
+  stale verbose tool outputs outside the recent 20k-token tail with structured stubs only when
+  context reaches the trigger threshold and masking satisfies both the minimum reclaim and
+  post-mask watermark ceiling, avoiding premature KV-cache resets. Includes a consecutive-pass
+  circuit breaker, execution failure-signal protection, and a `Soft compact` transcript entry
+  renderer.
+- **Anti-elongation failure-signal guidance.** Added `preserveFailureSignals` (enabled by default),
+  appending concise instructions to compaction summaries so unresolved errors, failing tests and
+  ruled-out approaches survive checkpointing.
+- **Configurable summary retries and Jev size gate.** Added `summaryMaxRetries` (default `3`,
+  range `0–6`) and `jevMinResultChars` (default `500`), plus `serializedCharsBefore` and
+  `serializedCharsAfter` telemetry on `ToolReviewReport` and checkpoint records.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The package is tested with this version. Update Pi first, or stay
+  on Compaction 0.2.0.
+- **Aligned pre-summarization Jev with Pi's 2,000-character serialization cap.** Reduced
+  `MAX_TOOL_RESULT_CHARS` and `CHUNK_CHARS` from 8,000/4,000 to `2,000` so Jev classifies each
+  eligible result in a single request instead of scoring trailing characters that Pi's
+  `serializeConversation` immediately discards. Results below `jevMinResultChars` and execution
+  outputs containing non-`isError` failure traces are now protected automatically.
+- **Neutral `Tool review` notice lead.** The review progress and transcript rows now style their
+  leading glyph in `muted` and the `Tool review` title in `text`, reserving `accent` for focus
+  indicators.
+- **Tool review inside Core Theme.** While the theme renders the transcript, the progress row becomes
+  the composer deck's `◐ TOOL REVIEW` banner and the saved result becomes the theme's record card
+  with the model, reviewed calls and the truncation/classifier split. Without the theme both keep
+  their existing rows, and a card that fails to render falls back to them instead of taking the
+  process down.
+
+### Fixed
+
+- **`/compact` goes on when an extension saves an entry.** Every entry that was saved while the summary
+  was written ended the compaction with `Compaction cancelled`, for example the one of `/goal pause`.
+- **Summary stream retry restoration.** `createSummaryStream` now forwards provider `error` and
+  `aborted` stop reasons cleanly to Pi's `retryAssistantCall`, and `CompactionController` passes
+  the configured retry policy and progress callbacks to native `compact()` instead of failing on
+  the first transient stream drop. Progress widgets mounted during retries are cleared reliably on
+  failure or cancellation.
+- **Cumulative file tracking across extension compactions.** `mergePriorExtensionFileOps` now
+  carries forward `readFiles` and `modifiedFiles` from prior `fromHook: true` checkpoints into
+  `preparation.fileOps`, preventing `<read-files>` and `<modified-files>` from resetting on
+  consecutive Lune compactions.
+- **TUI-safe retry and error reporting.** Routed classifier transport retries and compaction error
+  or warning notices through Pi's review progress widget and `ctx.ui.notify` when a UI is active,
+  falling back to `console.warn`/`console.error` only in headless sessions or when `notify` fails.
+  This stops raw `stderr` writes from overwriting the live prompt and border during interactive TUI
+  runs.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

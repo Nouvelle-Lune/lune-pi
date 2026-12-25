@@ -14,6 +14,7 @@ import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { installStartupAgents } from "../src/startup-agents.ts";
 import { createThemeExtension } from "../src/extension.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { fakeEditorSlot, themeRegistrations } from "./harness/pi.ts";
 
 const AGENTS_CHANNEL = "lune-subagent:agents-loaded";
 
@@ -212,6 +213,7 @@ test("the theme factory listens before session_start and lists the session's the
             return () => listeners.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const ctx = {
         cwd: files.cwd,
@@ -225,6 +227,7 @@ test("the theme factory listens before session_start and lists the session's the
             setHeader() {},
             setTheme: () => ({ success: true }),
             setWidget() {},
+            ...fakeEditorSlot().hooks,
         },
     } as unknown as ExtensionContext;
     const emit = async (name: string) => {

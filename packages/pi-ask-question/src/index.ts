@@ -1,22 +1,15 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { registerQuestionCommand } from "./commands/question.ts";
-import {
-    ASK_QUESTION_ANSWER_MESSAGE,
-    reconcileQuestionDeliveries,
-    registerQuestionAnswerNotifications,
-    releaseDeliveredQuestions,
-    type QuestionDeliveryOptions,
-} from "./core/question-delivery.ts";
+import { ASK_QUESTION_ANSWER_MESSAGE, QuestionDelivery } from "./core/question-delivery.ts";
 import { QuestionManager } from "./core/questionManager.ts";
 import { askUserQuestions } from "./tools/ask-user-questions.ts";
 import { withdrawUserQuestions } from "./tools/withdraw-user-questions.ts";
-import {
-    renderQuestionAnswerMessage,
-    type AskQuestionAnswerMessageDetails,
-} from "./tui/question-answer-message.ts";
-import { createQuestionDockContribution } from "./tui/question-dock-contribution.ts";
 import { QuestionPanels } from "./tui/panel/question-panel.ts";
+import { questionAnswerCard } from "./tui/question-answer-message.ts";
+import { createQuestionDockContribution } from "./tui/question-dock-contribution.ts";
+import { questionToolPresenters } from "./tui/tool-presenters.ts";
 
 export default function (pi: ExtensionAPI): void {
     installAskQuestion(pi);
@@ -55,24 +48,16 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
     const dock = createQuestionDockContribution(questionManager, panels, persist);
 
     let unsubscribeManager: (() => void) | undefined;
-    let unsubscribeNotifications: (() => void) | undefined;
+    let delivery: QuestionDelivery | undefined;
 
     const unsubscribe = (): void => {
         unsubscribeManager?.();
         unsubscribeManager = undefined;
-        unsubscribeNotifications?.();
-        unsubscribeNotifications = undefined;
+        delivery?.dispose();
+        delivery = undefined;
     };
 
-    /** Report a delivery attempt that pi rejected synchronously; the outbox keeps the request. */
-    const deliveryOptions = (ctx: ExtensionContext): QuestionDeliveryOptions => ({
-        onError: (error) => {
-            ctx.ui.notify(
-                `Question answers could not be delivered: ${error instanceof Error ? error.message : String(error)}`,
-                "error",
-            );
-        },
-    });
+    const releasePresenters = registerToolPresenters(questionToolPresenters);
 
     pi.on("session_start", (_event, ctx) => {
         // The previous session's listeners close over its ctx and a duplicate subscription
@@ -109,30 +94,22 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
             },
         );
 
-        // Registered after the persist listener: the snapshot has to exist before the
-        // answer message resumes the model.
-        unsubscribeNotifications = registerQuestionAnswerNotifications(
-            pi,
-            questionManager,
-            deliveryOptions(ctx),
-        );
-
-        // A session can start with settled answers whose message never reached the previous
-        // one; the outbox is durable, so reconcile it against this branch. Confirmed answers
-        // are released (and persisted), the rest are attempted again.
-        reconcileQuestionDeliveries(pi, questionManager, ctx, deliveryOptions(ctx));
+        // A session can start with settled answers whose message never reached the previous one.
+        delivery = new QuestionDelivery(pi, questionManager, ctx);
+        delivery.reconcile();
     });
 
-    // A settled run has appended every answer message it accepted, so the confirmed ones leave
-    // the outbox here instead of riding along in every snapshot until the next session start.
-    pi.on("agent_settled", (_event, ctx) => {
-        releaseDeliveredQuestions(questionManager, ctx);
+    // The delivered answers leave the outbox here instead of riding along in every snapshot until
+    // the next session start.
+    pi.on("agent_settled", () => {
+        delivery?.releaseDelivered();
     });
 
     pi.on("session_shutdown", (_event, ctx) => {
         // Drafts change without a manager event, so the final snapshot is written here.
         persist(ctx);
         unsubscribe();
+        releasePresenters();
         dock.detach();
         // A panel that is still up belongs to the session that ends; the reset stops it from
         // continuing after the boundary.
@@ -153,7 +130,7 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
 
         // Reconciliation reads the branch that is active now, never the one being left:
         // branch A's undelivered answers must not be sent into branch B.
-        reconcileQuestionDeliveries(pi, questionManager, ctx, deliveryOptions(ctx));
+        delivery?.reconcile();
 
         dock.refresh();
     });
@@ -162,10 +139,7 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
     pi.registerTool(withdrawUserQuestions(questionManager));
     registerQuestionCommand(pi, questionManager, panels, persist);
 
-    pi.registerMessageRenderer<AskQuestionAnswerMessageDetails>(
-        ASK_QUESTION_ANSWER_MESSAGE,
-        (message, _options, theme) => renderQuestionAnswerMessage(message.details, theme),
-    );
+    pi.registerMessageRenderer(ASK_QUESTION_ANSWER_MESSAGE, questionAnswerCard);
 
     return questionManager;
 }

@@ -8,15 +8,30 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import { Disclosure } from "../ui/disclosure.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";
-import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import { ThinkingAnimation, thinkingFrame, TurnAnimation } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SEPARATOR } from "../ui/style.ts";
+import { SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
+import {
+    carryLead,
+    SPINE_GUTTER,
+    SpineConnector,
+    type SpineConnectorKind,
+    SpineProse,
+    SpineTracker,
+    OPENING_MOON,
+    spineMoon,
+    spineRail,
+    type ThoughtLead,
+} from "./spine.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
-import { thinkingRun, type ThinkingRun } from "./thinking-content.ts";
+import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
+import { firstLine, liveThought, narrative, thoughtHeading, thoughtMark } from "./narrative.ts";
+import { liveThoughtRow, thoughtRow } from "./spine-row.ts";
+import { turnTrace, type TurnWork } from "./turn-trace.ts";
 
 interface AssistantInternals extends Component {
     lastMessage?: AssistantMessage;
@@ -29,10 +44,32 @@ interface AssistantInternals extends Component {
     contentContainer: { children: Component[] };
     updateContent(message: AssistantMessage, streaming?: boolean): void;
 }
-const THINKING_MARK = "✻";
 interface ThinkingState {
     expanded: boolean;
 }
+/** One settled thought of a narrative turn, in whichever message of the turn it came. */
+interface TurnRun {
+    readonly message: AssistantMessage;
+    readonly start: number;
+}
+
+/** How a message stands to the narrative rounds around it. */
+export interface Rounds {
+    /** Whether a round above tells the message's live thought as its last row. */
+    tellsThought(assistant: Component): boolean;
+    /** Whether a round comes right after the message. */
+    leadsRound(assistant: Component): boolean;
+    /** What the turn the message closes did, if it did any work. */
+    turnWork(assistant: Component): TurnWork | undefined;
+    /** Follows the turns again if the message shows something new. */
+    followMessage(assistant: Component): void;
+}
+const NO_ROUNDS: Rounds = {
+    tellsThought: () => false,
+    leadsRound: () => false,
+    turnWork: () => undefined,
+    followMessage: () => undefined,
+};
 
 /** Thinking run assembly and plain-text preview, with Lune lifecycle and native prose. */
 export function installThinking(
@@ -40,6 +77,10 @@ export function installThinking(
     getTui: () => TranscriptTui | undefined,
     hover: HoverState,
     expansion: ExpansionState,
+    spine: SpineTracker = new SpineTracker(),
+    rounds: Rounds = NO_ROUNDS,
+    /** When the agent's turn under way began, while the agent works through it. */
+    turn: () => number | undefined = () => undefined,
 ) {
     const prototype = AssistantMessageComponent.prototype as unknown as AssistantInternals;
     const original = prototype.updateContent;
@@ -64,11 +105,63 @@ export function installThinking(
           }
         | undefined;
     const assistants = new Map<number, WeakRef<AssistantInternals>>();
+    /** The newest message, which sits in the turn under way while the agent works. */
+    let newest: WeakRef<AssistantInternals> | undefined;
+    const aurora = new TurnAnimation();
     let installed = true;
     const repaint = () => getTui()?.requestRender();
     const key = (timestamp: number, index: number) => `${timestamp}:${index}`;
     const equal = (previous: readonly unknown[] | undefined, next: readonly unknown[]) =>
         previous?.length === next.length && previous.every((value, index) => value === next[index]);
+    const thinkingNow = (message: AssistantMessage, start: number, end: number) =>
+        active?.timestamp === message.timestamp && active.index >= start && active.index <= end;
+    /** The settled thoughts a narrative heading stands for: its own and each later one in its turn. */
+    const turnOf = (owner: AssistantInternals, start: number) => {
+        const runs: TurnRun[] = [];
+        const collect = (assistant: AssistantInternals, from: number) => {
+            const message = assistant.lastMessage;
+            if (!message) return;
+            for (let index = from; index < message.content.length; index++) {
+                if (message.content[index]!.type !== "thinking") continue;
+                const { end, thought } = runExtent(message, index);
+                // A live run speaks where it is until it settles.
+                if (thought && !thinkingNow(message, index, end))
+                    runs.push({ message, start: index });
+                index = end;
+            }
+        };
+        collect(owner, start);
+        const place = spine.place(owner);
+        if (!place) return runs;
+        const siblings = place.parent.children;
+        const at = siblings[place.index] === owner ? place.index : siblings.indexOf(owner);
+        for (let index = at + 1; at >= 0 && index < siblings.length; index++) {
+            const sibling = siblings[index]!;
+            if (!(sibling instanceof AssistantMessageComponent)) continue;
+            const lead = spine.lead(sibling);
+            if (lead?.assistant !== owner || lead.start !== start) break;
+            collect(sibling as unknown as AssistantInternals, 0);
+        }
+        return runs;
+    };
+    /** The thought heading the narrative turn the agent is working through now. */
+    const openLead = (): ThoughtLead | undefined => {
+        const since = turn();
+        const assistant = newest?.deref();
+        const message = assistant?.lastMessage;
+        if (since === undefined || !assistant || !message || message.timestamp < since) return;
+        return carryLead(assistant, message, spine.lead(assistant));
+    };
+    /** Thinking time across a turn's settled runs, kept only when every one of them was timed. */
+    const thoughtFor = (runs: readonly TurnRun[]) => {
+        let total = 0;
+        for (const run of runs) {
+            const spent = durations.get(key(run.message.timestamp, run.start));
+            if (spent === undefined) return undefined;
+            total += spent;
+        }
+        return total;
+    };
 
     class ThinkingCard implements Component {
         private text = "";
@@ -84,7 +177,11 @@ export function installThinking(
         readonly timestamp: number;
         readonly start: number;
         end: number;
-        constructor(assistant: AssistantInternals, run: ThinkingRun) {
+        private readonly assistant: AssistantInternals;
+        private readonly isFirstRun: boolean;
+        constructor(assistant: AssistantInternals, run: ThinkingRun, isFirstRun: boolean) {
+            this.assistant = assistant;
+            this.isFirstRun = isFirstRun;
             this.timestamp = assistant.lastMessage!.timestamp;
             this.start = run.start;
             this.end = run.end;
@@ -114,6 +211,32 @@ export function installThinking(
             this.rendered = undefined;
             this.layout = undefined;
         }
+        /**
+         * A settled narrative thought after its turn's first one speaks through that heading; a
+         * live one after a round is told as that round's last row.
+         */
+        get folded() {
+            const message = this.assistant.lastMessage;
+            if (!narrative() || !message) return false;
+            if (this.running) return rounds.tellsThought(this.assistant);
+            return !!carryLead(this.assistant, message, spine.lead(this.assistant), this.start);
+        }
+        /** Whether the thought heads the narrative turn the agent is still working through. */
+        private get leading() {
+            const message = this.assistant.lastMessage;
+            if (
+                !message ||
+                carryLead(this.assistant, message, spine.lead(this.assistant), this.start)
+            )
+                return false;
+            if (this.running) return true;
+            const open = openLead();
+            return open?.assistant === this.assistant && open.start === this.start;
+        }
+        /** What the thought is about: its provider title, else its first line once text has streamed. */
+        get subject() {
+            return this.title || firstLine(this.text);
+        }
         private get running() {
             return (
                 active?.timestamp === this.timestamp &&
@@ -122,29 +245,56 @@ export function installThinking(
             );
         }
         render(width: number) {
+            const narrated = narrative();
+            if (narrated && this.folded) return [];
             const theme = context.ui.theme;
             const open = this.state.expanded;
             const hovered = hover.has(this.state);
-            const inner = Math.max(1, width - 3);
+            const opening = this.isFirstRun && !spine.role(this.assistant).continued;
+            // Reserve column `width - 1` on collapsed rows so Pi's fullscreen scrollbar never clips text.
+            const safeWidth = Math.max(1, width - 1);
+            const boxWidth = Math.max(1, width - SPINE_GUTTER);
+            const inner = open ? Math.max(1, boxWidth - 3) : Math.max(1, safeWidth - SPINE_GUTTER);
+            // A narrative heading tells its whole turn: each settled thought and their summed time.
+            const runs = narrated ? turnOf(this.assistant, this.start) : [];
+            const told = runs.length > 1;
             const running = this.running;
-            const elapsedDone = durations.get(key(this.timestamp, this.start));
+            // The heading of the turn under way holds still; the turn's live line runs by the prompt.
+            const live = narrated && this.leading;
+            const elapsedDone = told
+                ? thoughtFor(runs)
+                : durations.get(key(this.timestamp, this.start));
+            const thought = told || !!this.text.trim();
+            const story =
+                told && open
+                    ? runs
+                          .map((run) => thinkingRun(run.message, run.start, -1).text)
+                          .filter(Boolean)
+                          .join("\n\n")
+                    : undefined;
+            // The heading names its turn's first thought; opening it tells every one that followed.
+            const about = this.title || firstLine(this.text);
             const layoutKey = [
                 width,
                 open,
                 hovered,
                 theme.colors,
                 configRevision(),
-                open ? this.bodyRevision : this.previewRevision,
+                open ? (story ?? this.bodyRevision) : this.previewRevision,
             ];
             const cacheKey = [
                 ...layoutKey,
-                this.title,
-                running ? thinkingFrame() : undefined,
+                opening,
+                about,
+                running && !live ? thinkingFrame() : undefined,
+                running,
                 elapsedDone,
+                thought,
             ];
             if (equal(this.rendered?.key, cacheKey)) return this.rendered!.lines;
+            const rail = spineRail(theme);
             if (!equal(this.layout?.key, layoutKey)) {
-                let source = open ? this.text : this.preview;
+                let source = open ? (story ?? this.text) : this.preview;
                 if (!open) {
                     // Wrapping only a trailing window keeps incomplete Markdown from hiding streamed content.
                     const budget = Math.max(2000, inner * (config.previewLines + 2));
@@ -159,36 +309,80 @@ export function installThinking(
                 const body = source
                     ? wrapTextWithAnsi(sanitizeToolResultText(source).replace(/\t/g, "   "), inner)
                     : [];
+                // A narrative thought folds to its heading; prose carries the story.
                 const shown = open
                     ? body
-                    : config.previewLines > 0
+                    : config.previewLines > 0 && !narrative()
                       ? body.slice(-config.previewLines)
                       : [];
                 const rows = shown.map((line) => {
                     const text = theme.italic(theme.fg("thinkingText", line));
                     return open
-                        ? framedRow(theme, text, width)
-                        : truncateToWidth(`   ${text}`, width, "");
+                        ? truncateToWidth(`${rail}${framedRow(theme, text, boxWidth)}`, width, "")
+                        : truncateToWidth(`${rail}${text}`, safeWidth, "");
                 });
                 this.layout = { key: layoutKey, lines: rows };
             }
-            const elapsed = running ? Date.now() - active!.since : elapsedDone;
-            const heading = running
-                ? this.animation.render(theme, Date.now())
-                : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("thinkingText", "Thinking")}`;
-            const row = [
-                heading,
-                this.title ? theme.fg("thinkingText", this.title) : "",
-                elapsed ? theme.fg("dim", `${(elapsed / 1000).toFixed(1)}s`) : "",
-            ]
-                .filter(Boolean)
-                .join(theme.fg("dim", SEPARATOR));
+            const now = Date.now();
+            const elapsed = running ? now - active!.since : elapsedDone;
+            const lead = opening ? spineMoon(theme) : rail;
             this.disclosure.reset();
+            const hint = thought ? (open ? SHOW_LESS : SHOW_MORE) : "";
+            // A heading still thinking its turn's first thought names it until it settles.
+            const heading = () =>
+                live || !running
+                    ? thoughtHeading(
+                          theme,
+                          running ? undefined : elapsed,
+                          about,
+                          leadRoom(inner, hint),
+                          thoughtMark(theme, running),
+                      )
+                    : liveThought(theme, this.animation.render(theme, now), this.title, elapsed);
+            const seated = (rowWidth: number) =>
+                live || !running
+                    ? thoughtRow(
+                          theme,
+                          {
+                              node: opening ? theme.fg("accent", OPENING_MOON) : undefined,
+                              running,
+                              elapsedMs: running ? undefined : elapsed,
+                              about,
+                          },
+                          rowWidth,
+                      )
+                    : liveThoughtRow(
+                          theme,
+                          this.animation,
+                          { title: this.title, elapsedMs: elapsed },
+                          rowWidth,
+                      );
+            const row = narrated
+                ? open
+                    ? heading()
+                    : seated(hint ? leadRoom(safeWidth, hint) : safeWidth)
+                : `${open ? "" : lead}${liveThought(
+                      theme,
+                      running
+                          ? this.animation.render(theme, now)
+                          : `${theme.fg("dim", THINKING_MARK)} ${theme.fg("accent", "Thinking")}`,
+                      this.title,
+                      elapsed,
+                  )}`;
             const top = open
-                ? framedRow(theme, row, width, hovered)
-                : this.text.trim()
-                  ? this.disclosure.render(theme, width, 0, hovered, ` ${row}`)
-                  : truncateToWidth(` ${row}`, width, "");
+                ? truncateToWidth(
+                      `${lead}${framedRow(
+                          theme,
+                          hint ? openHint(theme, inner, row, hint, "right") : row,
+                          boxWidth,
+                          hovered,
+                      )}`,
+                      width,
+                      "",
+                  )
+                : hint
+                  ? this.disclosure.render(theme, safeWidth, 0, hovered, row, hint, "right")
+                  : truncateToWidth(row, safeWidth, "");
             const lines = [top, ...this.layout!.lines];
             this.rendered = { key: cacheKey, lines };
             return lines;
@@ -274,23 +468,75 @@ export function installThinking(
         this.lastMessage = message;
         this.hasToolCalls = hasToolCalls;
         assistants.set(message.timestamp, new WeakRef(this));
+        const last = newest?.deref();
+        if (last !== this && (last?.lastMessage?.timestamp ?? -Infinity) <= message.timestamp)
+            newest = new WeakRef(this);
         const activeIndex = active?.timestamp === message.timestamp ? active.index : -1;
+        const hasThinking =
+            message.content.some(
+                (block, idx) =>
+                    block.type === "thinking" && (!!block.thinking.trim() || idx === activeIndex),
+            ) ?? false;
         const visible = message.content.some((block) =>
             block.type === "text"
                 ? block.text.trim()
                 : block.type === "thinking" && block.thinking.trim(),
         );
-        const parts: Component[] =
-            visible || message.content[activeIndex]?.type === "thinking" ? [new Spacer(1)] : [];
+        const themeOf = () => context.ui.theme;
+        // Only a settled message closes a narrative turn: one still streaming may yet call a tool,
+        // and one with a voice right below it runs on to that.
+        const unfinished = () => narrative() && (this.isStreaming || spine.runsOn(this));
+        const foot = (width: number) => {
+            const work = narrative() ? rounds.turnWork(this) : undefined;
+            return work ? turnTrace(themeOf(), work, width) : "";
+        };
+        const ending = (kind: () => SpineConnectorKind) => {
+            const connector = new SpineConnector(themeOf, kind);
+            connector.foot = foot;
+            return connector;
+        };
+        const parts: Component[] = [];
+        if (visible || message.content[activeIndex]?.type === "thinking") {
+            const opening = ending(() =>
+                !spine.role(this).continued
+                    ? spine.role(this).asked
+                        ? "rail"
+                        : "blank"
+                    : hasThinking || hasToolCalls || unfinished()
+                      ? "rail"
+                      : "end",
+            );
+            opening.fade = () => spine.gapFade(this);
+            parts.push(opening);
+        }
         let byStart = cards.get(this);
         if (!byStart) {
             byStart = new Map();
             cards.set(this, byStart);
         }
+        let sawThinkingHere = false;
         for (let index = 0; index < message.content.length; index++) {
             const block = message.content[index]!;
             if (block.type === "text" && block.text.trim()) {
-                parts.push(skeleton!.prose.get(index)!);
+                const priorThinking = sawThinkingHere;
+                const moreAfter =
+                    hasToolCalls ||
+                    message.content
+                        .slice(index + 1)
+                        .some((item) => item.type === "thinking" && item.thinking.trim());
+                parts.push(
+                    new SpineProse(
+                        skeleton!.prose.get(index)!,
+                        themeOf,
+                        () => {
+                            const hasPriorSpine = spine.role(this).continued || priorThinking;
+                            if (moreAfter || unfinished())
+                                return hasPriorSpine ? "rail" : "opening";
+                            return hasPriorSpine ? "indented" : "standalone";
+                        },
+                        this.outputPad,
+                    ),
+                );
                 continue;
             }
             if (block.type !== "thinking") continue;
@@ -298,28 +544,62 @@ export function installThinking(
             index = run.end;
             const running = activeIndex >= run.start && activeIndex <= run.end;
             if (!run.text && !running) continue;
-            if (parts.length && !(parts.at(-1) instanceof Spacer)) parts.push(new Spacer(1));
+            const isFirstRun = !sawThinkingHere;
+            sawThinkingHere = true;
+            if (
+                parts.length &&
+                !(parts.at(-1) instanceof Spacer) &&
+                !(parts.at(-1) instanceof SpineConnector)
+            )
+                parts.push(new SpineConnector(themeOf, () => "rail"));
             let card = byStart.get(run.start);
             if (card) card.update(this, run);
             else {
-                card = new ThinkingCard(this, run);
+                card = new ThinkingCard(this, run, isFirstRun);
                 byStart.set(run.start, card);
             }
+            const shown = card;
+            const before = parts.at(-1);
+            if (before instanceof SpineConnector) before.collapse = () => shown.folded;
             parts.push(card);
-            if (
-                message.content
-                    .slice(index + 1)
-                    .some((item) =>
-                        item.type === "text"
-                            ? item.text.trim()
-                            : item.type === "thinking" && item.thinking.trim(),
-                    )
-            )
-                parts.push(new Spacer(1));
+            const rest = message.content.slice(index + 1);
+            const hasMoreThinking = rest.some(
+                (item) => item.type === "thinking" && item.thinking.trim(),
+            );
+            const hasMoreText = rest.some((item) => item.type === "text" && item.text.trim());
+            if (hasMoreThinking || hasMoreText) {
+                parts.push(
+                    ending(() =>
+                        hasMoreThinking || hasToolCalls || unfinished() ? "rail" : "end",
+                    ),
+                );
+            }
         }
-        for (const component of skeleton!.tail) parts.push(new Spacer(1), component);
+        // Prose leaves a rail row before the round after it, as a round does before prose.
+        const lastProse = parts.findLastIndex((part) => part instanceof SpineProse);
+        if (hasToolCalls && !skeleton!.tail.length && lastProse >= 0) {
+            const after = parts.slice(lastProse).filter((part) => part instanceof ThinkingCard);
+            const gap = new SpineConnector(themeOf, () => "rail");
+            gap.collapse = () =>
+                !narrative() || !rounds.leadsRound(this) || after.some((card) => !card.folded);
+            parts.push(gap);
+        }
+        // A voice right below already says why Pi stopped, so Pi's own notice steps aside.
+        const cut = message.stopReason === "aborted" || message.stopReason === "error";
+        const told = () => cut && narrative() && spine.voicedBelow(this);
+        for (const component of skeleton!.tail) {
+            const gap = new SpineConnector(themeOf, () => (unfinished() ? "rail" : "blank"));
+            gap.collapse = told;
+            const beside = new SpineProse(component, themeOf, () => "rail", this.outputPad);
+            parts.push(gap, {
+                render: (width) =>
+                    told() ? [] : (unfinished() ? beside : component).render(width),
+                invalidate: () => component.invalidate(),
+            });
+        }
         this.contentContainer.children = parts;
         hostVisibility.set(this, this.hideThinkingBlock);
+        rounds.followMessage(this);
     };
     prototype.updateContent = updateContent;
     const refresh = (timestamp?: number) => {
@@ -350,6 +630,34 @@ export function installThinking(
     return {
         get active() {
             return !!active;
+        },
+        /** Whether a narrative turn is under way, so its live line animates until the turn ends. */
+        get narrating() {
+            return narrative() && turn() !== undefined;
+        },
+        /**
+         * The live line of the narrative turn under way, for the working status by the prompt: its
+         * animated verb and how long the turn has run, since the transcript's own rows tell the
+         * thoughts.
+         */
+        status(width: number) {
+            const since = turn();
+            if (!narrative() || since === undefined) return undefined;
+            const theme = context.ui.theme;
+            const now = Date.now();
+            const ran = now - since;
+            return truncateToWidth(
+                thoughtHeading(theme, ran, undefined, width, aurora.render(theme, now, ran)),
+                width,
+                "",
+            );
+        },
+        /** The thought under way: when it began and, once streamed, what it is about. */
+        live() {
+            if (!active) return undefined;
+            const assistant = assistants.get(active.timestamp)?.deref();
+            const card = assistant && cards.get(assistant)?.get(active.start);
+            return { since: active.since, title: card?.subject };
         },
         start(message: AssistantMessage, index: number) {
             let start = index;

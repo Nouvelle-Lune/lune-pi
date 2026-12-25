@@ -18,6 +18,7 @@ import {
     assistantMessage,
     createAgentFixture,
     createMainEditor,
+    createModel,
     createSessionContext,
     createUsage,
     identityTheme,
@@ -56,6 +57,18 @@ interface StartOptions {
 }
 
 /** Loads the extension against a faked `pi`, real Core settings and an isolated agent directory. */
+/**
+ * The dock reads Date.now when its status source is built, so this must run before loadExtension.
+ * Pi stamps requests with the same clock.
+ */
+function mockClock(t: TestContext): (ms: number) => void {
+    let now = 0;
+    t.mock.method(Date, "now", () => now);
+    return (ms) => {
+        now = ms;
+    };
+}
+
 async function loadExtension(t: TestContext, options: StartOptions = {}) {
     const fixture = await createAgentFixture(t);
     if (options.global) await fixture.writeScope("global", options.global);
@@ -66,7 +79,10 @@ async function loadExtension(t: TestContext, options: StartOptions = {}) {
     Object.assign(ctx, { mode: options.mode ?? "tui" });
     const handlers = new Map<string, Set<Handler>>();
     const commands = new Map<string, CommandHandler>();
+    // Pi's merged settings, which the extension reads and a test edits in place.
+    const piSettings: { compaction?: { enabled?: boolean } } = {};
     const pi = {
+        getSettings: () => structuredClone(piSettings),
         on(name: string, handler: Handler) {
             const group = handlers.get(name) ?? new Set();
             group.add(handler);
@@ -100,6 +116,7 @@ async function loadExtension(t: TestContext, options: StartOptions = {}) {
         ui,
         ctx,
         session,
+        piSettings,
         handlers,
         commands,
         emit,
@@ -136,6 +153,59 @@ function registerContribution(
     });
     t.after(release);
 }
+
+describe("Radius billing in the dock", () => {
+    it("shows the latest successful pool next to the cost, including at zero cost", async (t) => {
+        const f = await loadExtension(t, { global: { style: "compact" } });
+        f.session.model = createModel({ provider: "radius", api: "pi-messages", id: "first" });
+        await f.start();
+        const row = () => f.render(140).join("\n");
+        const response = (status: number, pool?: string) =>
+            f.emit("after_provider_response", {
+                status,
+                headers: pool ? { "x-radius-credit-pool": pool } : {},
+            });
+
+        assert.doesNotMatch(row(), /\(sub\)|\(payg\)/);
+        await f.emit("before_provider_request");
+        await response(200, "plan");
+        assert.match(row(), /\$0\.000 \(sub\)/);
+        await f.emit("before_provider_request");
+        await response(429, "payg");
+        assert.match(row(), /\(sub\)/);
+        await response(201, "payg");
+        assert.match(row(), /\$0\.000 \(payg\)/);
+        await f.emit("before_provider_request");
+        await response(200);
+        assert.doesNotMatch(row(), /\(sub\)|\(payg\)/);
+    });
+
+    it("keeps responses with their request model and clears the pool on other APIs", async (t) => {
+        const f = await loadExtension(t);
+        const first = createModel({ provider: "radius", api: "pi-messages", id: "first" });
+        f.session.model = first;
+        await f.start();
+        const row = () => f.render(140).join("\n");
+        const response = () =>
+            f.emit("after_provider_response", {
+                status: 200,
+                headers: { "x-radius-credit-pool": "payg" },
+            });
+        await f.emit("before_provider_request");
+        f.session.model = { ...first, id: "second" };
+        await response();
+        assert.doesNotMatch(row(), /\(payg\)/);
+        f.session.model = first;
+        assert.match(row(), /\(payg\)/);
+
+        f.session.model = createModel({ api: "anthropic-messages" });
+        await f.emit("before_provider_request");
+        await response();
+        assert.doesNotMatch(row(), /\(payg\)/);
+        f.session.model = first;
+        assert.doesNotMatch(row(), /\(payg\)/);
+    });
+});
 
 describe("dock extension startup", () => {
     it("attaches the dock when it is enabled", async (t) => {
@@ -266,10 +336,10 @@ describe("dock extension live settings", () => {
         registerContribution(t, f.ui, "questions");
         await f.start();
         await settle();
-        assert.match(f.render()[1]!, /^ shells │ questions/);
+        assert.match(f.render()[1]!, /^│ shells │ questions/);
 
         await f.field("order").set({ questions: -1 }, "global");
-        assert.match(f.render()[1]!, /^ questions │ shells/);
+        assert.match(f.render()[1]!, /^│ questions │ shells/);
 
         await f.field("hidden").set(["shells"], "global");
         assert.match(f.render()[1]!, /questions/);
@@ -329,6 +399,41 @@ describe("dock extension live settings", () => {
     });
 });
 
+describe("dock extension auto-compaction", () => {
+    it("labels the context with Pi's current setting, or its default when unset", async (t) => {
+        const f = await loadExtension(t);
+        await f.start();
+        const labelled = () => f.render(140).join("\n").includes("(auto)");
+
+        const unset = labelled();
+        f.piSettings.compaction = { enabled: false };
+        const off = labelled();
+        f.piSettings.compaction = { enabled: true };
+        const on = labelled();
+        f.piSettings.compaction = {};
+        const sectionWithoutSwitch = labelled();
+
+        const actual = { unset, off, on, sectionWithoutSwitch };
+        const expected = { unset: true, off: false, on: true, sectionWithoutSwitch: true };
+        assert.deepEqual(actual, expected);
+    });
+});
+
+/** One streamed response of 501 tokens over 2000 ms, which the dock shows as 250 tok/s. */
+async function streamMeasuredResponse(
+    f: Awaited<ReturnType<typeof loadExtension>>,
+    at: (ms: number) => void,
+): Promise<void> {
+    const message = assistantMessage(createUsage({ output: 501 }), {
+        timestamp: 1000,
+        durationMs: 2000,
+    });
+    at(1000);
+    await f.emit("message_start", { message });
+    await f.emit("message_update", { message });
+    await f.emit("message_end", { message });
+}
+
 describe("dock extension session events", () => {
     it("drops dock focus before a tree navigation", async (t) => {
         const f = await loadExtension(t);
@@ -357,10 +462,12 @@ describe("dock extension session events", () => {
     });
 
     it("shows the measured token speed only after the response ends", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
         const request = { timestamp: 1000 };
 
+        at(1000);
         await f.emit("message_start", { message: assistantMessage(createUsage(), request) });
         const generating = f.render(120)[1]!;
         await f.emit("message_update", {
@@ -368,26 +475,25 @@ describe("dock extension session events", () => {
         });
         const streaming = f.render(120)[1]!;
         await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), {
+            message: assistantMessage(createUsage({ output: 501 }), {
                 ...request,
                 durationMs: 2000,
             }),
         });
         const ended = f.render(120)[1]!;
 
-        assert.match(generating, /claude-test • medium$/);
+        assert.match(generating, /claude-test · medium │$/);
         assert.doesNotMatch(generating, /tok\/s|—/);
         assert.equal(streaming, generating, "partial usage stays unknown while streaming");
-        assert.match(ended, /claude-test • medium • 250\.0 tok\/s$/);
+        assert.match(ended, /claude-test · medium · 250\.0 tok\/s │$/);
         assert.doesNotMatch(ended, /—/);
     });
 
     it("resets the token speed after a completed tree navigation", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
-        await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), { durationMs: 2000 }),
-        });
+        await streamMeasuredResponse(f, at);
         assert.match(f.render(120)[1]!, /250\.0 tok\/s/);
 
         await f.emit("session_tree");
@@ -396,11 +502,10 @@ describe("dock extension session events", () => {
     });
 
     it("resets the token speed when the session starts again", async (t) => {
+        const at = mockClock(t);
         const f = await loadExtension(t);
         await f.start();
-        await f.emit("message_end", {
-            message: assistantMessage(createUsage({ output: 500 }), { durationMs: 2000 }),
-        });
+        await streamMeasuredResponse(f, at);
         assert.match(f.render(120)[1]!, /250\.0 tok\/s/);
 
         await f.start();

@@ -30,21 +30,29 @@ import {
     setGlobalDispatcher,
 } from "undici";
 import { acquireSettings } from "@lune_99/pi-lune-extensions-core/settings/advanced";
-import { recapSettings, type RecapSettingsView } from "../src/settings.ts";
+import { recapSchema, recapSettings, type RecapSettingsView } from "../src/settings.ts";
 import { recapPanel } from "../src/panel.ts";
 import { createDefinedSettingsSection } from "@lune_99/pi-lune-extensions-core/panel/host";
 const createRecapSection = (settings: RecapSettingsView) =>
     createDefinedSettingsSection(settings, recapPanel);
 import { observeTerminalFocus } from "../src/focus.ts";
-import { RecapRuntime } from "../src/runtime.ts";
+import { RecapRuntime, showRecap } from "../src/runtime.ts";
 import { collectRecapInput, fingerprintRecapInput, serializeRecapInput } from "../src/input.ts";
 import {
     generateRecap,
     normalizeRecap,
+    RECAP_LENGTH_LIMIT,
     RecapGenerationError,
     withAbort,
     type RecapFailureDiagnostics,
 } from "../src/generate.ts";
+
+/** TypeBox keeps the bounds on the schema object; the static type only models the value. */
+const maxLinesSchema = recapSchema.properties.maxLines as unknown as {
+    default: number;
+    minimum: number;
+    maximum: number;
+};
 
 const model: Model<string> = {
     id: "recap-test",
@@ -330,7 +338,7 @@ describe("recap session lifecycle", { concurrency: false, timeout: 10000 }, () =
         );
         await f.runtime.manual(f.ctx);
         assert.equal(f.calls.length, 1);
-        assert.match(f.widget()!.render(80)[0]!, /recap · done/);
+        assert.match(f.widget()!.render(80)[0]!, /☾ RECAP · done/);
         assert.ok(visibleWidth(f.widget()!.render(12)[0]!) <= 12);
         assert.equal(
             f.ctx.sessionManager
@@ -343,6 +351,25 @@ describe("recap session lifecycle", { concurrency: false, timeout: 10000 }, () =
         assert.equal(f.calls.length, 1);
         assert.equal(f.ctx.model, model);
         assert.deepEqual(f.runtime.diagnostics, undefined);
+    });
+    test("showRecap renders uppercase muted RECAP label with dim marker and separator", () => {
+        let widget: Component | undefined;
+        const markerTheme = {
+            fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+        } as unknown as Theme;
+        const ctx = {
+            ui: {
+                setWidget: (_key: string, factory?: (_tui: unknown, theme: Theme) => Component) => {
+                    widget = factory?.({}, markerTheme);
+                },
+            },
+        } as unknown as ExtensionContext;
+
+        showRecap(ctx, "done", () => maxLinesSchema.default);
+
+        assert.deepEqual(widget?.render(80), [
+            "<dim>☾</dim> <muted>RECAP</muted><dim> · </dim><muted>done</muted>",
+        ]);
     });
     test("empty, non-TUI, busy, queued-message and prompt gates do not call the provider", async (t) => {
         const f = await fixture(t);
@@ -566,7 +593,7 @@ describe("recap session lifecycle", { concurrency: false, timeout: 10000 }, () =
         await manual;
         assert.equal(f.calls.length, 5);
         assert.equal(f.runtime.diagnostics?.attempts, 2);
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
         assert.equal(f.notices.length, 1);
     });
     test("settings changes and branch changes cancel requests, and another branch cannot reuse a cached recap", async (t) => {
@@ -638,7 +665,7 @@ describe("recap automatic eligibility", { concurrency: false, timeout: 10000 }, 
 
         await f.runtime.manual(f.ctx);
         assert.equal(f.calls.length, 1);
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("only the latest completed round counts: a substantial round followed by a trivial one does not trigger", async (t) => {
@@ -839,11 +866,78 @@ describe("recap automatic delay settings", { concurrency: false, timeout: 10000 
         assert.equal(f.calls.length, 1);
         const mounted = f.widget();
         assert.ok(mounted, "the matching recap must mount after the delay edit");
-        assert.match(mounted.render(80).join("\n"), /recap · done/);
+        assert.match(mounted.render(80).join("\n"), /☾ RECAP · done/);
 
         await field.set(30, "global");
         assert.ok(f.widget(), "a delay-only edit must not unmount the matching recap");
         assert.equal(f.calls.length, 1);
+    });
+});
+
+describe("recap line limit setting", { concurrency: false, timeout: 10000 }, () => {
+    const { default: defaultLines, minimum, maximum } = maxLinesSchema;
+    const linesField = (manager: RecapSettingsView) => {
+        const field = createRecapSection(manager).fields.find(
+            (candidate) => candidate.id === "maxLines",
+        );
+        assert.ok(field, "the Recap panel must expose maxLines");
+        return field;
+    };
+
+    test("the Recap panel exposes maxLines with its schema default", async (t) => {
+        const f = await fixture(t);
+        const field = linesField(f.manager);
+        assert.equal(field.label, "Maximum recap lines");
+        const inspection = field.inspect();
+        const expected = { defaultValue: defaultLines, value: defaultLines };
+        const actual = { defaultValue: inspection.defaultValue, value: inspection.value };
+        assert.deepEqual(actual, expected);
+    });
+
+    test("maxLines accepts its bounds and rejects values outside them", async (t) => {
+        const f = await fixture(t);
+        const field = linesField(f.manager);
+
+        await field.set(minimum, "global");
+        assert.equal(f.manager.get("maxLines"), minimum);
+        await field.set(maximum, "global");
+        assert.equal(f.manager.get("maxLines"), maximum);
+
+        for (const invalid of [minimum - 1, maximum + 1, 1.5]) {
+            await assert.rejects(f.manager.set("maxLines", invalid));
+        }
+        assert.equal(f.manager.get("maxLines"), maximum);
+    });
+
+    test("changing maxLines keeps the shown recap and its cache, and the next render uses the new limit", async (t) => {
+        const f = await fixture(t);
+        f.provider(async () => response("word ".repeat(30).trim()));
+        f.addRound();
+        await f.runtime.manual(f.ctx);
+        const mounted = f.widget();
+        assert.ok(mounted);
+        await f.manager.set("maxLines", 1);
+        const narrow = mounted.render(20);
+
+        await f.manager.set("maxLines", 3);
+        const wide = mounted.render(20);
+
+        assert.equal(f.calls.length, 1);
+        assert.strictEqual(f.widget(), mounted);
+        assert.deepEqual([narrow.length, wide.length], [1, 3]);
+        await f.runtime.manual(f.ctx);
+        assert.equal(f.calls.length, 1);
+    });
+
+    test("changing a generation setting still drops the shown recap", async (t) => {
+        const f = await fixture(t);
+        f.addRound();
+        await f.runtime.manual(f.ctx);
+        assert.ok(f.widget());
+
+        await f.manager.set("thinkingLevel", "high");
+
+        assert.equal(f.widget(), undefined);
     });
 });
 
@@ -927,7 +1021,7 @@ describe("recap host HTTP idle timeout", { concurrency: false, timeout: 10000 },
             f.streamSource(undefined);
             await f.runtime.manual(f.ctx);
             assert.equal(f.calls.length, 2);
-            assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+            assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
         });
     });
 });
@@ -954,7 +1048,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
     async function displayedBeforeInvalidation(t: TestContext) {
         const f = await generatedWhileAway(t);
         f.focus("\x1b[I");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
         return f;
     }
 
@@ -963,7 +1057,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.focus("\x1b[I");
         const displayed = f.widget();
         assert.ok(displayed);
-        assert.match(displayed.render(80).join("\n"), /recap · done/);
+        assert.match(displayed.render(80).join("\n"), /☾ RECAP · done/);
         const entries = f.session.getBranch().length;
 
         f.focus("\x1b[I");
@@ -979,7 +1073,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.reload();
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget(), "session start after reload must display the saved recap");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("reloading with automatic recap off shows a previously displayed manual recap without another request", async (t) => {
@@ -990,7 +1084,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.reload();
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget());
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("reloading with automatic recap off does not show a saved recap that was never displayed", async (t) => {
@@ -1035,7 +1129,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.runtime.prompt(false, f.ctx);
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget(), "the deferred recap must show when the runtime becomes ready");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("returning to a cached branch redisplays its recap without leaking it into another branch", async (t) => {
@@ -1060,7 +1154,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.focus("\x1b[I");
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget(), "returning to a branch must restore its cached widget");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("an equivalent effective thinking setting redisplays the cleared recap without regenerating it", async (t) => {
@@ -1075,7 +1169,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.focus("\x1b[I");
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget(), "equivalent request settings must retain a redisplayable cache");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("a restored recap remains hidden during a prompt and redisplays when the prompt closes", async (t) => {
@@ -1089,7 +1183,7 @@ describe("recap automatic cache restoration", { concurrency: false, timeout: 100
         f.runtime.prompt(false, f.ctx);
         assert.equal(f.calls.length, 1);
         assert.ok(f.widget(), "closing the prompt must release the cached recap for display");
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 
     test("new conversation input cannot redisplay an old cached recap after invalidation", async (t) => {
@@ -1188,7 +1282,7 @@ describe("recap retry policy", { concurrency: false, timeout: 10000 }, () => {
         assert.deepEqual(f.runtime.diagnostics?.usage, usage);
         assert.equal(f.calls[0]!.options!.maxTokens, 1024);
         assert.ok(f.calls.every((call) => call.options?.maxRetries === 0));
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
         assert.deepEqual(f.notices, []);
     });
 
@@ -1391,7 +1485,7 @@ describe("recap retry policy", { concurrency: false, timeout: 10000 }, () => {
         await f.runtime.manual(f.ctx);
 
         assert.equal(f.calls.length, 1);
-        assert.match(f.widget()!.render(80).join("\n"), /recap · done/);
+        assert.match(f.widget()!.render(80).join("\n"), /☾ RECAP · done/);
     });
 });
 
@@ -1769,7 +1863,7 @@ describe("recap input and provider validation", { concurrency: false, timeout: 1
     });
     test("sanitization strips terminal commands, produces one line and limits Unicode code points", () => {
         const text = normalizeRecap("\x1b[31m完了\x1b[0m\n次の一手\x00 " + "😀".repeat(500));
-        assert.equal(Array.from(text).length, 400);
+        assert.equal(Array.from(text).length, RECAP_LENGTH_LIMIT);
         assert.doesNotMatch(text, /[\x00-\x1f]/);
         assert.match(text, /^完了 次の一手/);
     });

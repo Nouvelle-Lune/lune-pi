@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { test, type TestContext } from "node:test";
 
 import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { RUN_ENTRY_TYPE } from "../../src/run/types.ts";
+import { RUN_ENTRY_TYPE, TURN_ENTRY_TYPE } from "../../src/run/types.ts";
 import {
     createFixture,
     definition,
+    gatedResponse,
     liveSessionOf,
     readJsonl,
     reportResponse,
     startGated,
+    textResponse,
     waitForTurns,
 } from "../harness/fixture.ts";
+import { createGate, within } from "../harness/wait.ts";
 
 test("a new manager over the same parent session restores runs, their state from the run file", async (t) => {
     const fx = await createFixture(t);
@@ -198,4 +202,144 @@ test("shutdown interrupts running runs, closes every session and sends no notifi
     // Nothing is delivered once the shutdown began, queued notifications included.
     assert.equal(fx.pi.sent.length, sentBefore);
     await assert.rejects(manager.start({ task: "late" }, fx.ctx), /shutting down/);
+});
+
+/** A settled run and a counter of the model requests made after its first turn. */
+async function settledRun(t: TestContext) {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+
+    fx.faux.setResponses([reportResponse("done", "one")]);
+
+    const run = await manager.start({ task: "first" }, fx.ctx);
+
+    await waitForTurns(manager, run, 1);
+
+    const requests = { count: 0 };
+    const late = () => {
+        requests.count += 1;
+
+        return reportResponse("done", "late");
+    };
+
+    fx.faux.setResponses([late, late, late]);
+
+    return { manager, run, requests };
+}
+
+for (const { name, closed, texts } of [
+    { name: "a send that reopens a closed run", closed: true, texts: ["again"] },
+    { name: "a send to a loaded run", closed: false, texts: ["again"] },
+    { name: "sends queued behind each other", closed: true, texts: ["x", "y"] },
+]) {
+    test(`${name} is refused by a shutdown and reaches no model`, async (t) => {
+        const { manager, run, requests } = await settledRun(t);
+
+        if (closed) {
+            await run.close();
+        }
+
+        const sends = texts.map((text) =>
+            assert.rejects(manager.send(run, text, "user"), /shutting down/),
+        );
+
+        await manager.shutdown();
+        await within(Promise.all(sends), "the sends to be refused");
+
+        assert.equal(requests.count, 0);
+        assert.equal(run.isLive, false);
+        assert.equal(run.turns, 1);
+        assert.notEqual(run.state, "running");
+    });
+}
+
+/** What a crash leaves: the turn's messages without the record of its end, which is written last. */
+function dropLastTurnRecord(file: string): void {
+    const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+    const last = JSON.parse(lines.at(-1)!) as { customType?: string };
+
+    assert.equal(last.customType, TURN_ENTRY_TYPE);
+    writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
+}
+
+for (const { status, extra } of [
+    { status: "needs_input", extra: { question: "Which file?" } },
+    { status: "blocked", extra: { reason: "No access." } },
+] as const) {
+    test(`a turn cut off by a crash replaces the ${status} report of the turn before it`, async (t) => {
+        const fx = await createFixture(t);
+        const manager = fx.createManager();
+
+        fx.faux.setResponses([reportResponse(status, "first", extra)]);
+        const run = await manager.start({ task: "work" }, fx.ctx);
+        await waitForTurns(manager, run, 1);
+
+        const gate = createGate();
+        const reached = createGate();
+
+        fx.faux.setResponses([
+            gatedResponse(gate, reached.open, textResponse("Looking.")),
+            textResponse("Reading it now."),
+        ]);
+        await manager.send(run, "a.txt", "user");
+        await within(reached.opened, "the answer to reach the model");
+        await manager.send(run, "also check b.txt", "main-agent");
+        gate.open();
+        await waitForTurns(manager, run, 2);
+        await manager.shutdown();
+        dropLastTurnRecord(run.file);
+
+        const second = fx.createManager();
+
+        second.restore();
+
+        const restored = second.branchRun(run.id);
+
+        assert.equal(restored.state, "interrupted");
+        assert.equal(restored.turns, 1);
+        assert.equal(restored.needsInput, false);
+        assert.equal(restored.needsAttention, false);
+        assert.equal(restored.lastTurn?.state, "interrupted");
+        assert.equal(restored.lastTurn?.stoppedBy, "shutdown");
+        assert.equal(restored.lastTurn?.report?.status, undefined);
+        assert.equal(restored.lastTurn?.earlierReports, undefined);
+        assert.equal(restored.lastTurn?.unreportedMessage, "Reading it now.");
+        assert.equal(restored.lastTurn?.userWrote, true);
+        assert.deepEqual(restored.lastTurn?.userMessages, ["a.txt"]);
+
+        fx.faux.setResponses([reportResponse("done", "resumed")]);
+        await second.send(restored, "go on", "main-agent");
+        await waitForTurns(second, restored, 2);
+
+        assert.equal(restored.state, "idle");
+        assert.equal(restored.lastTurn?.report?.summary, "resumed");
+    });
+}
+
+test("a report made in a turn that a crash cut off is that turn's report", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+
+    fx.faux.setResponses([reportResponse("needs_input", "first", { question: "Which file?" })]);
+    const run = await manager.start({ task: "work" }, fx.ctx);
+    await waitForTurns(manager, run, 1);
+
+    fx.faux.setResponses([reportResponse("done", "second")]);
+    await manager.send(run, "a.txt", "main-agent");
+    await waitForTurns(manager, run, 2);
+    await manager.shutdown();
+    dropLastTurnRecord(run.file);
+
+    const second = fx.createManager();
+
+    second.restore();
+
+    const restored = second.branchRun(run.id);
+
+    assert.equal(restored.state, "interrupted");
+    assert.equal(restored.turns, 1);
+    assert.equal(restored.needsInput, false);
+    assert.deepEqual(restored.lastTurn?.report, { status: "done", summary: "second" });
+    assert.equal(restored.lastTurn?.unreportedMessage, undefined);
+    assert.equal(restored.lastTurn?.userWrote, false);
 });

@@ -51,13 +51,13 @@ async function setup(fx: Fixture, definitions = [definition({ name: "reviewer" }
     return { manager, tools, call };
 }
 
-test("the four tools drive a run from start to report, steering and status", async (t) => {
+test("the five tools drive a run from start to report, steering and status", async (t) => {
     const fx = await createFixture(t);
     const { manager, tools, call } = await setup(fx);
 
     assert.deepEqual(
         tools.map((tool) => tool.name),
-        ["subagent_start", "subagent_send", "subagent_status", "subagent_stop"],
+        ["subagent_start", "subagent_send", "subagent_status", "subagent_stop", "subagent_archive"],
     );
 
     fx.faux.setResponses([reportResponse("needs_input", "Stuck.", { question: "Which file?" })]);

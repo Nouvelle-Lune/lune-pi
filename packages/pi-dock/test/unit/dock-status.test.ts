@@ -7,6 +7,7 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
 import {
     DockStatusSource,
+    renderBorderInfoParts,
     renderContextCell,
     renderInfoRow,
     renderModelSegment,
@@ -117,6 +118,25 @@ describe("dock status source", () => {
         const actual = collect().usage.input;
 
         assert.equal(actual, 111);
+    });
+
+    it("reuses the session snapshot on idle frames and notices appends even after branching back", (t) => {
+        const { session, ctx, collect } = createSource();
+        const manager = session.sessionManager;
+        const root = manager.appendMessage(assistantMessage(createUsage({ input: 5 })));
+        const entries = t.mock.method(manager, "getEntries");
+        const context = t.mock.method(ctx, "getContextUsage");
+        assert.equal(collect().usage.input, 5);
+        assert.equal(collect().usage.input, 5);
+        assert.equal(entries.mock.callCount(), 1);
+        assert.equal(context.mock.callCount(), 1);
+
+        manager.appendMessage(assistantMessage(createUsage({ input: 7 })));
+        manager.branch(root);
+        assert.equal(collect().usage.input, 12);
+        session.model = { ...session.model!, contextWindow: 64_000 };
+        session.contextUsage = { tokens: 32000, percent: 50, contextWindow: 64_000 };
+        assert.equal(collect().context.window, 64_000);
     });
 
     it("updates the totals when the session grows", () => {
@@ -283,47 +303,24 @@ describe("dock status source", () => {
         assert.deepEqual(collect().context, { tokens: null, percent: null, window: 64_000 });
     });
 
-    it("reads the auto-compaction setting once per context instead of once per frame", () => {
+    it("shows a changed auto-compaction setting in the next frame of the same context", () => {
         const { ctx, compaction } = createSource();
         const footerData = new FakeFooterData();
         const source = new DockStatusSource(compaction.read);
-        compaction.enabled = true;
 
-        const frames = [
-            source.collect(ctx, footerData),
-            source.collect(ctx, footerData),
-            source.collect(ctx, footerData),
-        ];
-        compaction.enabled = false;
-        frames.push(source.collect(ctx, footerData));
+        const frames = [true, false, true].map((enabled) => {
+            compaction.enabled = enabled;
+            return source.collect(ctx, footerData).autoCompact;
+        });
 
-        assert.deepEqual(
-            frames.map((status) => status.autoCompact),
-            [true, true, true, true],
-        );
-        assert.deepEqual(compaction.calls, [ctx]);
-    });
-
-    it("re-reads the auto-compaction setting for a new context", () => {
-        const first = createSource();
-        const second = createSource();
-        const compaction = createCompactionReader(false);
-        const source = new DockStatusSource(compaction.read);
-        const footerData = new FakeFooterData();
-        assert.equal(source.collect(first.ctx, footerData).autoCompact, false);
-
-        compaction.enabled = true;
-        const actual = source.collect(second.ctx, footerData).autoCompact;
-
-        assert.equal(actual, true);
-        assert.deepEqual(compaction.calls, [first.ctx, second.ctx]);
+        assert.deepEqual(frames, [true, false, true]);
     });
 });
 
 describe("dock model segment", () => {
     // Wide enough for the provider, model, thinking level and speed segment together.
     const budget = 60;
-    const bare = "claude-test • high";
+    const bare = "claude-test · high";
 
     it("shows the provider, the model and the thinking level when they fit", () => {
         const status = createStatus({ showProvider: true });
@@ -385,7 +382,7 @@ describe("dock model segment", () => {
 });
 
 describe("dock model speed segment", () => {
-    const bare = "claude-test • high";
+    const bare = "claude-test · high";
     const budget = 60;
 
     function segment(tokenSpeed: DockStatus["tokenSpeed"]) {
@@ -395,9 +392,9 @@ describe("dock model speed segment", () => {
 
     it("appends the latest measured rate with one decimal", () => {
         const cases: [number, string][] = [
-            [55.84, " • 55.8 tok/s"],
-            [12.34, " • 12.3 tok/s"],
-            [999.9, " • 999.9 tok/s"],
+            [55.84, " · 55.8 tok/s"],
+            [12.34, " · 12.3 tok/s"],
+            [999.9, " · 999.9 tok/s"],
         ];
 
         for (const [tokensPerSecond, expected] of cases) {
@@ -431,13 +428,13 @@ describe("dock model speed segment", () => {
     it("reports a positive rate below a tenth as <0.1", () => {
         const actual = segment({ tokensPerSecond: 0.06, generating: false });
 
-        assert.equal(actual, bare + " • <0.1 tok/s");
+        assert.equal(actual, bare + " · <0.1 tok/s");
     });
 
     it("bounds only a large rate to six numeric columns", () => {
         for (const tokensPerSecond of [12_345.6, 999_999_999, 1_500_000_000]) {
             const actual = segment({ tokensPerSecond, generating: false });
-            const match = actual.match(/^claude-test • high • (\S+) tok\/s$/);
+            const match = actual.match(/^claude-test · high · (\S+) tok\/s$/);
 
             assert.ok(match, `${tokensPerSecond} tokens per second: ${JSON.stringify(actual)}`);
             assert.ok(
@@ -448,7 +445,7 @@ describe("dock model speed segment", () => {
     });
 
     it("hides the whole speed segment before shortening the model and thinking", () => {
-        const withSpeed = bare + " • 55.8 tok/s";
+        const withSpeed = bare + " · 55.8 tok/s";
         const cases: [number, string][] = [
             [visibleWidth(withSpeed), withSpeed],
             [visibleWidth(withSpeed) - 1, bare],
@@ -472,7 +469,7 @@ describe("dock model speed segment", () => {
             tokenSpeed: { tokensPerSecond: 55.8, generating: false },
         });
         const named = `(anthropic) ${bare}`;
-        const speed = " • 55.8 tok/s";
+        const speed = " · 55.8 tok/s";
         const cases: [number, string][] = [
             [visibleWidth(named + speed), named + speed],
             [visibleWidth(bare + speed), bare + speed],
@@ -597,7 +594,7 @@ describe("dock info row", () => {
 
         const row = stripTerminalSequences(renderInfoRow(status, 160, identityTheme));
 
-        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) • my-session +│ /);
+        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) · my-session +│ /);
         const expected =
             " │ W400  │ R3.0k │ CH 50.0% │ ↑1.5k ↓20   │ $0.123  │  25k/200k · 12.3% │ (auto)";
         assert.equal(row.slice(-expected.length), expected);
@@ -1241,13 +1238,13 @@ describe("dock info row", () => {
                 autoCompact: true,
             });
             // The project folder with its branch and the session name, beside every slot.
-            const withSession = DEFAULT_RESERVE + visibleWidth(" • my-session");
+            const withSession = DEFAULT_RESERVE + visibleWidth(" · my-session");
             const needed = (reserve: number) => reserve + blockWidth(...ALL_SLOTS);
 
             const kept = plainRow(status, needed(withSession));
             const dropped = plainRow(status, needed(withSession) - 1);
 
-            assert.match(kept, /^ \S {2}…\/project {2}\S \(main\) • my-session +│ /);
+            assert.match(kept, /^ \S {2}…\/project {2}\S \(main\) · my-session +│ /);
             // Losing the session name hands its columns back to the path, so the full path returns.
             assert.match(dropped, /^ \S {2}\/work\/project {2}\S \(main\) +│ /);
             assert.doesNotMatch(dropped, /my-session/);
@@ -1362,11 +1359,51 @@ describe("dock extension status row", () => {
         assert.equal(actual && stripTerminalSequences(actual), " alpha beta");
     });
 
-    it("truncates with an ellipsis instead of exceeding the width", () => {
+    it("drops a status that does not fit whole and counts it, never cutting its text", () => {
         const actual = renderStatusRow(["a-very-long-status-text"], 10, identityTheme)!;
 
         assert.ok(visibleWidth(actual) <= 10, `row exceeds the width: ${JSON.stringify(actual)}`);
-        assert.match(stripTerminalSequences(actual), /…/);
+        assert.equal(stripTerminalSequences(actual), " +1");
+    });
+
+    it("drops the last statuses first and keeps the leading ones whole with a +N count", () => {
+        const statuses = ["alpha", "beta", "gamma"];
+
+        const actual = (width: number) =>
+            stripTerminalSequences(renderStatusRow(statuses, width, identityTheme)!);
+
+        assert.equal(actual(40), " alpha beta gamma");
+        assert.equal(actual(14), " alpha beta +1");
+        assert.equal(actual(9), " alpha +2");
+        assert.equal(actual(3), " +3");
+    });
+
+    it("returns an empty row when not even the count fits", () => {
+        assert.equal(renderStatusRow(["alpha", "beta"], 2, identityTheme), "");
+    });
+
+    it("never contains an ellipsis at any width", () => {
+        const statuses = ["alpha", "beta-status", "gamma"];
+        for (let width = 0; width <= 40; width++) {
+            const actual = renderStatusRow(statuses, width, identityTheme)!;
+            assert.ok(visibleWidth(actual) <= width, `width ${width}`);
+            assert.doesNotMatch(actual, /…/, `width ${width}`);
+        }
+    });
+
+    it("dims the +N count", () => {
+        const recording: string[] = [];
+        const theme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => {
+                recording.push(`${color}:${text}`);
+                return text;
+            },
+        } as unknown as typeof identityTheme;
+
+        renderStatusRow(["alpha", "beta"], 9, theme);
+
+        assert.deepEqual(recording, ["dim:+1"]);
     });
 });
 
@@ -1430,7 +1467,7 @@ describe("dock info row parts", () => {
             renderInfoRow(status, 60, identityTheme, { workspace: true, usage: false }),
         );
 
-        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) • my-session *$/);
+        assert.match(row, /^ \S {2}\/work\/project {2}\S \(main\) · my-session *$/);
         assert.doesNotMatch(row, /│|12\.3%/);
     });
 
@@ -1579,5 +1616,224 @@ describe("dock context cell", () => {
         renderContextCell(createStatus({ context: createContext(null, 200_000) }), theme);
 
         assert.deepEqual(colorsOf(cell(null, null, 200_000)), ["muted"]);
+    });
+});
+
+describe("dock info colors", () => {
+    /** Every colour request, so a test sees which role the dock gave to each text. */
+    function recorder() {
+        const requests: { color: string; text: string }[] = [];
+        const theme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => {
+                requests.push({ color, text });
+                return text;
+            },
+        } as unknown as typeof identityTheme;
+        const colorOf = (part: string) =>
+            requests.filter((request) => request.text.includes(part)).map((r) => r.color);
+        return { theme, colorOf };
+    }
+
+    it("draws the provider in dim, not the accent", () => {
+        const { theme, colorOf } = recorder();
+
+        renderModelSegment(createStatus({ showProvider: true }), theme, 60);
+
+        assert.deepEqual(colorOf("(anthropic)"), ["dim"]);
+    });
+
+    it("draws the (auto) compaction mark in dim", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus({ autoCompact: true }), 160, theme);
+
+        assert.deepEqual(colorOf("(auto)"), ["dim"]);
+    });
+
+    it("draws the git branch in body text, not the accent", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus(), 160, theme);
+
+        assert.deepEqual(colorOf("(main)"), ["text"]);
+    });
+
+    it("draws info-row column bars in borderMuted and session name in dim", () => {
+        const { theme, colorOf } = recorder();
+
+        renderInfoRow(createStatus({ sessionName: "my-session" }), 160, theme);
+
+        const bars = colorOf(" │ ");
+        assert.ok(bars.length > 0 && bars.every((color) => color === "borderMuted"), String(bars));
+        assert.deepEqual(colorOf(" · my-session"), ["dim"]);
+    });
+});
+
+describe("renderBorderInfoParts", () => {
+    function tagTheme() {
+        const FG: Record<string, string> = {
+            text: "\x1b[38;5;1m",
+            muted: "\x1b[38;5;2m",
+            dim: "\x1b[38;5;3m",
+            warning: "\x1b[38;5;4m",
+            error: "\x1b[38;5;5m",
+        };
+        return {
+            FG,
+            theme: {
+                ...identityTheme,
+                fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+            } as unknown as typeof identityTheme,
+        };
+    }
+
+    function richStatus(
+        overrides: Partial<Omit<DockStatus, "usage">> & {
+            usage?: Partial<DockStatus["usage"]>;
+        } = {},
+    ): DockStatus {
+        return createStatus({
+            sessionName: "my-session",
+            autoCompact: true,
+            usage: {
+                input: 1500,
+                output: 20,
+                cacheRead: 3000,
+                cacheWrite: 400,
+                cost: 0.123,
+                cacheHitRate: 50,
+            },
+            ...overrides,
+        });
+    }
+
+    it("renders full workspace and usage stats joined with dim middots", () => {
+        const { FG, theme } = tagTheme();
+        const parts = renderBorderInfoParts(richStatus(), 160, theme, {
+            workspace: true,
+            usage: true,
+        });
+
+        assert.ok(parts);
+        assert.ok(parts.left.startsWith(" ") && parts.left.endsWith(" "));
+        assert.ok(parts.right.startsWith(" ") && parts.right.endsWith(" "));
+
+        const plainLeft = stripTerminalSequences(parts.left);
+        const plainRight = stripTerminalSequences(parts.right);
+        assert.match(plainLeft, /^ \S {2}\/work\/project {2}\S \(main\) · my-session $/);
+        assert.equal(
+            plainRight,
+            " W400 · R3.0k · CH 50.0% · ↑1.5k ↓20 · $0.123 · 25k/200k · 12.3% · (auto) ",
+        );
+
+        assert.ok(parts.left.includes(`${FG.muted}  /work/project\x1b[39m`));
+        assert.ok(parts.left.includes(`${FG.text}   (main)\x1b[39m`));
+        assert.ok(parts.left.includes(`${FG.dim} · my-session\x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.dim} · \x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.muted}25k/200k · 12.3%\x1b[39m`));
+        assert.ok(parts.right.includes(`${FG.dim}(auto)\x1b[39m`));
+    });
+
+    it("colors context usage warning above 70 percent and error above 90 percent", () => {
+        const { FG, theme } = tagTheme();
+        const warn = renderBorderInfoParts(
+            createStatus({ context: createContext(75, 200_000) }),
+            80,
+            theme,
+            { workspace: false, usage: true },
+        );
+        const err = renderBorderInfoParts(
+            createStatus({ context: createContext(95, 200_000) }),
+            80,
+            theme,
+            { workspace: false, usage: true },
+        );
+
+        assert.ok(warn?.right.includes(`${FG.warning}150k/200k · 75.0%\x1b[39m`));
+        assert.ok(err?.right.includes(`${FG.error}190k/200k · 95.0%\x1b[39m`));
+    });
+
+    it("drops weakest stats first, drops workspace before context, and preserves the dash budget", () => {
+        const status = richStatus({
+            cwd: "/workspace/alpha/beta/project",
+        });
+
+        for (let width = 120; width >= 1; width--) {
+            const parts = renderBorderInfoParts(status, width, identityTheme, {
+                workspace: true,
+                usage: true,
+            });
+            if (!parts) continue;
+            assert.ok(
+                visibleWidth(parts.left) + visibleWidth(parts.right) + 1 <= width,
+                `width ${width}: ${JSON.stringify(parts)}`,
+            );
+        }
+
+        // At width 65 with workspace present, stats drop weakest-first while keeping context and (auto).
+        const narrowed = renderBorderInfoParts(status, 65, identityTheme, {
+            workspace: true,
+            usage: true,
+        });
+        assert.ok(narrowed);
+        const rightNarrow = stripTerminalSequences(narrowed.right);
+        assert.ok(rightNarrow.includes("25k/200k · 12.3%"));
+        assert.ok(!rightNarrow.includes("W400"), `expected W400 dropped: ${rightNarrow}`);
+
+        // Essential context + spaces (" 25k/200k · 12.3% ") is 18 cols; width 19 leaves only 1 dash.
+        const essentialOnly = renderBorderInfoParts(status, 19, identityTheme, {
+            workspace: true,
+            usage: true,
+        });
+        assert.deepEqual(essentialOnly, { left: "", right: " 25k/200k · 12.3% " });
+    });
+
+    it("keeps workspace when usage is disabled and keeps stats when workspace is disabled", () => {
+        const status = richStatus();
+
+        const workspaceOnly = renderBorderInfoParts(status, 45, identityTheme, {
+            workspace: true,
+            usage: false,
+        });
+        assert.ok(workspaceOnly);
+        assert.notEqual(workspaceOnly.left, "");
+        assert.equal(workspaceOnly.right, "");
+        assert.ok(visibleWidth(workspaceOnly.left) + 1 <= 45);
+
+        const usageOnly = renderBorderInfoParts(status, 90, identityTheme, {
+            workspace: false,
+            usage: true,
+        });
+        assert.ok(usageOnly);
+        assert.equal(usageOnly.left, "");
+        assert.ok(usageOnly.right.includes("25k/200k · 12.3%"));
+    });
+
+    it("returns undefined when both sides are disabled or nothing fits with one dash", () => {
+        const status = richStatus();
+
+        assert.equal(
+            renderBorderInfoParts(status, 80, identityTheme, {
+                workspace: false,
+                usage: false,
+            }),
+            undefined,
+        );
+        // Essential context (" 25k/200k · 12.3% ", 18 cols) needs >= 19 cols for one dash.
+        assert.equal(
+            renderBorderInfoParts(status, 18, identityTheme, {
+                workspace: true,
+                usage: true,
+            }),
+            undefined,
+        );
+        assert.equal(
+            renderBorderInfoParts(status, 8, identityTheme, {
+                workspace: true,
+                usage: false,
+            }),
+            undefined,
+        );
     });
 });

@@ -6,7 +6,7 @@
  * as killed, with the reason the pane shows, and that kill aborts the job's controller - the abort
  * pi's local bash operations turn into a SIGKILL of the child's process group. A kill is also a
  * terminal job event like any other, so the session tells the agent exactly once: the user's
- * decision, the reason and the output collected so far arrive as a steering message, and a shell
+ * decision, the reason and the output collected so far arrive as a message that starts a turn, and a shell
  * the human stopped can no longer be mistaken for one that is still running.
  *
  * The tests drive a real background command through the registered tool and press the key through
@@ -42,6 +42,7 @@ const TERMINAL_ROWS = 40;
 /** Theme stub: colours become plain text, so a test failure prints the pane as it reads on screen. */
 const stubTheme = {
     fg: (_color: string, text: string) => text,
+    bg: (_color: string, text: string) => text,
     bold: (text: string) => text,
 } as unknown as Theme;
 
@@ -180,8 +181,8 @@ describe("pi-shell-inspector kill key", () => {
         );
         assert.equal(
             notification.options?.deliverAs,
-            "steer",
-            "the notification must steer the running turn",
+            undefined,
+            "the notification must not enter a queue that an interruption empties",
         );
 
         const killedJobRows = (notification.message.details as BackgroundShellNotificationDetails)

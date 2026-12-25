@@ -31,6 +31,9 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 import { ShellInspector } from "../../src/shell/shell-inspector.ts";
+import { renderFooter, renderHeader } from "../../src/shell/inspector/frame.ts";
+import { statusColor, statusMarker } from "../../src/shell/inspector/job-format.ts";
+import { paintScrollbar } from "../../src/shell/inspector/scrollbar.ts";
 import { ShellManager, type ShellJobOutcome } from "../../src/shell/shell-manager.ts";
 import { readJobScreen } from "../harness.ts";
 
@@ -52,21 +55,27 @@ const TERMINAL_ROWS = 40;
 interface StubTheme {
     theme: Theme;
     fgCalls: { color: string; text: string }[];
+    bgCalls: { color: string; text: string }[];
 }
 
-/** Theme stub: colors become plain text, and every `fg` call is recorded. */
+/** Theme stub: colors become plain text, and every `fg`/`bg` call is recorded. */
 function createStubTheme(): StubTheme {
     const fgCalls: { color: string; text: string }[] = [];
+    const bgCalls: { color: string; text: string }[] = [];
 
     const theme = {
         fg: (color: string, text: string) => {
             fgCalls.push({ color, text });
             return text;
         },
+        bg: (color: string, text: string) => {
+            bgCalls.push({ color, text });
+            return text;
+        },
         bold: (text: string) => text,
     } as unknown as Theme;
 
-    return { theme, fgCalls };
+    return { theme, fgCalls, bgCalls };
 }
 
 /** Output of `count` numbered lines, oldest first. */
@@ -170,22 +179,31 @@ describe("shell inspector", () => {
      * The recording is reset per frame: a marker that only the previous frame drew must not look
      * like it is still on screen.
      */
-    function frame(): { lines: string[]; fgCalls: { color: string; text: string }[] } {
+    function frame(): {
+        lines: string[];
+        fgCalls: { color: string; text: string }[];
+        bgCalls: { color: string; text: string }[];
+    } {
         stub.fgCalls.length = 0;
+        stub.bgCalls.length = 0;
 
-        return { lines: inspector.render(WIDTH), fgCalls: [...stub.fgCalls] };
+        return {
+            lines: inspector.render(WIDTH),
+            fgCalls: [...stub.fgCalls],
+            bgCalls: [...stub.bgCalls],
+        };
     }
 
     /**
      * Output rows of the right pane, in render order.
      *
-     * Output starts on the row after the `Output · …` header. The body pads the rest of the pane
+     * Output starts on the row after the `OUTPUT · …` header. The body pads the rest of the pane
      * with blank rows, so only trailing blanks are padding - a blank line inside the output itself
      * is real and must stay.
      */
     function visibleOutput(): string[] {
         const cells = frame().lines.map(rightCell);
-        const headerIndex = cells.findIndex((cell) => cell.startsWith("Output ·"));
+        const headerIndex = cells.findIndex((cell) => cell.startsWith("OUTPUT ·"));
 
         if (headerIndex < 0) {
             return [];
@@ -203,7 +221,7 @@ describe("shell inspector", () => {
     /** The paused marker of the newest frame, if its `Output` header drew one. */
     function pausedMarker(): string | undefined {
         return frame()
-            .fgCalls.filter((call) => call.color === "warning")
+            .fgCalls.filter((call) => call.color === "warning" && call.text.startsWith(" · paused"))
             .at(-1)?.text;
     }
 
@@ -239,7 +257,7 @@ describe("shell inspector", () => {
     /** A cell inside the output pane: the first output row, a few columns into the right pane. */
     function outputCell(): { x: number; y: number } {
         const lines = inspector.render(WIDTH);
-        const y = lines.findIndex((line) => rightCell(line).startsWith("Output ·")) + 1;
+        const y = lines.findIndex((line) => rightCell(line).startsWith("OUTPUT ·")) + 1;
 
         return { x: lines[y]!.indexOf("│", 1) + 3, y };
     }
@@ -299,9 +317,30 @@ describe("shell inspector", () => {
         assert.equal(pausedMarker(), undefined, "a short job has nothing to pause");
     });
 
-    it("renders every settled status with its own colour", () => {
-        // Contract: the inspector colours a job by status in both panes - completed is success,
-        // failed is the error colour, and a killed background shell is muted.
+    it("maps each job status to its colour and marker", () => {
+        const expected = [
+            ["running", "warning", "◐"],
+            ["completed", "success", "●"],
+            ["failed", "error", "●"],
+            ["killed", "dim", "○"],
+        ] as const;
+
+        const actual = expected.map(
+            ([status]) => [status, statusColor(status), statusMarker(status)] as const,
+        );
+
+        assert.deepEqual(actual, expected);
+    });
+
+    it("renders every status with its own colour and marker in both panes", () => {
+        // Contract: the inspector colours a job and its marker by status in both panes - running
+        // is warning (◐), completed is success (●), failed is error (●), and killed is dim (○).
+        manager.startJob({
+            id: "running",
+            command: "sleep 30",
+            cwd: "/work",
+            controller: new AbortController(),
+        });
         manager.startJob({
             id: "completed",
             command: "echo done",
@@ -328,20 +367,63 @@ describe("shell inspector", () => {
         });
         manager.settleJob("killed", { type: "killed", error: "timeout:1" });
 
-        const { fgCalls } = frame();
+        const mark = (name: string, value: string) => `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+        const decode = (lines: string[]) =>
+            lines.map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>")).join("\n");
+        const taggedTheme = {
+            fg: (color: string, value: string) => mark(color, value),
+            bg: (_color: string, value: string) => value,
+            bold: (value: string) => value,
+        } as unknown as Theme;
+        const taggedInspector = new ShellInspector(
+            { ui: { theme: taggedTheme } } as unknown as ExtensionContext,
+            manager,
+            () => undefined,
+            () => undefined,
+            () => TERMINAL_ROWS,
+            taggedTheme,
+        );
 
-        assert.ok(
-            fgCalls.some((call) => call.color === "success" && call.text === "completed"),
-            `a completed shell must be drawn in the success colour, got ${JSON.stringify(fgCalls)}`,
-        );
-        assert.ok(
-            fgCalls.some((call) => call.color === "error" && call.text === "failed"),
-            `a failed shell must be drawn in the error colour, got ${JSON.stringify(fgCalls)}`,
-        );
-        assert.ok(
-            fgCalls.some((call) => call.color === "muted" && call.text === "killed"),
-            `a killed shell must be drawn muted, got ${JSON.stringify(fgCalls)}`,
-        );
+        try {
+            const firstScreen = decode(taggedInspector.render(WIDTH));
+            // Left pane shows all four statuses with matching marker and label colors.
+            assert.match(
+                firstScreen,
+                /<warning>◐<\/warning> <text>sleep 30<\/text> +<warning>running<\/warning>/,
+            );
+            assert.match(
+                firstScreen,
+                /<success>●<\/success> <muted>echo done<\/muted> +<success>completed<\/success>/,
+            );
+            assert.match(
+                firstScreen,
+                /<error>●<\/error> <muted>exit 1<\/muted> +<error>failed<\/error>/,
+            );
+            assert.match(firstScreen, /<dim>○<\/dim> <muted>sleep 60<\/muted> +<dim>killed<\/dim>/);
+            assert.match(
+                firstScreen,
+                /<borderMuted>│<\/borderMuted> <warning>◐<\/warning> <text>sleep 30<\/text>/,
+            );
+            assert.match(firstScreen, /<warning>running<\/warning><muted> · /);
+
+            // Step through each job to verify the right-pane details marker and status line.
+            taggedInspector.handleInput("j");
+            const completedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(completedScreen, /<success>●<\/success> <text>echo done<\/text>/);
+            assert.match(completedScreen, /<success>completed<\/success><muted> · /);
+
+            taggedInspector.handleInput("j");
+            const failedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(failedScreen, /<error>●<\/error> <text>exit 1<\/text>/);
+            assert.match(failedScreen, /<error>failed<\/error><muted> · /);
+
+            taggedInspector.handleInput("j");
+            const killedScreen = decode(taggedInspector.render(WIDTH));
+            assert.match(killedScreen, /<dim>○<\/dim> <text>sleep 60<\/text>/);
+            assert.match(killedScreen, /<dim>killed<\/dim><muted> · /);
+        } finally {
+            taggedInspector.dispose();
+        }
     });
 
     it("scrolls one line back with Shift+Up and pauses the newest output", async () => {
@@ -512,7 +594,7 @@ describe("shell inspector", () => {
         assert.ok(
             frame()
                 .lines.map(leftCell)
-                .some((cell) => cell.startsWith("› ● cmd-b")),
+                .some((cell) => cell.startsWith("› ◐ cmd-b")),
             `the reopened inspector must highlight that shell, got ${JSON.stringify(frame().lines.map(leftCell))}`,
         );
     });
@@ -845,9 +927,9 @@ describe("shell inspector", () => {
 
         const footer = frame().lines.at(-2) ?? "";
 
-        assert.ok(footer.includes("x to kill"), `the footer must show the kill key: ${footer}`);
+        assert.ok(footer.includes("x kill"), `the footer must show the kill key: ${footer}`);
         assert.ok(
-            footer.includes("Esc to close"),
+            footer.includes("Esc close"),
             `the footer must still show the close key: ${footer}`,
         );
     });
@@ -886,7 +968,7 @@ describe("shell inspector", () => {
 
             assert.ok(footer.includes(success), `the footer must confirm the clear: ${footer}`);
             assert.ok(
-                !footer.includes("x to kill"),
+                !footer.includes("x kill"),
                 `the notice must replace the key hints, got ${JSON.stringify(footer)}`,
             );
             assert.ok(
@@ -925,7 +1007,7 @@ describe("shell inspector", () => {
 
         assert.ok(footer.includes(refusal), `the footer must explain the refusal: ${footer}`);
         assert.ok(
-            !footer.includes("x to kill"),
+            !footer.includes("x kill"),
             `the notice must replace the key hints, got ${JSON.stringify(footer)}`,
         );
         assert.ok(
@@ -956,7 +1038,7 @@ describe("shell inspector", () => {
             `the notice must disappear on its own, got ${JSON.stringify(footerLine())}`,
         );
         assert.ok(
-            footerLine().includes("x to kill"),
+            footerLine().includes("x kill"),
             `the key hints must come back, got ${JSON.stringify(footerLine())}`,
         );
     });
@@ -1040,9 +1122,9 @@ describe("shell inspector", () => {
             lines.length > 0,
             `the overlay must keep drawing a frame, got ${lines.length} lines`,
         );
-        assert.ok(lines[0]!.includes("┌"), `the top border must stay: ${JSON.stringify(lines)}`);
+        assert.ok(lines[0]!.includes("╭"), `the top border must stay: ${JSON.stringify(lines)}`);
         assert.ok(
-            lines.at(-1)!.includes("└"),
+            lines.at(-1)!.includes("╰"),
             `the bottom border must stay: ${JSON.stringify(lines)}`,
         );
         assert.ok(
@@ -1080,13 +1162,10 @@ describe("shell inspector", () => {
 
         const footer = footerLine();
 
-        assert.ok(footer.includes("c to clear"), `the footer must show the clear key: ${footer}`);
+        assert.ok(footer.includes("c clear"), `the footer must show the clear key: ${footer}`);
+        assert.ok(footer.includes("x kill"), `the footer must still show the kill key: ${footer}`);
         assert.ok(
-            footer.includes("x to kill"),
-            `the footer must still show the kill key: ${footer}`,
-        );
-        assert.ok(
-            footer.includes("Esc to close"),
+            footer.includes("Esc close"),
             `the footer must still show the close key: ${footer}`,
         );
     });
@@ -1152,7 +1231,7 @@ describe("shell inspector", () => {
     describe("output scrollbar", () => {
         function scrollbar(): string[] {
             const lines = inspector.render(WIDTH);
-            const header = lines.findIndex((line) => rightCell(line).startsWith("Output ·"));
+            const header = lines.findIndex((line) => rightCell(line).startsWith("OUTPUT ·"));
             return lines.slice(header + 1, -3).map((line) => line.at(-2)!);
         }
 
@@ -1226,7 +1305,7 @@ describe("shell inspector", () => {
         for (const width of [70, WIDTH]) {
             const lines = inspector.render(width);
             const cells = lines.map(rightCell);
-            const header = cells.findIndex((cell) => cell.startsWith("Output ·"));
+            const header = cells.findIndex((cell) => cell.startsWith("OUTPUT ·"));
             const output = cells.slice(header + 1).filter(Boolean);
 
             assert.ok(
@@ -1367,7 +1446,7 @@ describe("shell inspector", () => {
             assert.ok(
                 frame()
                     .lines.map(leftCell)
-                    .some((cell) => cell.startsWith("› ● cmd-b")),
+                    .some((cell) => cell.startsWith("› ◐ cmd-b")),
                 "the clicked shell must be highlighted",
             );
             assert.deepEqual(
@@ -1532,7 +1611,7 @@ describe("shell inspector", () => {
 
         /** Body rows below the `Output` header: the bottom separator, footer and border are not body. */
         function outputRowsBelowHeader(lines: string[]): number {
-            const header = lines.findIndex((line) => rightCell(line).startsWith("Output ·"));
+            const header = lines.findIndex((line) => rightCell(line).startsWith("OUTPUT ·"));
 
             return lines.length - 3 - header - 1;
         }
@@ -1549,13 +1628,13 @@ describe("shell inspector", () => {
         );
 
         const lines = inspector.render(WIDTH);
-        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ●"));
-        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("● "));
+        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ◐"));
+        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("◐ "));
 
-        assert.ok(listRow?.startsWith("› ● training run"), `unexpected job row: ${listRow}`);
+        assert.ok(listRow?.startsWith("› ◐ training run"), `unexpected job row: ${listRow}`);
         assert.equal(
             detailsCommand,
-            "● python train.py --config configs/long.json",
+            "◐ python train.py --config configs/long.json",
             "the details pane must keep the full command",
         );
     });
@@ -1573,18 +1652,18 @@ describe("shell inspector", () => {
         });
 
         const lines = inspector.render(WIDTH);
-        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ●"));
-        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("● "));
+        const listRow = lines.map(leftCell).find((cell) => cell.startsWith("› ◐"));
+        const detailsCommand = lines.map(rightCell).find((cell) => cell.startsWith("◐ "));
 
         assert.ok(
             lines.every((line) => !/[\r\n\t]/.test(line)),
             `each rendered element must contain one plain terminal row, got ${JSON.stringify(lines)}`,
         );
-        assert.ok(listRow?.startsWith(`› ● ${normalized}`), `unexpected job row: ${listRow}`);
+        assert.ok(listRow?.startsWith(`› ◐ ${normalized}`), `unexpected job row: ${listRow}`);
         assert.ok(listRow?.endsWith("running"), `unexpected job status: ${listRow}`);
         assert.equal(
             detailsCommand,
-            `● ${normalized}`,
+            `◐ ${normalized}`,
             "the details pane must show the same normalized command as the list",
         );
         assert.ok(
@@ -1600,5 +1679,156 @@ describe("shell inspector", () => {
             rawCommand,
             "render normalization must not rewrite the command stored on the job",
         );
+    });
+
+    it("draws rounded borders, borderMuted inner dividers, neutral headers, and userMessageBg selection", async () => {
+        const mark = (name: string, value: string) => `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+        const taggedTheme = {
+            fg: (color: string, value: string) => mark(color, value),
+            bg: (color: string, value: string) => mark(`bg:${color}`, value),
+            bold: (value: string) => mark("bold", value),
+        } as unknown as Theme;
+        const taggedInspector = new ShellInspector(
+            { ui: { theme: taggedTheme } } as unknown as ExtensionContext,
+            manager,
+            () => undefined,
+            () => undefined,
+            () => TERMINAL_ROWS,
+            taggedTheme,
+        );
+
+        try {
+            await addJob("job-1", "echo first", lineOutput(30));
+            await addJob("job-2", "echo second", "hi\n");
+
+            taggedInspector.render(WIDTH);
+            taggedInspector.handleInput(SHIFT_UP);
+            const lines = taggedInspector
+                .render(WIDTH)
+                .map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"));
+            const joined = lines.join("\n");
+
+            assert.match(lines[0]!, /^<border>╭─+╮<\/border>$/);
+            assert.match(lines.at(-1)!, /^<border>╰─+╯<\/border>$/);
+            assert.match(
+                lines[2]!,
+                /^<border>├<\/border><borderMuted>─+┬─+<\/borderMuted><border>┤<\/border>$/,
+            );
+            assert.match(
+                lines.at(-3)!,
+                /^<border>├<\/border><borderMuted>─+┴─+<\/borderMuted><text>\[ ↓ Back to bottom · End \]<\/text><borderMuted>─+<\/borderMuted><border>┤<\/border>$/,
+            );
+            assert.match(
+                lines[1]!,
+                /<bold><text>Shell inspector<\/text><\/bold> +<muted>2 shells<\/muted><muted> · <\/muted><warning>2 running<\/warning>/,
+            );
+            assert.match(
+                lines[3]!,
+                /^<border>│<\/border><bg:userMessageBg> <accent>›<\/accent> <warning>◐<\/warning> <bold><text>echo first<\/text><\/bold> +<warning>running<\/warning><\/bg:userMessageBg> <borderMuted>│<\/borderMuted>/,
+            );
+            // Selected row leaves the trailing scrollbar column before the divider unpainted.
+            assert.match(lines[3]!, /<\/bg:userMessageBg> <borderMuted>│<\/borderMuted>/);
+            // Unselected row uses muted preview and no background paint.
+            assert.doesNotMatch(lines[4]!, /<bg:/);
+            assert.match(lines[4]!, /<muted>echo second<\/muted>/);
+            // Details command uses the running warning marker and bold text; output header is muted OUTPUT + dim line count.
+            assert.match(joined, /<warning>◐<\/warning> <bold><text>echo first<\/text><\/bold>/);
+            assert.match(joined, /<muted>OUTPUT<\/muted><dim> · 30 lines<\/dim>/);
+            // Header omits the running count when zero shells are running.
+            const settledHeader = renderHeader(taggedTheme, WIDTH - 2, 2, 0).replace(
+                /\x1b_([^\x07]*)\x07/g,
+                "<$1>",
+            );
+            assert.match(
+                settledHeader,
+                /^ <bold><text>Shell inspector<\/text><\/bold> +<muted>2 shells<\/muted> $/,
+            );
+        } finally {
+            taggedInspector.dispose();
+        }
+    });
+
+    it("reapplies userMessageBg across internal ANSI resets on the selected job row and leaves the trailing column unpainted", async () => {
+        const sgrTheme = {
+            fg: (_color: string, value: string) => `\x1b[33m${value}\x1b[39m`,
+            bg: (_color: string, value: string) => `[BG:${value}]`,
+            bold: (value: string) => `\x1b[1m${value}\x1b[22m`,
+        } as unknown as Theme;
+        const sgrInspector = new ShellInspector(
+            { ui: { theme: sgrTheme } } as unknown as ExtensionContext,
+            manager,
+            () => undefined,
+            () => undefined,
+            () => TERMINAL_ROWS,
+            sgrTheme,
+        );
+
+        try {
+            await addJob("job-1", "echo first", "hi\n");
+            const firstBodyLine = sgrInspector.render(WIDTH)[3]!;
+            const dividerIndex = firstBodyLine.indexOf("\x1b[33m│\x1b[39m", 15);
+            const leftPane = firstBodyLine.slice(0, dividerIndex);
+
+            // Each text segment between ANSI SGR codes gets its own bg() wrap; trailing space stays outside.
+            assert.ok(leftPane.includes("[BG: ]"));
+            assert.ok(leftPane.includes("[BG:›]"));
+            assert.ok(leftPane.includes("[BG:echo first]"));
+            assert.ok(leftPane.includes("[BG:running]"));
+            assert.ok(leftPane.endsWith(" "));
+        } finally {
+            sgrInspector.dispose();
+        }
+    });
+
+    it("renders tiered key hints in the footer and drops lower tiers as width narrows", async () => {
+        await addJob("job-1", "sleep 10", "ok\n");
+        const extractFooter = (width: number) =>
+            inspector.render(width).at(-2)!.slice(1, -1).trim();
+
+        assert.equal(
+            extractFooter(100),
+            "↑↓/jk shell  ⇧↑↓/jk scroll  Home/End  x kill  c clear  Esc close",
+        );
+        assert.equal(extractFooter(62), "↑↓ shell  ⇧↑↓ scroll  x kill  c clear  Esc close");
+
+        // renderFooter drops through all four tiers as its width budget narrows.
+        assert.equal(
+            renderFooter(stub.theme, 66, undefined).trim(),
+            "↑↓/jk shell  ⇧↑↓/jk scroll  Home/End  x kill  c clear  Esc close",
+        );
+        assert.equal(
+            renderFooter(stub.theme, 50, undefined).trim(),
+            "↑↓ shell  ⇧↑↓ scroll  x kill  c clear  Esc close",
+        );
+        assert.equal(renderFooter(stub.theme, 35, undefined).trim(), "↑↓ shell  x kill  Esc close");
+        assert.equal(renderFooter(stub.theme, 20, undefined).trim(), "x kill  Esc close");
+
+        // Verify key/action styling on the widest tier.
+        const { fgCalls } = frame();
+        assert.ok(fgCalls.some((call) => call.color === "text" && call.text === "↑↓/jk"));
+        assert.ok(fgCalls.some((call) => call.color === "muted" && call.text === "shell"));
+        assert.ok(fgCalls.some((call) => call.color === "text" && call.text === "Esc"));
+        assert.ok(fgCalls.some((call) => call.color === "muted" && call.text === "close"));
+    });
+
+    it("paintScrollbar replaces the last column safely when a row ends with an ANSI reset", () => {
+        const sgrTheme = {
+            fg: (color: string, value: string) =>
+                color === "scrollbarThumb"
+                    ? `\x1b[37m${value}\x1b[39m`
+                    : `\x1b[90m${value}\x1b[39m`,
+            bg: (_color: string, value: string) => value,
+            bold: (value: string) => value,
+        } as unknown as Theme;
+
+        const rows = ["\x1b[48;5;236mselected\x1b[49m", "plain     "];
+        const actual = paintScrollbar(sgrTheme, rows, { top: 0, size: 1 });
+
+        assert.equal(visibleWidth(actual[0]!), visibleWidth(rows[0]!));
+        assert.equal(visibleWidth(actual[1]!), visibleWidth(rows[1]!));
+        assert.ok(actual[0]!.endsWith("\x1b[37m┃\x1b[39m"));
+        assert.ok(actual[1]!.endsWith("\x1b[90m│\x1b[39m"));
+        // The ANSI reset from row 0 must not be corrupted into a broken escape fragment.
+        assert.doesNotMatch(actual[0]!, /\x1b\[48;5;236mselecte[^\x1b]*\x1b\[49/);
     });
 });

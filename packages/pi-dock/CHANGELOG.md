@@ -2,6 +2,53 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Radius billing beside the session cost.** The dock shows `(sub)` for membership credits
+  or `(payg)` for pay-as-you-go credits when the latest successful response reports the
+  selected model's credit pool.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The dock is tested with this version. Update Pi first, or stay on
+  Dock 0.2.0.
+- **Idle modules step aside.** A module with nothing to tell, such as Ask without a question, stays
+  out of the row until something happens or you press Down to focus the dock. Focus starts on a
+  module that has something to show.
+- **Running modules keep moving.** The dock redraws once a second while a module works, so its moon
+  turns and its clock counts. It rests again when the work ends.
+- **Modules keep their full text while it fits.** The width is shared out evenly only when the
+  modules do not fit side by side, so a short neighbor no longer cuts a longer one.
+- **Token speed measures decoding only.** `tok/s` now counts the output tokens after the first one
+  over the time from the first streamed content to the end of the response, so the wait for the
+  first token no longer lowers it. Reasoning a provider never streams is left out with that wait.
+  Responses that end in an error or are aborted, responses without streamed content, and decode
+  windows under 100 ms no longer produce a rate; the last measured value stays instead.
+- **Unified Lunar Console deck with Core Theme.** When Lune Core Theme's rounded composer frame is
+  active and Dock uses the `ruled` or `boxed` style, Dock attaches directly below the editor as one
+  continuous rounded frame (`├...┤`, `│...│`, `╰...╯`) with workspace and compact usage telemetry
+  embedded into the closing border, removing duplicate horizontal rules. Standalone styles and
+  `compact`/`minimal`/`classic` keep their existing layouts unchanged.
+- **The Lune design language in the dock.** Key hints show their keys in body text without
+  a background, with the action in muted text. The provider and `(auto)` are dim and the branch is
+  body text, so blue stays on the focus pointer and the live token speed. Selected modules highlight
+  on the neutral `userMessageBg` surface, cell and info-row dividers use `borderMuted`, and inline
+  separators use `·` consistently across the model, speed and workspace segments.
+- **Extension statuses drop whole.** A status that does not fit is dropped from the end of the
+  status row, and a dim `+N` counts the hidden ones, instead of a status cut off with `…`.
+- **Telemetry tray on the palette's raised surface.** The attached deck's tray now paints with Lune
+  Core Theme's `surfaceRaised` token when the theme is loaded, so it follows every palette, and keeps
+  Pi's `userMessageBg` otherwise. The focus pill and the status markers are unchanged.
+- **Faster redraws in long sessions.** The dock reuses usage totals and context estimates
+  while the session, branch, entry count and selected model stay the same.
+
+### Fixed
+
+- **`(auto)` follows the setting.** The dock looked only once per session whether auto-compaction is on,
+  so the mark stayed wrong after a change in `/settings`.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

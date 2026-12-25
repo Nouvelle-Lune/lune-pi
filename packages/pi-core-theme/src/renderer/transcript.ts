@@ -1,30 +1,113 @@
 import {
+    AssistantMessageComponent,
+    CustomMessageComponent,
+    SkillInvocationMessageComponent,
     ToolExecutionComponent,
+    UserMessageComponent,
     type ExtensionContext,
     type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     Container,
     ScrollView,
+    Spacer,
+    stripTerminalSequences,
     truncateToWidth,
+    visibleWidth,
     type Component,
     type TUI,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import { NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
+import type {
+    LuneActivity,
+    LuneRecord,
+    LuneToolHeadingPresentation,
+    LuneToolPresenter,
+    LuneToolSubject,
+    LuneVoice,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
+import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
-import { animationFrame, callStatus } from "./tool/activity.ts";
-import { renderToolLine } from "./tool/presentation.ts";
-import { toolHref, toolSummary } from "./tool/summary.ts";
-import { richDiffSummary } from "./tool/diff/index.ts";
-import { branch } from "../ui/style.ts";
-import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
+import {
+    animationFrame,
+    callStatus,
+    nestedArgs,
+    nestedCalls,
+    nestedSummary,
+    ToolActivity,
+    type CallStatus,
+} from "./tool/activity.ts";
+import { labelClip, presentToolHeading, renderToolLine } from "./tool/presentation.ts";
+import { fitSummary, toolBrief, toolHref, toolSummary } from "./tool/summary.ts";
+import { richDiffStats, richDiffSummary } from "./tool/diff/index.ts";
+import {
+    branch,
+    SHOW_LESS,
+    statusMark,
+    SHOW_MORE,
+    toolStage,
+    uniformStage,
+    type Stage,
+} from "../ui/style.ts";
+import {
+    baseName,
+    digestLine,
+    isFileEdit,
+    narrative,
+    SKILLS,
+    toldPhrase,
+    wordless,
+} from "./narrative.ts";
+import { SkillCatalog } from "./skill.ts";
+import { liveThoughtRow } from "./spine-row.ts";
+import { activityCalls } from "./activity-card.ts";
+import {
+    callRow,
+    isLive,
+    isSkillRow,
+    ledgerLine,
+    ledgerRows,
+    liveRow,
+    skillPad,
+    type LedgerCall,
+    type LedgerRow,
+} from "./ledger.ts";
+import {
+    BRANCH_FADE,
+    carryLead,
+    SPINE_CLOSES,
+    SPINE_GUTTER,
+    SPINE_JOINS,
+    SPINE_OPENS,
+    SPINE_STARTS,
+    SpineConnector,
+    spineEnd,
+    SpineGap,
+    SpineTracker,
+    spineRail,
+    spineStart,
+    withSpineSlot,
+    type SpineSlot,
+    type VoiceSeat,
+} from "./spine.ts";
+import { ThinkingAnimation, thinkingFrame } from "./thinking-animation.ts";
+import { holdLine, releaseLine, type SpineLineHost } from "./spine-line.ts";
+import { turnTrace, type TraceStage, type TurnWork } from "./turn-trace.ts";
+import { pinVoice, voiceRows } from "./voice.ts";
 
-// Expanded group children sit after three spaces and their tree branch.
-const CHILD_INDENT = 4;
+// Expanded group children sit after the 3-col spine gutter, framedRow's `│ `, and the tree branch.
+const CHILD_INDENT = SPINE_GUTTER + 4;
+/** Steps through a parent's children: back to the sibling before, on to the one after. */
+const BEFORE = -1;
+const AFTER = 1;
+/** The place of the child before a parent's newest one. */
+const BEFORE_LAST = -2;
 
 export interface TranscriptTui {
     readonly mode: TUI["mode"];
@@ -61,13 +144,47 @@ const owned = (value: Component) =>
     isTool(value) &&
     !!tool(value).toolDefinition &&
     NATIVE_RENDERERS in tool(value).toolDefinition!;
+/** A call that runs other calls; a narrative ledger tells its calls as rows of their own. */
+const composite = (item: ToolInternals) =>
+    item.toolName === "codemode" ||
+    item.toolName === "multi_tool_use.parallel" ||
+    Array.isArray(item.args.tool_uses);
 const groupable = (value: Component) =>
-    owned(value) &&
-    tool(value).toolName !== "codemode" &&
-    tool(value).toolName !== "multi_tool_use.parallel" &&
-    !Array.isArray(tool(value).args.tool_uses);
+    owned(value) && (narrative() ? !isFileEdit(tool(value).toolName) : !composite(tool(value)));
+/** A call that leaves its command running, whether it asked to or its result says so. */
+const inBackground = (args: Record<string, unknown> | undefined, details: unknown) =>
+    args?.mode === "background" ||
+    (details as { background?: unknown } | undefined)?.background === true;
 const revision = (item: ToolInternals) =>
     (item.rendererState.luneCard as { revision?: number } | undefined)?.revision;
+const cardStart = (item: ToolInternals) =>
+    (item.rendererState.luneCard as { startedAt?: number } | undefined)?.startedAt;
+/** A call still under way: its arguments stream, it runs, or it waits on someone. */
+const inFlight = (item: ToolInternals) => !item.result || item.isPartial;
+
+/** The thought streaming now, as a round that tells it reads it. */
+export interface LiveThought {
+    readonly since: number;
+    readonly title?: string;
+}
+/** A notice's activity, and whether its full box is open. */
+interface Heard {
+    readonly activity: LuneActivity;
+    readonly open: boolean;
+}
+/** A round's call or notice as its ledger tells it, and whether it is still under way. */
+interface Told {
+    readonly call: LedgerCall;
+    readonly live: boolean;
+    readonly notice?: Component;
+}
+/** What a narrative round reads off the turn it sits in. */
+export interface TurnState {
+    /** Whether the agent is working through a turn. */
+    running(): boolean;
+    thought(): LiveThought | undefined;
+}
+const IDLE: TurnState = { running: () => false, thought: () => undefined };
 
 export function walkTranscript(
     root: TranscriptTui | Component | undefined,
@@ -132,6 +249,10 @@ export function installTranscriptGroups(
     getTui: () => TranscriptTui | undefined,
     hover: HoverState,
     expansion: ExpansionState,
+    spine: SpineTracker = new SpineTracker(),
+    activity: ToolActivity = new ToolActivity(),
+    turn: TurnState = IDLE,
+    skills: SkillCatalog = new SkillCatalog(() => []),
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -143,9 +264,165 @@ export function installTranscriptGroups(
         clear: prototype.clear,
     };
     const previousGroups = new WeakMap<Component, ToolGroup>();
+    /** The round each message comes right before, as the calls were last grouped. */
+    const leading = new WeakMap<Component, ToolGroup>();
+    // A collapsed narrative round never renders its cards, so it times the call it waits on.
+    const started = new WeakMap<ToolInternals, number>();
+    const startedAt = (item: ToolInternals) => {
+        const at = cardStart(item) ?? started.get(item) ?? Date.now();
+        started.set(item, at);
+        return at;
+    };
+    const animation = new ThinkingAnimation();
     let active = true;
     let rebuilding = false;
+    /** The round that tells each notice among its own rows. */
+    const tellers = new WeakMap<Component, ToolGroup>();
+    /** What each call and subject goes by, so a later notice can name what a call started. */
+    const names = new Map<string, string>();
+    const nameOf = (id: string) => names.get(id);
+    /** Subject states that notice records reported, by notice, to settle the calls that named them. */
+    const reports = new Map<Component, readonly LuneToolSubject[]>();
+    let reportVersion = 0;
+    const noteReport = (component: Component, record: LuneRecord) => {
+        const subjects = Array.isArray(record?.subjects)
+            ? record.subjects.filter(
+                  (subject): subject is LuneToolSubject =>
+                      !!subject && typeof subject.id === "string" && subject.id.length > 0,
+              )
+            : [];
+        const known = reports.get(component);
+        if (
+            known &&
+            known.length === subjects.length &&
+            subjects.every(
+                (subject, index) =>
+                    known[index] === subject ||
+                    (known[index]!.id === subject.id &&
+                        known[index]!.label === subject.label &&
+                        known[index]!.status === subject.status &&
+                        known[index]!.detail === subject.detail),
+            )
+        )
+            return;
+        if (subjects.length) reports.set(component, subjects);
+        else reports.delete(component);
+        reportVersion++;
+    };
+    const reportedSubject = (id: string) => {
+        let found: LuneToolSubject | undefined;
+        for (const subjects of reports.values())
+            for (const subject of subjects) if (subject.id === id) found = subject;
+        return found;
+    };
+    // What drew nothing for the asking has no activity to tell; Pi rebuilds it when that changes.
+    const mute = new WeakSet<Component>();
+    /** The voice each surface answered with, and those that turned out to draw nothing at all. */
+    const voices = new WeakMap<Component, LuneVoice>();
+    const blank = new WeakSet<Component>();
+    /** The activity a notice would tell on the spine, if the extension says how to tell it. */
+    const hear = (component: Component): Heard | undefined => {
+        if (!(component instanceof CustomMessageComponent) || !narrative()) return undefined;
+        const surface = component.children.at(-1);
+        if (!surface || mute.has(surface)) return undefined;
+        let heard: Heard | undefined;
+        let record: LuneRecord | undefined;
+        const slot: SpineSlot = {
+            lead: "",
+            continued: true,
+            seated: false,
+            ask: (activity, open) => {
+                if (activity.told) heard = { activity, open };
+            },
+            hear: (voice) => voices.set(surface, voice),
+            report: (value) => {
+                record = value;
+            },
+        };
+        const drawn = withSpineSlot(slot, () => surface.render(1));
+        if (record) noteReport(component, record);
+        if (heard) return heard;
+        mute.add(surface);
+        if (!drawn.length && !voices.has(surface)) blank.add(surface);
+        return undefined;
+    };
+    /** What asking a notice found out about the surface it draws now. */
+    const asked = <T>(component: Component, read: (surface: Component) => T): T | undefined => {
+        if (!(component instanceof CustomMessageComponent) || !narrative()) return undefined;
+        hear(component);
+        const surface = component.children.at(-1);
+        return surface && read(surface);
+    };
+    const noticeVoice = (component: Component) =>
+        asked(component, (surface) => voices.get(surface));
+    /** Whether a notice leaves its words to a call that already told them. */
+    const silent = (component: Component) =>
+        asked(component, (surface) => blank.has(surface)) === true;
+    const headingOf = (item: ToolInternals, presenter: LuneToolPresenter | undefined) =>
+        presentToolHeading(context.ui.theme, presenter, {
+            toolName: item.toolName,
+            toolCallId: item.toolCallId,
+            args: item.args,
+            cwd: context.cwd,
+            isPartial: !item.result || item.isPartial,
+            isError: !!item.result?.isError,
+            result: item.result,
+        });
+    /** The voice a finished call speaks with, kept by its result: every turn is followed by it. */
+    const spoken = new WeakMap<object, { presenter: LuneToolPresenter; voice?: LuneVoice }>();
+    const callVoice = (item: ToolInternals): LuneVoice | undefined => {
+        const { result } = item;
+        const presenter = lookupToolPresenter(item.toolName);
+        if (!narrative() || !presenter || !result || item.isPartial || result.isError)
+            return undefined;
+        const known = spoken.get(result);
+        if (known?.presenter === presenter) return known.voice;
+        const voice = headingOf(item, presenter)?.voice;
+        spoken.set(result, { presenter, voice });
+        return voice;
+    };
+    /** The call of a round, or of a card by itself, that spoke last. */
+    const lastCall = (component: Component): ToolInternals | undefined => {
+        const last = component instanceof ToolGroup ? component.children.at(-1) : component;
+        return last && groupable(last) ? tool(last) : undefined;
+    };
+    const lastVoice = (component: Component) => {
+        const call = lastCall(component);
+        return call && callVoice(call);
+    };
+    spine.voiceOf = (component) => noticeVoice(component) ?? lastVoice(component);
+    spine.tells = (component) => !!hear(component);
+    /**
+     * Where the work ends that a call's voice closed: the call's round and the messages it runs
+     * through. Undefined when the voice closed nothing, or the run went on after it.
+     */
+    const closedBy = (siblings: readonly Component[], at: number) => {
+        const round = siblings[at]!;
+        if (lastVoice(round)?.place !== "closes") return undefined;
+        const own = round instanceof ToolGroup ? round.before(round.children.at(-1)!) : undefined;
+        let end = at;
+        for (let index = at + 1; index < siblings.length; index++) {
+            const next = siblings[index]!;
+            if (own?.has(next)) end = index;
+            else if (next instanceof AssistantMessageComponent || isTool(next) || isToolGroup(next))
+                return undefined;
+            else if (!(next instanceof Spacer) && !silent(next)) return { end, last: false };
+        }
+        return { end, last: true };
+    };
+    /** The components a call's voice closed a turn at. */
+    const turnEnds = (parent: Container) => {
+        const { children } = parent;
+        const ends = new Set<Component>();
+        children.forEach((_, index) => {
+            const closed = closedBy(children, index);
+            if (closed) ends.add(children[closed.end]!);
+        });
+        return (component: Component) => ends.has(component);
+    };
     const forget = (component: Component) => {
+        tellers.delete(component);
+        if (reports.delete(component)) reportVersion++;
         if (component instanceof ToolGroup) {
             groups.delete(component);
             for (const child of component.children) forget(child);
@@ -164,27 +441,56 @@ export function installTranscriptGroups(
         expanded: boolean;
         partial: boolean;
         revision: number | undefined;
+        /** The nested calls' version, which a ledger reads without rendering the card. */
+        nested: number;
+        presenter: LuneToolPresenter | undefined;
+    };
+    type Presentation = {
+        presenter: LuneToolPresenter | undefined;
+        heading?: LuneToolHeadingPresentation;
+        stage: Stage | undefined;
+        status: CallStatus;
     };
     // These groups replace adjacent tool slots, leaving assistant prose and native navigation untouched.
     class ToolGroup extends Container {
+        /** The container the group sits in, which tells whether later messages ran on from it. */
+        host?: Container;
+        /**
+         * Its calls and the messages the round runs through, in the order Pi placed them: grouping
+         * moves those messages after the group, so ungrouping puts them back between the calls.
+         */
+        order: Component[] = [];
         private expanded = false;
         private lastHostExpansion = false;
+        /** A clicked narrative round lists its calls as rows; Pi's own toggle opens their cards. */
+        private listed = false;
         private readonly callList = new CallList();
+        private readonly digest = new Disclosure();
         private readonly childRows: {
             item: ToolInternals;
             row: number;
             height: number;
             width: number;
         }[] = [];
+        /** Where an open round drew its notices, which take their own clicks. */
+        private readonly noticeRows: { notice: Component; row: number; height: number }[] = [];
         private cached?: {
             width: number;
             colors: unknown;
             config: number;
+            reportVersion: number;
+            continued: boolean;
             hover: boolean;
             hoverVersion: number;
             expanded: boolean;
+            listed: boolean;
             frame?: number;
+            thought?: string;
+            /** The rail row a voice right above leaves to the round, and the foot below its own. */
+            above?: string;
+            foot?: string;
             tools: Snapshot[];
+            notices: (Heard | undefined)[];
             lines: string[];
         };
         private get hovered() {
@@ -197,7 +503,14 @@ export function installTranscriptGroups(
             this.cached = undefined;
             if (this.expanded && !tool(component).expanded) tool(component).setExpanded(true);
         }
+        private get open() {
+            return this.expanded || (this.listed && narrative());
+        }
         setExpanded(expanded: boolean) {
+            if (!expanded && this.listed) {
+                this.listed = false;
+                this.cached = undefined;
+            }
             if (
                 this.expanded === expanded &&
                 this.children.every((child) => tool(child).expanded === expanded)
@@ -209,12 +522,54 @@ export function installTranscriptGroups(
             for (const child of this.children)
                 if (tool(child).expanded !== expanded) tool(child).setExpanded(expanded);
         }
+        /** What a click opens: a narrative round lists its calls; other groups open their cards. */
+        reveal(open: boolean) {
+            if (open && narrative()) {
+                if (this.listed) return;
+                this.listed = true;
+                this.cached = undefined;
+            } else this.setExpanded(open);
+        }
         toggle() {
-            expansion.set(this, !this.expanded, (expanded) => this.setExpanded(expanded));
+            expansion.set(this, !this.open, (open) => this.reveal(open));
             getTui()?.requestRender();
         }
         changed() {
             this.cached = undefined;
+        }
+        /** Takes in what Pi placed after the round, up to a call or notice that joins it. */
+        follow(components: readonly Component[]) {
+            for (const component of components) {
+                if (!this.order.includes(component)) this.order.push(component);
+                if (component instanceof CustomMessageComponent) tellers.set(component, this);
+            }
+            this.cached = undefined;
+        }
+        private get notices() {
+            return this.order.filter((component) => tellers.get(component) === this);
+        }
+        /** What the round took in before a call: the calls and messages above it. */
+        before(call: Component): ReadonlySet<Component> {
+            return new Set(this.order.slice(0, this.order.indexOf(call)));
+        }
+        /** The notices that came right after each call. */
+        private noticesByCall() {
+            const after = new Map<Component, Component[]>();
+            let since: Component[] = [];
+            for (const component of this.order)
+                if (membership.get(component) === this) after.set(component, (since = []));
+                else if (tellers.get(component) === this) since.push(component);
+            return after;
+        }
+        /** Whether the round draws this notice; one opened on its own keeps its box below. */
+        shows(notice: Component) {
+            return narrative() && (this.open || !hear(notice)?.open);
+        }
+        /** Draws a notice in its place in an open round, where it takes its own clicks. */
+        private placeNotice(notice: Component, width: number, lead: string, lines: string[]) {
+            const box = drawNotice(notice as Container, width, lead);
+            this.noticeRows.push({ notice, row: lines.length, height: box.length });
+            lines.push(...box);
         }
         /** A group formed around an open card starts open, or the new call would close the card. */
         inheritExpansion(items: readonly ToolInternals[]) {
@@ -254,7 +609,23 @@ export function installTranscriptGroups(
                 });
                 if (handled?.handled) return { ...handled, handled: true as const, target };
             }
-            const hint = this.callList.contains(event);
+            const notice = this.noticeRows.find(
+                (entry) => event.y >= entry.row && event.y < entry.row + entry.height,
+            );
+            if (config.fullscreenMouse && notice) {
+                const handled = notice.notice.handleMouse?.({
+                    ...event,
+                    y: event.y - notice.row,
+                    height: notice.height,
+                });
+                if (handled?.handled) {
+                    // Opening the notice closes what a click opened before it, which is this list.
+                    if (!this.expanded) this.listed = true;
+                    this.cached = undefined;
+                    return { ...handled, handled: true as const, target };
+                }
+            }
+            const hint = this.callList.contains(event) || this.digest.contains(event);
             if (config.fullscreenMouse) {
                 if (event.type === "move")
                     return {
@@ -262,7 +633,7 @@ export function installTranscriptGroups(
                         render: hint ? hover.focus(this) : hover.blur(this),
                         target,
                     };
-                if (event.type === "click" && event.button === "left" && (this.expanded || hint)) {
+                if (event.type === "click" && event.button === "left" && (this.open || hint)) {
                     hover.clear();
                     this.toggle();
                     return { handled: true as const, render: true, target };
@@ -277,18 +648,43 @@ export function installTranscriptGroups(
             const colors = palette.colors;
             const configVersion = configRevision();
             const hovered = this.hovered;
+            const continued = spine.role(this).continued;
+            const narrated = narrative();
+            const listed = narrated && this.listed;
+            const thinking = this.thinking(this.children.map(tool));
+            const thought = thinking
+                ? `${thinkingFrame()}\0${thinking.thought?.title ?? ""}`
+                : undefined;
+            const notices = narrated ? this.notices.map(hear) : [];
+            const above =
+                narrated && this.belowVoice()
+                    ? truncateToWidth(spineRail(palette, spine.gapFade(this)), width, "")
+                    : undefined;
+            const foot = narrated ? this.foot(width) : undefined;
             const cached = this.cached;
             if (
                 cached &&
+                cached.notices.length === notices.length &&
+                cached.notices.every(
+                    (heard, index) =>
+                        heard?.activity === notices[index]?.activity &&
+                        heard?.open === notices[index]?.open,
+                ) &&
                 cached.width === width &&
                 cached.colors === colors &&
                 cached.config === configVersion &&
+                cached.reportVersion === reportVersion &&
+                cached.continued === continued &&
                 cached.hover === hovered &&
                 // Collapsed rows only show this group's hover; any other target would rebuild
                 // every group in the transcript on each pointer move.
-                (!this.expanded || cached.hoverVersion === hover.version) &&
+                (!this.open || cached.hoverVersion === hover.version) &&
                 cached.expanded === this.expanded &&
+                cached.listed === listed &&
                 (cached.frame === undefined || cached.frame === animationFrame()) &&
+                cached.thought === thought &&
+                cached.above === above &&
+                cached.foot === foot &&
                 cached.tools.length === this.children.length &&
                 cached.tools.every((snapshot, index) => {
                     const item = tool(this.children[index]!);
@@ -298,7 +694,9 @@ export function installTranscriptGroups(
                         snapshot.result === item.result &&
                         snapshot.expanded === item.expanded &&
                         snapshot.partial === item.isPartial &&
-                        snapshot.revision === revision(item)
+                        snapshot.revision === revision(item) &&
+                        snapshot.nested === activity.version(item.toolCallId) &&
+                        snapshot.presenter === lookupToolPresenter(item.toolName)
                     );
                 })
             )
@@ -309,119 +707,869 @@ export function installTranscriptGroups(
                 this.expanded = hostExpansion;
                 this.lastHostExpansion = hostExpansion;
             }
-            const statuses = tools.map((item) =>
-                callStatus(!item.result || item.isPartial, !!item.result?.isError),
-            );
+            const presentations = tools.map((item) => this.present(item));
+            const headerStage = uniformStage(presentations.map(({ stage }) => stage)) ?? null;
+            const statuses = presentations.map(({ status }) => status);
             const pending = statuses.includes("running");
             const names = new Set(tools.map((item) => item.toolName));
             const label = names.size === 1 ? tools[0]!.toolName : "tools";
             this.callList.reset();
+            this.digest.reset();
             this.childRows.length = 0;
-            const lines = [
-                this.callList.renderHeader(
-                    palette,
-                    width,
-                    label,
-                    statuses,
-                    this.expanded,
-                    hovered,
-                    " ",
-                ),
-            ];
+            this.noticeRows.length = 0;
+            const lead = continued ? spineRail(palette) : spineStart(palette);
+            const rail = spineRail(palette);
+            const safeWidth = Math.max(1, width - 1);
+            const boxWidth = Math.max(1, width - SPINE_GUTTER);
+            const inner = Math.max(1, boxWidth - 3);
             const active = tools.findLastIndex(
                 (item, index) => item.executionStarted && statuses[index] === "running",
             );
             const current =
                 active >= 0 ? active : tools.findLastIndex((item) => item.executionStarted);
-            const start = this.callList.previewStart(tools.length, this.expanded, pending, current);
-            const shown = tools.slice(
-                start,
-                start + this.callList.previewCount(tools.length, this.expanded),
-            );
+            // A narrative round tells its calls as ledger rows until Pi's own toggle opens them.
+            const ledger = narrated && !this.expanded;
+            const lines = ledger
+                ? this.ledger(width, lead, tools, presentations, thinking, above)
+                : [
+                      ...(above === undefined ? [] : [above]),
+                      narrated
+                          ? truncateToWidth(
+                                this.digestHeader(
+                                    lead,
+                                    { boxWidth, inner },
+                                    tools,
+                                    presentations,
+                                    active,
+                                ),
+                                width,
+                                "",
+                            )
+                          : this.expanded
+                            ? truncateToWidth(
+                                  `${lead}${framedRow(
+                                      palette,
+                                      this.callList.renderHeader(
+                                          palette,
+                                          inner,
+                                          label,
+                                          statuses,
+                                          true,
+                                          false,
+                                          "",
+                                          undefined,
+                                          "right",
+                                          headerStage,
+                                      ),
+                                      boxWidth,
+                                  )}`,
+                                  width,
+                                  "",
+                              )
+                            : this.callList.renderHeader(
+                                  palette,
+                                  safeWidth,
+                                  label,
+                                  statuses,
+                                  false,
+                                  hovered,
+                                  lead,
+                                  undefined,
+                                  "right",
+                                  headerStage,
+                              ),
+                  ];
+            // An open narrative round shows every card; the ledger already told the rest.
+            const start =
+                ledger || narrated
+                    ? 0
+                    : this.callList.previewStart(tools.length, this.expanded, pending, current);
+            const shown = ledger
+                ? []
+                : tools.slice(
+                      start,
+                      narrated
+                          ? tools.length
+                          : start + this.callList.previewCount(tools.length, this.expanded),
+                  );
+            const reports = narrated && this.expanded ? this.noticesByCall() : undefined;
             for (const [index, item] of shown.entries()) {
                 const fork = branch(palette, index === shown.length - 1);
                 if (this.expanded) {
-                    const rows = item.render(Math.max(1, width - CHILD_INDENT));
+                    const childWidth = Math.max(1, inner - 2);
+                    const rows = item.render(childWidth);
                     this.childRows.push({
                         item,
                         row: lines.length,
                         height: rows.length,
-                        width: Math.max(1, width - CHILD_INDENT),
+                        width: childWidth,
                     });
                     // Pi leads each tool with a spacer row; the branch belongs on its heading.
                     const anchor = Math.max(
                         0,
-                        rows.findIndex((row) => stripTerminalSequencesPreservingLayout(row).trim()),
+                        rows.findIndex((row) => stripTerminalSequences(row).trim()),
                     );
                     lines.push(
                         ...rows.map((row, rowIndex) =>
                             truncateToWidth(
-                                `   ${rowIndex === anchor ? fork : " "}${row}`,
+                                `${rail}${framedRow(
+                                    palette,
+                                    rowIndex < anchor
+                                        ? ""
+                                        : `${rowIndex === anchor ? fork : " "} ${row}`,
+                                    boxWidth,
+                                )}`,
                                 width,
                                 "",
                             ),
                         ),
                     );
+                    for (const notice of reports?.get(this.children[start + index]!) ?? [])
+                        this.placeNotice(notice, width, rail, lines);
                     continue;
                 }
                 // A collapsed call is one row without live output: rows that grow while a tool
                 // runs and go when it settles move the bottom-pinned transcript twice.
+                const { heading, stage, status } = presentations[start + index]!;
+                const summary = heading?.summary;
+                const detail = heading?.detail;
                 const diff =
-                    !item.isPartial && !item.result?.isError
+                    detail === undefined && !item.isPartial && !item.result?.isError
                         ? richDiffSummary(palette, item.toolName, item.args, item.result?.details)
-                        : "";
+                        : undefined;
                 lines.push(
                     truncateToWidth(
                         renderToolLine(
                             palette,
-                            width,
+                            safeWidth,
                             {
                                 name: item.toolName,
-                                summary: toolSummary(item.toolName, item.args, context.cwd),
-                                href: toolHref(item.toolName, item.args, context.cwd),
-                                status: statuses[start + index]!,
+                                stage,
+                                summary:
+                                    summary ?? toolSummary(item.toolName, item.args, context.cwd),
+                                href:
+                                    summary === undefined
+                                        ? toolHref(item.toolName, item.args, context.cwd)
+                                        : undefined,
+                                status,
                                 durationMs: item.result?.durationMs,
-                                detail: diff,
+                                detail: (detail ?? diff) || undefined,
                             },
-                            `   ${fork} `,
+                            `${rail}  ${fork} `,
+                            detail ? "right" : "inline",
                         ),
-                        width,
+                        safeWidth,
                         "…",
                     ),
                 );
             }
-            lines.push(
-                ...this.callList.renderOverflow(
-                    palette,
-                    width,
-                    lines.length,
-                    tools.length,
-                    this.expanded,
-                    hovered,
-                    "   ",
-                ),
-            );
+            if (!ledger && !narrated)
+                lines.push(
+                    ...this.callList.renderOverflow(
+                        palette,
+                        safeWidth,
+                        lines.length,
+                        tools.length,
+                        this.expanded,
+                        hovered,
+                        `${rail}  `,
+                    ),
+                );
+            if (foot !== undefined) lines.push(foot);
             this.cached = {
                 width,
                 colors,
                 config: configVersion,
+                reportVersion,
+                continued,
                 hover: hovered,
                 hoverVersion: hover.version,
                 expanded: this.expanded,
-                frame: pending ? animationFrame() : undefined,
-                tools: tools.map((item) => ({
+                listed,
+                frame:
+                    pending ||
+                    notices.some((heard) =>
+                        heard?.activity.entries.some(({ status }) => isLive(status)),
+                    )
+                        ? animationFrame()
+                        : undefined,
+                thought,
+                above,
+                foot,
+                tools: tools.map((item, index) => ({
                     item,
                     args: item.args,
                     result: item.result,
                     expanded: item.expanded,
                     partial: item.isPartial,
                     revision: revision(item),
+                    nested: activity.version(item.toolCallId),
+                    presenter: presentations[index]?.presenter,
                 })),
+                notices,
                 lines,
             };
             return lines;
         }
+        private present(item: ToolInternals): Presentation {
+            const presenter = lookupToolPresenter(item.toolName);
+            const heading = headingOf(item, presenter);
+            return {
+                presenter,
+                heading,
+                stage: heading?.stage ?? toolStage(item.toolName),
+                status: heading?.status ?? callStatus(inFlight(item), !!item.result?.isError),
+            };
+        }
+        /** The round's calls and notices, for what tells the whole turn. */
+        calls(): Told[] {
+            const tools = this.children.map(tool);
+            return this.told(
+                tools,
+                tools.map((item) => this.present(item)),
+            );
+        }
+        /**
+         * The framed digest row an open narrative round leads with. While a call runs, the moon
+         * leads and the round names that call.
+         */
+        private digestHeader(
+            lead: string,
+            frame: { boxWidth: number; inner: number },
+            tools: readonly ToolInternals[],
+            presentations: readonly Presentation[],
+            active: number,
+        ): string {
+            const palette = context.ui.theme;
+            const { boxWidth, inner } = frame;
+            const statuses = presentations.map(({ status }) => status);
+            const live = active >= 0 ? active : statuses.lastIndexOf("running");
+            const waitingOn = tools[live];
+            const summary = waitingOn
+                ? (presentations[live]!.heading?.summary ??
+                  toolSummary(waitingOn.toolName, waitingOn.args, context.cwd))
+                : undefined;
+            const mark = live >= 0 ? `${statusMark("running", palette)} ` : "";
+            const calls = tools.map((item, index) => ({
+                name: item.toolName,
+                status: statuses[index]!,
+            }));
+            const current = summary && fitSummary(summary, inner, labelClip());
+            const room = leadRoom(inner, SHOW_LESS) - visibleWidth(mark);
+            return `${lead}${framedRow(
+                palette,
+                openHint(
+                    palette,
+                    inner,
+                    `${mark}${digestLine(palette, calls, current, room)}`,
+                    SHOW_LESS,
+                    "right",
+                ),
+                boxWidth,
+            )}`;
+        }
+        /**
+         * The round as ledger rows on the spine, one per kind of call, such as
+         * ` ● Read 3 files  a, b, c`. `[+] more` lists each call and notice in the order it came.
+         */
+        private ledger(
+            width: number,
+            lead: string,
+            tools: readonly ToolInternals[],
+            presentations: readonly Presentation[],
+            thinking: { thought?: LiveThought } | undefined,
+            above: string | undefined,
+        ): string[] {
+            const palette = context.ui.theme;
+            const rail = spineRail(palette);
+            const safeWidth = Math.max(1, width - 1);
+            const told = this.told(tools, presentations);
+            // Settled calls only add to rows, and a stretch's one live row stays while calls and
+            // thoughts take turns in it, so a streaming turn never shrinks under the reader.
+            const settled = told.filter(({ live }) => !live);
+            const rows: ({ row: LedgerRow; notice?: Component } | { voice: LuneVoice })[] = [];
+            // A voice keeps its place: the calls before it and those after are told apart.
+            let stretch: LedgerCall[] = [];
+            const tellStretch = () => {
+                rows.push(...ledgerRows(stretch).map((row) => ({ row })));
+                stretch = [];
+            };
+            for (const { call, notice } of settled) {
+                if (call.voice) {
+                    tellStretch();
+                    rows.push({ voice: call.voice });
+                } else if (this.listed) rows.push({ row: callRow(call), notice });
+                else stretch.push(call);
+            }
+            tellStretch();
+            const hint = this.listed
+                ? SHOW_LESS
+                : settled.length > rows.length || settled.some(({ notice }) => notice)
+                  ? SHOW_MORE
+                  : "";
+            // Every row leaves the hint's column free, so outcomes line up down the stretch.
+            const rowWidth = Math.max(1, hint ? leadRoom(safeWidth, hint) : safeWidth);
+            const lines: string[] = above === undefined ? [] : [above];
+            const drawn = new Set<Component>();
+            type Step =
+                | { kind: "notice"; notice: Component }
+                | { kind: "row"; row: LedgerRow; width: number }
+                | { kind: "voice"; voice: LuneVoice }
+                | { kind: "thought" };
+            const steps: Step[] = [];
+            for (const told of rows) {
+                if ("voice" in told) {
+                    steps.push({ kind: "voice", voice: told.voice });
+                    continue;
+                }
+                const { row, notice } = told;
+                if (notice) {
+                    // One notice can report on several subjects, and draws them all.
+                    if (drawn.has(notice)) continue;
+                    drawn.add(notice);
+                    steps.push({ kind: "notice", notice });
+                } else steps.push({ kind: "row", row, width: rowWidth });
+            }
+            const now = liveRow(told.filter(({ live }) => live).map(({ call }) => call));
+            const thought = thinking?.thought;
+            if (now) steps.push({ kind: "row", row: now, width: safeWidth });
+            else if (thinking) steps.push({ kind: "thought" });
+            const { continued, asked } = spine.role(this);
+            let started = false;
+            // The first row told has the hint that opens the round.
+            let hinted = false;
+            const place = () => ({
+                opens: !continued && !asked && !started,
+                listed: this.listed,
+            });
+            const isSkill = (step: Step | undefined) =>
+                step?.kind === "row" && isSkillRow(step.row);
+            const pad = (row: LedgerRow, opens: boolean) =>
+                lines.push(skillPad(palette, row, width, opens));
+            // Rail rows set a voice off from the steps around it, unless its words end the round.
+            const gap = (fade?: number) =>
+                lines.push(truncateToWidth(spineRail(palette, fade), width, ""));
+            steps.forEach((step, index) => {
+                const skill = isSkill(step);
+                const opens = !continued && !asked && !started;
+                if (step.kind === "voice") {
+                    const { voice } = step;
+                    if (opens) lines.push("");
+                    // A voice right before this one already left its row below it.
+                    else if (steps[index - 1]?.kind !== "voice" && (started || !this.belowGap()))
+                        gap(voice.quiet ? undefined : BRANCH_FADE);
+                    lines.push(
+                        ...voiceRows(palette, width, voice, {
+                            lead: opens ? SPINE_OPENS : SPINE_JOINS,
+                            rail: true,
+                        }),
+                    );
+                    started = true;
+                    if (steps[index + 1]) gap();
+                    return;
+                }
+                if (skill && !isSkill(steps[index - 1]) && step.kind === "row")
+                    pad(step.row, opens);
+                if (step.kind === "notice") {
+                    this.placeNotice(step.notice, width, started ? rail : lead, lines);
+                    started = true;
+                    hinted = true;
+                    return;
+                }
+                if (step.kind === "thought") {
+                    lines.push(
+                        liveThoughtRow(
+                            palette,
+                            animation,
+                            {
+                                title: thought?.title,
+                                elapsedMs: thought && Date.now() - thought.since,
+                            },
+                            safeWidth,
+                        ),
+                    );
+                    started = true;
+                    return;
+                }
+                const line = ledgerLine(palette, step.row, step.width, place());
+                const first = !hinted;
+                hinted = true;
+                lines.push(
+                    first && hint
+                        ? this.listed
+                            ? openHint(palette, safeWidth, line, hint, "right")
+                            : this.digest.render(
+                                  palette,
+                                  safeWidth,
+                                  lines.length,
+                                  this.hovered,
+                                  line,
+                                  hint,
+                                  "right",
+                              )
+                        : line,
+                );
+                started = true;
+                if (skill && !isSkill(steps[index + 1])) pad(step.row, false);
+            });
+            return lines.map((line) => truncateToWidth(line, width, ""));
+        }
+        /** Whether a voice stands right above the round, which owes it a rail row as a message does. */
+        private belowVoice() {
+            const { asked } = spine.role(this);
+            return !!asked && !!noticeVoice(asked);
+        }
+        /** Whether the row above the round is a gap: its own below a voice, or the one prose leaves. */
+        private belowGap() {
+            if (this.belowVoice()) return true;
+            const place = siblingsOf(this);
+            const above = place?.siblings[place.at - 1];
+            if (!(above instanceof AssistantMessageComponent)) return false;
+            const { lastMessage } = above as unknown as { lastMessage?: AssistantMessage };
+            return !wordless(lastMessage);
+        }
+        /** The row that ends the spine below the voice that closed the round's work. */
+        private foot(width: number): string | undefined {
+            const place = siblingsOf(this);
+            const closed = place && closedBy(place.siblings, place.at);
+            if (!closed || (closed.last && turn.running())) return undefined;
+            const work = workOf(this, place.siblings, place.at, closed.end + 1);
+            return work && voiceFoot(work, width);
+        }
+        /** The round's calls and notices in the order they came, a composite's calls as its own. */
+        private told(
+            tools: readonly ToolInternals[],
+            presentations: readonly Presentation[],
+        ): Told[] {
+            const at = new Map<unknown, number>(tools.map((item, index) => [item, index]));
+            const told = this.order.flatMap((component): Told[] => {
+                const index = at.get(component);
+                if (index !== undefined) return this.toldCall(tools[index]!, presentations[index]!);
+                const heard = tellers.get(component) === this ? hear(component) : undefined;
+                if (!heard) return [];
+                return activityCalls(context.ui.theme, heard.activity, nameOf).map((call) => ({
+                    call,
+                    live: false,
+                    notice: component,
+                }));
+            });
+            // A saved script keeps neither a clipped call's mode nor its result, so only the
+            // notice tells that the call started a shell.
+            const reported = new Set(
+                told.flatMap(({ call, notice }) =>
+                    notice ? (call.subjects ?? []).map(({ id }) => id) : [],
+                ),
+            );
+            for (const { call, notice } of told)
+                if (!notice && !call.subjects && call.id && reported.has(call.id)) {
+                    call.background = true;
+                    call.subjects = [{ id: call.id, label: nameOf(call.id) }];
+                }
+            return told;
+        }
+        private toldCall(item: ToolInternals, { heading, stage, status }: Presentation): Told[] {
+            const flying = inFlight(item);
+            const own = tellCall(item.toolName, item.args, heading, {
+                id: item.toolCallId,
+                status,
+                stage,
+                background: inBackground(item.args, item.result?.details),
+                elapsedMs:
+                    status === "running" && item.executionStarted
+                        ? Date.now() - startedAt(item)
+                        : undefined,
+            });
+            own.voice = callVoice(item);
+            const nested = this.nested(item).map((call) => ({
+                call,
+                live: flying && isLive(call.status),
+            }));
+            if (!nested.length) return [{ call: own, live: flying }];
+            // A script between the calls it makes is still what runs.
+            return flying && !nested.some(({ live }) => live)
+                ? [...nested, { call: own, live: true }]
+                : nested;
+        }
+        /**
+         * While the round is its turn's newest stretch and no call of it is under way, its last
+         * row tells the turn thinking, so the row a settled call leaves waits for the next call.
+         */
+        private thinking(tools: readonly ToolInternals[]): { thought?: LiveThought } | undefined {
+            if (!this.telling(tools)) return undefined;
+            // Work a voice closed goes on only with a message below it, which tells its own.
+            const place = siblingsOf(this);
+            if (place && closedBy(place.siblings, place.at)) return undefined;
+            const thought = turn.thought();
+            if (!thought && !turn.running()) return undefined;
+            return this.runsOn() ? { thought } : undefined;
+        }
+        /** A round tells the turn's thinking only as ledger rows, with none of its calls under way. */
+        private telling(tools: readonly ToolInternals[]) {
+            return narrative() && !this.expanded && !tools.some(inFlight);
+        }
+        /**
+         * Whether everything after the round is a message it runs through, and, given one, whether
+         * that message is among them.
+         */
+        private runsOn(message?: Component): boolean {
+            const siblings = this.host?.children ?? [];
+            let found = !message;
+            for (let index = siblings.length - 1; index >= 0; index--) {
+                const sibling = siblings[index]!;
+                if (sibling === this) return found;
+                if (!passable(sibling)) return false;
+                if (sibling === message) found = true;
+            }
+            return false;
+        }
+        /** Whether the round tells this message's live thought as its last row. */
+        tells(message: Component) {
+            return this.telling(this.children.map(tool)) && this.runsOn(message);
+        }
+        /** The calls a composite such as codemode ran, each told as a call of its own. */
+        private nested(item: ToolInternals): LedgerCall[] {
+            const partial = !item.result || item.isPartial;
+            const calls = nestedCalls(
+                item.args,
+                item.result?.details,
+                activity.children(item.toolCallId),
+                partial,
+                !!item.result?.isError,
+            );
+            return calls.map((call) => {
+                const args = nestedArgs(call);
+                const heading =
+                    args &&
+                    presentToolHeading(context.ui.theme, lookupToolPresenter(baseName(call.name)), {
+                        toolName: baseName(call.name),
+                        toolCallId: call.id,
+                        args,
+                        cwd: context.cwd,
+                        isPartial: call.status === "running",
+                        isError: call.status === "failed",
+                        result: call.result,
+                    });
+                return tellCall(call.name, args, heading && { ...heading, detail: undefined }, {
+                    id: call.id,
+                    status: call.status,
+                    fallback: nestedSummary(call, context.cwd),
+                    background: inBackground(args, call.result?.details),
+                    elapsedMs:
+                        call.status === "running" && call.startedAt !== undefined
+                            ? Date.now() - call.startedAt
+                            : undefined,
+                });
+            });
+        }
     }
+    /** A call as a ledger tells it, by its owner's heading where it has one. */
+    const tellCall = (
+        name: string,
+        args: Record<string, unknown> | undefined,
+        heading: LuneToolHeadingPresentation | undefined,
+        call: Pick<LedgerCall, "id" | "status" | "stage" | "background" | "elapsedMs"> & {
+            fallback?: string;
+        },
+    ): LedgerCall => {
+        const { fallback, ...rest } = call;
+        const own = fallback ?? (args ? toolSummary(name, args, context.cwd) : "");
+        const brief = args && toolBrief(name, args, context.cwd);
+        if (call.id && (brief || own)) names.set(call.id, brief || own);
+        for (const { id, label } of heading?.subjects ?? []) if (label) names.set(id, label);
+        const skill = args && skills.called(name, args, context.cwd);
+        const written = skill?.name ?? heading?.summary;
+        const subjects = heading?.subjects?.map((subject) => {
+            const reported = reportedSubject(subject.id);
+            const merged = reported
+                ? {
+                      ...subject,
+                      ...reported,
+                      status: reported.status ?? subject.status,
+                      detail: reported.detail,
+                  }
+                : subject;
+            return {
+                ...merged,
+                label: subject.label ?? reported?.label ?? nameOf(subject.id),
+            };
+        });
+        const told: LedgerCall = {
+            ...rest,
+            name,
+            phrase: skill ? SKILLS : heading?.told && toldPhrase(heading.told),
+            about: skill?.description,
+            stage: call.stage ?? heading?.stage,
+            summary: written ?? own,
+            // A summary its owner wrote is already the name to tell the call by.
+            brief: written === undefined ? brief : undefined,
+            detail: heading?.detail || undefined,
+            subjects,
+        };
+        // A waiting call whose subjects all settled, such as a question answered by a later
+        // record, reads as settled instead of waiting on an answer that already came.
+        if (
+            subjects?.length &&
+            isLive(told.status) &&
+            subjects.every(({ status }) => status !== undefined && !isLive(status))
+        ) {
+            told.status = subjects.some(({ status }) => status === "failed") ? "failed" : "done";
+        }
+        return told;
+    };
+    const isToolGroup = (component: Component) => component instanceof ToolGroup;
+    const inRound = (component: Component) => isToolGroup(component) || groupable(component);
+    /**
+     * A narrative round runs on through a message that only thinks and calls tools, so one digest
+     * tells the stretch; a message whose thought heads the turn keeps its calls after it.
+     */
+    const crossable = (component: Component) => {
+        if (!narrative() || !(component instanceof AssistantMessageComponent)) return false;
+        const message = (component as unknown as { lastMessage?: AssistantMessage }).lastMessage;
+        if (!wordless(message)) return false;
+        return (
+            !message ||
+            carryLead(component, message, spine.lead(component))?.assistant !== component
+        );
+    };
+    /** Whether a notice starts the next stretch, as the last call before it closed the work. */
+    const startsAnew = (call: Component, notice: Component) =>
+        lastVoice(call)?.place === "closes" && !!hear(notice);
+    /** What a round runs on past: a message that says nothing, or a notice the round tells. */
+    const passable = (component: Component) =>
+        crossable(component) || !!hear(component) || silent(component);
+    // Pi's self-rendered ToolExecutionComponent hardcodes a leading `""` spacer row instead of
+    // rendering `children[0]`; bridge that blank line with the vertical rail inside a continuing turn.
+    // A narrative card sits on its turn's spine like a ledger row, so it drops that row instead.
+    const toolPrototype = ToolExecutionComponent.prototype;
+    const originalToolRender = toolPrototype.render;
+    const originalToolMouse = toolPrototype.handleMouse;
+    const lifted = new WeakSet<Component>();
+    const bridgedToolRender = function (
+        this: ToolExecutionComponent,
+        width: number,
+    ): readonly string[] {
+        const lines = originalToolRender.call(this, width);
+        const bridges =
+            active &&
+            owned(this) &&
+            !membership.has(this) &&
+            spine.role(this).continued &&
+            lines.length > 1 &&
+            lines[0] === "";
+        const { asked } = spine.role(this);
+        const belowVoice = !!asked && !!spine.voiceOf(asked);
+        if (bridges && narrative() && !belowVoice) {
+            lifted.add(this);
+            return lines.slice(1);
+        }
+        lifted.delete(this);
+        if (bridges) {
+            const bridged = [...lines];
+            bridged[0] = truncateToWidth(
+                spineRail(context.ui.theme, spine.gapFade(this)),
+                width,
+                "",
+            );
+            return bridged;
+        }
+        return lines;
+    };
+    // Pi reads a row as one below where a lifted card drew it.
+    const liftedToolMouse = function (this: ToolExecutionComponent, event: TuiMouseEvent) {
+        return originalToolMouse.call(
+            this,
+            lifted.has(this) ? { ...event, y: event.y + 1 } : event,
+        );
+    };
+    toolPrototype.render = bridgedToolRender;
+    toolPrototype.handleMouse = liftedToolMouse;
+    /** The siblings around a component, as the turns were last followed. */
+    const siblingsOf = (component: Component) => {
+        const place = spine.place(component);
+        if (!place) return undefined;
+        const siblings = place.parent.children;
+        const at = siblings[place.index] === component ? place.index : siblings.indexOf(component);
+        return at < 0 ? undefined : { siblings, at };
+    };
+    /** The file a change writes, as its heading names it, once its path has streamed. */
+    const changeTarget = (item: ToolInternals) =>
+        typeof (item.args.path ?? item.args.file_path) === "string"
+            ? toolSummary(item.toolName, item.args, context.cwd)
+            : "";
+    /** A narrative change's own card, told on the spine rather than in a round. */
+    const changeCard = (component: Component | undefined) =>
+        !!component &&
+        narrative() &&
+        owned(component) &&
+        !membership.has(component) &&
+        isFileEdit(tool(component).toolName);
+    /**
+     * The change on either side of this one that tells the same call under one heading with it,
+     * past only messages a round runs through.
+     */
+    const runNeighbor = (component: Component, step: typeof BEFORE | typeof AFTER) => {
+        const place = siblingsOf(component);
+        if (!place) return undefined;
+        let at = place.at + step;
+        while (at >= 0 && at < place.siblings.length && crossable(place.siblings[at]!)) at += step;
+        const neighbor = place.siblings[at];
+        return neighbor &&
+            changeCard(neighbor) &&
+            tool(neighbor).toolName === tool(component).toolName
+            ? neighbor
+            : undefined;
+    };
+    // A notice a narrative transcript tells on its spine sits inside its turn, so the row Pi leaves
+    // above every custom message would break the rail. Pi renders that row from `children[0]`.
+    const noticePrototype = CustomMessageComponent.prototype as unknown as Container;
+    const ownNoticeRender = Object.hasOwn(noticePrototype, "render")
+        ? noticePrototype.render
+        : undefined;
+    const baseNoticeRender = ownNoticeRender ?? Object.getPrototypeOf(noticePrototype).render;
+    const seats = new WeakSet<Component>();
+    /** Whether a notice stands on the rail of the turn it came in. */
+    const seatedInside = (notice: Component) =>
+        noticeVoice(notice)?.place === "opens" ? spine.joins(notice) : spine.role(notice).continued;
+    /** Whether a notice woke the agent again, below the reply its turn had ended with. */
+    const resumes = (notice: Component) => !!spine.role(notice).resumes;
+    /** The row that ends the spine below a voice, with what the work above it came to. */
+    const voiceFoot = (work: TurnWork, width: number) => {
+        const palette = context.ui.theme;
+        const room = Math.max(0, width - 1 - SPINE_GUTTER);
+        return truncateToWidth(`${spineEnd(palette)}${turnTrace(palette, work, room)}`, width, "");
+    };
+    /** Where the voice of a notice stands; one that closes no work ends the spine by itself. */
+    const voiceSeat = (
+        notice: Component,
+        { place }: LuneVoice,
+        continued: boolean,
+        width: number,
+    ): VoiceSeat => {
+        const lead = continued ? SPINE_JOINS : SPINE_OPENS;
+        const drew = (rows: number) => spine.drew(notice, rows);
+        if (place !== "closes" || !continued)
+            return { lead, rail: continued || place === "opens" || spine.runsOn(notice), drew };
+        const at = siblingsOf(notice);
+        const work = at && workOf(notice, at.siblings, at.at, at.at);
+        return work
+            ? { lead, rail: true, foot: voiceFoot(work, width) }
+            : { lead: SPINE_CLOSES, rail: false };
+    };
+    /** Draws a notice after `lead`; one that seats itself inside a turn drops Pi's gap above it. */
+    const drawNotice = (notice: Container, width: number, lead: string): string[] => {
+        if (silent(notice)) return [];
+        const voice = noticeVoice(notice);
+        const continued = seatedInside(notice);
+        if (notice.children[0] instanceof Spacer) {
+            // A blank row like Pi's spacer, until the notice seats itself inside a turn.
+            const gap = new SpineConnector(
+                () => context.ui.theme,
+                () =>
+                    active && seatedInside(notice) && (noticeVoice(notice) || resumes(notice))
+                        ? "rail"
+                        : "blank",
+            );
+            gap.collapse = () =>
+                active &&
+                narrative() &&
+                seats.has(notice) &&
+                seatedInside(notice) &&
+                !noticeVoice(notice) &&
+                !resumes(notice);
+            gap.fade = () => {
+                const voice = noticeVoice(notice);
+                return voice && !voice.quiet ? BRANCH_FADE : undefined;
+            };
+            notice.children[0] = gap;
+        }
+        const seat = voice && voiceSeat(notice, voice, continued, width);
+        const opens = !continued && spine.runsOn(notice);
+        if (opens) spine.drew(notice, 1);
+        const draw = () => {
+            const slot: SpineSlot = {
+                lead,
+                continued: continued || opens,
+                opens,
+                seated: false,
+                nameOf,
+                voice: seat,
+            };
+            const lines: string[] = withSpineSlot(slot, () => baseNoticeRender.call(notice, width));
+            return { slot, lines };
+        };
+        const first = draw();
+        if (first.slot.seated === seats.has(notice)) return first.lines;
+        if (first.slot.seated) seats.add(notice);
+        else seats.delete(notice);
+        return draw().lines;
+    };
+    const seatNotice = (notice: Container, width: number): string[] => {
+        const teller = tellers.get(notice);
+        if (teller && groups.has(teller) && teller.shows(notice)) return [];
+        const theme = context.ui.theme;
+        const lead = seatedInside(notice)
+            ? spineRail(theme)
+            : spine.runsOn(notice)
+              ? spineRail(theme, 1, SPINE_STARTS)
+              : " ";
+        return drawNotice(notice, width, lead);
+    };
+    const seatedNoticeRender = function (this: Container, width: number): string[] {
+        if (!active || !narrative()) return baseNoticeRender.call(this, width);
+        return seatNotice(this, width);
+    };
+    noticePrototype.render = seatedNoticeRender;
+    /** Whether a component draws its place on the spine, or leaves the gutter blank for the line. */
+    const seated = (component: Component) =>
+        component instanceof AssistantMessageComponent ||
+        component instanceof Spacer ||
+        component instanceof SpineConnector ||
+        component instanceof UserMessageComponent ||
+        component instanceof SkillInvocationMessageComponent ||
+        isToolGroup(component) ||
+        owned(component) ||
+        seats.has(component) ||
+        !!noticeVoice(component) ||
+        silent(component);
+    const line: SpineLineHost = {
+        theme: () => context.ui.theme,
+        passes: (component) => {
+            if (!active || !narrative()) return false;
+            const pass = spine.pass(component);
+            if (pass === "waiting") return turn.running();
+            return pass === "through" || (pass === "row" && !seated(component));
+        },
+        seated,
+        starts: (component) => {
+            if (component instanceof Spacer || spine.joins(component)) return false;
+            const { continued, asked } = spine.role(component);
+            return !continued && !asked;
+        },
+    };
+    /** How many children each container had when its turns were last followed. */
+    const synced = new WeakMap<Container, number>();
+    const syncSpine = (parent: Container) => {
+        if (
+            parent instanceof ToolGroup ||
+            parent instanceof ToolExecutionComponent ||
+            parent instanceof ScrollView
+        )
+            return;
+        spine.sync(parent, isToolGroup, groupable, narrative() ? turnEnds(parent) : undefined);
+        synced.set(parent, parent.children.length);
+        parent.children.forEach((child, index) => {
+            if (spine.pass(child)) holdLine(child, line);
+            const gap = parent.children[index - 1];
+            if (!(gap instanceof Spacer) || gap instanceof SpineGap) return;
+            const kind = () => {
+                if (!active) return "blank";
+                if (spine.skillOf(child)) return "closed";
+                return spine.joins(child) ? "rail" : "blank";
+            };
+            if (kind() !== "blank")
+                parent.children[index - 1] = new SpineGap(() => context.ui.theme, kind);
+        });
+    };
     const groupChildren = (parent: Container) => {
         if (
             parent instanceof ToolGroup ||
@@ -429,25 +1577,43 @@ export function installTranscriptGroups(
             parent instanceof ScrollView
         )
             return;
+        // Stretches are read off the calls before they are grouped, as they will be once grouped.
+        if (narrative()) spine.follow(parent, inRound, turnEnds(parent));
         const children: Component[] = [];
         let run: Component[] = [];
+        // Messages a round runs through follow its group, which tells their calls.
+        let crossed: Component[] = [];
+        let span: Component[] = [];
         const flush = () => {
-            if (run.length < 2 && config.mode !== "compact") children.push(...run);
+            // A narrative transcript tells every round as rows, even a single call.
+            if (run.length < 2 && !narrative()) children.push(...run);
             else if (run.length) {
                 const group = previousGroups.get(run[0]!) ?? new ToolGroup();
                 previousGroups.set(run[0]!, group);
                 original.clear.call(group);
                 group.inheritExpansion(run.map(tool));
                 for (const child of run) group.addTool(child);
+                group.order = [];
+                group.follow(span);
+                group.host = parent;
                 groups.add(group);
+                const before = children.at(-1);
+                if (before) leading.set(before, group);
                 children.push(group);
             }
+            children.push(...crossed);
             run = [];
+            crossed = [];
+            span = [];
         };
         for (const child of parent.children) {
             if (groupable(child)) {
                 indexed.set(tool(child).toolCallId, tool(child));
                 run.push(child);
+                span.push(child);
+            } else if (run.length && passable(child) && !startsAnew(run.at(-1)!, child)) {
+                crossed.push(child);
+                span.push(child);
             } else {
                 flush();
                 children.push(child);
@@ -455,15 +1621,31 @@ export function installTranscriptGroups(
         }
         flush();
         parent.children = children;
+        syncSpine(parent);
     };
     const ungroup = () => {
         walkTranscript(getTui(), (component) => {
-            if (component instanceof Container && !(component instanceof ToolGroup))
-                component.children = component.children.flatMap((child) => {
-                    if (!(child instanceof ToolGroup)) return [child];
-                    for (const item of child.children) membership.delete(item);
-                    return child.children;
-                });
+            if (!(component instanceof Container) || component instanceof ToolGroup) return;
+            const siblings = new Set(component.children);
+            // Each call goes back after the message it followed, so an entry Pi spliced in
+            // among those messages without addChild keeps its place before the next one.
+            const following = new Map<Component, Component[]>();
+            for (const child of component.children) {
+                if (!(child instanceof ToolGroup)) continue;
+                const calls = new Set(child.children);
+                let anchor: Component = child;
+                for (const item of child.order) {
+                    if (calls.has(item))
+                        following.set(anchor, [...(following.get(anchor) ?? []), item]);
+                    else if (siblings.has(item)) anchor = item;
+                }
+                for (const item of child.children) membership.delete(item);
+                for (const item of child.order) tellers.delete(item);
+            }
+            component.children = component.children.flatMap((child) => [
+                ...(child instanceof ToolGroup ? [] : [child]),
+                ...(following.get(child) ?? []),
+            ]);
         });
         groups.clear();
         indexed.clear();
@@ -474,7 +1656,7 @@ export function installTranscriptGroups(
         return {
             target: group ?? component,
             apply(expanded: boolean) {
-                if (group) group.setExpanded(expanded);
+                if (group) group.reveal(expanded);
                 else if (component.expanded !== expanded) component.setExpanded(expanded);
             },
         };
@@ -497,19 +1679,144 @@ export function installTranscriptGroups(
         expansion.transfer(owner!, target, apply);
         apply(true);
     };
+    /** The round a parent's newest child joins, and what sits between them. */
+    const roundBefore = (parent: Container) => {
+        const siblings = parent.children;
+        let back = siblings.length + BEFORE_LAST;
+        while (back >= 0 && passable(siblings[back]!)) back--;
+        const group = siblings[back];
+        if (!(group instanceof ToolGroup)) return undefined;
+        const between = siblings.slice(back + 1, -1);
+        if ([...between, siblings.at(-1)!].some((next) => startsAnew(group, next)))
+            return undefined;
+        return { group, between };
+    };
+    /**
+     * A closed turn does nothing more, so its work is read once from the message that closed it,
+     * until its calls are grouped anew.
+     */
+    let closed = new WeakMap<object, { work: TurnWork | undefined }>();
+    /** What a turn did up to `end`, read once for what closed it. */
+    const workOf = (
+        closer: object,
+        siblings: readonly Component[],
+        at: number,
+        end: number,
+    ): TurnWork | undefined => {
+        const known = closed.get(closer);
+        if (known) return known.work;
+        const work = turnWork(siblings, at, end);
+        closed.set(closer, { work });
+        return work;
+    };
+    const turnWork = (
+        siblings: readonly Component[],
+        at: number,
+        end: number,
+    ): TurnWork | undefined => {
+        let first = at;
+        while (first > 0 && !spine.opens(siblings[first]!)) first--;
+        const steps: { stage?: TraceStage; failed: boolean; ids: readonly string[] }[] = [];
+        const files = new Set<string>();
+        const lines = { added: 0, removed: 0 };
+        let counted = true;
+        let began: number | undefined;
+        let ended: number | undefined;
+        // What the turn worked until each reply it went on after; the wait in between is no work.
+        const stretches: (number | undefined)[] = [];
+        const stretch = () => {
+            if (began === undefined) return;
+            stretches.push(ended === undefined ? undefined : ended - began);
+            began = undefined;
+        };
+        // A shell or agent that failed later marks the call that set it to work.
+        const report = ({ status, subjects = [] }: LedgerCall) => {
+            if (status !== "failed") return;
+            const step = steps.find((entry) => subjects.some(({ id }) => entry.ids.includes(id)));
+            if (step) step.failed = true;
+        };
+        for (const sibling of siblings.slice(first, end)) {
+            if (sibling instanceof CustomMessageComponent) {
+                const heard = hear(sibling);
+                if (heard) activityCalls(context.ui.theme, heard.activity, nameOf).forEach(report);
+            } else if (sibling instanceof AssistantMessageComponent) {
+                const { lastMessage } = sibling as unknown as { lastMessage?: AssistantMessage };
+                if (!lastMessage) continue;
+                const { timestamp, durationMs } = lastMessage;
+                began ??= timestamp;
+                ended = durationMs === undefined ? undefined : timestamp + durationMs;
+                if (spine.runsOn(sibling)) stretch();
+            } else if (sibling instanceof ToolGroup)
+                for (const { call, notice } of sibling.calls()) {
+                    if (notice) {
+                        report(call);
+                        continue;
+                    }
+                    const work = call.stage ?? (call.background ? "run" : toolStage(call.name));
+                    steps.push({
+                        stage: call.phrase === SKILLS ? "skill" : work,
+                        failed: call.status === "failed",
+                        // A shell goes by the id of the call that started it.
+                        ids: [
+                            ...(call.id ? [call.id] : []),
+                            ...(call.subjects ?? []).map(({ id }) => id),
+                        ],
+                    });
+                    if (isFileEdit(baseName(call.name)) && call.status === "done") {
+                        files.add(call.summary);
+                        // A script's saved calls keep no diff to count.
+                        counted = false;
+                    }
+                }
+            else if (isTool(sibling)) {
+                const item = tool(sibling);
+                const failed = !!item.result?.isError;
+                steps.push({ stage: toolStage(item.toolName), failed, ids: [] });
+                if (failed || !isFileEdit(item.toolName)) continue;
+                files.add(changeTarget(item));
+                const stats = richDiffStats(item.toolName, item.args, item.result?.details);
+                lines.added += stats?.added ?? 0;
+                lines.removed += stats?.removed ?? 0;
+                counted &&= !!stats;
+            }
+        }
+        if (!steps.length) return undefined;
+        stretch();
+        return {
+            steps,
+            files: files.size,
+            lines: files.size && counted ? lines : undefined,
+            elapsedMs: stretches.length
+                ? stretches.reduce((sum, ms) =>
+                      sum === undefined || ms === undefined ? undefined : sum + ms,
+                  )
+                : undefined,
+        };
+    };
     const installed = {
         addChild(this: Container, component: Component) {
             original.addChild.call(this, component);
-            if (!active || rebuilding || this instanceof ToolGroup || !owned(component)) return;
+            if (!active || rebuilding || this instanceof ToolGroup) return;
+            if (!owned(component)) {
+                if (hear(component) || silent(component)) {
+                    const round = roundBefore(this);
+                    round?.group.follow([...round.between, component]);
+                }
+                syncSpine(this);
+                return;
+            }
             indexed.set(tool(component).toolCallId, tool(component));
             if (groupable(component)) {
-                const previous = this.children.at(-2);
-                if (previous instanceof ToolGroup) {
+                const round = roundBefore(this);
+                const previous = this.children.at(BEFORE_LAST);
+                if (round) {
                     this.children.pop();
-                    previous.addTool(component);
+                    round.group.follow([...round.between, component]);
+                    round.group.addTool(component);
                 } else if (previous && groupable(previous)) groupChildren(this);
-                else if (config.mode === "compact") groupChildren(this);
+                else if (narrative()) groupChildren(this);
             }
+            syncSpine(this);
             reopen(tool(component));
         },
         removeChild(this: Container, component: Component) {
@@ -521,10 +1828,12 @@ export function installTranscriptGroups(
                     groups.delete(group);
                     original.removeChild.call(this, group);
                 }
+                syncSpine(this);
                 return;
             }
             forget(component);
             original.removeChild.call(this, component);
+            syncSpine(this);
         },
         clear(this: Container) {
             for (const child of this.children) forget(child);
@@ -535,9 +1844,74 @@ export function installTranscriptGroups(
     prototype.removeChild = installed.removeChild;
     prototype.clear = installed.clear;
     return {
+        /**
+         * Follows the turns again once a message shows something new. Pi also puts entries of
+         * extensions before a message under way, without a word to the container.
+         */
+        followMessage(component: Component) {
+            const parent = active ? spine.place(component)?.parent : undefined;
+            if (!parent || rebuilding) return;
+            if (spine.stale(component) || synced.get(parent) !== parent.children.length)
+                syncSpine(parent);
+        },
+        /** Whether a narrative round above tells this message's live thought as its last row. */
+        tellsThought(component: Component) {
+            if (!crossable(component)) return false;
+            for (const group of groups) if (group.tells(component)) return true;
+            return false;
+        },
+        /** What the turn this message closes did, for the row that ends its spine. */
+        turnWork(component: Component): TurnWork | undefined {
+            const message = (component as unknown as { lastMessage?: AssistantMessage })
+                .lastMessage;
+            if (!message) return undefined;
+            const place = siblingsOf(component);
+            return place && workOf(message, place.siblings, place.at, place.at + 1);
+        },
+        /** The short form of a notice's voice for the top of the screen. */
+        renderPinned(component: Component, width: number): readonly string[] | undefined {
+            const voice = noticeVoice(component);
+            return voice && pinVoice(context.ui.theme, width, voice);
+        },
+        /** Whether a narrative round, or a change card on the spine, comes right after this message. */
+        leadsRound(component: Component) {
+            const group = leading.get(component);
+            if (group && groups.has(group)) return true;
+            const place = siblingsOf(component);
+            return !!place && changeCard(place.siblings[place.at + 1]);
+        },
+        /**
+         * Whether a narrative change goes on with the one before it, the same call past only
+         * messages a round runs through, so it hangs under that card's heading.
+         */
+        continuesEdit(id: string) {
+            const component = indexed.get(id);
+            return !!component && changeCard(component) && !!runNeighbor(component, BEFORE);
+        },
+        /** How many files the run of changes this one belongs to names, once their paths stream. */
+        changeFiles(id: string) {
+            const component = indexed.get(id);
+            if (!component || !changeCard(component)) return 0;
+            let first: Component = component;
+            for (let card = runNeighbor(first, BEFORE); card; card = runNeighbor(first, BEFORE))
+                first = card;
+            const files = new Set<string>();
+            for (let card: Component | undefined = first; card; card = runNeighbor(card, AFTER)) {
+                const target = changeTarget(tool(card));
+                if (target) files.add(target);
+            }
+            return files.size;
+        },
         isGrouped(id: string) {
             const component = indexed.get(id);
             return !!component && membership.has(component);
+        },
+        isTurnStart(id: string) {
+            const component = indexed.get(id);
+            return !!component && !spine.role(component).continued;
+        },
+        spineRevision() {
+            return spine.revision;
         },
         invalidateTool(id: string) {
             const component = indexed.get(id);
@@ -551,6 +1925,7 @@ export function installTranscriptGroups(
         },
         refresh() {
             rebuilding = true;
+            closed = new WeakMap();
             try {
                 ungroup();
                 walkTranscript(getTui(), (component) => {
@@ -563,7 +1938,19 @@ export function installTranscriptGroups(
         },
         dispose() {
             active = false;
+            spine.voiceOf = () => undefined;
+            spine.tells = () => false;
             ungroup();
+            // Once every row a round had taken in is back in its place.
+            walkTranscript(getTui(), releaseLine);
+            if (toolPrototype.render === bridgedToolRender)
+                toolPrototype.render = originalToolRender;
+            if (toolPrototype.handleMouse === liftedToolMouse)
+                toolPrototype.handleMouse = originalToolMouse;
+            if (noticePrototype.render === seatedNoticeRender) {
+                if (ownNoticeRender) noticePrototype.render = ownNoticeRender;
+                else delete (noticePrototype as { render?: unknown }).render;
+            }
             if (prototype.addChild === installed.addChild) prototype.addChild = original.addChild;
             if (prototype.removeChild === installed.removeChild)
                 prototype.removeChild = original.removeChild;

@@ -1,26 +1,21 @@
 /**
  * Background shell notification contract.
  *
- * Terminal job events (completed, failed, killed) are batched into steering messages, so the agent
+ * Terminal job events (completed, failed, killed) are batched into messages, so the agent
  * learns about detached shells it could no longer observe. Non-terminal events stay silent.
- * Direct manager clears notify for kills while subscribed; session lifecycle clears unsubscribe
- * first and stay silent. Pending notifications are cancelled on unsubscribe, so they cannot leak
+ * A kill the agent asked for through `kill_background_shell` stays silent, because the tool result
+ * already reported it; every other kill notifies. Direct manager clears notify for kills while
+ * subscribed; session lifecycle clears unsubscribe first and stay silent. Pending notifications are cancelled on unsubscribe, so they cannot leak
  * into another session. Repeated settles cannot duplicate a notification.
- * `pi.sendMessage` belongs to pi's lifecycle, not to the extension: the API returns void and pi
- * attaches its own rejection handling. Errors visible to the buffer (including synchronous throws
- * from a stale API) are contained, reported through the session UI, and retried at most twice.
+ * When the message goes out is Core's `MessageDelivery`; the branch and lifecycle rules this
+ * extension adds are in `background-notification-delivery.test.ts`.
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
 import { ShellManager } from "../../src/shell/shell-manager.ts";
-import {
-    registerBackgroundShellNotifications,
-    type BackgroundShellNotificationDetails,
-} from "../../src/shell/shell-notification.ts";
+import type { BackgroundShellNotificationDetails } from "../../src/shell/shell-notification.ts";
 import {
     createFakeContext,
     createFakeUi,
@@ -28,9 +23,11 @@ import {
     openSession,
     registerExtension,
     removeTempWorkDir,
+    sessionTool,
     startBackgroundBashCommand,
     waitFor,
     waitForJobSettled,
+    waitPastNotificationWindow,
     type ExtensionSession,
     type SendMessageCall,
 } from "../harness.ts";
@@ -70,9 +67,9 @@ async function withSession(
 }
 
 describe("pi-shell-inspector background notifications", () => {
-    it("sends one completion notification with the job metadata and the steering options", async () => {
+    it("sends one completion notification with the job metadata and starts a turn", async () => {
         // Contract: the immediate tool result cannot report the outcome, so the settled job sends
-        // one steering message carrying the id, status, command, exit code and output, without ever
+        // one message carrying the id, status, command, exit code and output, without ever
         // becoming a visible transcript row.
         await withSession("notify-completed", async (session) => {
             const { jobId } = await startBackgroundBashCommand(session.tool, {
@@ -109,8 +106,8 @@ describe("pi-shell-inspector background notifications", () => {
             assert.equal(call.options?.triggerTurn, true, "the agent must get a turn to read it");
             assert.equal(
                 call.options?.deliverAs,
-                "steer",
-                "the notification must steer the running turn",
+                undefined,
+                "the notification must not enter a queue that an interruption empties",
             );
 
             const jobs = (call.message.details as BackgroundShellNotificationDetails).jobs;
@@ -336,6 +333,66 @@ describe("pi-shell-inspector background notifications", () => {
         });
     });
 
+    it("notifies a kill that is not the agent's while the agent's own kill in the same session stays silent", async () => {
+        // Contract: only `byAgent` kills are skipped. Both shells settle in the same batching
+        // window, so the one notice proves the filter works per event and not per window.
+        await withSession("notify-kill-mix", async (session) => {
+            const agentShell = await startBackgroundBashCommand(session.tool, {
+                command: "sleep 5",
+                ctx: session.ctx,
+                toolCallId: "call-mix-agent",
+            });
+            const otherShell = await startBackgroundBashCommand(session.tool, {
+                command: "sleep 6",
+                ctx: session.ctx,
+                toolCallId: "call-mix-other",
+            });
+            const killTool = sessionTool(session, "kill_background_shell");
+            const execute = killTool.execute as unknown as (
+                toolCallId: string,
+                params: { jobID: string },
+            ) => Promise<unknown>;
+
+            await execute("call-kill-agent", { jobID: agentShell.jobId });
+            assert.equal(
+                session.manager.settleJob(otherShell.jobId, {
+                    type: "killed",
+                    error: "Shell killed by user",
+                }),
+                true,
+                "the non-agent kill must be accepted",
+            );
+
+            await waitFor(
+                "the notice for the non-agent kill",
+                () => session.host.sendMessageCalls.length >= 1,
+            );
+            await waitPastNotificationWindow();
+
+            assert.equal(
+                session.host.sendMessageCalls.length,
+                1,
+                "exactly one notice must be sent for the two kills",
+            );
+            const notification = sentMessage(session.host.sendMessageCalls, 0);
+            const jobs = (notification.message.details as BackgroundShellNotificationDetails).jobs;
+            assert.deepEqual(
+                jobs.map(({ shellJobId, status }) => ({ shellJobId, status })),
+                [{ shellJobId: otherShell.jobId, status: "killed" }],
+                "the notice must cover only the non-agent kill",
+            );
+            const text = messageText(notification);
+            assert.ok(
+                text.includes("Error: Shell killed by user"),
+                `the notice must carry the user's reason: ${text}`,
+            );
+            assert.ok(
+                !text.includes(agentShell.jobId),
+                `the notice must not mention the agent-killed shell: ${text}`,
+            );
+        });
+    });
+
     it("notifies a non-zero exit as a failure with its exit code and reason", async () => {
         await withSession("notify-exit-code", async (session) => {
             const { jobId } = await startBackgroundBashCommand(session.tool, {
@@ -507,149 +564,13 @@ describe("pi-shell-inspector background notifications", () => {
         });
     });
 
-    it("keeps the settled job state untouched when pi.sendMessage throws for a stale session", async () => {
-        // Delivery failure cannot roll back settled state, even after the batch exhausts retries.
-        const workDir = createTempWorkDir("notify-stale-send");
-        let sends = 0;
-        let failing = true;
-        const session = await openSession(workDir, {
-            sendMessage: () => {
-                sends += 1;
-                if (failing) throw new Error("stale extension context");
-            },
-        });
-
-        try {
-            const cases = [
-                {
-                    id: "state-completed",
-                    outcome: { type: "completed", exitCode: 0 } as const,
-                    status: "completed",
-                    exitCode: 0,
-                    error: undefined,
-                },
-                {
-                    id: "state-failed",
-                    outcome: { type: "failed", error: "boom", exitCode: 3 } as const,
-                    status: "failed",
-                    exitCode: 3,
-                    error: "boom",
-                },
-                {
-                    id: "state-killed",
-                    outcome: { type: "killed", error: "manual" } as const,
-                    status: "killed",
-                    exitCode: undefined,
-                    error: "manual",
-                },
-            ];
-
-            for (const { id, outcome, status, exitCode, error } of cases) {
-                startJob(session.manager, id, "echo kept");
-                session.manager.appendOutput(id, "kept\n");
-                const before = Date.now();
-
-                let settled = false;
-                assert.doesNotThrow(() => {
-                    settled = session.manager.settleJob(id, outcome);
-                }, "a throwing sendMessage must not fail the settle");
-                assert.equal(settled, true, "the settle must still be applied");
-
-                const job = session.manager.getJob(id)!;
-                assert.equal(job.status, status, "the settle outcome must be the job's status");
-                assert.ok(
-                    job.finishedAt !== undefined && job.finishedAt >= before,
-                    `the finish must be stamped after the settle, got ${String(job.finishedAt)}`,
-                );
-                assert.equal(
-                    job.lastActivityAt,
-                    job.finishedAt,
-                    "the finish must stay the last activity",
-                );
-                assert.equal(job.exitCode, exitCode, "the settle must carry its exit code through");
-                assert.equal(job.error, error, "the settle must carry its reason through");
-                assert.equal(
-                    job.output.content,
-                    "kept\n",
-                    "a delivery failure must not roll the output back",
-                );
-                assert.equal(job.output.totalLines, 1, "the retained tail must stay intact");
-                assert.equal(
-                    job.output.totalBytes,
-                    Buffer.byteLength("kept\n"),
-                    "the byte count must stay intact",
-                );
-            }
-
-            await waitFor("the terminal batch to exhaust two retries", () =>
-                session.ui.notifyCalls.some((call) => call.message.includes("Permanently failed")),
-            );
-            assert.equal(sends, 3, "one batch has one initial attempt and two retries");
-            assert.equal(
-                session.host.sendMessageCalls.length,
-                3,
-                "every attempt must be recorded on the host",
-            );
-            assert.ok(session.ui.notifyCalls.every((call) => call.type === "error"));
-            assert.deepEqual(
-                session.manager.getAllJobsStatusStat(),
-                {
-                    runningCount: 0,
-                    completedCount: 1,
-                    failedCount: 1,
-                    killedCount: 1,
-                },
-                "every outcome must reach its own counter despite the throwing transport",
-            );
-
-            failing = false;
-            startJob(session.manager, "state-after-stale", "echo again");
-            assert.equal(
-                session.manager.settleJob("state-after-stale", { type: "completed", exitCode: 0 }),
-                true,
-                "a later settle must still be accepted",
-            );
-            await waitFor("the later notification to be delivered", () => sends === 4);
-            assert.equal(sends, 4, "later notifications continue after permanent failure");
-        } finally {
-            await session.host.emit("session_shutdown", session.ctx);
-            removeTempWorkDir(workDir);
-        }
-    });
-
-    it("stops notifying after the returned unsubscribe runs", async () => {
-        const manager = new ShellManager();
-        const calls: SendMessageCall[] = [];
-        const pi = {
-            sendMessage: (
-                message: SendMessageCall["message"],
-                options?: SendMessageCall["options"],
-            ) => {
-                calls.push({ message, options });
-            },
-        } as unknown as ExtensionAPI;
-
-        const unsubscribe = registerBackgroundShellNotifications(pi, manager);
-        startJob(manager, "job-before", "echo before");
-        manager.settleJob("job-before", { type: "completed", exitCode: 0 });
-        await waitFor("the completion before unsubscribe", () => calls.length === 1);
-        assert.equal(calls.length, 1, "the completed job must notify before the unsubscribe");
-
-        unsubscribe();
-        startJob(manager, "job-after", "echo after");
-        manager.settleJob("job-after", { type: "completed", exitCode: 0 });
-
-        assert.equal(calls.length, 1, "an unsubscribed listener must stay silent");
-        assert.doesNotThrow(() => unsubscribe(), "unsubscribing twice must be harmless");
-    });
-
     it("does not stack listeners across repeated session_start events", async () => {
         const workDir = createTempWorkDir("notify-restart-same");
         const host = registerExtension(workDir);
         const ctx = createFakeContext(workDir, { ui: createFakeUi() });
         try {
             // A session lifecycle can fire session_start again without a process restart; each one
-            // must replace the previous listener instead of adding another notifier.
+            // must replace the previous listener instead of adding another one.
             for (let restart = 0; restart < 4; restart++) {
                 await host.emit("session_start", ctx);
             }
@@ -779,7 +700,7 @@ describe("pi-shell-inspector background notifications", () => {
 
     it("hands notifications over from an ended session to the next one", async () => {
         // Contract: the listener belongs to the live session, so a reload/restart followed by a
-        // shutdown of the old session leaves exactly one notifier - the new session's.
+        // shutdown of the old session leaves exactly one listener - the new one.
         const firstDir = createTempWorkDir("notify-handover-first");
         const secondDir = createTempWorkDir("notify-handover-second");
         try {

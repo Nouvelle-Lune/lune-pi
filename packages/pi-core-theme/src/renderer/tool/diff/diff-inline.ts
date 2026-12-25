@@ -1,298 +1,162 @@
-import { normalizeCodeWhitespace } from "./diff-text.ts";
 import type {
+    DiffEntry,
     DiffLineEntry,
-    DiffMetaEntry,
+    DiffLineKind,
     DiffOmissionEntry,
-    ParsedDiffEntry,
+    DiffTextEntry,
 } from "./diff-parse.ts";
+import { normalizeCodeWhitespace } from "./diff-text.ts";
+
+/** A part of a line, as positions in its text. */
 export interface DiffSpan {
     start: number;
     end: number;
 }
+
+/** One row of the side-by-side view. A replaced line stands beside the line that replaces it. */
 export interface SplitDiffRow {
     left?: DiffLineEntry;
     right?: DiffLineEntry;
-    omission?: DiffOmissionEntry;
-    meta?: DiffMetaEntry;
-    hunkIndex: number | null;
+    /** Stands for both sides, which are empty then. */
+    across?: DiffOmissionEntry | DiffTextEntry;
 }
+
 const MAX_INLINE_DIFF_LINE_LENGTH = 700;
-function tokenizeInlineDiff(input: string): Array<{
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+interface InlineToken {
     value: string;
     start: number;
     end: number;
-}> {
-    if (!input) {
-        return [];
-    }
-    const tokens: Array<{
-        value: string;
-        start: number;
-        end: number;
-    }> = [];
-    const pattern = /(\s+|[A-Za-z0-9_]+|[^A-Za-z0-9_\s])/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(input)) !== null) {
-        const value = match[0] ?? "";
-        if (!value) {
-            continue;
+}
+
+/**
+ * Blanks and words as runs, and every other character on its own. Characters are graphemes: one
+ * emoji can be several code points, and a color code between them would break it.
+ */
+function tokenizeInlineDiff(input: string): InlineToken[] {
+    const tokens: InlineToken[] = [];
+    let previousRun: "blank" | "word" | undefined;
+    for (const { segment, index } of segmenter.segment(input)) {
+        const run = /^\s/.test(segment) ? "blank" : /^\w+$/.test(segment) ? "word" : undefined;
+        const last = tokens.at(-1);
+        if (last && run && run === previousRun) {
+            last.value += segment;
+            last.end += segment.length;
+        } else {
+            tokens.push({ value: segment, start: index, end: index + segment.length });
         }
-        tokens.push({
-            value,
-            start: match.index,
-            end: match.index + value.length,
-        });
-    }
-    if (tokens.length === 0 && input.length > 0) {
-        tokens.push({ value: input, start: 0, end: input.length });
+        previousRun = run;
     }
     return tokens;
 }
-export function mergeSpans(spans: DiffSpan[]): DiffSpan[] {
-    if (spans.length <= 1) {
-        return spans;
-    }
-    const sorted = [...spans].sort((a, b) => a.start - b.start);
-    const merged: DiffSpan[] = [sorted[0]!];
-    for (let index = 1; index < sorted.length; index++) {
-        const current = sorted[index];
-        const previous = merged[merged.length - 1];
-        if (!current || !previous) {
-            continue;
-        }
-        if (current.start <= previous.end) {
-            previous.end = Math.max(previous.end, current.end);
-            continue;
-        }
-        merged.push({ ...current });
-    }
-    return merged;
-}
-function tokensToDiffSpans(
-    text: string,
-    tokens: Array<{
-        value: string;
-        start: number;
-        end: number;
-    }>,
-    changedIndexes: Set<number>,
-): DiffSpan[] {
-    if (tokens.length === 0 || changedIndexes.size === 0) {
-        return [];
-    }
+
+/** The changed tokens as spans of the line, without the blanks around them. */
+function changedSpans(line: string, tokens: InlineToken[], changed: Set<number>): DiffSpan[] {
     const spans: DiffSpan[] = [];
-    let start: number | null = null;
-    let end = -1;
     for (let index = 0; index < tokens.length; index++) {
-        if (!changedIndexes.has(index)) {
-            if (start !== null && end > start) {
-                spans.push({ start, end });
-                start = null;
-                end = -1;
-            }
-            continue;
-        }
-        const token = tokens[index];
-        if (!token) {
-            continue;
-        }
-        if (start === null) {
-            start = token.start;
-            end = token.end;
-        } else {
-            end = token.end;
-        }
+        if (!changed.has(index)) continue;
+        let { start, end } = tokens[index]!;
+        while (changed.has(index + 1)) end = tokens[++index]!.end;
+        while (start < end && /\s/.test(line[start]!)) start++;
+        while (end > start && /\s/.test(line[end - 1]!)) end--;
+        if (end > start) spans.push({ start, end });
     }
-    if (start !== null && end > start) {
-        spans.push({ start, end });
-    }
-    const trimmed: DiffSpan[] = [];
-    for (const span of spans) {
-        let spanStart = span.start;
-        let spanEnd = span.end;
-        while (spanStart < spanEnd && /\s/.test(text[spanStart] ?? "")) {
-            spanStart++;
-        }
-        while (spanEnd > spanStart && /\s/.test(text[spanEnd - 1] ?? "")) {
-            spanEnd--;
-        }
-        if (spanEnd > spanStart) {
-            trimmed.push({ start: spanStart, end: spanEnd });
-        }
-    }
-    return mergeSpans(trimmed);
+    return spans;
 }
+
+function wholeLine(line: string): DiffSpan[] {
+    return line.trim() ? [{ start: 0, end: line.length }] : [];
+}
+
 function computeInlineDiffSpans(
-    leftLine: string,
-    rightLine: string,
+    left: string,
+    right: string,
 ): {
     left: DiffSpan[];
     right: DiffSpan[];
 } {
-    if (leftLine === rightLine) {
+    if (left.length > MAX_INLINE_DIFF_LINE_LENGTH || right.length > MAX_INLINE_DIFF_LINE_LENGTH)
         return { left: [], right: [] };
-    }
-    if (
-        leftLine.length > MAX_INLINE_DIFF_LINE_LENGTH ||
-        rightLine.length > MAX_INLINE_DIFF_LINE_LENGTH
-    ) {
-        return { left: [], right: [] };
-    }
-    const leftTokens = tokenizeInlineDiff(leftLine);
-    const rightTokens = tokenizeInlineDiff(rightLine);
-    const leftCount = leftTokens.length;
-    const rightCount = rightTokens.length;
-    if (leftCount === 0 || rightCount === 0) {
-        return {
-            left: leftLine.trim().length > 0 ? [{ start: 0, end: leftLine.length }] : [],
-            right: rightLine.trim().length > 0 ? [{ start: 0, end: rightLine.length }] : [],
-        };
-    }
-    const table: number[][] = Array.from({ length: leftCount + 1 }, () =>
-        Array<number>(rightCount + 1).fill(0),
+    if (!left || !right) return { left: wholeLine(left), right: wholeLine(right) };
+    const leftTokens = tokenizeInlineDiff(left);
+    const rightTokens = tokenizeInlineDiff(right);
+    // The longest common run of tokens stays unmarked.
+    const table = Array.from(
+        { length: leftTokens.length + 1 },
+        () => new Uint16Array(rightTokens.length + 1),
     );
-    for (let leftIndex = 1; leftIndex <= leftCount; leftIndex++) {
-        const leftToken = leftTokens[leftIndex - 1];
-        for (let rightIndex = 1; rightIndex <= rightCount; rightIndex++) {
-            const rightToken = rightTokens[rightIndex - 1];
-            if (leftToken?.value === rightToken?.value) {
-                table[leftIndex]![rightIndex] = (table[leftIndex - 1]?.[rightIndex - 1] ?? 0) + 1;
-            } else {
-                const top = table[leftIndex - 1]?.[rightIndex] ?? 0;
-                const side = table[leftIndex]?.[rightIndex - 1] ?? 0;
-                table[leftIndex]![rightIndex] = Math.max(top, side);
-            }
-        }
-    }
+    for (let i = 1; i <= leftTokens.length; i++)
+        for (let j = 1; j <= rightTokens.length; j++)
+            table[i]![j] =
+                leftTokens[i - 1]!.value === rightTokens[j - 1]!.value
+                    ? table[i - 1]![j - 1]! + 1
+                    : Math.max(table[i - 1]![j]!, table[i]![j - 1]!);
     const changedLeft = new Set<number>();
     const changedRight = new Set<number>();
-    let leftCursor = leftCount;
-    let rightCursor = rightCount;
-    while (leftCursor > 0 && rightCursor > 0) {
-        const leftToken = leftTokens[leftCursor - 1];
-        const rightToken = rightTokens[rightCursor - 1];
-        if (leftToken?.value === rightToken?.value) {
-            leftCursor--;
-            rightCursor--;
-            continue;
-        }
-        const top = table[leftCursor - 1]?.[rightCursor] ?? 0;
-        const side = table[leftCursor]?.[rightCursor - 1] ?? 0;
-        if (top >= side) {
-            changedLeft.add(leftCursor - 1);
-            leftCursor--;
-        } else {
-            changedRight.add(rightCursor - 1);
-            rightCursor--;
-        }
-    }
-    while (leftCursor > 0) {
-        changedLeft.add(leftCursor - 1);
-        leftCursor--;
-    }
-    while (rightCursor > 0) {
-        changedRight.add(rightCursor - 1);
-        rightCursor--;
+    let i = leftTokens.length;
+    let j = rightTokens.length;
+    while (i > 0 || j > 0) {
+        if (i > 0 && j > 0 && leftTokens[i - 1]!.value === rightTokens[j - 1]!.value) {
+            i--;
+            j--;
+        } else if (j === 0 || (i > 0 && table[i - 1]![j]! >= table[i]![j - 1]!))
+            changedLeft.add(--i);
+        else changedRight.add(--j);
     }
     return {
-        left: tokensToDiffSpans(leftLine, leftTokens, changedLeft),
-        right: tokensToDiffSpans(rightLine, rightTokens, changedRight),
+        left: changedSpans(left, leftTokens, changedLeft),
+        right: changedSpans(right, rightTokens, changedRight),
     };
 }
-function collectConsecutiveLineEntries(
-    entries: ParsedDiffEntry[],
-    startIndex: number,
-    lineKind: DiffLineEntry["lineKind"],
-): {
-    collected: DiffLineEntry[];
-    nextIndex: number;
-} {
-    const collected: DiffLineEntry[] = [];
-    let index = startIndex;
-    while (index < entries.length) {
-        const candidate = entries[index];
-        if (!candidate || candidate.kind !== "line" || candidate.lineKind !== lineKind) {
-            break;
-        }
-        collected.push(candidate);
-        index++;
+
+/** The lines of one kind that follow each other from `start` on. */
+function linesOfKind(
+    entries: readonly DiffEntry[],
+    start: number,
+    kind: DiffLineKind,
+): DiffLineEntry[] {
+    const lines: DiffLineEntry[] = [];
+    for (let index = start; index < entries.length; index++) {
+        const entry = entries[index]!;
+        if (entry.kind !== "line" || entry.lineKind !== kind) break;
+        lines.push(entry);
     }
-    return { collected, nextIndex: index };
+    return lines;
 }
-export function buildSplitRows(entries: ParsedDiffEntry[]): SplitDiffRow[] {
+
+export function buildSplitRows(entries: readonly DiffEntry[]): SplitDiffRow[] {
     const rows: SplitDiffRow[] = [];
-    let index = 0;
-    while (index < entries.length) {
-        const entry = entries[index];
-        if (!entry) {
-            break;
-        }
-        if (entry.kind === "omission") {
-            rows.push({ omission: entry, hunkIndex: entry.hunkIndex || null });
-            index++;
+    for (let index = 0; index < entries.length; ) {
+        const entry = entries[index]!;
+        if (entry.kind === "line" && entry.lineKind === "remove") {
+            const removed = linesOfKind(entries, index, "remove");
+            const added = linesOfKind(entries, index + removed.length, "add");
+            for (let pair = 0; pair < Math.max(removed.length, added.length); pair++)
+                rows.push({ left: removed[pair], right: added[pair] });
+            index += removed.length + added.length;
             continue;
         }
-        if (entry.kind !== "line") {
-            rows.push({ meta: entry, hunkIndex: entry.hunkIndex || null });
-            index++;
-            continue;
-        }
-        if (entry.lineKind === "remove") {
-            const removedResult = collectConsecutiveLineEntries(entries, index, "remove");
-            const removed = removedResult.collected;
-            const addedResult = collectConsecutiveLineEntries(
-                entries,
-                removedResult.nextIndex,
-                "add",
-            );
-            const added = addedResult.collected;
-            index = addedResult.nextIndex;
-            const pairCount = Math.max(removed.length, added.length);
-            for (let pairIndex = 0; pairIndex < pairCount; pairIndex++) {
-                const left = removed[pairIndex];
-                const right = added[pairIndex];
-                rows.push({
-                    left,
-                    right,
-                    hunkIndex: left?.hunkIndex ?? right?.hunkIndex ?? null,
-                });
-            }
-            continue;
-        }
-        if (entry.lineKind === "add") {
-            rows.push({ right: entry, hunkIndex: entry.hunkIndex || null });
-            index++;
-            continue;
-        }
-        rows.push({ left: entry, right: entry, hunkIndex: entry.hunkIndex || null });
+        if (entry.kind !== "line") rows.push({ across: entry });
+        else rows.push(entry.lineKind === "add" ? { right: entry } : { left: entry, right: entry });
         index++;
     }
     return rows;
 }
-export function getCellLineNumber(line: DiffLineEntry, side: "left" | "right"): number | null {
-    if (side === "left") {
-        return line.oldLineNumber ?? (line.lineKind === "context" ? line.newLineNumber : null);
-    }
-    return line.newLineNumber ?? (line.lineKind === "context" ? line.oldLineNumber : null);
-}
-export function buildInlineHighlightMap(rows: SplitDiffRow[]): WeakMap<DiffLineEntry, DiffSpan[]> {
-    const highlights = new WeakMap<DiffLineEntry, DiffSpan[]>();
-    for (const row of rows) {
-        if (!row.left || !row.right) {
-            continue;
-        }
-        if (row.left.lineKind !== "remove" || row.right.lineKind !== "add") {
-            continue;
-        }
-        const leftText = normalizeCodeWhitespace(row.left.content);
-        const rightText = normalizeCodeWhitespace(row.right.content);
-        const inline = computeInlineDiffSpans(leftText, rightText);
-        if (inline.left.length > 0) {
-            highlights.set(row.left, inline.left);
-        }
-        if (inline.right.length > 0) {
-            highlights.set(row.right, inline.right);
-        }
+
+/** The parts that differ between each replaced line and the line beside it. */
+export function buildInlineHighlightMap(
+    rows: readonly SplitDiffRow[],
+): Map<DiffLineEntry, DiffSpan[]> {
+    const highlights = new Map<DiffLineEntry, DiffSpan[]>();
+    for (const { left, right } of rows) {
+        if (left?.lineKind !== "remove" || !right) continue;
+        const spans = computeInlineDiffSpans(
+            normalizeCodeWhitespace(left.content),
+            normalizeCodeWhitespace(right.content),
+        );
+        highlights.set(left, spans.left);
+        highlights.set(right, spans.right);
     }
     return highlights;
 }

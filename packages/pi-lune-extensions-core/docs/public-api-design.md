@@ -5,8 +5,8 @@ extension framework.
 
 ## Boundaries and entries
 
-Core contains four reusable domains: Settings, optional Panel, Dock and ResourceScope,
-plus a `/testing` helper for consumers' tests.
+Core contains six reusable domains: Settings, optional Panel, Dock, Delivery, Theme and
+ResourceScope, plus a `/testing` helper for consumers' tests.
 Settings has no UI metadata or direct Panel/TUI dependency. Panel borrows Settings views.
 Resources knows neither Pi nor any subsystem. Business state and model requests belong
 to independent plugins.
@@ -40,6 +40,7 @@ internal observer, without another lifecycle owner or public subscription API.
 | Shared namespaces and file queues                      | Core Host                       | Last reference/queue settlement          |
 | Panel section and binding subscription                 | SettingsPanelRegistration       | Dispose/binding retirement               |
 | Editor, choices, preview and interaction subscriptions | Open Panel interaction          | Close/section removal/view retirement    |
+| Delivery listeners and start timer                     | Plugin that created it          | Its `session_shutdown`                   |
 | Business timers, requests and local objects            | Plugin                          | Its native lifecycle and business policy |
 
 `scopedExtension((pi, resources) => ...)` is the preferred wrapper: it creates the
@@ -76,7 +77,9 @@ Core Host protocol 2
 
 ResourceScope stays instance-local. Registry factories do not perform discovery; the Host
 composes them without circular imports. Subsystems retrieve services from this boundary,
-not from independent registry globals. Namespace keys include the resolved global file
+not from independent registry globals. Theme is the exception: its names on `globalThis` are a
+contract with extensions that do not use Core, so they stay outside the Host
+(see [the theme guide](theme.md#without-core)). Namespace keys include the resolved global file
 (`<agentDir>/lune-settings/<id>.json`); project entries are keyed by resolved project file
 (`<project>/.pi/lune-settings/<id>.json`), and untrusted projects share one global-only entry.
 Each ID owns its own file, so damage stays inside one namespace. Namespace declarations

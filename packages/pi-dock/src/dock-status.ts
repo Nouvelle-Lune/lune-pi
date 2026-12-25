@@ -1,9 +1,8 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import {
-    getAgentDir,
     getLastAssistantUsage,
-    SettingsManager,
+    SessionManager,
     type ExtensionContext,
     type MessageEndEvent,
     type MessageStartEvent,
@@ -47,6 +46,47 @@ export interface DockTokenSpeed {
 
 export type DockMessageEvent = MessageStartEvent | MessageUpdateEvent | MessageEndEvent;
 
+type DockAssistantMessage = Extract<DockMessageEvent["message"], { role: "assistant" }>;
+
+/** Responses that end this way carry partial or missing usage, so they never produce a rate. */
+const EXCEPTIONAL_STOP_REASONS: ReadonlySet<DockAssistantMessage["stopReason"]> = new Set([
+    "error",
+    "aborted",
+]);
+
+/**
+ * A shorter decode window sits within stream chunking jitter: a response delivered in one burst
+ * would read as thousands of tokens per second.
+ */
+const MIN_DECODE_WINDOW_MS = 100;
+
+/** The first token closes the wait for it, so only the tokens after it fall inside the window. */
+const TOKENS_BEFORE_DECODE_WINDOW = 1;
+
+/**
+ * Decode speed: tokens generated after the first one over the time from the first token to the
+ * end of the response, so the request, queueing and prompt processing before it do not count.
+ */
+function decodeRate(
+    message: DockAssistantMessage,
+    firstTokenAt: number | undefined,
+): number | undefined {
+    if (firstTokenAt === undefined || EXCEPTIONAL_STOP_REASONS.has(message.stopReason))
+        return undefined;
+    const { durationMs, timestamp, usage } = message;
+    if (durationMs === undefined) return undefined;
+    // Pi times the response from its request timestamp, so this is where the response ended.
+    const windowMs = timestamp + durationMs - firstTokenAt;
+    if (!Number.isFinite(windowMs) || windowMs < MIN_DECODE_WINDOW_MS) return undefined;
+    // Reasoning that never streamed was generated before the first visible token, outside the window.
+    const hiddenReasoning = message.content.some((block) => block.type === "thinking")
+        ? 0
+        : (usage.reasoning ?? 0);
+    const decoded = usage.output - hiddenReasoning - TOKENS_BEFORE_DECODE_WINDOW;
+    if (!Number.isFinite(decoded) || decoded <= 0) return undefined;
+    return (decoded / windowMs) * 1000;
+}
+
 /** Everything the info rows display, so rendering never touches Pi. */
 export interface DockStatus {
     cwd: string;
@@ -57,6 +97,7 @@ export interface DockStatus {
     showProvider: boolean;
     tokenSpeed: DockTokenSpeed;
     usage: DockUsage;
+    billing?: "(sub)" | "(payg)";
     /** Pi reports no tokens or share until the first response after a compaction. */
     context: { tokens: number | null; percent: number | null; window: number };
     autoCompact: boolean;
@@ -82,6 +123,10 @@ function formatTokens(count: number): string {
 /** Whole percent once the decimal would no longer fit, so 100% costs no extra column. */
 function formatPercent(percent: number): string {
     return percent >= 99.95 ? `${Math.round(percent)}%` : `${percent.toFixed(1)}%`;
+}
+
+function renderCost({ usage, billing }: DockStatus, theme: Theme): string {
+    return theme.fg("muted", formatCost(usage.cost) + (billing ? ` ${billing}` : ""));
 }
 
 /** Spends fewer decimals as the amount grows so the text never outgrows its slot. */
@@ -148,17 +193,18 @@ function summarizeUsage(entries: SessionEntry[]): DockUsage {
     return usage;
 }
 
-function readAutoCompact(ctx: ExtensionContext): boolean {
-    return SettingsManager.create(ctx.cwd, getAgentDir(), {
-        projectTrusted: ctx.isProjectTrusted(),
-    }).getCompactionEnabled();
-}
-
 /** Reads the statistics Pi publishes to extensions; the dock replaces Pi's footer, so it must show them. */
 export class DockStatusSource {
-    private usage: { key: string; value: DockUsage } | undefined;
-    private autoCompact: { ctx: ExtensionContext; value: boolean } | undefined;
-    private readonly readAutoCompact: (ctx: ExtensionContext) => boolean;
+    private stats?: {
+        sessionId: string;
+        leaf: string | null;
+        count: number;
+        model: ExtensionContext["model"];
+        usage: DockUsage;
+        contextUsage: ReturnType<ExtensionContext["getContextUsage"]>;
+    };
+    private readonly readAutoCompact: () => boolean;
+    private readonly now: () => number;
     private response:
         | {
               ui: ExtensionContext["ui"];
@@ -167,6 +213,10 @@ export class DockStatusSource {
               provider: string | undefined;
               model: string | undefined;
               speed: DockTokenSpeed;
+              /** Only a response seen from its start shows when its first token arrived. */
+              observedStart: boolean;
+              /** Wall-clock time of the first content event, on the clock of the request timestamp. */
+              firstTokenAt: number | undefined;
           }
         | undefined;
 
@@ -181,18 +231,15 @@ export class DockStatusSource {
             previous.sessionId === sessionId &&
             previous.requestTimestamp === message.timestamp;
         const generating = event.type !== "message_end";
-        const { output } = message.usage;
-        const duration = message.durationMs;
-        // Partial usage is not a provider-neutral live token counter; only final SDK timing is measured.
-        const rate =
-            !generating &&
-            Number.isFinite(output) &&
-            output > 0 &&
-            duration !== undefined &&
-            Number.isFinite(duration) &&
-            duration > 0
-                ? (output / duration) * 1000
-                : undefined;
+        const observedStart =
+            event.type === "message_start" || (continuing && previous.observedStart);
+        // Every update carries streamed content, so the first one marks the first token.
+        const firstTokenAt = continuing
+            ? (previous.firstTokenAt ??
+              (event.type === "message_update" && observedStart ? this.now() : undefined))
+            : undefined;
+        // Partial usage is not a provider-neutral live token counter; only the finished response is measured.
+        const rate = generating ? undefined : decodeRate(message, firstTokenAt);
         // Virtual selections route to physical message models; keep the selection that began this response.
         const provider = continuing ? previous.provider : ctx.model?.provider;
         const model = continuing ? previous.model : ctx.model?.id;
@@ -217,6 +264,8 @@ export class DockStatusSource {
                           : undefined,
                 generating,
             },
+            observedStart,
+            firstTokenAt,
         };
         return true;
     }
@@ -237,14 +286,19 @@ export class DockStatusSource {
             : { tokensPerSecond: undefined, generating: false };
     }
 
-    constructor(readCompaction: (ctx: ExtensionContext) => boolean = readAutoCompact) {
-        this.readAutoCompact = readCompaction;
+    /**
+     * `readAutoCompact` runs on every frame, because Pi has no event for a changed setting. `now`
+     * must share the clock of Pi's request timestamps, which is `Date.now`.
+     */
+    constructor(readAutoCompact: () => boolean, now: () => number = Date.now) {
+        this.readAutoCompact = readAutoCompact;
+        this.now = now;
     }
 
     collect(ctx: ExtensionContext, footerData: ReadonlyFooterDataProvider): DockStatus {
         const model = ctx.model;
         const level = ctx.thinkingLevel ?? "off";
-        const contextUsage = ctx.getContextUsage();
+        const { usage, contextUsage } = this.sessionStats(ctx);
         const statuses = [...footerData.getExtensionStatuses()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([, text]) =>
@@ -265,31 +319,47 @@ export class DockStatusSource {
             },
             showProvider: footerData.getAvailableProviderCount() > 1,
             tokenSpeed: this.collectTokenSpeed(ctx),
-            usage: this.collectUsage(ctx),
+            usage,
             context: {
                 tokens: contextUsage?.tokens ?? null,
                 percent: contextUsage?.percent ?? null,
                 window: contextUsage?.contextWindow ?? model?.contextWindow ?? 0,
             },
-            autoCompact: this.collectAutoCompact(ctx),
+            autoCompact: this.readAutoCompact(),
             extensionStatuses: statuses,
         };
     }
 
-    /** The scan is linear in the session and runs every frame; entries are append-only and each append moves the leaf. */
-    private collectUsage(ctx: ExtensionContext): DockUsage {
-        const entries = ctx.sessionManager.getEntries();
-        const key = `${ctx.sessionManager.getSessionId()}\0${ctx.sessionManager.getLeafId()}\0${entries.length}`;
-        if (this.usage?.key !== key) this.usage = { key, value: summarizeUsage(entries) };
-        return this.usage.value;
-    }
-
-    /** Settings files are read once per session context, not per frame. */
-    private collectAutoCompact(ctx: ExtensionContext): boolean {
-        if (this.autoCompact?.ctx !== ctx) {
-            this.autoCompact = { ctx, value: this.readAutoCompact(ctx) };
-        }
-        return this.autoCompact.value;
+    /** Both getEntries and the context projection walk the transcript. Pi can count entries without copying them. */
+    private sessionStats(ctx: ExtensionContext) {
+        const manager = ctx.sessionManager;
+        const sessionId = manager.getSessionId();
+        const leaf = manager.getLeafId();
+        const model = ctx.model;
+        // The read-only extension interface exposes the entries, but only SessionManager has a count.
+        const snapshot =
+            manager instanceof SessionManager ? manager.getEntryCount() : manager.getEntries();
+        const count = typeof snapshot === "number" ? snapshot : snapshot.length;
+        const previous = this.stats;
+        // Branching back can leave the same leaf with more billable entries on other branches.
+        if (
+            leaf !== null &&
+            previous &&
+            previous.sessionId === sessionId &&
+            previous.leaf === leaf &&
+            previous.count === count &&
+            previous.model === model
+        )
+            return previous;
+        this.stats = {
+            sessionId,
+            leaf,
+            count,
+            model,
+            usage: summarizeUsage(typeof snapshot === "number" ? manager.getEntries() : snapshot),
+            contextUsage: ctx.getContextUsage(),
+        };
+        return this.stats;
     }
 }
 
@@ -309,14 +379,14 @@ function formatTokenSpeed(rate: number | undefined): string | undefined {
 export function modelSegmentVariants(status: DockStatus, theme: Theme): string[] {
     const model = status.model;
     const name = model?.id ?? "no-model";
-    const thinking = model?.thinking ? theme.fg("dim", ` • ${model.thinking}`) : "";
+    const thinking = model?.thinking ? theme.fg("dim", ` · ${model.thinking}`) : "";
     const bare = name + thinking;
     const withProvider =
-        status.showProvider && model ? theme.fg("accent", `(${model.provider}) `) + bare : bare;
+        status.showProvider && model ? theme.fg("dim", `(${model.provider}) `) + bare : bare;
     if (!model) return [bare];
     const value = formatTokenSpeed(status.tokenSpeed.tokensPerSecond);
     if (value === undefined) return [...new Set([withProvider, bare])];
-    const speed = theme.fg(status.tokenSpeed.generating ? "accent" : "dim", ` • ${value} tok/s`);
+    const speed = theme.fg(status.tokenSpeed.generating ? "accent" : "dim", ` · ${value} tok/s`);
     return [...new Set([withProvider + speed, bare + speed, withProvider, bare])];
 }
 
@@ -396,9 +466,9 @@ function counterSlot(keep: number, label: string, count: (usage: DockUsage) => n
 }
 
 /**
- * Which slots exist depends on the session, never on the numbers: auto-compaction is a setting
- * read once per session, so (auto) only claims its columns when it will be shown. Whether a slot
- * is drawn is a separate question, answered by `hasData`.
+ * Which slots exist depends on the settings, never on the numbers: (auto) claims its columns only
+ * while auto-compaction is on. Whether a slot is drawn is a separate question, answered by
+ * `hasData`.
  *
  * Slots run from the one most likely to stay empty to the ones always drawn, so blank slots gather
  * on the left, where they read as part of the gap after the directory, not as a hole between numbers.
@@ -427,9 +497,9 @@ function statSlots(status: DockStatus): StatSlot[] {
         },
         {
             keep: 4,
-            width: COST_WIDTH,
-            hasData: ({ usage }) => usage.cost > 0,
-            render: ({ usage }, theme) => theme.fg("muted", formatCost(usage.cost)),
+            width: COST_WIDTH + (status.billing ? visibleWidth(" (payg)") : 0),
+            hasData: ({ usage, billing }) => usage.cost > 0 || !!billing,
+            render: renderCost,
         },
         {
             keep: 7,
@@ -443,7 +513,7 @@ function statSlots(status: DockStatus): StatSlot[] {
             keep: 6,
             width: 6,
             hasData: () => true,
-            render: (_current, theme) => theme.fg("accent", "(auto)"),
+            render: (_current, theme) => theme.fg("dim", "(auto)"),
         });
     }
     return slots;
@@ -496,7 +566,7 @@ function branchOnly(status: DockStatus): WorkspaceText | undefined {
  */
 function workspaceVariants(status: DockStatus): WorkspaceText[] {
     const branch = status.branch ? `  ${BRANCH_ICON} (${status.branch})` : "";
-    const session = status.sessionName ? ` • ${status.sessionName}` : "";
+    const session = status.sessionName ? ` · ${status.sessionName}` : "";
     const folders = pathVariants(status.cwd).map((path) => ` ${FOLDER_ICON}  ${path}`);
     const variants = folders.map((folder) => ({ folder, branch, session: "" }));
     if (session) variants.unshift(...folders.map((folder) => ({ folder, branch, session })));
@@ -570,7 +640,7 @@ export function renderInfoRow(
             const bar =
                 index === firstDrawn && !parts.workspace
                     ? " ".repeat(SEPARATOR_WIDTH)
-                    : theme.fg("dim", CELL_SEPARATOR);
+                    : theme.fg("borderMuted", CELL_SEPARATOR);
             return bar + padEnd(slot.render(status, theme), slot.width);
         })
         .join("");
@@ -590,19 +660,138 @@ export function renderInfoRow(
         if (text) {
             left =
                 (text.folder && theme.fg("muted", text.folder)) +
-                (text.branch && theme.fg("accent", text.branch)) +
+                (text.branch && theme.fg("text", text.branch)) +
                 (text.session && theme.fg("dim", text.session));
         }
     }
     return left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 }
 
-/** Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them. */
+/** The two sides of the composer frame's bottom border, each already spaced for embedding. */
+export interface BorderInfoParts {
+    left: string;
+    right: string;
+}
+
+/** Sharing statistics with the workspace means the middot, not the wide bar of a standalone row. */
+const BORDER_JOINER = " · ";
+
+interface BorderStat {
+    /** Higher survives longer when the border is narrow. */
+    keep: number;
+    text: string;
+}
+
+/**
+ * The same statistics as the info row, richest first in display order. Context use stays longest,
+ * then (auto), the hit rate, the cost and the token counters; the silence of an unused cache goes first.
+ */
+function borderStats(status: DockStatus, theme: Theme): BorderStat[] {
+    const { usage, context } = status;
+    const stats: BorderStat[] = [];
+    if (usage.cacheWrite > 0)
+        stats.push({ keep: 1, text: theme.fg("muted", "W" + formatTokens(usage.cacheWrite)) });
+    if (usage.cacheRead > 0)
+        stats.push({ keep: 2, text: theme.fg("muted", "R" + formatTokens(usage.cacheRead)) });
+    if ((usage.cacheRead > 0 || usage.cacheWrite > 0) && usage.cacheHitRate !== undefined)
+        stats.push({ keep: 6, text: theme.fg("muted", `CH ${formatPercent(usage.cacheHitRate)}`) });
+    if (usage.input > 0 || usage.output > 0)
+        stats.push({
+            keep: 4,
+            text: theme.fg("muted", `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)}`),
+        });
+    if (usage.cost > 0 || status.billing) stats.push({ keep: 5, text: renderCost(status, theme) });
+    const { tokens, percent, window } = context;
+    stats.push({
+        keep: 9,
+        text: theme.fg(
+            (percent ?? 0) > 90 ? "error" : (percent ?? 0) > 70 ? "warning" : "muted",
+            `${tokens === null ? "?" : formatTokens(tokens)}/${formatTokens(window)}${BORDER_JOINER}${percent === null ? "?" : formatPercent(percent)}`,
+        ),
+    });
+    if (status.autoCompact) stats.push({ keep: 8, text: theme.fg("dim", "(auto)") });
+    return stats;
+}
+
+function joinBorderStats(stats: readonly BorderStat[], theme: Theme): string {
+    return stats.length
+        ? ` ${stats.map((stat) => stat.text).join(theme.fg("dim", BORDER_JOINER))} `
+        : "";
+}
+
+/** Drops the weakest statistic until the rest fit, the way the info row drops whole slots. */
+function fitBorderStats(stats: BorderStat[], budget: number, theme: Theme): string {
+    const kept = [...stats];
+    while (kept.length > 0 && visibleWidth(joinBorderStats(kept, theme)) > budget) {
+        const weakest = kept.reduce((low, stat) => (stat.keep < low.keep ? stat : low));
+        kept.splice(kept.indexOf(weakest), 1);
+    }
+    return joinBorderStats(kept, theme);
+}
+
+/** Folder, branch and session keep the row's colours, trimmed to one space on each side. */
+function borderWorkspace(status: DockStatus, theme: Theme, budget: number): string {
+    const text = workspaceVariants(status).find((variant) => {
+        const trimmed = (variant.folder + variant.branch + variant.session).trim();
+        return visibleWidth(trimmed) + 2 <= budget;
+    });
+    if (!text) return "";
+    // Strip leading padding before styling so ANSI escapes never defeat trimming.
+    const folder = text.folder.trimStart();
+    const branch = folder ? text.branch : text.branch.trimStart();
+    const styled =
+        (folder && theme.fg("muted", folder)) +
+        (branch && theme.fg("text", branch)) +
+        (text.session && theme.fg("dim", text.session));
+    return ` ${styled} `;
+}
+
+/**
+ * Directory on the left, usage on the right, sized for the composer's bottom border: middot
+ * separators replace the info row's fixed columns, so both sides contract instead of overlapping.
+ * The row needs one dash between them, and nothing is returned once even that cannot fit.
+ */
+export function renderBorderInfoParts(
+    status: DockStatus,
+    maxTotalWidth: number,
+    theme: Theme,
+    parts: InfoRowParts,
+): BorderInfoParts | undefined {
+    const room = maxTotalWidth - 1;
+    const stats = parts.usage ? borderStats(status, theme) : [];
+    // Context use is the last statistic to go, so only its columns are reserved for the right side.
+    const essential = stats.reduce<BorderStat | undefined>(
+        (best, stat) => (best === undefined || stat.keep > best.keep ? stat : best),
+        undefined,
+    );
+    const reserve = essential ? visibleWidth(joinBorderStats([essential], theme)) : 0;
+    let left = parts.workspace ? borderWorkspace(status, theme, Math.max(0, room - reserve)) : "";
+    let right = fitBorderStats(stats, room - visibleWidth(left), theme);
+    if (parts.usage && stats.length > 0 && !right && left) {
+        // The statistics outrank the directory, so a directory that crowds them out gives way.
+        left = "";
+        right = fitBorderStats(stats, room, theme);
+    }
+    if (!left && !right) return undefined;
+    return { left, right };
+}
+
+/**
+ * Statuses set through `ctx.ui.setStatus()` lived in Pi's footer, so the dock keeps showing them.
+ * A status that does not fit is dropped whole, last first, and a `+N` count stands in for it.
+ */
 export function renderStatusRow(
     statuses: readonly string[],
     width: number,
     theme: Theme,
 ): string | undefined {
     if (statuses.length === 0) return undefined;
-    return truncateToWidth(` ${statuses.join(" ")}`, width, theme.fg("dim", "…"));
+    for (let shown = statuses.length; shown >= 0; shown--) {
+        const hidden = statuses.length - shown;
+        const parts = statuses.slice(0, shown);
+        if (hidden > 0) parts.push(theme.fg("dim", `+${hidden}`));
+        const row = ` ${parts.join(" ")}`;
+        if (visibleWidth(row) <= width) return row;
+    }
+    return "";
 }

@@ -36,10 +36,17 @@ export interface SentMessage {
     options: { triggerTurn?: boolean; deliverAs?: string } | undefined;
 }
 
-/** The two ExtensionAPI members the package uses; `appendEntry` writes to the real parent session. */
+/** What a `turn_end` handler asks of the run: the entries to store and whether to go on. */
+export interface TurnBoundary {
+    entries: Array<{ type: string; customType?: string; content?: unknown; details?: unknown }>;
+    continue?: boolean;
+}
+
+/** The ExtensionAPI members the package uses; the `append*` ones write to the real parent session. */
 export class FakePi {
     readonly sent: SentMessage[] = [];
     private waiters: Array<() => void> = [];
+    private readonly handlers = new Map<string, Set<(event: unknown) => unknown>>();
     private readonly parent: SessionManager;
 
     constructor(parent: SessionManager) {
@@ -49,6 +56,39 @@ export class FakePi {
     appendEntry = (customType: string, data?: unknown): void => {
         this.parent.appendCustomEntry(customType, data);
     };
+
+    appendUsage: ExtensionAPI["appendUsage"] = ({ kind, provider, model, usage, note }) => {
+        this.parent.appendUsage(kind, provider, model, usage, note);
+    };
+
+    on = (event: string, handler: (event: unknown) => unknown): (() => void) => {
+        const handlers = this.handlers.get(event) ?? new Set();
+        this.handlers.set(event, handlers.add(handler));
+
+        return () => void handlers.delete(handler);
+    };
+
+    /** Fire one event of the main agent; returns the last result a handler gave. */
+    emit(event: string, payload: object = {}): unknown {
+        let result: unknown;
+
+        for (const handler of this.handlers.get(event) ?? []) {
+            result = handler({ type: event, ...payload }) ?? result;
+        }
+
+        return result;
+    }
+
+    /** `turn_end` of a turn of the main agent that completed. */
+    endTurn(): TurnBoundary | undefined {
+        return this.emit("turn_end", { outcome: "completed", entries: [] }) as
+            | TurnBoundary
+            | undefined;
+    }
+
+    handlerCount(event: string): number {
+        return this.handlers.get(event)?.size ?? 0;
+    }
 
     sendMessage = (message: SentMessage["message"], options?: SentMessage["options"]): void => {
         this.sent.push({ message, options });
@@ -114,6 +154,8 @@ export interface Fixture {
         modelSelection?: (ctx: ExtensionContext) => Promise<readonly ModelRef[]>,
         autoOnly?: (ctx: ExtensionContext) => Promise<boolean>,
     ): RunManager;
+    /** As `createManager`, with any of the manager's options given by name. */
+    createManagerWith(options: Partial<ConstructorParameters<typeof RunManager>[0]>): RunManager;
 }
 
 /**
@@ -184,6 +226,21 @@ export async function createFixture(
     };
     const ctx = createFakeContext({ cwd, parent, runtime, state });
 
+    const createManagerWith: Fixture["createManagerWith"] = (overrides) => {
+        const manager = new RunManager({
+            pi: pi.asApi(),
+            ctx,
+            agentDir,
+            definitions: [],
+            modelRuntime: runtime,
+            ...overrides,
+        });
+
+        managers.push(manager);
+
+        return manager;
+    };
+
     return {
         root,
         agentDir,
@@ -203,22 +260,16 @@ export async function createFixture(
             modelSelection,
             autoOnly,
         ) {
-            const manager = new RunManager({
-                pi: pi.asApi(),
-                ctx: managerCtx,
-                agentDir,
+            return createManagerWith({
                 definitions,
+                ctx: managerCtx,
                 extensionTools,
                 autoModelSettings,
                 modelSelection,
                 autoOnly,
-                modelRuntime: runtime,
             });
-
-            managers.push(manager);
-
-            return manager;
         },
+        createManagerWith,
     };
 }
 

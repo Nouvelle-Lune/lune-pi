@@ -249,7 +249,7 @@ describe("dock settings panel previews", () => {
 
         const base = previewLines(field("displayMode"), "base", 120).join("\n");
         const detail = previewLines(field("displayMode"), "detail", 120).join("\n");
-        const full = previewLines(field("displayMode"), "full", 120).join("\n");
+        const full = previewLines(field("displayMode"), "full", 140).join("\n");
 
         assert.match(base, /○ Shell/);
         assert.doesNotMatch(base, /running/);
@@ -312,5 +312,24 @@ describe("dock settings panel previews", () => {
         const lines = previewLines(field("showUsage"), true, 120).join("\n");
 
         assert.doesNotMatch(lines, /running/);
+    });
+
+    it("renders self-contained ruled and boxed previews even while the composer frame is active", async (t) => {
+        const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+        const globals = globalThis as Record<symbol, unknown>;
+        const hadOwn = Object.prototype.hasOwnProperty.call(globals, COMPOSER_FRAME_SYMBOL);
+        const previous = globals[COMPOSER_FRAME_SYMBOL];
+        globals[COMPOSER_FRAME_SYMBOL] = { version: 1, active: true };
+        try {
+            const { field } = await openSection(t);
+            const ruled = previewLines(field("style"), "ruled", 100);
+            const boxed = previewLines(field("style"), "boxed", 100);
+
+            assert.match(ruled[0]!, /^─+$/);
+            assert.match(boxed[0]!, /^╭─+╮$/);
+        } finally {
+            if (hadOwn) globals[COMPOSER_FRAME_SYMBOL] = previous;
+            else delete globals[COMPOSER_FRAME_SYMBOL];
+        }
     });
 });

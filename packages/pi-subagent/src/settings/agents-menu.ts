@@ -26,6 +26,8 @@ import { defaultThinkingChoice, thinkingChoices } from "./thinking-choices.ts";
 export interface AgentsMenuOptions {
     /** The tools runs can select in the current session; undefined until it has started. */
     catalog(): ToolCatalog | undefined;
+    /** The current session's skills. A run finds the same ones, but none that an extension adds. */
+    skills(): readonly { name: string; description?: string }[];
     /** After a file was written; `previousFile` differs from `edited.file` after a rename. */
     onEdit(previousFile: string, edited: AgentDefinition): void;
 }
@@ -52,8 +54,8 @@ export function agentsMenu(options: AgentsMenuOptions): SettingsMenuDefinition<S
         label: "Custom agents",
         description:
             "Edit agent definition files: your user agents at global scope, this project's agents " +
-            "at project scope. Model, thinking, tools and isolation apply to the next run; names " +
-            "and descriptions apply after /reload.",
+            "at project scope. Names and descriptions apply after /reload; everything else " +
+            "applies to the next run.",
         summary: ({ context, scope }) => {
             // An untrusted project's folder is not read; the panel refuses its scope anyway.
             if (scope === "project" && !context.isProjectTrusted()) {
@@ -146,14 +148,14 @@ function agentFields(
         label: string;
         description: string;
         schema: SettingsPanelSchema;
-        editor: "text" | "select" | "cycle";
+        editor: "text" | "number" | "select" | "cycle";
         value: T | undefined;
         required?: boolean;
         choices?: readonly SettingsChoice<T | null>[];
         choiceSource?: SettingsChoiceSource;
         formatValue?: (value: T | null) => string;
     }): SettingsPanelField => {
-        const write = (value: string | readonly string[] | undefined): Promise<void> => {
+        const write = (value: string | number | readonly string[] | undefined): Promise<void> => {
             try {
                 edited(
                     definition.file,
@@ -187,7 +189,7 @@ function agentFields(
                 source: spec.value === undefined ? "default" : scope,
             }),
             // null is the "leave it out" choice of the optional fields.
-            set: (next) => write(next === null ? undefined : (next as string | string[])),
+            set: (next) => write(next === null ? undefined : (next as string | number | string[])),
             reset: () =>
                 spec.required
                     ? Promise.reject(
@@ -283,6 +285,36 @@ function agentFields(
                 ...ISOLATION_MODES.map((mode) => ({ value: mode, label: mode })),
             ],
         }),
+        field<string[]>({
+            id: "skills",
+            label: "Skills →",
+            description:
+                "Skills whose full text each run starts with, so it need not read them first. " +
+                "Space toggles a skill; Ctrl+R removes the field.",
+            schema: Type.Array(Type.String({ minLength: 1 }), {
+                uniqueItems: true,
+            }) as SettingsPanelSchema,
+            editor: "select",
+            value: definition.skills,
+            choiceSource: skillChoices(options, definition.skills),
+            formatValue: (value) => (value?.length ? value.join(", ") : "None loaded"),
+        }),
+        field<number>({
+            id: "maxRequests",
+            label: "Request limit",
+            description:
+                "Model requests one turn may take, at least 1. At the limit the run is told to " +
+                "report. Ctrl+R removes the field, so the Subagents setting applies.",
+            schema: Type.Integer({ minimum: 1 }),
+            editor: "number",
+            value: definition.maxRequests,
+            formatValue: (value) =>
+                value !== null
+                    ? `${value} per turn`
+                    : values.maxRequests > 0
+                      ? `Default · ${values.maxRequests} per turn`
+                      : "Default · none",
+        }),
     ];
 }
 
@@ -365,6 +397,37 @@ function toolChoices(
                         description: name.startsWith("mcp__")
                             ? "An MCP tool; its server connects in the run."
                             : "Not registered now. Runs of this agent fail to start until it is.",
+                    })),
+            ];
+        },
+    };
+}
+
+function skillChoices(
+    options: AgentsMenuOptions,
+    current: readonly string[] | undefined,
+): SettingsChoiceSource<string> {
+    return {
+        multiple: true,
+        rowLayout: "inline",
+        load: () => {
+            const skills = options.skills();
+            const known = new Set(skills.map((skill) => skill.name));
+
+            return [
+                ...skills.map(({ name, description }) => ({
+                    value: name,
+                    label: name,
+                    description,
+                })),
+                ...(current ?? [])
+                    .filter((name) => !known.has(name))
+                    .map((name) => ({
+                        value: name,
+                        label: name,
+                        badge: "Unavailable",
+                        description:
+                            "Not found in this session. Runs of this agent fail to start without it.",
                     })),
             ];
         },

@@ -5,6 +5,87 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Antigravity sessions in `@` and `@@`.** Core now lists conversations of the Antigravity CLI
+  (`agy`) and the Antigravity IDE next to Pi, Codex and Claude Code sessions, tagged `[agy]`.
+  Picking one inserts `@agy:<id>`, which becomes a filtered reference copy on send, like the
+  other sources. Titles and projects come from the `conversation_summaries.db` in
+  `~/.gemini/antigravity-cli` and `~/.gemini/antigravity`; subagent conversations and steps
+  replaced by a rewind are left out.
+- **Dock items tell their state.** `LuneDockSnapshot` has an optional `state`: a host may leave an
+  `idle` item out, and redraws a `running` one every `DOCK_TICK_MS`. `dockMoon()` gives running
+  items one shared mark that turns with each redraw.
+- **Messages to the agent that do not get lost.** The new `/delivery` entry has `MessageDelivery`,
+  which hands an extension's message to Pi only when Pi can store it in the session. With
+  `pi.sendMessage()` alone, a message to a working agent is gone when you press Esc or edit queued
+  messages. `StartGate` finds the moment to start a run without losing what you just typed. See
+  [the guide](docs/delivery.md).
+- **The look of the Lune theme for other extensions.** With the new `/theme` entry, an extension's
+  messages, notices, tool rows and input-box labels follow Lune Core Theme while you have it on, and
+  keep their own look otherwise, also when the theme fails to draw them. A theme uses `/theme/host`. The
+  global names behind it are the ones that Core Theme and the other packages used before, so older
+  versions of them still take part. See [the guide](docs/theme.md).
+
+- **Settings turn like a wheel.** While Lune Core Theme uses its `narrative` tool display, the
+  selected setting in `/lune-core-settings` keeps its place and the others turn past it, quieter the
+  further away they are. Choices turn the same way beside the name of their setting, `•` marks what
+  you changed, and the preview and description stand beside the wheel. Keys are the same, and other
+  displays keep the plain look. See [the guide](docs/panel.md#the-wheel).
+- **Color swatches for choices.** A choice can carry `swatch`, the colors that tell it best, and the
+  wheel shows them beside its label.
+- **Records can report on subjects.** `LuneRecord` accepts the same `subjects` as tool headings, so
+  a non-tool message such as an answered question can settle the call that named the same subject.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The optional Pi peers now ask for `^1.11.0`, the version that
+  Core is tested with, instead of `^1.0.4`. Update Pi first, or stay on Core 0.2.1.
+- **`@@` searches by keywords.** Type keywords after `@@`, separated by spaces, to find the
+  sessions that hold all of them in their title, project, source or message text. Matches are
+  ranked with BM25 instead of newest first: a whole word counts more than a longer word that a
+  keyword starts, and sessions with the keywords in their title, project or source come first.
+  A keyword now matches from the start of a word, so `@@cap` no longer finds `recap`. Camel-case
+  words are also found by their parts, and Chinese and Japanese text by pairs of characters. A
+  space continues the keywords while the list is open. When no session has every keyword, `@@`
+  lists those with the most, if that is at least half, so one misremembered word no longer empties
+  the list.
+- **`@` and `@@` rows tell sessions apart.** After the title, a row shows your newest request, or
+  the matching text when an `@@` keyword is only in the messages. Unnamed sessions are titled by
+  what you wrote, not by the image path, reference copy or skill text in front of it.
+- **All sessions are searched in full.** The session index moved from a JSON file to the SQLite
+  database `<agentDir>/lune-cache/session-index.db`. Pi no longer loads and rewrites the whole
+  index, so the old limits of 4 MB and 8,000 characters per session, which hid older sessions and
+  the later part of long ones, are gone. The first start after the update reads every session file
+  again, which can take several seconds, and removes the old file. Pi must run on Node.js.
+- **BREAKING:** **Session cache size** now bounds the message text that `@@` can search (default
+  256 MB, up to 4096), and **Session text limit** is gone. Beyond the size, the oldest sessions
+  stay listed and are found by title, project and source. A size you saved before is reset to the
+  default, because it was chosen for the old file; set it again under **Core › Mention** if you
+  want another one.
+- **Neutral styling in `/lune-core-settings`.** Panel rules and split dividers use `borderMuted`,
+  titles, active tabs and selected labels use bold body text while keeping `accent` on the focus
+  prefix, and preview headers use uppercase muted labels (`PREVIEW` / `PREVIEW · UNSAVED`). Footer
+  key hints pair body-text keys with muted actions and drop to shorter tiers on narrow terminals.
+
+### Fixed
+
+- **Malformed session files no longer break shutdown on Node.js 24.** Reading a Pi session now
+  closes its file before returning, so stopping Pi right after discarding one no longer raises an
+  uncaught abort error.
+- **Stopping Pi during a session scan no longer risks a crash if a file disappears.** The scan
+  waits for each file to close and reports file errors through the session list while Pi is running.
+- **`@@` finds what was said before a compaction.** Claude Code, Codex and Antigravity sessions
+  were searchable only from their last compaction on; now the whole conversation is. The reference
+  copy that a mention sends still holds the compacted conversation.
+- **Session references open correctly in Pi 1.11.** Core now sends the transcript’s absolute
+  path without a leading `@`, which Pi’s file tools treat as part of the filename. The
+  `@` and `@@` completion shortcuts are unchanged.
+- **File completion continues inside folders starting with `@`.** After choosing a folder such
+  as `@types/`, keep typing to complete its files. Typing `@@feat/x` still searches sessions.
+
 ## [0.2.1] - 2026-11-28
 
 ### Changed

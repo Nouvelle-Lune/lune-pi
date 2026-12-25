@@ -25,3 +25,16 @@ export function createGate(): Gate {
 
     return { opened, open };
 }
+
+/** Resolves once `condition` holds, for state that emits no event a test could await. */
+export async function until(condition: () => boolean, what: string, ms = 20_000): Promise<void> {
+    const deadline = Date.now() + ms;
+
+    while (!condition()) {
+        if (Date.now() > deadline) {
+            throw new Error(`Timed out after ${ms} ms: ${what}`);
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+}

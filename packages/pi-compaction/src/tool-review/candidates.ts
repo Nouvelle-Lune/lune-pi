@@ -7,9 +7,26 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { CompactionPolicy } from "../options.ts";
 
-export const MAX_TOOL_RESULT_CHARS = 8_000;
+// Matches Pi's serializeConversation 2,000-character toolResult cap so classification never
+// reviews discarded trailing characters.
+export const MAX_TOOL_RESULT_CHARS = 2_000;
 export const TOOL_RESULT_TRUNCATION_MARKER = "\n[pi-compaction tool result truncated]\n";
 const MAX_CONTEXT_CHARS = 2_000;
+
+export const EXECUTION_FAILURE_TOOLS: ReadonlySet<string> = new Set([
+    "bash",
+    "powershell",
+    "background_shell",
+    "codemode",
+]);
+
+const EXECUTION_FAILURE_PATTERN =
+    /(?:Command exited with code [1-9]\d*|exit code[:\s]+[1-9]\d*|^\s*(?:FAIL(?:ED)?\b|✖\s|not ok \d+)|Traceback \(most recent call last\):|\b(?:AssertionError|UnhandledPromiseRejection|Segmentation fault)\b|error TS\d{4}:|npm (?:ERR!|error\b))/im;
+
+/** Protects execution tool outputs carrying failure traces even when isError is false. */
+export function hasExecutionFailureSignal(toolName: string, text: string): boolean {
+    return EXECUTION_FAILURE_TOOLS.has(toolName) && EXECUTION_FAILURE_PATTERN.test(text);
+}
 
 export type MessageRegion = "history" | "prefix" | "retained";
 
@@ -39,6 +56,12 @@ export interface ResultChunk {
     readonly start: number;
     readonly end: number;
     readonly text: string;
+}
+
+export interface IndexToolsOptions {
+    readonly minResultChars?: number;
+    /** Optional map from projected result message to its pre-truncation UTF-16 length. */
+    readonly rawLengths?: ReadonlyMap<AgentMessage, number>;
 }
 
 function isSurrogatePair(left: number, right: number): boolean {
@@ -82,8 +105,14 @@ export function truncateToolResult(message: AgentMessage): AgentMessage {
 export function collectReviewInput(event: SessionBeforeCompactEvent, ctx: ExtensionContext) {
     const projection = ctx.sessionManager.buildSessionProjection();
     const converted = new Map<AgentMessage, AgentMessage>();
+    const rawLengths = new Map<AgentMessage, number>();
     const convert = (message: AgentMessage): AgentMessage => {
-        if (!converted.has(message)) converted.set(message, truncateToolResult(message));
+        if (!converted.has(message)) {
+            const convertedMessage = truncateToolResult(message);
+            converted.set(message, convertedMessage);
+            if (message.role === "toolResult")
+                rawLengths.set(convertedMessage, contentText(message.content, "").length);
+        }
         return converted.get(message)!;
     };
     // Pi owns message visibility and compaction boundaries; shared identities preserve entry provenance.
@@ -101,6 +130,7 @@ export function collectReviewInput(event: SessionBeforeCompactEvent, ctx: Extens
                 messages: entry.messages.map(convert),
             })),
         },
+        rawLengths,
     };
 }
 
@@ -129,6 +159,7 @@ export function indexTools(
     projection: SessionProjection,
     firstKeptEntryId: string,
     policy: CompactionPolicy,
+    options?: IndexToolsOptions,
 ): {
     readonly pairs: readonly ToolPair[];
     readonly protectedTools: readonly ProtectedTool[];
@@ -218,6 +249,13 @@ export function indexTools(
                 if (nested.calls.some((nestedCall) => nestedCall.status !== "ok"))
                     reasons.push("nested-call-failed");
             }
+            const resultText = contentText(result.message.content, "");
+            if (!result.message.isError && hasExecutionFailureSignal(call.name, resultText))
+                reasons.push("failure-signal");
+            const minResultChars = options?.minResultChars ?? 0;
+            const effectiveLength = options?.rawLengths?.get(result.message) ?? resultText.length;
+            if (minResultChars > 0 && effectiveLength < minResultChars)
+                reasons.push("below-min-chars");
         }
         if (reasons.length > 0) {
             protectedTools.push({ id, reasons });

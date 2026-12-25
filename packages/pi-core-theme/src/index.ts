@@ -12,6 +12,8 @@ import { setTerminalColors, type TerminalWriter } from "./terminal-background.ts
 import { createThemeRendererHost } from "./renderer/index.ts";
 import markdownEnhance, { clearMarkdownCache } from "./renderer/markdown-enhance.ts";
 import { shikiHighlightCache } from "./renderer/tool/diff/shiki-highlight.ts";
+import { sessionImages } from "./ui/image-placeholders.ts";
+import { installPromptEditor } from "./ui/prompt-editor.ts";
 import contextInspector from "./feature/context.ts";
 import {
     createWriteMetadataAdapter,
@@ -49,8 +51,7 @@ export function registerTheme(
         writeMetadata,
         () => enabledInTui && config.mode !== "off",
     );
-    if (typeof pi.registerMarkdownTransformer === "function")
-        markdownEnhance(pi, () => enabledInTui);
+    markdownEnhance(pi, () => (enabledInTui ? currentContext?.sessionManager.getCwd() : undefined));
     contextInspector(pi, async (ctx) => (await settings.view(ctx)).get("enabled"));
     const unmount = () => {
         const previous = release;
@@ -61,6 +62,7 @@ export function registerTheme(
         unmount();
         if (disposed || view.signal.aborted || context.mode !== "tui") return;
         currentContext = context;
+        sessionImages.clear();
         // The header and palette already on screen came from the startup swap or the previous
         // instance; apply() only changes them if settings disagree.
         const adopted = handoff?.adopt() ?? {};
@@ -80,6 +82,7 @@ export function registerTheme(
                         : undefined,
             });
         const paletteWidgetKey = "pi-core-theme-palette";
+        let releaseEditor: (() => void) | undefined;
         let paletteMounted = false;
         let paletteQueued = false;
         let paletteFailed = false;
@@ -152,11 +155,7 @@ export function registerTheme(
             if (!enabled || next.palette === "inherit") restorePalette();
             else if (next.palette !== appliedPalette || context.ui.theme.name !== next.palette)
                 applyPalette(next.palette);
-            const watchPalette =
-                enabled &&
-                next.palette !== "inherit" &&
-                context.hasUI &&
-                typeof context.ui.setWidget === "function";
+            const watchPalette = enabled && next.palette !== "inherit" && context.hasUI;
             if (watchPalette !== paletteMounted) {
                 paletteMounted = watchPalette;
                 context.ui.setWidget(
@@ -176,8 +175,16 @@ export function registerTheme(
                 );
             }
             syncTerminalColors();
-            // TUI fixtures and SDK bindings may expose only a header, not a transcript surface.
-            enabledInTui = enabled && context.hasUI && typeof context.ui.setWidget === "function";
+            const wantEditor = enabled && context.hasUI;
+            if (wantEditor && !releaseEditor)
+                releaseEditor = installPromptEditor(context.ui, () =>
+                    view.get("imagePlaceholders"),
+                );
+            else if (!wantEditor) {
+                releaseEditor?.();
+                releaseEditor = undefined;
+            }
+            enabledInTui = enabled && context.hasUI;
             if (enabledInTui) setConfig(next);
             const renderTools = enabledInTui && next.mode !== "off";
             if (!renderTools) {
@@ -214,6 +221,7 @@ export function registerTheme(
             if (writeTimer) clearTimeout(writeTimer);
             enabledInTui = false;
             currentContext = undefined;
+            releaseEditor?.();
             if (paletteMounted) {
                 paletteMounted = false;
                 context.ui.setWidget(paletteWidgetKey, undefined);

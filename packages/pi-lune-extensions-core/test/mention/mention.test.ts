@@ -77,22 +77,24 @@ test("mentionToken prefixes the short id with @session:", () => {
     assert.equal(mentionToken(sessions[0]!, sessions), `@session:${ID_A.slice(0, 13)}`);
 });
 
-test("source-specific tokens resolve identical ids independently across all three tools", () => {
+test("source-specific tokens resolve identical ids independently across all four tools", () => {
     const sessions = [
         sessionInfo({ id: ID_A, source: "pi" }),
         sessionInfo({ id: ID_A, source: "codex" }),
         sessionInfo({ id: ID_A, source: "claude" }),
+        sessionInfo({ id: ID_A, source: "agy" }),
     ];
     const tokens = sessions.map((session) => mentionToken(session, sessions));
     assert.deepEqual(tokens, [
         `@session:${ID_A.slice(0, 13)}`,
         `@codex:${ID_A.slice(0, 13)}`,
         `@claude:${ID_A.slice(0, 13)}`,
+        `@agy:${ID_A.slice(0, 13)}`,
     ]);
     const mentions = findMentions(tokens.join("，"));
     assert.deepEqual(
         mentions.map((mention) => mention.source),
-        ["pi", "codex", "claude"],
+        ["pi", "codex", "claude", "agy"],
     );
     assert.deepEqual(
         mentions.map((mention) => resolveMention(mention, sessions)),
@@ -101,6 +103,10 @@ test("source-specific tokens resolve identical ids independently across all thre
     assert.throws(
         () => resolveMention({ source: "claude", idPrefix: "ffff" }, sessions),
         /No local session matches @claude:ffff/,
+    );
+    assert.throws(
+        () => resolveMention({ source: "agy", idPrefix: "ffff" }, sessions),
+        /No local session matches @agy:ffff/,
     );
 });
 
@@ -128,8 +134,8 @@ test("replaceMentions swaps only the mention tokens and keeps the surrounding te
 });
 
 test("fileReference quotes a path only when it contains whitespace", () => {
-    assert.equal(fileReference("/tmp/a.md"), "@/tmp/a.md");
-    assert.equal(fileReference("/tmp/my dir/a.md"), '@"/tmp/my dir/a.md"');
+    assert.equal(fileReference("/tmp/a.md"), "/tmp/a.md");
+    assert.equal(fileReference("/tmp/my dir/a.md"), '"/tmp/my dir/a.md"');
 });
 
 test("clip truncates by code point and reports how many characters were cut", () => {
@@ -147,10 +153,10 @@ test("cleanLine collapses all whitespace into single spaces", () => {
     assert.equal(cleanLine("  a\n\nb \t c  "), "a b c");
 });
 
-test("sessionTitle prefers the name, then the first message, then the id", () => {
-    assert.equal(sessionTitle(sessionInfo({ name: "Named", firstMessage: "first" })), "Named");
-    assert.equal(sessionTitle(sessionInfo({ firstMessage: "first\nline" })), "first line");
-    assert.equal(sessionTitle(sessionInfo({ id: "the-id", firstMessage: "" })), "the-id");
+test("sessionTitle prefers the name, then the first request, then the id", () => {
+    assert.equal(sessionTitle(sessionInfo({ name: "Named", firstRequest: "asked" })), "Named");
+    assert.equal(sessionTitle(sessionInfo({ firstRequest: "first\nline" })), "first line");
+    assert.equal(sessionTitle(sessionInfo({ id: "the-id" })), "the-id");
 });
 
 test("projectName is the last path segment of the working directory", () => {

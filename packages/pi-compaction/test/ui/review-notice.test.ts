@@ -5,6 +5,8 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import type { CompactionRunUpdate, CompactionStage } from "../../src/compaction-controller.ts";
 import type { ProtectedTool, ResultChunk } from "../../src/tool-review/candidates.ts";
 import type { ChunkDecision, ToolReviewReport } from "../../src/tool-review/review.ts";
+import type { SoftCompactionRecord } from "../../src/soft-compaction.ts";
+import { SOFT_COMPACTION_ENTRY_TYPE } from "../../src/soft-compaction.ts";
 import {
     COMPACT_NOTICE_WIDTH,
     FULL_NOTICE_WIDTH,
@@ -15,6 +17,7 @@ import {
     reviewEntryLines,
     reviewProgressLine,
     reviewProgressView,
+    softCompactionEntryLines,
     toolReviewRecord,
     type ProtectedCategory,
     type ReviewProgressView,
@@ -340,9 +343,12 @@ test("progress line: a zero width renders nothing", () => {
 });
 
 test("progress line: colors are resolved at render time from the theme", () => {
-    const line = reviewProgressLine({ state: "preparing" }, 120, markerTheme());
-    assert.ok(line.includes("<accent>◐"), line);
-    assert.ok(line.includes("<muted>preparing"), line);
+    const theme = markerTheme();
+    const line = reviewProgressLine({ state: "preparing" }, 120, theme);
+    assert.ok(line.includes("<muted>◐</muted> <text>Tool review</text>"), line);
+    assert.ok(line.includes("<muted>preparing</muted>"), line);
+    const marker = theme.fg("muted", "◐");
+    assert.equal(reviewProgressLine({ state: "preparing" }, visibleWidth(marker), theme), marker);
 });
 
 test("entry: the collapsed row shows the edits and the size", () => {
@@ -435,7 +441,7 @@ test("entry: sizes are rounded and savings carry their sign", () => {
 
 test("entry: colors are resolved at render time from the theme", () => {
     const rows = reviewEntryLines(exampleRecord(), 120, markerTheme(), true).join("\n");
-    assert.ok(rows.includes("<accent>◇"), rows);
+    assert.ok(rows.includes("<muted>◇</muted> <text>Tool review</text>"), rows);
     assert.ok(rows.includes("<muted>provider/jev-latest"), rows);
 });
 
@@ -486,14 +492,15 @@ function rpcLines(widgets: ReturnType<typeof recordWidgets>, index = 0): string[
     return content as string[];
 }
 
-test("notice: creating it registers the entry renderer for the review type", () => {
+test("notice: creating it registers the entry renderers for review and soft compaction", () => {
     const { pi, renderers } = stubPi();
     createReviewNotice(pi);
-    assert.deepEqual([...renderers.keys()], [REVIEW_ENTRY_TYPE]);
+    assert.deepEqual([...renderers.keys()], [REVIEW_ENTRY_TYPE, SOFT_COMPACTION_ENTRY_TYPE]);
     assert.equal(REVIEW_ENTRY_TYPE, "lune-compaction-review");
+    assert.equal(SOFT_COMPACTION_ENTRY_TYPE, "lune-compaction-soft");
 });
 
-test("notice: a context without a UI does nothing, yet the renderer is registered", async () => {
+test("notice: a context without a UI does nothing, yet both renderers are registered", async () => {
     const { pi, renderers, appended } = stubPi();
     const widgets = recordWidgets();
     const listener = createReviewNotice(pi);
@@ -502,7 +509,7 @@ test("notice: a context without a UI does nothing, yet the renderer is registere
     listener(undefined, context(false, widgets));
     assert.deepEqual(widgets.calls, []);
     assert.deepEqual(appended, []);
-    assert.equal(renderers.size, 1);
+    assert.equal(renderers.size, 2);
 });
 
 test("notice: the first update mounts one single-row widget above the editor", () => {
@@ -609,25 +616,92 @@ test("notice: when the append throws, the widget is already cleared and the erro
     assert.equal(widgets.component(), undefined);
 });
 
-test("notice: a render failure renders nothing, logs, and clears the widget after the render", async (t) => {
-    const logged = t.mock.method(console, "error", () => undefined);
-    const broken = {
-        fg: () => {
-            throw new Error("theme exploded");
+test("notice: a render failure renders nothing synchronously, clears the widget and notifies UI on microtask, and allows subsequent updates to remount", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    let shouldThrow = true;
+    const flakyTheme = {
+        fg: (_color: string, text: string) => {
+            if (shouldThrow) throw new Error("theme exploded");
+            return text;
         },
     } as never;
-    const widgets = recordWidgets(broken);
-    createReviewNotice(stubPi().pi)(update("preparing"), context(true, widgets));
+    const widgets = recordWidgets(flakyTheme);
+    const notifications: { text: string; type?: string }[] = [];
+    const ctx = {
+        hasUI: true,
+        ui: {
+            setWidget: widgets.setWidget,
+            notify: (text: string, type?: string) => notifications.push({ text, type }),
+        },
+    } as unknown as ExtensionContext;
+    const listener = createReviewNotice(stubPi().pi);
+    listener(update("preparing"), ctx);
     const lines = widgets.component()!.render(100);
     assert.deepEqual(lines, []);
-    assert.equal(logged.mock.callCount(), 1);
-    // Pi is mid-render, so the clear must wait for a microtask.
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(notifications.length, 0);
+    // Pi is mid-render, so the clear and report must wait for a microtask.
     assert.equal(widgets.calls.length, 1);
+
     await Promise.resolve();
     assert.equal(widgets.calls.length, 2);
     assert.equal(widgets.calls[1]!.key, REVIEW_NOTICE_WIDGET);
     assert.equal(widgets.calls[1]!.content, undefined);
     assert.deepEqual(widgets.component()?.render(100) ?? [], []);
+    assert.equal(error.mock.callCount(), 0);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0]!.type, "error");
+    assert.match(notifications[0]!.text, /theme exploded/);
+
+    shouldThrow = false;
+    listener(update("preparing"), ctx);
+    assert.equal(widgets.calls.length, 3);
+    assert.deepEqual(widgets.component()!.render(100), ["◐ Tool review · preparing"]);
+});
+
+test("notice: a render failure falls back to console.error on microtask only when ui.notify is missing or throws", async (t) => {
+    const error = t.mock.method(console, "error", () => undefined);
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const broken = {
+        fg: () => {
+            throw new Error("theme exploded");
+        },
+    } as never;
+
+    for (const scenario of [
+        { name: "missing notify", notify: undefined },
+        {
+            name: "throwing notify",
+            notify: () => {
+                throw new Error("notify sink retired");
+            },
+        },
+    ]) {
+        error.mock.resetCalls();
+        warn.mock.resetCalls();
+        const widgets = recordWidgets(broken);
+        const ctx = {
+            hasUI: true,
+            ui: {
+                setWidget: widgets.setWidget,
+                ...(scenario.notify ? { notify: scenario.notify } : {}),
+            },
+        } as unknown as ExtensionContext;
+
+        createReviewNotice(stubPi().pi)(update("preparing"), ctx);
+        assert.deepEqual(widgets.component()!.render(100), [], scenario.name);
+        assert.equal(error.mock.callCount(), 0, `${scenario.name} must not log during render`);
+        assert.equal(widgets.calls.length, 1, scenario.name);
+
+        await Promise.resolve();
+        assert.equal(widgets.calls.length, 2, scenario.name);
+        assert.equal(widgets.calls[1]!.content, undefined, scenario.name);
+        assert.equal(error.mock.callCount(), 1, scenario.name);
+        assert.equal(warn.mock.callCount(), 0, scenario.name);
+    }
 });
 
 test("notice: an RPC context receives the plain row at width 80 above the editor", () => {
@@ -723,7 +797,7 @@ test("renderer: the theme passed at render time colors the rows", () => {
     const piece = stubPi();
     createReviewNotice(piece.pi);
     const rows = renderEntry(piece, exampleRecord(), false, markerTheme()).render(100);
-    assert.ok(rows[0]!.startsWith(" <accent>◇"), rows[0]);
+    assert.ok(rows[0]!.startsWith(" <muted>◇</muted> <text>Tool review</text>"), rows[0]);
 });
 
 test("renderer: malformed entry data makes the renderer throw", () => {
@@ -735,4 +809,147 @@ test("renderer: malformed entry data makes the renderer throw", () => {
     assert.throws(() => renderEntry(piece, undefined, true), {
         message: "Malformed tool review record",
     });
+});
+
+test("record: failure-signal protected reason maps under the error category", () => {
+    const tools: ProtectedTool[] = [
+        { id: "b1", reasons: ["failure-signal"] },
+        { id: "b2", reasons: ["error-result"] },
+    ];
+    const record = toolReviewRecord(report({ protectedTools: tools }));
+    assert.deepEqual(record.protectedReasons, [{ category: "error", count: 2 }]);
+});
+
+test("view and progress line: retry attempt renders during summarizing and fits narrow widths", () => {
+    const view = reviewProgressView(
+        update("summarizing", {
+            retryAttempt: 2,
+            retryMaxAttempts: 3,
+            retryError: "503 Service Unavailable",
+        }),
+    );
+    assert.deepEqual(view, {
+        state: "summarizing",
+        retry: { attempt: 2, maxAttempts: 3 },
+    });
+    const wide = reviewProgressLine(view!, 120, plainTheme());
+    assert.equal(wide, "◐ Tool review · summarizing · retrying 2/3");
+    for (let width = 120; width >= 1; width--) {
+        const line = reviewProgressLine(view!, width, plainTheme());
+        assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
+        assert.ok(!line.includes("…"));
+    }
+});
+
+test("view and progress line: retry attempt renders during reviewing and fits narrow widths", () => {
+    const view = reviewProgressView(
+        update("chunks", {
+            candidateTools: 12,
+            protectedTools: 21,
+            completedBatches: 7,
+            totalBatches: 24,
+            retryAttempt: 1,
+            retryMaxAttempts: 2,
+            retryError: "read ECONNRESET",
+        }),
+    );
+    assert.deepEqual(view, {
+        state: "reviewing",
+        retry: { attempt: 1, maxAttempts: 2 },
+        calls: { total: 33, reviewed: 12 },
+        batches: { completed: 7, total: 24 },
+    });
+    const wide = reviewProgressLine(view!, 120, plainTheme());
+    assert.equal(wide, "◐ Tool review · retrying 1/2 · 33 calls · 12 in review · 7/24 requests");
+    for (let width = 120; width >= 1; width--) {
+        const line = reviewProgressLine(view!, width, plainTheme());
+        assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
+        assert.ok(!line.includes("…"));
+        assert.ok(line.startsWith("◐"));
+    }
+});
+
+function softRecord(overrides: Partial<SoftCompactionRecord> = {}): SoftCompactionRecord {
+    return {
+        version: 1,
+        mode: "jev",
+        model: "provider/jev-latest",
+        maskedCalls: 3,
+        keptCandidates: 2,
+        protectedCalls: 4,
+        tokensBefore: 170_000,
+        tokensAfter: 80_000,
+        reclaimedTokens: 90_000,
+        triggerTokens: 170_000,
+        passNumber: 1,
+        ...overrides,
+    };
+}
+
+test("soft compaction entry: collapsed, expanded widths, mode labels, and theme colors", () => {
+    const jev = softRecord();
+    assert.deepEqual(softCompactionEntryLines(jev, 120, plainTheme(), false), [
+        "◇ Soft compact · −3 calls · 170k → 80k tok",
+    ]);
+    assert.deepEqual(softCompactionEntryLines(jev, 120, plainTheme(), true), [
+        "◇ Soft compact · jev · provider/jev-latest",
+        "  2 kept · 4 protected · pass 1 · −90k tok",
+        "  −3 calls · 170k → 80k tok",
+    ]);
+    const heuristic = softRecord({ mode: "heuristic", model: undefined });
+    assert.deepEqual(
+        softCompactionEntryLines(heuristic, 120, plainTheme(), true)[0],
+        "◇ Soft compact · heuristic",
+    );
+    const jevNoModel = softRecord({ mode: "jev", model: undefined });
+    assert.deepEqual(
+        softCompactionEntryLines(jevNoModel, 120, plainTheme(), true)[0],
+        "◇ Soft compact · jev",
+    );
+
+    const middle = softCompactionEntryLines(jev, COMPACT_NOTICE_WIDTH, plainTheme(), true);
+    assert.equal(middle.length, 2);
+    const compact = softCompactionEntryLines(jev, COMPACT_NOTICE_WIDTH - 1, plainTheme(), true);
+    assert.equal(compact.length, 1);
+
+    const colored = softCompactionEntryLines(jev, 120, markerTheme(), false)[0]!;
+    assert.ok(colored.includes("<muted>◇</muted> <text>Soft compact</text>"), colored);
+    assert.deepEqual(softCompactionEntryLines(jev, 0, plainTheme(), false), []);
+});
+
+test("soft compaction renderer: pads rows, fits width, and rejects malformed data", () => {
+    const piece = stubPi();
+    createReviewNotice(piece.pi);
+    const renderer = piece.renderers.get(SOFT_COMPACTION_ENTRY_TYPE)! as (
+        entry: { type: "custom"; customType: string; data: unknown },
+        options: { expanded: boolean },
+        theme: Theme,
+    ) => { render(width: number): string[] };
+
+    const record = softRecord();
+    for (const expanded of [false, true]) {
+        for (const width of [2, 30, COMPACT_NOTICE_WIDTH, 60, 100]) {
+            const rows = renderer(
+                { type: "custom", customType: SOFT_COMPACTION_ENTRY_TYPE, data: record },
+                { expanded },
+                plainTheme(),
+            ).render(width);
+            const expected = softCompactionEntryLines(record, width - 1, plainTheme(), expanded);
+            assert.deepEqual(
+                rows,
+                expected.map((row) => ` ${row}`),
+            );
+            for (const row of rows) assert.ok(visibleWidth(row) <= width);
+        }
+    }
+
+    assert.throws(
+        () =>
+            renderer(
+                { type: "custom", customType: SOFT_COMPACTION_ENTRY_TYPE, data: { version: 2 } },
+                { expanded: false },
+                plainTheme(),
+            ),
+        { message: "Malformed soft compaction record" },
+    );
 });

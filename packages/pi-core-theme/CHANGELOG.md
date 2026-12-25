@@ -5,6 +5,205 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The work
+  between two pieces of prose shows as one row per kind of action, such as
+  `● Read 3 files   greet.ts, app.ts ×2` or `● Ran 6 commands   git log, rg ×3, npm test, ls`,
+  however the calls took turns. Each row sits on the spine: its mark takes the rail's place and
+  the color of its stage, and turns into a red `✕` only when everything in the row failed. The
+  names start in one column down the transcript, outcomes line up on the right, and where only
+  some calls failed, those names turn red beside a count such as `1 failed`. A running row turns
+  the moon and shows the elapsed time. A background shell or a subagent is told once: its
+  start, checks and closing notice share one row that goes by its label, such as
+  `● Ran 3 shells   build, watch tests, +1   1 running`. `[+] more` on the first row lists every
+  call and notice in the order it came. Calls inside `codemode` and parallel tool uses count
+  like any other, even when their arguments were cut short. Edit and write calls get their
+  own heading, `● Update(path)` or `● Write(path)`, with `⎿ Added 2 lines, removed 1 line` or
+  `⎿ Wrote 85 lines to path` under it, and no blank rows around them. Edits in a row to the same
+  file share one heading, with one `⎿` row each. Opening one shows its diff right under that
+  row, even when **Diff · Edit preview** or **Diff · Write preview** is 0. A failed edit's
+  error leaves out the file path the heading already names. Calls in a row to the same change
+  tool across several files also share one heading, such as `● Write(4 files)` or
+  `● Update(3 files)`, and each `⎿` row names its own file, such as
+  `⎿ Added 3 lines, removed 1 line in src/a.ts`, with its own `[+] more`; a running one reads
+  `⎿ Writing src/b.ts…`. A notice from a Lune extension that
+  no call came before, such as a subagent's reply that starts a turn, shows as its own row, and
+  `[+] more` opens the full notice there or in the opened list. One spine runs without a gap from
+  your message to the last thing the agent did after it: a result that wakes the agent after its
+  reply, an error before another try, a status line, and a card of another extension all stand
+  beside it. Its closing row counts all of the work but not the wait. A notice that wakes the
+  agent with no message above it starts a spine of its own: `╭─● Finished 1 shell`. A
+  background-shell card shows only its job line. The row that closes a turn's spine tells the
+  whole turn: one `━` per call in the color of its stage, then its totals, such as
+  `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`. Each turn has one
+  `Thought for 12.4s` heading for all of its thinking, which takes the turn's opening `◐` as its
+  mark, or `✻` later in a turn. Beside it stands the first line of the turn's first thought, cut
+  to fit. Opening it shows every thought, and the time is their total. While the turn's first
+  thought streams, the heading reads `Thinking`. The live `✶ Thinking` row at the foot of the
+  turn names the thought streaming now. The running turn's animated verb and its total time sit
+  on the input box's top
+  border, in Pi's working status, so they stay in view however long the turn grows:
+  `✶ Pondering… for 6.6s`, with no subject, since the rows above already name the thoughts. It
+  draws verbs at random each turn from Claude Code's spinner verbs and a few Lune ones, such as
+  `Moongazing` or `Connecting dots`; every few seconds the word decodes, letter by letter, into
+  the next one, trailing ellipsis included, and a wave of the stage colors moves through it.
+  Pi's spinner steps aside for it and returns when the turn ends. Times past a minute read
+  `6m 44s`. Thinking that is still streaming shows as the last row, so rows above it do not
+  move. Prose followed by more tool calls gets the same blank spine row as tool calls followed
+  by prose, and an open turn keeps its rail beside the prose until it closes. Reopened sessions
+  show `Thought` without a time, since Pi does not save it.
+  Pi's tool-output toggle still opens every card.
+- **Skills stand out in the narrative display.** A skill the agent loads reads
+  `├─ SKILL ✦ commit, test-writer` on the spine, lit from the accent color up to moonlight, instead
+  of hiding among the files read; blank rows above and below give it room, with their rail halfway
+  between the accent and the grey spine. `[+] more` says what each one is for, and one that could
+  not load reads `SKILL ✕`. A skill you call with `/skill:name` heads your message as
+  `╭─ YOU ❯ ✦ commit` with your words right below it, in place of Pi's `[skill]` box. Clicking the
+  name, or Pi's tool-output toggle, opens the skill's text.
+- **Your message stays at the top of the screen.** In fullscreen, a user message that scrolls off
+  the top keeps its place there, with a thin line under it that is lit below `YOU ❯`, for as long
+  as its turn is on screen. Scrolling back into an older turn shows that turn's message, the next message pushes it out on
+  its way up, and nothing is pinned when no message is above the screen. It takes up to three rows
+  of its own, so it covers no text; a longer message ends in a count such as `+23 lines`. Screens
+  under 16 rows and regular mode, where the terminal does the scrolling, pin nothing.
+- **Long user messages fold.** A message of more than 12 lines shows its first 8 and `+18 lines`
+  beside a dotted rail. `[+] more`, or Pi's tool-output toggle, opens the rest.
+- **Prompt frame and `❯` gutter in the input box.** The input box renders inside a rounded composer
+  frame (`╭─╮` / `│ ❯ │` / `╰─╯`) that preserves Pi's embedded working spinner, scroll indicators
+  and autocomplete list, degrading to a compact `❯` gutter on narrow terminals. When Lune Dock is
+  active in `ruled` or `boxed` style, the bottom border connects seamlessly into the Dock deck
+  without duplicate horizontal rules. It is skipped when another extension already provides the
+  editor.
+- **Image placeholders.** An image shows as `[Image #1]`, `[Image #2]` and so on, not as its long
+  file path. In the input box this works for images pasted with Ctrl+V or with the terminal's own
+  paste, image files dragged into the terminal, and image files copied in Finder. The sent message
+  and the tool rows that read the image use the same number, also after a session reopens. In a
+  sent message, any absolute image path outside code gets a number, links to its file, and
+  images on lines below each other share one line. Other files keep their paths, and so do bash
+  commands (`!`). The model still gets the paths. Turn **UI · Image placeholders**
+  (`imagePlaceholders`) off to see the paths; placeholders already in the input box still send
+  theirs.
+- **Structured tool presenters.** Extensions can register headings and structured bodies with
+  `registerToolPresenters` from the `/theme` entry of Lune Core. An expanded tool card shows its body
+  once as partial and final results arrive.
+- **Extensions can speak on the spine.** In the `narrative` tool display, another extension can
+  open or close a turn, or speak up in between, with a name of its own beside `YOU` and `SKILL`.
+  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part as
+  a `ThemedCard` with `renderVoice`, and a tool call through `voice` in its presenter's heading.
+  With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
+- **Record cards and theme tokens.** Extensions can show collapsible records as a `ThemedCard` with
+  `renderRecord`, and use the theme's stage colors, ink, borders and surfaces in their own panels with
+  `luneThemeTokens`.
+- **Floating composer banners.** A `ComposerBanner` of another extension stands above the input box
+  as part of its frame. The raised strip lines up with the editor and shows right-aligned status
+  when space allows.
+- **Labels on the input box.** Another extension can keep a short label at the right end of the
+  input box's bottom edge, so its state needs no row of its own. Lune Goal shows
+  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered with
+  `registerComposerLabel`.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The theme changes parts of Pi that differ from version to
+  version, and it is tested with this one. Update Pi first, or stay on Core Theme 0.2.0.
+- **Live presenter execution ids.** Tool presenters receive the current execution id when the host
+  has one, so an extension can update a live tool row for that exact call without replacing Core
+  Theme's own status, summary or layout.
+- **Narrative tool display by default.** With Core theme enabled, **Style · Tool display** now
+  starts in `narrative` mode when no choice has been saved. A saved `on` or `off` is kept.
+- **The `on` tool display is now legacy.** It still works, but new display features only come to
+  `narrative`, and a later release removes `on`.
+- **Lune Core Night and Day.** Lune Core Dark and Light are now Lune Core Night and Lune Core
+  Day: a black or cool moon-white canvas, neutral surfaces and a neutral prompt border, with
+  blue kept for the crescent, focus and links. Header keys and the tagline are neutral too.
+  The theme names `pi-core-dark` and `pi-core-light` stay the same, so saved settings keep
+  working.
+- **Stage colors in tool rows.** Tool names show the kind of action across six stages (`thinking`,
+  `search`, `read`, `edit`, `run` and `agent`), covering built-in, shell, subagent, question,
+  search and memory tools in both individual cards and grouped call-list headers. Running marks
+  and the running count stay neutral instead of blue, while waiting states render `?` and
+  `N waiting` in warning color. Individual call rows rely on their leading status mark without
+  duplicating `[X] failed` / `[?] waiting` / `cancelled` tags. All ten bundled palettes define
+  explicit stage, surface and control-border tokens; external Pi themes fall back to syntax and
+  theme roles.
+- **Lunar Spine transcript layout and `YOU ❯` messages.** A user message opens its turn's spine as
+  `╭─ YOU ❯`, on the terminal's own background and with the time it was sent on the right, and
+  keeps Pi's OSC 133 prompt zones and Markdown links. Its `YOU ❯` mark rises from the accent color
+  to moonlight like the skill label. The rail starts in the accent color, so your
+  message stands out while you scroll, and fades to grey on its way down into the reply.
+  In the `narrative` tool display, a message sent while the agent works joins the turn as
+  `├─ YOU ❯`, with the rail above it brightening toward the accent color, so the turn keeps one
+  thought heading and one closing total. Assistant turns connect thinking, tool rows, tool groups
+  and diffs along a continuous vertical spine (`◐` → `│` → `╰─`) into indented replies, with
+  right-aligned tool metadata and `[+] more` / `[-] less` disclosure hints.
+- **Lune design language across the interface.** Open cards and expanded tool groups sit on the
+  raised surface in one continuous frame; hovered rows and disclosure hints use body text on the
+  active surface instead of blue. Cards open with `[+] more` and `[+] more output · open full output`
+  / `[+] more diff · open full diff`, show `[-] less` while open, and open long call lists with
+  `[+] N more calls`. Active thinking animates its `✻ Thinking` header at 30fps. Group attention
+  counts render clean `N failed` / `N waiting` labels without duplicate bracket prefixes.
+  Input/output and diff headers use uppercase muted labels with `borderMuted` hairlines, GitHub
+  admonitions use `[i]`/`[+]`/`[!]`/`[X]` markers, header
+  shortcuts show their keys in body text, and the `/context` browser uses high-emphasis ink
+  headings, rounded borders, six stage category colors and Dock-matching usage meter thresholds.
+- **Thinking follows the active theme's accent color.** The animation blends into the accent
+  color, and the completed title uses the same color. This also applies when inheriting the Pi
+  theme.
+- **Tool heading colors and weight.** Tool groups and composite calls inherit a shared stage
+  color. Mixed stages use the theme's tool title color. Standalone tool names are bold, and
+  nested call rows stay regular weight.
+- **Activity and record headings.** Activity headings inherit a stage shared by their entries.
+  Extensions can set the stage on an activity or an individual entry. Record headings display
+  stage colors in bold.
+- **Long conversations reuse finished rows.** Streaming responses leave unchanged Markdown
+  and message timestamps in place. The theme also skips Markdown transformations until the
+  response finishes.
+
+- **Theme settings in groups.** Style, Diff and UI are now headings in `/lune-core-settings`
+  instead of a prefix on every label. In the `narrative` tool display the panel turns like a wheel,
+  with Core 0.3.0.
+- **Pick a palette from a list.** Enter on **Color palette** now opens the list of palettes, with a
+  preview of the highlighted one, instead of switching to the next one right away. Enter in the list
+  saves, and Escape keeps the palette you have.
+
+### Removed
+
+- **Compact tool display.** **Style · Tool display** no longer offers `compact`, since `narrative`
+  sums up each round of tool calls better. A saved `compact` becomes `narrative` on the next
+  start. This upgrades every saved Theme settings file, and Core Theme 0.2.0 rejects upgraded
+  files: to go back to it, remove `lune-settings/pi-core-theme.json` first.
+- **Unused parts of the diff view.** Its code for formats and options that neither Pi nor a Lune
+  package uses is gone, which leaves about a third. Diffs look the same, except that `⋮` marks
+  left-out lines on terminals under 18 columns. The undocumented environment variable `DIFF_THEME`
+  has no effect anymore.
+
+### Fixed
+
+- **Split diffs of long replacements show the new text.** When most of a long file was overwritten, the
+  new side of its diff could show line numbers without their text.
+- **Diffs keep emoji and rare characters whole.** An edit that replaced one emoji by a similar one,
+  such as 😀 by 😁, showed `��`.
+- **Long pasted commands no longer crash Pi.** Pasting a text of more than about 255 characters that starts with `/` or `~/`, such as a long slash command, made Pi exit. The paste is now ordinary text.
+- **`/context` counts lune-memory recall as Memory.** The `lune-memory-context` prompt section
+  was counted and shown under System prompt. It now appears under Memory, after the project
+  instruction files.
+- **Leaving narrative keeps each call by its thinking.** Switching **Style · Tool display**
+  from `narrative` to another choice left the earlier tool calls stacked together, with
+  their thinking blocks and messages all below them. Each call now returns to its place
+  after the thinking or message it followed.
+- **Links in regular mode lose their permanent underline.** Starting with Pi 1.10, Markdown
+  links stayed underlined even when the pointer was elsewhere. Links remain clickable, and
+  fullscreen mode still underlines only the hovered link.
+- **Fullscreen starts with Pi 1.11.** Pinned messages now measure nested transcript rows
+  without joining the whole conversation. Scrolling still pins the nearest earlier question.
+- **Pi handles bare URLs and Markdown file links.** On Pi 1.11, link targets stay as written
+  for session-relative paths and Show link URLs. Lune still links inline code and tool output.
+- **Answered questions stop waiting in the transcript.** A pending tool row whose subject a later
+  record settles now shows the settled state and verb instead of keeping its waiting detail.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

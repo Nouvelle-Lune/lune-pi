@@ -4,7 +4,8 @@ import type {
     ExtensionAPI,
     ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { ComposerBanner } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { observeTerminalFocus, type TerminalInputSource } from "./focus.ts";
 import { collectRecapInput, fingerprintRecapInput, type RecapInput } from "./input.ts";
@@ -140,8 +141,13 @@ export class RecapRuntime {
     }
 
     private settingsKey(): string {
-        // Changing the delay only re-arms the timer, even if a recap is already in flight.
-        const { autoDelaySeconds: _autoDelaySeconds, ...settings } = this.settings();
+        // Changing the delay only re-arms the timer, even if a recap is already in flight. The line
+        // limit only changes how the shown recap is drawn, so it keeps the recap and any request.
+        const {
+            autoDelaySeconds: _autoDelaySeconds,
+            maxLines: _maxLines,
+            ...settings
+        } = this.settings();
         return JSON.stringify(settings);
     }
 
@@ -544,7 +550,7 @@ export class RecapRuntime {
 
         this.pendingDisplay = undefined;
 
-        showRecap(this.ctx, data.text);
+        showRecap(this.ctx, data.text, () => this.settings().maxLines);
         this.displayedKey = data.key;
 
         // Showing a recap again after reload or focus-in must not grow the session.
@@ -851,13 +857,43 @@ export class RecapRuntime {
 /**
  * A widget can be removed when the next round starts; notify() would leave
  * stale recap text in the terminal history.
+ *
+ * `maxLines` is read on every frame, so a settings change redraws the shown recap
+ * without asking the model again.
  */
-export function showRecap(ctx: ExtensionContext, text: string): void {
-    ctx.ui.setWidget("pi-recap", (_tui, theme) => ({
-        render: (width) =>
-            wrapTextWithAnsi(`☾ recap · ${text}`, width).map((line) => theme.fg("dim", line)),
-        invalidate() {},
-    }));
+export function showRecap(ctx: ExtensionContext, text: string, maxLines: () => number): void {
+    ctx.ui.setWidget("pi-recap", (_tui, theme) => {
+        const plain: Component = {
+            render: (width) => {
+                // The marker and separator recede so the summary body stays readable, not faint.
+                const lead =
+                    theme.fg("dim", "☾") +
+                    " " +
+                    theme.fg("muted", "RECAP") +
+                    theme.fg("dim", " · ") +
+                    theme.fg("muted", text);
+                const rows = wrapTextWithAnsi(lead, width);
+                const limit = maxLines();
+                if (rows.length <= limit) return rows;
+
+                // Same rule as the banner: the last row that fits ends with an ellipsis.
+                const last = truncateToWidth(rows[limit - 1] ?? "", width - 1, "");
+                return [...rows.slice(0, limit - 1), last + theme.fg("muted", "…")];
+            },
+            invalidate() {},
+        };
+
+        return new ComposerBanner(
+            () => ({
+                glyph: "☾",
+                label: "RECAP",
+                body: text,
+                stage: "thinking",
+                maxLines: maxLines(),
+            }),
+            { plain, theme },
+        );
+    });
 }
 
 export function clearRecap(ctx: ExtensionContext): void {

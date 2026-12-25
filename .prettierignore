@@ -3,7 +3,6 @@
 
 # Generated assets and npm-owned dependency metadata.
 **/*.svg
-docs/previews/capture.json
 package-lock.json
 
 # Released package changelog sections are immutable.

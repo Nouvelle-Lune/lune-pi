@@ -102,20 +102,20 @@ test("the turn-end notification of a run on another branch waits until its branc
     gate.open();
     await waitForTurns(manager, run, 1);
 
-    assert.equal(manager.hasDeferred(run), true);
+    assert.equal(manager.reportPending(run), true);
     assert.equal(fx.pi.sent.length, 0);
 
     // Still on the other branch: navigation events change nothing.
-    manager.afterTree();
-    assert.equal(manager.hasDeferred(run), true);
+    manager.afterTree(base);
+    assert.equal(manager.reportPending(run), true);
 
     fx.parent.branch(run.spawnEntryId);
-    manager.afterTree();
+    manager.afterTree(base);
 
     const sent = await fx.pi.waitForMessages(1);
 
-    assert.equal(manager.hasDeferred(run), false);
-    assert.deepEqual(sent[0]!.options, { triggerTurn: true, deliverAs: "steer" });
+    assert.equal(manager.reportPending(run), false);
+    assert.deepEqual(sent[0]!.options, { triggerTurn: true });
     assert.match(String(sent[0]!.message.content), new RegExp(run.id));
 });
 
@@ -135,7 +135,7 @@ test("copyReport sends a copied notification of another branch's run without tri
     const copy = fx.pi.sent[1]!;
 
     assert.equal(fx.pi.sent.length, 2);
-    assert.equal(copy.options?.triggerTurn, undefined);
+    assert.deepEqual(copy.options, { triggerTurn: false });
     assert.match(String(copy.message.content), /copied the last turn/);
     assert.match(String(copy.message.content), /the findings/);
     assert.deepEqual(
@@ -198,6 +198,8 @@ test("beforeTree keeps the runs running when asked to", async (t) => {
 });
 
 test("a run kept running on a tree navigation shows in the Dock as running on another branch", async (t) => {
+    // A fixed clock gives the run's start time and the phase of its moon.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const base = baseEntry(fx);
@@ -233,7 +235,7 @@ test("a run kept running on a tree navigation shows in the Dock as running on an
 
     assert.equal(run.state, "running");
     assert.equal(manager.branchRuns().length, 0);
-    assert.equal(detail, "◐ Agents · 1 running · 1 on another branch");
+    assert.equal(detail, "◐ Agents · run-1 · 0s · 1 on another branch");
 });
 
 test("beforeTree cancels the navigation when the dialog is cancelled", async (t) => {

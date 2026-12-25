@@ -90,7 +90,7 @@ export class QuestionPreviewRenderer {
 
         return {
             lines: renderBorderedBox(visible, boxWidth, {
-                colorFn: (text) => this.theme.fg("border", text),
+                colorFn: (text) => this.theme.fg("borderMuted", text),
                 hidden: hiddenBelow,
                 hiddenAbove: offset,
                 title,

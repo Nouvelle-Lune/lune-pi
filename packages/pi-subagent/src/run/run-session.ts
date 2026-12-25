@@ -13,6 +13,7 @@ import {
     type RegisteredTool,
     type SessionManager,
     type SettingsManager,
+    type Skill,
     type Theme,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -24,8 +25,8 @@ export interface RunServicesOptions {
     cwd: string;
     agentDir: string;
     projectTrusted: boolean;
-    /** The definition body, if any, then the subagent guide. */
-    appendSystemPrompt: readonly string[];
+    /** The text after Pi's own system prompt, from the skills the run finds. */
+    appendSystemPrompt: (skills: readonly Skill[]) => readonly string[];
     /** Tests only: a runtime with an offline provider. Runs otherwise create their own. */
     modelRuntime?: ModelRuntime;
     /** The run's settings; created for `cwd` when left out. */
@@ -45,6 +46,7 @@ export async function createRunServices(
     options: RunServicesOptions,
 ): Promise<AgentSessionServices> {
     const selected = new Set(options.extensionTools.map((tool) => tool.name));
+    let skills: readonly Skill[] = [];
 
     return createAgentSessionServices({
         cwd: options.cwd,
@@ -56,11 +58,17 @@ export async function createRunServices(
             extensionFactories: runExtensionFactories(),
             additionalExtensionPaths: [...new Set(options.extensionTools.map((tool) => tool.path))],
             extensionsOverride: (base) => keepSelectedTools(base, selected),
+            // Pi loads the skills before it asks for the appended prompt.
+            skillsOverride: (base) => {
+                skills = base.skills;
+
+                return base;
+            },
             // The override takes literal text. `appendSystemPrompt` would read an entry that happens
             // to name an existing file as that file, and it would drop a discovered APPEND_SYSTEM.md.
             appendSystemPromptOverride: (base) => [
                 ...base,
-                ...options.appendSystemPrompt.filter((text) => text.trim() !== ""),
+                ...options.appendSystemPrompt(skills).filter((text) => text.trim() !== ""),
             ],
         },
         resourceLoaderReloadOptions: {
@@ -153,6 +161,11 @@ export interface LiveSessionOptions {
 
 export interface LiveSession {
     readonly session: AgentSession;
+    /**
+     * Whether an extension loaded for a selected tool has a shutdown handler. It may then hold work
+     * that only it knows of, such as a background process, and closing the session would end it.
+     */
+    readonly hasExtensionWork: boolean;
     /** Idempotent; also the cleanup after a failed initialization. */
     close(): Promise<void>;
 }
@@ -178,6 +191,12 @@ export async function openLiveSession(options: LiveSessionOptions): Promise<Live
 
     const live: LiveSession = {
         session,
+        hasExtensionWork: options.services.resourceLoader
+            .getExtensions()
+            .extensions.some(
+                (extension) =>
+                    !isSyntheticPath(extension.path) && extension.handlers.has("session_shutdown"),
+            ),
         close() {
             closing ??= closeSession(session, unsubscribe, options.onDiagnostic);
 

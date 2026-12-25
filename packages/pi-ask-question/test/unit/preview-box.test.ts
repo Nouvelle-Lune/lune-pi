@@ -96,7 +96,7 @@ describe("preview box", () => {
                 stripTerminalSequences(line),
             );
 
-            assert.deepEqual(lines, ["┌────────┐", "│ hi     │", "└────────┘"]);
+            assert.deepEqual(lines, ["╭────────╮", "│ hi     │", "╰────────╯"]);
         });
 
         it("draws the title into the top border", () => {
@@ -106,9 +106,9 @@ describe("preview box", () => {
             }).map((line) => stripTerminalSequences(line));
 
             assert.deepEqual(lines, [
-                "┌─ Postgres ───────┐",
+                "╭─ Postgres ───────╮",
                 "│ hi               │",
-                "└──────────────────┘",
+                "╰──────────────────╯",
             ]);
             assertUniformWidth(lines, 20);
         });
@@ -120,14 +120,14 @@ describe("preview box", () => {
             });
 
             assertUniformWidth(lines, 12);
-            assert.match(stripTerminalSequences(lines[0]!), /^┌─ a ver… /);
+            assert.match(stripTerminalSequences(lines[0]!), /^╭─ a ver… /);
         });
 
         it("keeps a plain border when there is no room for a title", () => {
             const lines = renderBorderedBox(["hi"], 5, { colorFn: identity, title: "Postgres" });
 
             assertUniformWidth(lines, 5);
-            assert.equal(stripTerminalSequences(lines[0]!), "┌───┐");
+            assert.equal(stripTerminalSequences(lines[0]!), "╭───╮");
         });
 
         it("pads blank content lines to the box width", () => {
@@ -161,8 +161,8 @@ describe("preview box", () => {
             const lines = renderBorderedBox(["x"], 12, { colorFn: identity, hidden: 1234 });
 
             assertUniformWidth(lines, 12);
-            assert.ok(stripTerminalSequences(lines.at(-1)!).startsWith("└"));
-            assert.ok(stripTerminalSequences(lines.at(-1)!).endsWith("┘"));
+            assert.ok(stripTerminalSequences(lines.at(-1)!).startsWith("╰"));
+            assert.ok(stripTerminalSequences(lines.at(-1)!).endsWith("╯"));
         });
 
         it("stays rectangular for wide characters", () => {

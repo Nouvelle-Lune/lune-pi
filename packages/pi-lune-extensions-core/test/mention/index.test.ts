@@ -12,15 +12,24 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+    createReadTool,
+    type ExtensionAPI,
+    type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 import { ResourceScope } from "../../src/resources/index.ts";
 import { installMentions } from "../../src/mention/index.ts";
 import { SessionCatalog } from "../../src/mention/catalog.ts";
 import {
+    agyStep,
+    agyTranscriptPath,
+    agyUser,
     claudeMessage,
     codexMeta,
     codexMessage,
     jsonl,
+    writeAgyHome,
 } from "../harness/external-session-fixtures.ts";
 import { isolateExternalSessions, SessionFile } from "../harness/session-fixtures.ts";
 
@@ -157,7 +166,7 @@ test("input without mentions continues unchanged", async (t) => {
     });
 });
 
-test("a mention becomes a file reference to a filtered transcript of that session", async (t) => {
+test("Pi can read the submitted path to the filtered transcript of a mentioned session", async (t) => {
     const env = await setup(t);
     const raw = await env.writeSession(ID_A, (file) =>
         file.assistant([
@@ -176,11 +185,13 @@ test("a mention becomes a file reference to a filtered transcript of that sessio
 
     assert.equal(result.action, "transform");
     assert.deepEqual(result.images, []);
-    const match = /^Continue from @(.+\.md) please$/.exec(result.text);
+    const match = /^Continue from (.+\.md) please$/.exec(result.text);
     assert.ok(match, result.text);
     const file = match[1]!;
+    const read = await createReadTool(env.tempDir).execute("read-session", { path: file });
     assert.ok(file.startsWith(path.join(env.tempDir, "pi-lune-session-refs", "pi." + ID_A + ".")));
     const markdown = await readFile(file, "utf8");
+    assert.deepEqual(read.content, [{ type: "text", text: markdown }]);
     assert.match(markdown, /\[User\]: request /);
     assert.match(markdown, /\[Assistant\]: later/);
     assert.doesNotMatch(markdown, /PRIVATE/);
@@ -206,7 +217,7 @@ test("a repeated mention reuses one pair of copies and two sessions get two pair
         text: `@session:${ID_A.slice(0, 13)} @session:${ID_A.slice(0, 13)} @session:${ID_C.slice(0, 13)}`,
     })) as { text: string };
 
-    const files = result.text.split(" ").map((part) => part.slice(1));
+    const files = result.text.split(" ");
     assert.equal(files[0], files[1]);
     assert.notEqual(files[0], files[2]);
     const written = await readdir(path.join(env.tempDir, "pi-lune-session-refs"));
@@ -224,7 +235,9 @@ test("a temp path with whitespace is quoted in the reference", async (t) => {
         text: string;
     };
 
-    assert.match(result.text, /^@".* .*\.md"$/);
+    const match = /^"(.+ .+\.md)"$/.exec(result.text);
+    assert.ok(match, result.text);
+    assert.equal(path.dirname(match[1]!), path.join(env.tempDir, "pi-lune-session-refs"));
 });
 
 test("an unknown id refuses the prompt, restores the editor text and notifies", async (t) => {
@@ -287,9 +300,10 @@ test("disposing the resource scope removes both handlers", async (t) => {
 });
 
 const referencedFile = (result: unknown) => {
-    const match = /^@(.+\.md)$/.exec((result as { text: string }).text);
-    assert.ok(match, JSON.stringify(result));
-    return match[1]!;
+    const { text } = result as { text: string };
+    assert.ok(path.isAbsolute(text), text);
+    assert.equal(path.extname(text), ".md");
+    return text;
 };
 
 const rawCopyFile = (markdown: string) => {
@@ -336,7 +350,7 @@ test("a prompt mentioning all sources keeps identical ids separate and attaches 
     })) as { action: string; text: string };
 
     assert.equal(result.action, "transform");
-    const files = result.text.split(" ").map((reference) => reference.slice(1));
+    const files = result.text.split(" ");
     assert.equal(new Set(files).size, 3);
     assert.equal(files[1], files[3]);
     for (const [index, source] of ["pi", "Codex", "Claude Code"].entries()) {
@@ -352,6 +366,64 @@ test("a prompt mentioning all sources keeps identical ids separate and attaches 
         originals,
     );
     assert.deepEqual(env.notices, []);
+});
+
+test("an @agy mention attaches a reference copy of the transcript and the exact JSONL", async (t) => {
+    const env = await setup(t);
+    await writeAgyHome(env.agyHome, [
+        {
+            id: ID_A,
+            title: "Agy title",
+            workspaces: ["file:///work/agy-project"],
+            steps: [
+                agyUser(0, "Agy request"),
+                agyStep(1, "PLANNER_RESPONSE", "Agy answer"),
+                agyStep(2, "GENERIC", "PRIVATE-TOOL-OUTPUT"),
+            ],
+        },
+    ]);
+    const original = await readFile(agyTranscriptPath(env.agyHome, ID_A));
+    await env.call("session_start", {});
+
+    const markdown = await readFile(
+        referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` })),
+        "utf8",
+    );
+
+    assert.match(markdown, /^# Earlier Antigravity session \(reference copy\)/);
+    assert.match(markdown, /- Title: Agy title/);
+    assert.match(markdown, /- Project: \/work\/agy-project/);
+    assert.match(markdown, /\[User\]: Agy request/);
+    assert.match(markdown, /\[Assistant\]: Agy answer/);
+    assert.doesNotMatch(markdown, /PRIVATE-TOOL-OUTPUT/);
+    assert.ok((await readFile(rawCopyFile(markdown))).equals(original));
+    assert.deepEqual(env.notices, []);
+});
+
+test("a project change in the Antigravity list creates a new reference copy for an unchanged transcript", async (t) => {
+    const env = await setup(t);
+    const steps = [agyUser(0, "Agy request"), agyStep(1, "PLANNER_RESPONSE", "Agy answer")];
+    await writeAgyHome(env.agyHome, [
+        { id: ID_A, title: "Agy title", workspaces: ["file:///work/old-project"], steps },
+    ]);
+    await env.call("session_start", {});
+    const first = referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` }));
+    const firstMarkdown = await readFile(first, "utf8");
+    const firstRawCopy = rawCopyFile(firstMarkdown);
+    await writeAgyHome(env.agyHome, [
+        { id: ID_A, title: "Agy title", workspaces: ["file:///work/new-project"] },
+    ]);
+    await env.call("session_start", {});
+
+    const second = referencedFile(await env.call("input", { text: `@agy:${ID_A.slice(0, 13)}` }));
+
+    assert.notEqual(second, first);
+    const secondMarkdown = await readFile(second, "utf8");
+    assert.match(secondMarkdown, /- Project: \/work\/new-project/);
+    assert.notEqual(rawCopyFile(secondMarkdown), firstRawCopy);
+    // The earlier copy keeps the project it was written with.
+    assert.equal(await readFile(first, "utf8"), firstMarkdown);
+    assert.match(firstMarkdown, /- Project: \/work\/old-project/);
 });
 
 test("an indexed Codex rename creates a new snapshot while preserving the earlier title", async (t) => {
@@ -411,7 +483,8 @@ for (const source of ["codex", "claude"] as const) {
         };
 
         assert.equal(result.action, "transform");
-        assert.ok(result.text.startsWith(`${token} @`));
+        const prefix = path.join(env.tempDir, "pi-lune-session-refs", `pi.${ID_C}.`);
+        assert.ok(result.text.startsWith(`${token} ${prefix}`));
         assert.ok(result.text.endsWith(".md"));
         assert.deepEqual(result.images, images);
         const repeated = (await env.call("input", { text: token })) as {
@@ -588,7 +661,7 @@ test("a temp directory that was removed is recreated on the next mention", async
     assert.match(await readFile(second, "utf8"), /\[User\]: request /);
 });
 
-test("the indexBudget option limits the listed sessions and is asked again on every session start", async (t) => {
+test("the indexBudget option limits the searchable text and is asked again on every session start", async (t) => {
     let budget = 1;
     const contexts: unknown[] = [];
     const env = await setup(t, {
@@ -598,17 +671,34 @@ test("the indexBudget option limits the listed sessions and is asked again on ev
         },
     });
     await env.writeSession(ID_A);
-    const text = `look at @session:${ID_A}`;
+    const underlying: AutocompleteProvider = {
+        getSuggestions: async () => null,
+        applyCompletion: (lines, cursorLine, cursorCol) => ({ lines, cursorLine, cursorCol }),
+    };
+    /** `answer` stands only in the message text, not in the title. */
+    const searchText = async () => {
+        const factory = env.providers.at(-1) as (
+            current: AutocompleteProvider,
+        ) => AutocompleteProvider;
+        const result = await factory(underlying).getSuggestions(["@@answer"], 0, 8, {
+            signal: new AbortController().signal,
+            force: false,
+        });
+        return result?.items.length ?? 0;
+    };
 
     await env.call("session_start", {});
-    const refused = await env.call("input", { text });
+    const cramped = await searchText();
+    const mentioned = (await env.call("input", { text: `@session:${ID_A}` })) as {
+        action: string;
+    };
     budget = 64 * 1024 * 1024;
     await env.call("session_start", {});
-    const accepted = (await env.call("input", { text })) as { action: string };
+    const roomy = await searchText();
 
-    assert.deepEqual(refused, { action: "handled" });
-    assert.match(env.notices[0]!.message, /^Prompt not sent\. No local session matches/);
-    assert.equal(accepted.action, "transform");
+    assert.equal(cramped, 0);
+    assert.equal(mentioned.action, "transform", "a session without its text stays listed");
+    assert.equal(roomy, 1);
     assert.ok(contexts.length >= 2);
     assert.ok(contexts.every((ctx) => typeof (ctx as { mode?: unknown }).mode === "string"));
 });

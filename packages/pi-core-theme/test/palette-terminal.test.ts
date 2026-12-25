@@ -8,17 +8,25 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
+import { openSettingsPanel } from "@lune_99/pi-lune-extensions-core/panel/tui";
 import { createThemeExtension } from "../src/extension.ts";
 import { setTerminalColors } from "../src/terminal-background.ts";
 import { installSessionHandoff } from "../src/session-handoff.ts";
+import { palettes } from "../src/palettes/index.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { fakeEditorSlot, themeRegistrations } from "./harness/pi.ts";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 
 const RESET = "\x1b]111\x07\x1b]110\x07";
-const LIGHT_PAINT = "\x1b]11;#f5f8fd\x07\x1b]10;#1a2332\x07";
+const LIGHT = palettes["pi-core-light"].definition.vars;
+const LIGHT_PAINT = `\x1b]11;${LIGHT.bg}\x07\x1b]10;${LIGHT.text}\x07`;
 type Handler = (event: unknown, context: ExtensionContext) => unknown;
 type WidgetFactory = (tui: { terminal: { write(data: string): void } }, theme: Theme) => unknown;
+const ENTER = "\r";
+const ESCAPE = "\x1b";
+const DOWN = "\x1b[B";
 
 async function fixture(t: TestContext) {
     const files = await createSettingsFixture(t);
@@ -39,6 +47,7 @@ async function fixture(t: TestContext) {
         },
         setHeader() {},
         notify() {},
+        ...fakeEditorSlot().hooks,
         setWidget(key: string, factory?: WidgetFactory) {
             // Pi calls widget factories synchronously with its TUI.
             if (factory) {
@@ -64,6 +73,7 @@ async function fixture(t: TestContext) {
             return () => set.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const emit = async (name: string) => {
         for (const handler of [...(handlers.get(name) ?? [])]) await handler({ type: name }, ctx);
@@ -78,7 +88,38 @@ async function fixture(t: TestContext) {
             .getSections(ctx.ui)
             .find(({ id }) => id === "core-theme")!
             .fields.find((f) => f.label === label)!;
-    return { ...files, writes, widgets, emit, field, ui };
+    return { ...files, writes, widgets, emit, field, ui, ctx };
+}
+
+/** Opens the settings panel on the theme's section, with the "Color palette" row selected. */
+async function openAtPalette(runtime: Awaited<ReturnType<typeof fixture>>) {
+    let panel!: Component;
+    let renderAgain = () => {};
+    Object.assign(runtime.ui, {
+        custom: (factory: (...args: unknown[]) => Component) =>
+            new Promise<void>((done) => {
+                const tui = { requestRender: () => renderAgain() };
+                panel = factory(tui, runtime.ui.theme, {}, done);
+            }),
+    });
+    const closed = openSettingsPanel(runtime.ctx, { section: "core-theme" });
+    const screen = () => panel.render(100).map(stripTerminalSequences).join("\n");
+    const press = (key: string) => panel.handleInput!(key);
+    const fields = getSettingsPanelRegistry()
+        .getSections(runtime.ctx.ui)
+        .find(({ id }) => id === "core-theme")!.fields;
+    for (let step = 0; step < fields.indexOf(runtime.field("Color palette")); step++) press(DOWN);
+    const waitFor = (condition: () => boolean) =>
+        new Promise<void>((resolve) => {
+            const check = () => condition() && resolve();
+            renderAgain = check;
+            check();
+        });
+    const close = async () => {
+        press(ESCAPE);
+        await closed;
+    };
+    return { screen, press, waitFor, close };
 }
 
 test("an enabled light palette paints the terminal with its background and text colors", async (t) => {
@@ -103,9 +144,9 @@ test("switching to inherit resets the terminal and switching back paints again",
         paletteBackground: true,
     });
     await runtime.emit("session_start");
-    await runtime.field("Style · Color palette").set("inherit", "global");
+    await runtime.field("Color palette").set("inherit", "global");
     assert.deepEqual(runtime.writes, [LIGHT_PAINT, RESET]);
-    await runtime.field("Style · Color palette").set("pi-core-light", "global");
+    await runtime.field("Color palette").set("pi-core-light", "global");
     assert.deepEqual(runtime.writes, [LIGHT_PAINT, RESET, LIGHT_PAINT]);
 });
 
@@ -118,7 +159,7 @@ test("turning paletteBackground off resets the terminal while the palette stays 
         paletteBackground: true,
     });
     await runtime.emit("session_start");
-    await runtime.field("Style · Palette background").set(false, "global");
+    await runtime.field("Palette background").set(false, "global");
     assert.deepEqual(runtime.writes, [LIGHT_PAINT, RESET]);
     assert.equal(runtime.ui.theme.name, "pi-core-light");
 });
@@ -188,7 +229,7 @@ test("a replacement that no successor claims restores the native theme and termi
     const writes: string[] = [];
     setTerminalColors(
         { write: (data) => void writes.push(data) },
-        { background: "#f5f8fd", foreground: "#1a2332" },
+        { background: LIGHT.bg!, foreground: LIGHT.text! },
     );
     const native = getThemeByName("dark")!;
     handoff.track({ palette: { name: "pi-core-light", applied: native, native } });
@@ -198,4 +239,35 @@ test("a replacement that no successor claims restores the native theme and termi
         assert.deepEqual(applied, [native]);
         assert.deepEqual(writes, [LIGHT_PAINT, RESET]);
     });
+});
+
+test("every Lune palette offers a swatch of five colors", async (t) => {
+    const runtime = await fixture(t);
+    await runtime.emit("session_start");
+    const choices = runtime.field("Color palette").choices!;
+    const actual = choices
+        .filter(({ value }) => value !== "inherit")
+        .map(({ value, swatch }) => [value, swatch?.length]);
+    const expected = Object.keys(palettes).map((name) => [name, 5]);
+    assert.deepEqual(actual.sort(), expected.sort());
+});
+
+test("Enter on the palette setting opens its choices and Enter there saves one", async (t) => {
+    const runtime = await fixture(t);
+    await runtime.writeScope("global", { enabled: true, mode: "off", palette: "inherit" });
+    await runtime.emit("session_start");
+    const choices = runtime.field("Color palette").choices!;
+    const panel = await openAtPalette(runtime);
+    const saved = async () => ((await runtime.readScope("global")) as { palette: string }).palette;
+
+    panel.press(ENTER);
+    // Only the choice list names a palette other than the current one.
+    await panel.waitFor(() => panel.screen().includes(choices[1]!.label));
+    assert.equal(await saved(), "inherit");
+
+    panel.press(DOWN);
+    panel.press(ENTER);
+    await panel.waitFor(() => panel.screen().includes("Lune settings"));
+    assert.equal(await saved(), choices[1]!.value);
+    await panel.close();
 });

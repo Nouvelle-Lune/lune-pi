@@ -70,9 +70,9 @@ export class QuestionManager {
     /**
      * Settled requests whose answer message is not confirmed in the session yet.
      *
-     * `pi.sendMessage()` is only an attempt: pi can queue a steered message and drop it
-     * before it reaches the session. A settled request therefore stays here - durable and
-     * out of the pending queue - until the branch really carries its message.
+     * An answer given while the agent works waits for the end of its turn, and Pi can close or
+     * move in the tree before that. A settled request therefore stays here - durable and out of
+     * the pending queue - until the branch really carries its message.
      */
     private readonly outbox = new Map<string, AskQuestionRequest>();
     /**

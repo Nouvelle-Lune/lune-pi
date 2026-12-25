@@ -1,22 +1,38 @@
-import { defineTool, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+    defineTool,
+    type AgentToolResult,
+    type Theme,
+    type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, Text } from "@earendil-works/pi-tui";
 import Type, { type TSchema } from "typebox";
 
 import type { ToolCatalog } from "../catalog.ts";
 import type { AgentDefinition } from "../definitions.ts";
 import { AUTO_MODEL } from "../models.ts";
+import { createOutputTag } from "../run/guide.ts";
 import { REPORT_TOOL_NAME } from "../run/report-tool.ts";
 import type { RunManager, StartParams } from "../run/run-manager.ts";
-import type { SendOutcome } from "../run/run.ts";
+import type { Run, SendOutcome, WorktreeRelease } from "../run/run.ts";
 import { ISOLATION_MODES, THINKING_LEVELS } from "../run/types.ts";
 import { stringEnum } from "../schema.ts";
 import { formatRunList, formatRunStatus, formatStarted } from "./format.ts";
+import {
+    archiveDetails,
+    sendDetails,
+    startDetails,
+    statusListDetails,
+    statusOneDetails,
+    stopDetails,
+    type SubagentToolDetails,
+} from "./tool-details.ts";
 
 export const SUBAGENT_TOOL_NAMES = [
     "subagent_start",
     "subagent_send",
     "subagent_status",
     "subagent_stop",
+    "subagent_archive",
 ] as const;
 
 /** A catalog description keeps only the first sentence of each tool's own description. */
@@ -38,7 +54,7 @@ export interface SubagentToolsOptions {
 }
 
 /**
- * The main agent's four tools. Only `subagent_start` depends on the session, through its schema
+ * The main agent's five tools. Only `subagent_start` depends on the session, through its schema
  * and the inline settings it names; it is rebuilt only when the allowed models or Auto mode only
  * change.
  */
@@ -68,7 +84,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             "Keep your work distinct from delegated work unless overlap is intentional verification. Coordinate shared-file edits so writers do not overlap.",
             "Reports arrive when turns end; do not poll subagent_status. Continue other useful work, or end your turn if none remains.",
             "When a run reports needs_input, answer with subagent_send if you can. Ask the user only when only the user can answer.",
-            "Pass a run's ID, never its name or title, to subagent_send, subagent_status and subagent_stop.",
+            "Pass a run's ID, never its name or title, to the other subagent tools.",
             "Validate findings and changes you rely on. Worktree changes stay there until explicitly reviewed and integrated; nothing merges automatically.",
         ],
         parameters: Type.Object(startProperties(options), { additionalProperties: false }),
@@ -85,7 +101,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             return {
                 content: [{ type: "text", text: formatStarted(run) }],
-                details: undefined,
+                details: startDetails(run, input.task),
             };
         },
 
@@ -109,7 +125,8 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             "a steer message in its current turn. An idle, failed or interrupted run starts a new " +
             "turn with it, in the same session and working directory. Use it to answer a " +
             "needs_input question, to correct a run, or to continue its work. Returns once the run " +
-            "accepted the message; a message arrives when the turn ends.",
+            "accepted the message; a message arrives when the turn ends. A message to an archived " +
+            "run unarchives it.",
         promptSnippet: "Answer, steer or continue a subagent run.",
         parameters: Type.Object({
             runId: Type.String({
@@ -130,7 +147,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
 
             return {
                 content: [{ type: "text", text: sendText(run.id, outcome) }],
-                details: undefined,
+                details: sendDetails(run, outcome, params.message),
             };
         },
 
@@ -146,26 +163,46 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         label: "Subagent Status",
         description:
             "Read subagent runs of the current branch without changing them: state, start values, " +
-            "workspace, token usage and the last turn's report. Without runId it lists every run " +
-            "with a preview of its report; with runId it returns that run's whole report.",
+            "workspace, token usage, a running turn's tool calls and the last turn's report. " +
+            "Without runId it lists unarchived " +
+            "runs with a preview of each report; with runId it returns that run's whole report, " +
+            "archived or not.",
         promptSnippet: "Read the state and last report of subagent runs.",
         parameters: Type.Object({
             runId: Type.Optional(
                 Type.String({
                     description:
-                        "One run ID, such as 8416992c. Default: every run. Pass the ID, not the " +
-                        "run's name or title.",
+                        "One run ID, such as 8416992c. Default: every unarchived run. Pass the " +
+                        "ID, not the run's name or title.",
                 }),
             ),
         }),
 
-        async execute(_toolCallId, params) {
-            const text =
-                params.runId === undefined
-                    ? formatRunList(manager.branchRuns(), manager.otherBranchRuns().length)
-                    : formatRunStatus(manager.branchRun(params.runId));
+        async execute(_toolCallId, params): Promise<AgentToolResult<SubagentToolDetails>> {
+            if (params.runId === undefined) {
+                const { here, elsewhere, archive } = manager.runsByBranch();
 
-            return { content: [{ type: "text", text }], details: undefined };
+                return {
+                    content: [
+                        { type: "text", text: formatRunList(here, elsewhere.length, archive) },
+                    ],
+                    details: statusListDetails(here, elsewhere.length, archive),
+                };
+            }
+
+            const run = manager.branchRun(params.runId);
+            const archivedBy = manager.archivedBy(run);
+
+            return {
+                content: [
+                    { type: "text", text: formatRunStatus(run, archivedBy, createOutputTag()) },
+                ],
+                details: statusOneDetails(
+                    run,
+                    archivedBy !== undefined,
+                    formatRunStatus(run, archivedBy),
+                ),
+            };
         },
 
         renderCall(args, theme) {
@@ -195,10 +232,10 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             const run = manager.branchRun(params.runId);
             const stopped = await manager.stop(run, "main-agent");
             const text = stopped
-                ? `Stopped run ${run.id}.\n\n${formatRunStatus(run)}`
+                ? `Stopped run ${run.id}.\n\n${formatRunStatus(run, undefined, createOutputTag())}`
                 : `Run ${run.id} is not running; its state is ${run.state}.`;
 
-            return { content: [{ type: "text", text }], details: undefined };
+            return { content: [{ type: "text", text }], details: stopDetails(run, stopped) };
         },
 
         renderCall(args, theme) {
@@ -208,7 +245,83 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         renderResult: renderText,
     });
 
-    return [start, send, status, stop];
+    const archive = defineTool({
+        name: "subagent_archive",
+        label: "Subagent Archive",
+        description:
+            "Hide settled subagent runs of the current branch from the user's run list and from " +
+            "subagent_status without runId. Sessions and reports stay; subagent_status with a " +
+            "runId still reads a run, and subagent_send restores it. A worktree without any " +
+            "changes is removed, and subagent_send creates it again; one with changes stays.",
+        promptSnippet: "Archive subagent runs you no longer need.",
+        promptGuidelines: [
+            "Archive runs with subagent_archive once you have used their reports and expect no follow-up. Keep runs with open questions or unintegrated worktree changes.",
+        ],
+        parameters: Type.Object({
+            runIds: Type.Array(Type.String(), {
+                minItems: 1,
+                description: "Run IDs to archive, such as 8416992c, not names or titles.",
+            }),
+        }),
+
+        async execute(_toolCallId, params) {
+            const { archive: archivedBy } = manager.runsByBranch();
+            const lines: string[] = [];
+            const archiving: Run[] = [];
+            let refused = 0;
+
+            for (const runId of new Set(params.runIds)) {
+                let run: Run;
+
+                try {
+                    run = manager.branchRun(runId);
+                } catch (error) {
+                    lines.push(
+                        `Not archived: ${error instanceof Error ? error.message : String(error)}`,
+                    );
+                    refused += 1;
+                    continue;
+                }
+
+                const label = `${run.id} "${run.title}"`;
+
+                if (run.state === "running") {
+                    lines.push(`Not archived: ${label} is running.`);
+                    refused += 1;
+                } else if (archivedBy.has(run.id)) {
+                    lines.push(`Already archived: ${label}.`);
+                } else {
+                    lines.push(`Archived ${label}.`);
+                    archiving.push(run);
+                }
+            }
+
+            if (refused === lines.length) {
+                throw new Error(lines.join("\n"));
+            }
+
+            manager.archive(archiving, "main-agent");
+
+            for (const { run, release } of await manager.releaseWorktrees(archiving)) {
+                lines.push(releaseText(run, release));
+            }
+
+            return {
+                content: [{ type: "text", text: lines.join("\n") }],
+                details: archiveDetails(archiving, [...new Set(params.runIds)], refused),
+            };
+        },
+
+        renderCall(args, theme) {
+            return callLine(theme, "subagent_archive", [
+                Array.isArray(args.runIds) ? args.runIds.join(", ") : undefined,
+            ]);
+        },
+
+        renderResult: renderText,
+    });
+
+    return [start, send, status, stop, archive];
 }
 
 /** The agent comes first, so a call names its role before writing the task and inline settings. */
@@ -297,6 +410,12 @@ function firstSentence(text: string): string {
     return sentence.length > CATALOG_DESCRIPTION_CHARS
         ? `${sentence.slice(0, CATALOG_DESCRIPTION_CHARS - 1)}…`
         : sentence;
+}
+
+function releaseText(run: Run, release: WorktreeRelease): string {
+    return release.removed
+        ? `Removed the unchanged worktree of ${run.id}.`
+        : `Kept the worktree of ${run.id} at ${run.snapshot?.worktree?.path}: ${release.kept}.`;
 }
 
 function sendText(runId: string, outcome: SendOutcome): string {

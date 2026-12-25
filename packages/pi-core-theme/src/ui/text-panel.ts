@@ -1,21 +1,98 @@
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
     Key,
     matchesKey,
     truncateToWidth,
     visibleWidth,
     wrapTextWithAnsi,
+    type Color,
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
+import { indexLabel, inkText, keyLabel, paintRow, surface } from "./style.ts";
+
+/** A key and its action; an empty action leaves the key cap alone. */
+type KeyHint = readonly [key: string, action: string];
+
+/** Richest first; the footer shows the first set that fits, so no hint is ever cut. */
+const CATEGORY_HINTS: readonly (readonly KeyHint[])[] = [
+    [
+        ["↑↓", "categories"],
+        ["wheel", "per pane"],
+        ["⇧↑↓", "scroll"],
+        ["PgUp/PgDn", ""],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "categories"],
+        ["wheel", "scroll"],
+        ["PgUp/PgDn", ""],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "categories"],
+        ["wheel", "scroll"],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "select"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", ""],
+        ["c", ""],
+        ["Esc", ""],
+    ],
+];
+
+const OUTPUT_HINTS: readonly (readonly KeyHint[])[] = [
+    [
+        ["↑↓", "scroll"],
+        ["wheel", ""],
+        ["PgUp/PgDn", ""],
+        ["Home/End", ""],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "scroll"],
+        ["PgUp/PgDn", ""],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", "scroll"],
+        ["c", "copy"],
+        ["Esc", "close"],
+    ],
+    [
+        ["↑↓", ""],
+        ["c", ""],
+        ["Esc", ""],
+    ],
+];
+
+function keyHints(theme: Theme, sets: readonly (readonly KeyHint[])[], width: number): string {
+    const render = (set: readonly KeyHint[]) =>
+        set
+            .map(
+                ([key, action]) =>
+                    keyLabel(theme, key) + (action ? ` ${theme.fg("muted", action)}` : ""),
+            )
+            .join("  ");
+    return sets.map(render).find((text) => visibleWidth(text) <= width) ?? "";
+}
 
 export interface TextPanelItem {
     label: string;
     content: string;
     detail?: string;
     badge?: string;
-    color?: Parameters<Theme["fg"]>[0];
+    color?: ThemeColor | Color | ((theme: Theme) => ThemeColor | Color);
     render?: (content: string, width: number, theme: Theme) => string[];
 }
 
@@ -209,18 +286,15 @@ export class TextPanel implements Component {
             cached.colors === theme.colors
         )
             return cached.lines;
-        const border = (text: string) => theme.fg("borderMuted", text);
+        const frame = (text: string) => theme.fg("border", text);
+        const divider = (text: string) => theme.fg("borderMuted", text);
         const pad = (text: string, available: number) => {
             const clipped = truncateToWidth(text, available, "");
             return clipped + " ".repeat(Math.max(0, available - visibleWidth(clipped)));
         };
-        const row = (text: string) => border("│ ") + pad(text, inner) + border(" │");
+        const row = (text: string) => frame("│ ") + pad(text, inner) + frame(" │");
         const item = items[this.selected]!;
-        const title = truncateToWidth(
-            theme.bold(theme.fg("accent", this.options.title)),
-            inner,
-            "…",
-        );
+        const title = truncateToWidth(theme.bold(inkText(theme, this.options.title)), inner, "…");
         const status = truncateToWidth(
             theme.fg(
                 "dim",
@@ -231,10 +305,12 @@ export class TextPanel implements Component {
         );
         const separator = (joint: "┬" | "┴") =>
             this.sidebar
-                ? border(
-                      `├${"─".repeat(this.sidebar + 1)}${joint}${"─".repeat(Math.max(0, width - this.sidebar - 4))}┤`,
-                  )
-                : border(`├${"─".repeat(Math.max(0, width - 2))}┤`);
+                ? frame("├") +
+                  divider(
+                      `${"─".repeat(this.sidebar + 1)}${joint}${"─".repeat(Math.max(0, width - this.sidebar - 4))}`,
+                  ) +
+                  frame("┤")
+                : frame("├") + divider("─".repeat(Math.max(0, width - 2))) + frame("┤");
         const headers: string[] = [];
         if (subtitle)
             headers.push(
@@ -250,10 +326,10 @@ export class TextPanel implements Component {
         };
         const contentHeading = paneHeader
             ? row(
-                  pad(theme.fg("dim", navigationTitle!), this.sidebar) +
-                      border("│ ") +
+                  pad(indexLabel(theme, [navigationTitle!], "muted"), this.sidebar) +
+                      divider("│ ") +
                       pair(
-                          theme.bold(theme.fg("text", item.label)),
+                          theme.bold(inkText(theme, item.label)),
                           theme.fg(
                               "dim",
                               `${item.badge ? `${item.badge} est. · ` : ""}${this.top + 1}–${Math.min(contentRows.length, this.top + this.pageSize)} / ${contentRows.length}`,
@@ -274,7 +350,7 @@ export class TextPanel implements Component {
                   )
                 : 0;
         const body = Array.from({ length: this.pageSize }, (_, index) => {
-            let text = theme.fg("toolOutput", contentRows[this.top + index] ?? "");
+            let text = theme.fg("text", contentRows[this.top + index] ?? "");
             if (paneHeader) {
                 const scrollable = contentRows.length > this.pageSize;
                 const thumb = index >= thumbTop && index < thumbTop + thumbSize;
@@ -289,42 +365,36 @@ export class TextPanel implements Component {
             const navigationIndex = this.navigationTop + index;
             const entry = items[navigationIndex];
             const selected = navigationIndex === this.selected;
-            const color = entry?.color ?? "accent";
+            const color =
+                typeof entry?.color === "function"
+                    ? entry.color(theme)
+                    : (entry?.color ?? "accent");
             const prefix = theme.fg(selected ? "accent" : "dim", selected ? "› " : "  ");
-            const mark = entry?.color ? theme.fg(color, "● ") : "";
+            const mark = entry?.color ? theme.style("● ", { fg: color }) : "";
             const label = entry
                 ? prefix +
                   mark +
                   (selected
-                      ? theme.bold(theme.fg("text", entry.label))
+                      ? theme.bold(inkText(theme, entry.label))
                       : theme.fg("muted", entry.label))
                 : "";
             let navigation =
                 entry?.badge && this.sidebar >= 22
-                    ? pair(label, theme.fg(selected ? color : "dim", entry.badge), this.sidebar)
+                    ? pair(
+                          label,
+                          selected
+                              ? theme.style(entry.badge, { fg: color })
+                              : theme.fg("dim", entry.badge),
+                          this.sidebar,
+                      )
                     : pad(label, this.sidebar);
-            if (selected && navigationTitle) navigation = theme.bg("selectedBg", navigation);
-            return row(navigation + border("│ ") + text);
+            // The selected row rises to the active surface; its arrow carries the focus blue.
+            if (selected) navigation = paintRow(theme, navigation, surface(theme, "surfaceActive"));
+            return row(navigation + divider("│ ") + text);
         });
-        const hints = categories
-            ? inner >= 90
-                ? "↑↓ categories · wheel per pane · Shift+↑↓ / PgUp/PgDn scroll · Home/End · c copy · Esc close"
-                : inner >= 60
-                  ? "↑↓ categories · wheel/⇧↑↓ scroll · PgUp/Dn · c copy · Esc close"
-                  : inner >= 48
-                    ? "↑↓ categories · wheel scroll · c copy · Esc close"
-                    : inner >= 36
-                      ? "↑↓ select · wheel scroll · Esc close"
-                      : "↑↓ · c · Esc"
-            : inner >= 74
-              ? "Full output · ↑↓ / wheel · PgUp/PgDn · Home/End · c to copy · Esc to close"
-              : inner >= 40
-                ? "↑↓/wheel · PgUp/Dn · c copy · Esc close"
-                : inner >= 28
-                  ? "↑↓/wheel · c copy · Esc close"
-                  : "↑↓ · c · Esc";
+        const hints = keyHints(theme, categories ? CATEGORY_HINTS : OUTPUT_HINTS, inner);
         const lines = [
-            border(`╭${"─".repeat(Math.max(0, width - 2))}╮`),
+            frame(`╭${"─".repeat(Math.max(0, width - 2))}╮`),
             ...(customHeader
                 ? customHeader.map((line) => row(line))
                 : [
@@ -341,8 +411,8 @@ export class TextPanel implements Component {
             ...(contentHeading ? [contentHeading] : []),
             ...body,
             separator("┴"),
-            row(theme.fg("dim", hints)),
-            border(`╰${"─".repeat(Math.max(0, width - 2))}╯`),
+            row(hints),
+            frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`),
         ].map((line) => truncateToWidth(line, width, ""));
         this.cached = {
             width,

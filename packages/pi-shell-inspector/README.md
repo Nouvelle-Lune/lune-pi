@@ -2,11 +2,13 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-shell-inspector.svg)](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-shell-inspector.svg)](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) [![license](https://img.shields.io/npm/l/@lune_99/pi-shell-inspector.svg)](https://github.com/Nouvelle-Lune/lune-pi/blob/main/packages/pi-shell-inspector/LICENSE)
 
-![Lune Shell Inspector preview](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-shell-inspector/assets/preview.png)
+![The Shell Inspector over a session: two running jobs on the left, and the live output of the selected one on the right](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-shell-inspector/assets/preview.png)
 
-**Managed background shells for [Pi](https://pi.dev), with a live dock and an interactive `/shell` inspector.**
+**The night watch for long commands in [Pi](https://pi.dev).**
 
-Lune Shell Inspector lets Pi keep long-running commands visible and manageable without changing the normal foreground `bash` experience. Commands that need an immediate result stay in the foreground; independent work can run in the background while the agent continues.
+Builds, checks and servers can take their time. Shell Inspector stays awake for them: they run in the background while the agent continues, `/shell` shows their live output, and the agent is told when one ends. Commands that need an immediate result stay in the foreground, with Pi's normal `bash` behavior.
+
+The watch ends with the session: when the Pi session shuts down, its running jobs are stopped.
 
 ## Quick start
 
@@ -40,13 +42,45 @@ Run this command in the foreground because I need the result before continuing.
 
 - **Keeps foreground bash native.** Normal commands continue to use Pi's standard foreground behavior and transcript rendering.
 - **Runs independent work in the background.** Background shell jobs return immediately so the agent can continue with other work.
+- **Moves a foreground command to the background on request.** When a foreground command runs longer than expected, `Cmd+B` turns it into a background shell without restarting it. The agent gets what the command printed so far and continues, and the shell's completion reaches it like any other.
 - **Shows live shell status below the editor.** The dock summarizes running and settled jobs without taking over the transcript.
 - **Adds an interactive `/shell` inspector.** Browse jobs, inspect status and metadata, follow or scroll their terminal output, stop a running job, and clear settled ones from the list.
 - **Makes terminal output readable.** Progress bars, redraws, spinners, and other terminal-style output are rendered as a screen instead of raw escape sequences.
 - **Lets the agent inspect background jobs.** The `background_shell` tool can query job status and, when needed, current output.
 - **Lets the agent stop a job it no longer needs.** A running background shell can be cancelled on request, and it stays in the list with its output, so nothing has to be read before the job is stopped.
-- **Returns completion to the agent.** When a background job finishes, fails, or is killed, the result is delivered back to the agent so it can react without constant polling, and the same batch appears in the transcript as a status band with the command, outcome and output tail (`ctrl+o` expands it; with the Lune theme on, a click does too).
+- **Returns completion to the agent.** When a background job finishes, fails, or is killed, the result is delivered back to the agent so it can react without constant polling, and the same batch appears in the transcript as a status band with the command, outcome and output tail (`ctrl+o` expands it; with the Lune theme on, a click does too). A shell the agent kills with `kill_background_shell` sends no notice, because the tool result already reports the kill.
 - **Follows the Pi session.** Shell state is restored with the active session branch, and running jobs are stopped when their owning Pi session shuts down.
+
+## Moving a foreground command to the background
+
+![Animation: a command runs, the hint for Cmd+B appears, the command becomes a background shell, the agent goes on, and the result comes back](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/move-to-background.gif)
+
+A foreground `bash` call keeps the agent waiting until the command ends. Once a command has run for a few seconds, the dock shows `cmd+b to move to background`. Press `Cmd+B` and every running foreground command moves into a background shell:
+
+- the process keeps running, so nothing restarts or loses its state;
+- the tool call ends at once with the output printed so far, and the agent continues;
+- the shell appears in the dock and `/shell` under the call's ID, with that output, and its completion is reported to the agent like any background shell.
+
+`/shell` lists those commands too, at the top of the list, so you can move a single one with `b`.
+
+A command a script runs, such as a `bash` call inside codemode, answers that script instead of the transcript and is never moved.
+
+`Cmd+B` reaches Pi only when the terminal sends it with the Kitty keyboard protocol and does not use it itself. If your terminal keeps it, choose another key in the settings below.
+
+### Settings
+
+The settings live in `~/.pi/agent/lune-settings/pi-shell-inspector.json` (following `PI_CODING_AGENT_DIR`). They are read when Pi loads the extension, so a change applies after a restart or `/reload`.
+
+| Key                    | Default     | Meaning                                                                                       |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------- |
+| `moveToBackgroundKey`  | `"super+b"` | Key that moves every running foreground command, in Pi key syntax (`super` is `Cmd` on macOS) |
+| `moveHintDelaySeconds` | `3`         | Seconds a foreground command runs before the dock and `/shell` offer the move                 |
+
+```json
+{
+    "moveToBackgroundKey": "ctrl+shift+b"
+}
+```
 
 ## Shell dock
 
@@ -62,11 +96,15 @@ Examples:
 5 shells · 3 running · 1 completed · 1 failed · /shell to open
 ```
 
-The dock updates while jobs are running and disappears when there are no shell jobs to show. It never cuts a part: on a narrow terminal it leaves out the hint, the runtime and the command first.
+```text
+cmd+b to move to background
+```
 
-With the optional **Lune Dock** host active, this independent row is replaced by a shared one-line dock. Press Down in an empty main editor, select a module with Left/Right, and press Enter to open its panel directly. Closing the panel returns to dock focus. The plugin publishes its own single-line `base`, `detail`, and `full` Components through the Dock protocol in `@lune_99/pi-lune-extensions-core/dock`; `/dock` controls density, visibility and order. Idle state remains available in the shared Dock, and hiding the plugin keeps its snapshots current. Removing the host restores the independent row.
+The dock updates while jobs are running and disappears when there are no shell jobs or long-running foreground commands to show. It never cuts a part: on a narrow terminal it leaves out the `/shell` hint, the runtime and the command first, and keeps the move hint longest.
 
-The shared dock's marker shows the jobs' state: `◐` yellow while a job runs, `●` green when all jobs completed, `●` gray when some failed or were killed, and `○` without jobs. A new failure shows a red `✕` for 10 seconds, or until you open the inspector.
+With the optional **Lune Dock** host active, this independent row is replaced by a shared one-line dock. Press Down in an empty main editor, select a module with Left/Right, and press Enter to open its panel directly. Closing the panel returns to dock focus. The plugin publishes its own single-line `base`, `detail`, and `full` Components through the Dock protocol in `@lune_99/pi-lune-extensions-core/dock`; `/dock` controls density, visibility and order. Without jobs, the module shows only while the shared Dock has focus, and hiding the plugin keeps its snapshots current. Removing the host restores the independent row.
+
+The shared dock's marker shows the jobs' state: a turning moon (`◐`) while a job runs, with the name and clock of a single one, `●` green when all jobs completed, `●` gray when some failed or were killed, and `○` without jobs. A new failure shows a red `✕` for 10 seconds, or until you open the inspector.
 
 ## `/shell` inspector
 
@@ -78,19 +116,22 @@ Run:
 
 to open the shell inspector.
 
-The job list stays on the left, showing a job's label when it has one and its command otherwise; the selected shell's command, status, working directory, duration, exit information, and terminal output appear on the right. Running shells come first, then settled ones, each in start order. The selection stays on its shell when the order changes.
+The job list stays on the left, showing a job's label when it has one and its command otherwise; the selected shell's command, status, working directory, duration, exit information, and terminal output appear on the right. Long-running foreground commands come first, marked `foreground`, then running shells, then settled ones, each in start order. The selection stays on its shell when the order changes, also when a foreground command moves to the background.
+
+A foreground command's output streams in the transcript, so its pane shows only the command, where it runs and for how long. Press `b` to move it to a background shell.
 
 Keyboard controls:
 
-| Action                | Keys                                           |
-| --------------------- | ---------------------------------------------- |
-| Select shell          | `↑` / `↓` or `k` / `j`                         |
-| Scroll output         | `Shift+↑` / `Shift+↓` or `Shift+k` / `Shift+j` |
-| Jump to oldest output | `Home`                                         |
-| Follow newest output  | `End`                                          |
-| Kill selected shell   | `x`                                            |
-| Clear selected shell  | `c`                                            |
-| Close inspector       | `Esc`                                          |
+| Action                                | Keys                                           |
+| ------------------------------------- | ---------------------------------------------- |
+| Select shell                          | `↑` / `↓` or `k` / `j`                         |
+| Scroll output                         | `Shift+↑` / `Shift+↓` or `Shift+k` / `Shift+j` |
+| Jump to oldest output                 | `Home`                                         |
+| Follow newest output                  | `End`                                          |
+| Kill selected shell                   | `x`                                            |
+| Clear selected shell                  | `c`                                            |
+| Move foreground command to background | `b`                                            |
+| Close inspector                       | `Esc`                                          |
 
 Killing a running shell stops its process tree but keeps it in the list, with its output still readable. Clearing a completed, failed, or killed shell removes it from the list once you are done with it.
 
@@ -107,6 +148,8 @@ Output follows the newest lines by default. Scrolling upward pauses that follow 
 ### `bash`
 
 Foreground is the default. Background execution is intended for commands that can safely continue independently while the agent does other work. A background call may carry an optional `label`, which the `/shell` job list shows in place of the command.
+
+When you move a foreground call to the background, its result tells the agent the shell ID and includes the output printed before the move. With the Lune theme on, the row reads `↗ moved to background · /shell`, and `[+] more` shows that output.
 
 ### `background_shell`
 
@@ -132,9 +175,9 @@ npm run typecheck
 npm run tui:demo
 ```
 
-`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, and `typebox` are supplied by the Pi host at runtime, so the package declares them as `peerDependencies` with a `"*"` range and never bundles them. They are repeated in `devDependencies` so local typecheck and tests resolve the same modules Pi injects.
+`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, and `typebox` are supplied by the Pi host at runtime, so the package declares them as `peerDependencies` and never bundles them. They are repeated in `devDependencies` so local typecheck and tests resolve the same modules Pi injects.
 
-The Dock contribution comes from `@lune_99/pi-lune-extensions-core/dock`. Core is a required runtime dependency (`@lune_99/pi-lune-extensions-core@^0.2.1` from npm); no sibling checkout or local build is needed. The optional Dock host is separate: without a compatible host, the plugin keeps its independent status bar.
+The Dock contribution comes from `@lune_99/pi-lune-extensions-core/dock`. Core is a required runtime dependency, which npm installs with the package; no sibling checkout or local build is needed. The optional Dock host is separate: without a compatible host, the plugin keeps its independent status bar.
 
 ## License
 

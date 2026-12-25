@@ -18,8 +18,8 @@ import {
     textSnapshot,
 } from "../harness.ts";
 
-const HINT_FULL = "←→ select · enter open · esc back";
-const HINT_SHORT = "enter open · esc back";
+const HINT_FULL = "←→ select  enter open  esc back";
+const HINT_SHORT = "enter open  esc back";
 const HINT_MINIMAL = "enter open";
 
 function cells(...ids: string[]): DockFooterInput["entries"] {
@@ -85,7 +85,7 @@ describe("dock footer", () => {
         const modelBar = barColumns(dockRow!).at(-1)!;
 
         assert.equal(visibleWidth(dockRow!), 80);
-        assert.match(dockRow!, / │ +claude-test • high$/);
+        assert.match(dockRow!, / │ +claude-test · high$/);
         assert.ok(barColumns(infoRow!).includes(modelBar), `no info row bar at column ${modelBar}`);
     });
 
@@ -94,7 +94,7 @@ describe("dock footer", () => {
             tokenSpeed: { tokensPerSecond: 55.8, generating: false },
             usage: { input: 1500, output: 20, cost: 0.12 },
         });
-        const suffix = "claude-test • high • 55.8 tok/s";
+        const suffix = "claude-test · high · 55.8 tok/s";
 
         const [, ruledRow, , infoRow] = render(120, { status });
         const [, boxedRow] = render(120, {
@@ -144,7 +144,7 @@ describe("dock footer", () => {
         // At 80 columns the widest bar within half the row spans 27 columns: the bare model fits, the named one does not.
         const [, dockRow] = render(80, { status: createStatus({ showProvider: true }) });
 
-        assert.match(dockRow!, / │ +claude-test • high$/);
+        assert.match(dockRow!, / │ +claude-test · high$/);
         assert.doesNotMatch(dockRow!, /anthropic/);
     });
 
@@ -152,7 +152,7 @@ describe("dock footer", () => {
         const withProvider = render(120, { status: createStatus({ showProvider: true }) })[1]!;
         const without = render(120, { status: createStatus({ showProvider: false }) })[1]!;
 
-        assert.match(withProvider, /\(anthropic\) claude-test • high$/);
+        assert.match(withProvider, /\(anthropic\) claude-test · high$/);
         assert.doesNotMatch(without, /anthropic/);
     });
 
@@ -161,7 +161,7 @@ describe("dock footer", () => {
 
         const [, dockRow] = render(80, { status: createStatus({ showProvider: true, model }) });
 
-        assert.match(dockRow!, new RegExp(` │ ${model.id} • high$`));
+        assert.match(dockRow!, new RegExp(` │ ${model.id} · high$`));
         assert.doesNotMatch(dockRow!, /anthropic/);
     });
 
@@ -188,7 +188,7 @@ describe("dock footer", () => {
 
         assert.equal(lines.length, 5);
         assert.equal(visibleWidth(lines[1]!), 60);
-        assert.match(lines[1]!, /^ +claude-test • high$/);
+        assert.match(lines[1]!, /^ +claude-test · high$/);
         assert.doesNotMatch(lines[1]!, /│/);
         assert.equal(lines[2], rule(60));
     });
@@ -290,13 +290,14 @@ describe("dock footer", () => {
             assert.equal(render(80).length, 5);
         });
 
-        it("are truncated to the width", () => {
+        it("are dropped whole to fit the width and replaced by a count", () => {
             const status = createStatus({ extensionStatuses: ["a-status-that-is-far-too-long"] });
 
             const lines = render(20, { status });
 
             assert.ok(lines.every((line) => visibleWidth(line) <= 20));
-            assert.match(lines.join("\n"), /…/);
+            assert.match(lines.join("\n"), /\+1/);
+            assert.doesNotMatch(lines.join("\n"), /…|a-status/);
         });
     });
 
@@ -495,7 +496,7 @@ describe("dock footer styles", () => {
 
             assert.equal(lines.length, 6);
             assert.match(lines[0]!, /^╭─+╮$/);
-            assert.match(lines[1]!, /^│ shells │ questions .* │ +claude-test • high │$/);
+            assert.match(lines[1]!, /^│ shells │ questions .* │ +claude-test · high │$/);
             assert.ok(
                 barColumns(lines[3]!).includes(barColumns(lines[1]!).at(-2)!),
                 "the model bar continues an info row bar",
@@ -534,15 +535,19 @@ describe("dock footer styles", () => {
 
         it("degrades the hint as the box narrows", () => {
             assert.match(
-                renderStyle("boxed", 40, { selectedId: "shells" })[2]!,
+                renderStyle("boxed", 34, { selectedId: "shells" })[2]!,
                 new RegExp(`^├─+ ${HINT_SHORT} ─┤$`),
             );
             assert.match(
-                renderStyle("boxed", 30, { selectedId: "shells" })[2]!,
+                renderStyle("boxed", 28, { selectedId: "shells" })[2]!,
                 new RegExp(`^├─+ ${HINT_SHORT} ─┤$`),
             );
             assert.match(
-                renderStyle("boxed", 26, { selectedId: "shells" })[2]!,
+                renderStyle("boxed", 24, { selectedId: "shells" })[2]!,
+                new RegExp(`^├─+ ${HINT_MINIMAL} ─┤$`),
+            );
+            assert.match(
+                renderStyle("boxed", 24, { selectedId: "shells" })[2]!,
                 new RegExp(`^├─+ ${HINT_MINIMAL} ─┤$`),
             );
         });
@@ -583,7 +588,7 @@ describe("dock footer styles", () => {
             const lines = renderStyle("compact", 120);
 
             assert.equal(lines.length, 2);
-            assert.match(lines[0]!, /^ shells │ questions .* │ +\(anthropic\) claude-test • high$/);
+            assert.match(lines[0]!, /^ shells │ questions .* │ +\(anthropic\) claude-test · high$/);
             assert.match(lines[1]!, /\/work\/project/);
             assert.doesNotMatch(lines.join("\n"), /[─╭╰├]/);
         });
@@ -609,7 +614,7 @@ describe("dock footer styles", () => {
 
         it("degrades the hint to fit half the row", () => {
             assert.match(
-                renderStyle("compact", 50, { selectedId: "shells" })[0]!,
+                renderStyle("compact", 60, { selectedId: "shells" })[0]!,
                 new RegExp(`${HINT_SHORT}$`),
             );
             assert.match(
@@ -654,7 +659,7 @@ describe("dock footer styles", () => {
             assert.equal(lines.length, 1);
             assert.match(
                 lines[0]!,
-                /^ shells │ questions .* │ claude-test • high │ {2}25k\/200k · 12\.3%$/,
+                /^ shells │ questions .* │ claude-test · high │ {2}25k\/200k · 12\.3%$/,
             );
             assert.doesNotMatch(lines[0]!, /project/);
         });
@@ -671,13 +676,13 @@ describe("dock footer styles", () => {
         it("names the provider when there is room", () => {
             const [row] = renderStyle("minimal", 120);
 
-            assert.match(row!, / │ \(anthropic\) claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ \(anthropic\) claude-test · high │ {2}25k\/200k · 12\.3%$/);
         });
 
         it("drops the provider before the context use", () => {
             const [row] = renderStyle("minimal", 70);
 
-            assert.match(row!, / │ claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ claude-test · high │ {2}25k\/200k · 12\.3%$/);
             assert.doesNotMatch(row!, /anthropic/);
         });
 
@@ -689,14 +694,14 @@ describe("dock footer styles", () => {
                 }),
             });
 
-            assert.match(row!, / │ claude-test • high │ {2}25k\/200k · 12\.3%$/);
+            assert.match(row!, / │ claude-test · high │ {2}25k\/200k · 12\.3%$/);
             assert.doesNotMatch(row!, /tok\/s/);
         });
 
         it("shows only the model when usage is hidden", () => {
             const [row] = renderStyle("minimal", 100, {}, { showUsage: false });
 
-            assert.match(row!, /\(anthropic\) claude-test • high$/);
+            assert.match(row!, /\(anthropic\) claude-test · high$/);
             assert.doesNotMatch(row!, /12\.3%/);
         });
 
@@ -761,10 +766,10 @@ describe("dock footer styles", () => {
             const minimalRow = renderStyle("minimal", 40, { status })[0]!;
             const compactRow = renderStyle("compact", 40, { status })[0]!;
 
-            assert.match(minimalRow, / │ claude-test • high$/);
+            assert.match(minimalRow, / │ claude-test · high$/);
             assert.doesNotMatch(
                 compactRow,
-                / │ claude-test • high$/,
+                / │ claude-test · high$/,
                 "half the row cannot hold the whole model",
             );
             assert.match(compactRow, /claude-test/);
@@ -821,8 +826,8 @@ describe("dock footer styles", () => {
             );
         });
 
-        it("adds the short hint to two short labels at 30 columns", () => {
-            assertClassicShortLabels(30, 2, HINT_SHORT);
+        it("adds the short hint to two short labels at 34 columns", () => {
+            assertClassicShortLabels(34, 2, HINT_SHORT);
         });
 
         it("adds the short hint to three short labels at 40 columns", () => {
@@ -889,5 +894,331 @@ describe("dock footer styles", () => {
             assert.equal(lines.length, 3);
             assert.doesNotMatch(lines.join("\n"), /project|12\.3%/);
         });
+    });
+});
+
+describe("dock key hint caps", () => {
+    // Zero-width escapes: each color name gets its own code, so roles read back from the raw row.
+    const FG: Record<string, string> = { text: "\x1b[31m", muted: "\x1b[32m" };
+    const BG: Record<string, string> = { userMessageBg: "\x1b[41m" };
+    const ANY_BG = /\x1b\[4\dm/;
+    const markedTheme = {
+        fg: (color: string, text: string) => `${FG[color] ?? "\x1b[37m"}${text}\x1b[39m`,
+        bg: (color: string, text: string) => `${BG[color] ?? "\x1b[47m"}${text}\x1b[49m`,
+        bold: (text: string) => text,
+        style: (text: string) => text,
+    } as unknown as typeof identityTheme;
+    const cap = (key: string, action: string) =>
+        `${FG.text}${key}\x1b[39m ${FG.muted}${action}\x1b[39m`;
+
+    const classicRow = (width: number) =>
+        new DockFooter().render(
+            width,
+            markedTheme,
+            input({
+                entries: shortLabels(2),
+                selectedId: "label-0",
+                layout: createLayout({ style: "classic" }),
+            }),
+        )[0]!;
+
+    it("draws each key as unpadded body text with no background and its action in muted", () => {
+        const row = classicRow(100);
+        const hint = row.slice(row.indexOf(cap("←→", "select")));
+
+        assert.ok(row.includes(cap("←→", "select")), JSON.stringify(row));
+        assert.ok(row.includes(cap("enter", "open")), JSON.stringify(row));
+        assert.ok(row.includes(cap("esc", "back")), JSON.stringify(row));
+        assert.doesNotMatch(hint, ANY_BG, "the key hint paints no background");
+    });
+
+    it("chooses the richest hint that fits and drops whole hints as the rule narrows", () => {
+        const plainRow = (width: number) => stripTerminalSequences(classicRow(width));
+
+        assert.ok(plainRow(100).endsWith(HINT_FULL));
+        assert.ok(plainRow(30).endsWith(HINT_SHORT));
+        const narrowest = plainRow(22);
+        assert.ok(narrowest.endsWith(HINT_MINIMAL), narrowest);
+        assert.ok(!narrowest.includes("back"));
+    });
+
+    it("does not draw the hint at all when the dock has no focus", () => {
+        const row = new DockFooter().render(
+            100,
+            markedTheme,
+            input({ layout: createLayout({ style: "classic" }) }),
+        )[0]!;
+
+        assert.ok(!row.includes("enter"));
+    });
+
+    it("draws cell separators and ruled borders in borderMuted", () => {
+        const fgRequests: { color: string; text: string }[] = [];
+        const recordingTheme = {
+            fg: (color: string, text: string) => {
+                fgRequests.push({ color, text });
+                return text;
+            },
+            bg: (_color: string, text: string) => text,
+            bold: (text: string) => text,
+            style: (text: string) => text,
+        } as unknown as typeof identityTheme;
+
+        new DockFooter().render(
+            100,
+            recordingTheme,
+            input({
+                entries: shortLabels(2),
+                status: createStatus(),
+                layout: createLayout({ style: "ruled" }),
+            }),
+        );
+
+        const bars = fgRequests.filter((r) => r.text === " │ ").map((r) => r.color);
+        const rules = fgRequests.filter((r) => /^─+$/.test(r.text)).map((r) => r.color);
+        assert.ok(bars.length > 0 && bars.every((c) => c === "borderMuted"), String(bars));
+        assert.ok(rules.length > 0 && rules.every((c) => c === "borderMuted"), String(rules));
+    });
+});
+
+describe("attached composer deck", () => {
+    const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+
+    function withComposerFrame(value: unknown, run: () => void): void {
+        const globals = globalThis as Record<symbol, unknown>;
+        const hadOwn = Object.prototype.hasOwnProperty.call(globals, COMPOSER_FRAME_SYMBOL);
+        const previous = globals[COMPOSER_FRAME_SYMBOL];
+        if (value === undefined) delete globals[COMPOSER_FRAME_SYMBOL];
+        else globals[COMPOSER_FRAME_SYMBOL] = value;
+        try {
+            run();
+        } finally {
+            if (hadOwn) globals[COMPOSER_FRAME_SYMBOL] = previous;
+            else delete globals[COMPOSER_FRAME_SYMBOL];
+        }
+    }
+
+    it("renders boxed as the unified lower deck with dock row, telemetry tray, and unbroken ╰───╯ across widths", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            for (const width of [120, 80, 48, 24]) {
+                const lines = new DockFooter().render(
+                    width,
+                    identityTheme,
+                    input({
+                        layout: createLayout({ style: "boxed" }),
+                        status: createStatus({ sessionName: "deck" }),
+                    }),
+                );
+
+                assert.equal(lines.length, 3, `boxed at width ${width}`);
+                for (const line of lines) {
+                    assert.equal(visibleWidth(line), width, `width ${width}: "${line}"`);
+                }
+                assert.match(lines[0]!, /^ │ .* │ $/);
+                if (width >= 80) assert.ok(lines[0]!.includes("shells │ questions"));
+                else assert.ok(lines[0]!.includes("shells"));
+                if (width >= 48) {
+                    assert.ok(lines[0]!.includes("claude-test · high │ "));
+                    assert.doesNotMatch(lines[0]!, /│ +claude-test · high/);
+                }
+                assert.match(lines[1]!, /^ │ .*25k\/200k · 12\.3% │ $/);
+                assert.equal(lines[2], ` ╰${"─".repeat(width - 4)}╯ `);
+            }
+        });
+    });
+
+    it("colors outer border with frame.borderColor (or theme border), paints telemetry tray with userMessageBg, and forwards renderHintRule color", () => {
+        const FG: Record<string, string> = {
+            border: "\x1b[38;5;1m",
+            borderMuted: "\x1b[38;5;2m",
+            text: "\x1b[38;5;3m",
+            muted: "\x1b[38;5;4m",
+            dim: "\x1b[38;5;5m",
+        };
+        const BG: Record<string, string> = { userMessageBg: "\x1b[48;5;236m" };
+        const tagTheme = {
+            ...identityTheme,
+            fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+            bg: (color: string, text: string) => `${BG[color] ?? ""}${text}\x1b[49m`,
+        } as unknown as typeof identityTheme;
+
+        const customBorder = (text: string) => `\x1b[38;5;9m${text}\x1b[39m`;
+        withComposerFrame({ version: 1, active: true, borderColor: customBorder }, () => {
+            const footer = new DockFooter();
+            const deck = footer.render(
+                80,
+                tagTheme,
+                input({ layout: createLayout({ style: "boxed" }) }),
+            );
+            assert.equal(deck.length, 3);
+            assert.doesNotMatch(stripTerminalSequences(deck.join("\n")), /[├┤]/);
+            assert.ok(deck[0]!.startsWith(" \x1b[38;5;9m│\x1b[39m "));
+            assert.ok(deck[0]!.endsWith(" \x1b[38;5;9m│\x1b[39m "));
+            assert.ok(deck[1]!.includes(BG.userMessageBg!));
+            assert.equal(
+                deck[2],
+                ` \x1b[38;5;9m╰\x1b[39m\x1b[38;5;9m${"─".repeat(76)}\x1b[39m\x1b[38;5;9m╯\x1b[39m `,
+            );
+        });
+
+        withComposerFrame({ version: 1, active: true }, () => {
+            const footer = new DockFooter();
+            const deck = footer.render(
+                80,
+                tagTheme,
+                input({ layout: createLayout({ style: "boxed" }) }),
+            );
+            assert.ok(deck[0]!.startsWith(` ${FG.border}│\x1b[39m `));
+            assert.equal(
+                deck[2],
+                ` ${FG.border}╰\x1b[39m${FG.border}${"─".repeat(76)}\x1b[39m${FG.border}╯\x1b[39m `,
+            );
+
+            const defaultHint = footer.renderHintRule(76, tagTheme);
+            assert.ok(defaultHint.startsWith(FG.borderMuted!));
+            assert.match(
+                stripTerminalSequences(defaultHint),
+                /^─+ ←→ select {2}enter open {2}esc back ─$/,
+            );
+            assert.equal(visibleWidth(defaultHint), 76);
+
+            const customHint = footer.renderHintRule(20, tagTheme, customBorder);
+            assert.ok(customHint.startsWith("\x1b[38;5;9m─"));
+            assert.match(stripTerminalSequences(customHint), /^─+ enter open ─$/);
+            assert.equal(visibleWidth(customHint), 20);
+        });
+    });
+
+    it("frames extension statuses inside │...│ and omits the telemetry tray when info is hidden", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            const fourRows = new DockFooter().render(
+                80,
+                identityTheme,
+                input({
+                    status: createStatus({ extensionStatuses: ["lint ok", "mcp ready"] }),
+                    layout: createLayout({ style: "boxed" }),
+                }),
+            );
+            assert.equal(fourRows.length, 4);
+            assert.match(fourRows[0]!, /^ │ {2}shells │ questions/);
+            assert.match(fourRows[1]!, /^ │ lint ok mcp ready +│ $/);
+            assert.match(fourRows[2]!, /^ │ .*25k\/200k · 12\.3% │ $/);
+            assert.equal(fourRows[3], ` ╰${"─".repeat(76)}╯ `);
+
+            const twoRows = new DockFooter().render(
+                80,
+                identityTheme,
+                input({
+                    entries: [],
+                    status: createStatus({ extensionStatuses: ["lint ok", "mcp ready"] }),
+                    layout: createLayout({
+                        style: "boxed",
+                        showModel: false,
+                        showWorkspace: false,
+                        showUsage: false,
+                    }),
+                }),
+            );
+            assert.equal(twoRows.length, 2);
+            assert.match(twoRows[0]!, /^ │ lint ok mcp ready +│ $/);
+            assert.equal(twoRows[1], ` ╰${"─".repeat(76)}╯ `);
+            for (const line of twoRows) assert.equal(visibleWidth(line), 80);
+        });
+    });
+
+    it("has ruled skip only its top rule beneath an active composer frame, and honors attached: false", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            const ruled = new DockFooter().render(
+                80,
+                identityTheme,
+                input({ layout: createLayout({ style: "ruled" }) }),
+            );
+            assert.equal(ruled.length, 4, "dock row, divider rule, info row, bottom rule");
+            assert.match(ruled[0]!, /^ shells │ questions/);
+            assert.equal(ruled[1], "─".repeat(80));
+            assert.match(ruled[2]!, /25k\/200k/);
+            assert.equal(ruled[3], "─".repeat(80));
+
+            const emptyRuled = new DockFooter().render(
+                80,
+                identityTheme,
+                input({
+                    entries: [],
+                    status: createStatus({ extensionStatuses: [] }),
+                    layout: createLayout({
+                        style: "ruled",
+                        showModel: false,
+                        showWorkspace: false,
+                        showUsage: false,
+                    }),
+                }),
+            );
+            assert.deepEqual(emptyRuled, []);
+
+            const unattachedBoxed = new DockFooter().render(
+                80,
+                identityTheme,
+                input({ layout: createLayout({ style: "boxed" }), attached: false }),
+            );
+            assert.match(unattachedBoxed[0]!, /^╭─+╮$/);
+
+            const unattachedRuled = new DockFooter().render(
+                80,
+                identityTheme,
+                input({ layout: createLayout({ style: "ruled" }), attached: false }),
+            );
+            assert.equal(unattachedRuled[0], "─".repeat(80));
+            assert.equal(unattachedRuled.length, 5);
+        });
+    });
+
+    it("keeps compact, minimal, classic, narrow < 24, and inactive composer hosts standalone", () => {
+        withComposerFrame({ version: 1, active: true }, () => {
+            for (const style of ["compact", "minimal", "classic"] as const) {
+                const lines = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style }) }),
+                );
+                assert.doesNotMatch(lines.join("\n"), /[├╰]/, `${style} must remain standalone`);
+            }
+
+            const narrowRuled = new DockFooter().render(
+                23,
+                identityTheme,
+                input({ layout: createLayout({ style: "ruled" }) }),
+            );
+            assert.match(narrowRuled[0]!, /^ shells 1›/);
+
+            const narrowBoxed = new DockFooter().render(
+                23,
+                identityTheme,
+                input({ layout: createLayout({ style: "boxed" }) }),
+            );
+            assert.doesNotMatch(narrowBoxed.join("\n"), /[├╰╭]/);
+        });
+
+        for (const frame of [
+            undefined,
+            { version: 1, active: false },
+            { version: 2, active: true },
+        ]) {
+            withComposerFrame(frame, () => {
+                const ruled = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style: "ruled" }) }),
+                );
+                assert.equal(ruled[0], "─".repeat(80));
+                assert.doesNotMatch(ruled.join("\n"), /[├╰]/);
+
+                const boxed = new DockFooter().render(
+                    80,
+                    identityTheme,
+                    input({ layout: createLayout({ style: "boxed" }) }),
+                );
+                assert.match(boxed[0]!, /^╭─+╮$/);
+            });
+        }
     });
 });

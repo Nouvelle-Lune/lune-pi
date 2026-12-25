@@ -47,6 +47,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { installShellInspector } from "../src/index.ts";
+import type { ShellInspectorSettings } from "../src/settings.ts";
 import type { ShellJob, ShellManager } from "../src/shell/shell-manager.ts";
 
 /** Tool definition the extension registers; the parameter schema stays opaque for the harness. */
@@ -193,6 +194,12 @@ export interface ThemeFgCall {
     text: string;
 }
 
+/** One captured `theme.bg` request, in call order. */
+export interface ThemeBgCall {
+    color: string;
+    text: string;
+}
+
 /**
  * Extension UI fake with pi's widget semantics.
  *
@@ -209,7 +216,12 @@ export interface FakeExtensionUi {
     readonly widgetCalls: readonly WidgetCall[];
     readonly customCalls: readonly CustomCall[];
     readonly fgCalls: readonly ThemeFgCall[];
-    readonly theme: { fg(color: string, text: string): string; bold(text: string): string };
+    readonly bgCalls: readonly ThemeBgCall[];
+    readonly theme: {
+        fg(color: string, text: string): string;
+        bg(color: string, text: string): string;
+        bold(text: string): string;
+    };
     notify(message: string, type?: string): void;
     /** Open a custom overlay; the fake records the factory instead of running pi's overlay. */
     custom(factory: (...args: unknown[]) => unknown, options?: unknown): Promise<unknown>;
@@ -243,16 +255,22 @@ export function createFakeUi(): FakeExtensionUi {
     const widgetCalls: WidgetCall[] = [];
     const customCalls: CustomCall[] = [];
     const fgCalls: ThemeFgCall[] = [];
+    const bgCalls: ThemeBgCall[] = [];
 
     return {
         notifyCalls,
         widgetCalls,
         customCalls,
         fgCalls,
+        bgCalls,
 
         theme: {
             fg(color, text) {
                 fgCalls.push({ color, text });
+                return text;
+            },
+            bg(color, text) {
+                bgCalls.push({ color, text });
                 return text;
             },
             bold(text) {
@@ -572,6 +590,8 @@ export interface FakeContextOptions {
      * `/resume`), and a different log to model another session file (`/new`, `/resume` elsewhere).
      */
     sessionLog?: FakeSessionLog;
+    /** Value of `ctx.isIdle()`; the agent is idle by default. */
+    isIdle?: () => boolean;
 }
 
 /**
@@ -590,6 +610,7 @@ export function createFakeContext(cwd: string, options: FakeContextOptions = {})
         hasUI: options.hasUI ?? true,
         ui,
         sessionManager: sessionContext(options.sessionLog),
+        isIdle: options.isIdle ?? (() => true),
     } as unknown as ExtensionContext;
 }
 
@@ -603,7 +624,14 @@ export type PiEventName =
     | "session_start"
     | "session_before_tree"
     | "session_tree"
-    | "session_shutdown";
+    | "agent_start"
+    | "before_agent_start"
+    | "turn_end"
+    | "agent_settled"
+    | "input"
+    | "session_shutdown"
+    | "tool_execution_start"
+    | "tool_execution_end";
 
 /** Handler shape accepted by `pi.on`; the extension's handlers take `(event, ctx)`. */
 export type PiEventHandler = (event: unknown, ctx: ExtensionContext, ...rest: unknown[]) => unknown;
@@ -622,20 +650,32 @@ export interface FakePiHost {
     readonly manager: ShellManager;
     readonly registeredTools: readonly BashToolDefinition[];
     readonly registeredCommands: readonly RegisteredCommand[];
+    /** Shortcuts the extension registered with `pi.registerShortcut`, in call order. */
+    readonly registeredShortcuts: readonly RegisteredShortcut[];
     /** Message renderers the extension registered, in call order. */
     readonly registeredMessageRenderers: readonly RegisteredMessageRenderer[];
     /** Custom messages the extension sent to the session, in call order. */
     readonly sendMessageCalls: readonly SendMessageCall[];
     /** `pi.appendEntry` calls, in call order. */
     readonly appendEntryCalls: readonly AppendEntryCall[];
-    /** Fire one extension event with the given context, awaiting every handler. */
+    /**
+     * Fire one extension event with the given context, awaiting every handler. Resolves to the last
+     * result a handler returned, as `turn_end` uses it.
+     */
     emit(
         event: PiEventName,
         ctx: ExtensionContext,
         payload?: Record<string, unknown>,
-    ): Promise<void>;
+    ): Promise<unknown>;
     /** Currently registered handlers for an event, in registration order. */
     handlers(event: PiEventName): readonly PiEventHandler[];
+}
+
+/** A shortcut the extension registered with `pi.registerShortcut`. */
+export interface RegisteredShortcut {
+    key: string;
+    description: string | undefined;
+    handler: (ctx: ExtensionContext) => Promise<void> | void;
 }
 
 /** A custom command the extension registered with `pi.registerCommand`. */
@@ -658,6 +698,8 @@ export interface RegisteredMessageRenderer {
 
 /** Options for {@link registerExtension}. */
 export interface RegisterExtensionOptions {
+    /** Forwarded to `installShellInspector`; the schema defaults when omitted. */
+    settings?: ShellInspectorSettings;
     /**
      * Replaces the host's `pi.sendMessage`, e.g. to model a stale/invalidated extension API.
      *
@@ -693,6 +735,7 @@ export function registerExtension(
     const previousCwd = process.cwd();
     const registeredTools: BashToolDefinition[] = [];
     const registeredCommands: RegisteredCommand[] = [];
+    const registeredShortcuts: RegisteredShortcut[] = [];
     const registeredMessageRenderers: RegisteredMessageRenderer[] = [];
     const sendMessageCalls: SendMessageCall[] = [];
     const appendEntryCalls: AppendEntryCall[] = [];
@@ -702,6 +745,9 @@ export function registerExtension(
     const api = {
         registerTool: (tool: BashToolDefinition) => {
             registeredTools.push(tool);
+        },
+        registerShortcut: (key: string, shortcut: Omit<RegisteredShortcut, "key">) => {
+            registeredShortcuts.push({ key, ...shortcut });
         },
         registerCommand: (name: string, options: Omit<RegisteredCommand, "name">) => {
             registeredCommands.push({
@@ -745,7 +791,7 @@ export function registerExtension(
     let manager: ShellManager;
     process.chdir(cwd);
     try {
-        manager = installShellInspector(api);
+        manager = installShellInspector(api, options.settings);
     } finally {
         process.chdir(previousCwd);
     }
@@ -754,16 +800,41 @@ export function registerExtension(
         manager,
         registeredTools,
         registeredCommands,
+        registeredShortcuts,
         registeredMessageRenderers,
         sendMessageCalls,
         appendEntryCalls,
         handlers: (event) => handlersByEvent.get(event) ?? [],
         async emit(event, ctx, payload) {
+            let result: unknown;
             for (const handler of handlersByEvent.get(event) ?? []) {
-                await handler({ type: event, ...payload }, ctx);
+                result = (await handler({ type: event, ...payload }, ctx)) ?? result;
             }
+            return result;
         },
     };
+}
+
+/** What a `turn_end` handler asks of the run: the entries to store and whether to go on. */
+export interface TurnBoundary {
+    entries: Array<{
+        type: string;
+        customType?: string;
+        content?: unknown;
+        display?: boolean;
+        details?: unknown;
+    }>;
+    continue?: boolean;
+}
+
+/** Fire pi's `turn_end` of a turn that completed, after `entries` of earlier handlers. */
+export async function endTurn(
+    host: FakePiHost,
+    ctx: ExtensionContext,
+    entries: TurnBoundary["entries"] = [],
+): Promise<TurnBoundary | undefined> {
+    const result = await host.emit("turn_end", ctx, { outcome: "completed", entries });
+    return result as TurnBoundary | undefined;
 }
 
 /** The tool definition the extension registered under `name`, for a load-time cwd of `cwd`. */
@@ -991,6 +1062,19 @@ export function startBackgroundBashCommand(
         run,
         jobId: run.toolCallId,
     }));
+}
+
+/**
+ * How long a test waits to prove that no settled-shell notice is coming.
+ *
+ * The delivery waits for 300 ms of quiet after the last ended shell, at most 1 s after the first, so a
+ * notice that is going to be sent has been sent once this window has passed.
+ */
+export const NOTIFICATION_QUIET_WINDOW_MS = 1_500;
+
+/** Wait past that window; use it before asserting that nothing was sent. */
+export function waitPastNotificationWindow(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, NOTIFICATION_QUIET_WINDOW_MS));
 }
 
 /** Default deadline for a background job to leave the `running` state. */

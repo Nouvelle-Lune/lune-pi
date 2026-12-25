@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -8,7 +9,7 @@ import { visibleWidth, wrapTextWithAnsi, type TuiMouseEvent } from "@earendil-wo
 
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
-import { runSessionFile } from "../../src/paths.ts";
+import { definitionsDir, runSessionFile } from "../../src/paths.ts";
 import { openRunFile } from "../../src/run/run-file.ts";
 import {
     assistantMessage,
@@ -28,15 +29,44 @@ const done = { status: "done", summary: "ok" } as const;
 function panel(
     t: TestContext,
     spec: RunFileSpec,
-    options: { damage?: (file: string) => void; otherBranch?: boolean } = {},
+    options: {
+        damage?: (file: string) => void;
+        otherBranch?: boolean;
+        /** Started from a definition file of this scope. */
+        agent?: { name: string; scope: "user" | "project" };
+        tag?: boolean;
+    } = {},
 ) {
     const agentDir = tempAgentDir(t);
     const session = parentSession(t, agentDir);
 
-    session.spawn("aaaa0001", spec);
+    const { agent } = options;
+
+    session.spawn(
+        "aaaa0001",
+        agent
+            ? {
+                  ...spec,
+                  snapshot: {
+                      ...spec.snapshot,
+                      definition: {
+                          name: agent.name,
+                          body: "Review.",
+                          file:
+                              agent.scope === "user"
+                                  ? join(definitionsDir(agentDir), `${agent.name}.md`)
+                                  : `/work/.pi/lune-subagents/${agent.name}.md`,
+                      },
+                  },
+              }
+            : spec,
+    );
     options.damage?.(runSessionFile(session.parentId, "aaaa0001", agentDir));
 
-    const { ctx } = fakeCtx({ sessionManager: session.sessionManager, theme: fakeTheme() });
+    const { ctx } = fakeCtx({
+        sessionManager: session.sessionManager,
+        theme: fakeTheme({ tag: options.tag }),
+    });
     const manager = session.manager();
 
     if (options.otherBranch) {
@@ -220,11 +250,12 @@ test("a restored run with messages after its last idle turn shows interrupted, n
     );
     const screen = inspector.render(140).join("\n");
 
-    // Guard the fixture: the run state and the last turn record must differ.
+    // Guard the fixture: the only recorded turn ended idle, so the cut-off one must replace it.
     assert.equal(run.state, "interrupted");
-    assert.equal(run.lastTurn?.state, "idle");
+    assert.equal(run.turns, 1);
+    assert.equal(run.lastTurn?.stoppedBy, "shutdown");
     assert.equal(right(140)[0], "reviewer · aaaa0001 · interrupted");
-    assert.match(screen, /● reviewer +interrupted │/);
+    assert.match(screen, /○ reviewer +interrupted │/);
     assert.doesNotMatch(screen, /done/);
 });
 
@@ -435,4 +466,181 @@ test("in a pane too narrow for all settings on one row the parts that do not fit
         assert.deepEqual(rows, [model, "high · auto complex 71%", "high risk"], `${width}`);
         assert.ok(rows.every((row) => visibleWidth(row) <= rightWidth(width) - 2));
     }
+});
+
+// The heading and the Agent row of a custom agent's run
+
+const user = { name: "test-writer", scope: "user" } as const;
+const project = { name: "test-writer", scope: "project" } as const;
+const titled = (): RunFileSpec => ({
+    ...named("test-writer"),
+    snapshot: {
+        name: "test-writer",
+        title: "Security review",
+        model: "anthropic/claude-opus-5-5",
+        thinking: "high",
+    },
+});
+/** Long enough that the narrowest pane cannot hold `Agent <name> · project` on one row. */
+const LONG_AGENT = { name: "a".repeat(40), scope: "project" } as const;
+
+/** The widths at which the right pane's content is `content` columns wide. */
+function widthWithContent(content: number): number {
+    for (let width = 72; width <= 200; width++) {
+        if (paneGeometry(width, ROWS).rightWidth - 2 === content) {
+            return width;
+        }
+    }
+
+    throw new Error(`No overlay width gives a right pane content of ${content} columns.`);
+}
+
+test("the heading of a custom agent's run is the heading of an inline run, with no agent name, diamond or scope", (t) => {
+    const inline = panel(t, titled());
+    const expected = "Security review · aaaa0001 · idle · done";
+
+    for (const agent of [user, project]) {
+        const { right } = panel(t, titled(), { agent });
+        const actual = right(140)[0]!;
+
+        assert.equal(inline.right(140)[0], expected);
+        assert.equal(actual, expected);
+        assert.doesNotMatch(actual, /◆|\(project\)|test-writer/);
+    }
+});
+
+test("an untitled custom agent's run is headed by its name like an inline run", (t) => {
+    const { right } = panel(t, named("test-writer"), { agent: project });
+
+    assert.equal(right(140)[0], "test-writer · aaaa0001 · idle · done");
+});
+
+test("a custom agent's run of another branch has the inline heading with the other branch label", (t) => {
+    const { right } = panel(t, titled(), { agent: project, otherBranch: true });
+
+    assert.equal(right(140)[0], "Security review · aaaa0001 · idle · done · other branch");
+});
+
+test("a user agent's run has an Agent row right below the heading and above the Model row", (t) => {
+    const { right } = panel(t, titled(), { agent: user });
+    const rows = right(140);
+
+    assert.equal(rows[1], "Agent test-writer");
+    assert.equal(rows[2], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("a project agent's run adds the project scope after the name", (t) => {
+    const { right } = panel(t, titled(), { agent: project });
+    const rows = right(140);
+
+    assert.equal(rows[1], "Agent test-writer · project");
+    assert.equal(rows[2], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("an untitled agent run still has the Agent row", (t) => {
+    const { right } = panel(t, named("test-writer"), { agent: project });
+    const rows = right(140);
+
+    assert.equal(rows[0], "test-writer · aaaa0001 · idle · done");
+    assert.equal(rows[1], "Agent test-writer · project");
+});
+
+test("a run that is not from a custom agent has no Agent row", (t) => {
+    const { right } = panel(t, titled());
+    const rows = right(140);
+
+    assert.doesNotMatch(rows.join("\n"), /Agent|test-writer/);
+    assert.equal(rows[1], "Model anthropic/claude-opus-5-5 · high");
+});
+
+test("the Agent row colors the label muted, the name text, the separator dim and the scope muted", (t) => {
+    const projectRun = panel(t, titled(), { agent: project, tag: true });
+    const userRun = panel(t, titled(), { agent: user, tag: true });
+
+    // Tagged borders break the pane split, so the whole rendered screen is searched.
+    assert.match(
+        projectRun.inspector.render(140).join("\n"),
+        /<muted:Agent> <text:test-writer><dim: · ><muted:project> /,
+    );
+    assert.match(
+        userRun.inspector.render(140).join("\n"),
+        /<muted:Agent> <text:test-writer> +<border:/,
+    );
+});
+
+test("header running count uses warning while details, auto tier, newer indicator, and chat prompt use neutral text/muted tokens", (t) => {
+    const { inspector, run } = panel(t, autoRun(tierRating()), { tag: true });
+    run.state = "running";
+    inspector.handleInput("d");
+
+    const screen = inspector.render(140).join("\n");
+    assert.match(
+        screen,
+        /<text:Subagents> {2}<muted:1 on this branch><dim: · ><warning:1 running>/,
+    );
+    assert.match(screen, /<muted:details>/);
+    assert.match(screen, /<muted:auto complex 71%>/);
+
+    // Scroll up while in details view to trigger the newer indicator, then open chat prompt.
+    inspector.handleInput("\x1b[1;2A");
+    const scrolledScreen = inspector.render(140).join("\n");
+    assert.match(scrolledScreen, /<text:↓ \d+ newer · End>/);
+
+    inspector.handleInput("\r");
+    const chatScreen = inspector.render(140).join("\n");
+    assert.match(chatScreen, /<text:To security-reviewer: >/);
+});
+
+test("a narrow pane drops the Agent label, then puts the scope on its own row, and never cuts", (t) => {
+    const name = LONG_AGENT.name;
+    const { right, rightWidth } = panel(t, titled(), { agent: LONG_AGENT });
+    // Content widths: 56 holds the full row, 50 only the row without the label, 45 neither.
+    const cases: Array<[content: number, expected: string[]]> = [
+        [56, [`Agent ${name} · project`]],
+        [50, [`${name} · project`]],
+        [45, [name, "project"]],
+    ];
+
+    for (const [content, expected] of cases) {
+        const width = widthWithContent(content);
+        const rows = right(width);
+
+        assert.equal(rightWidth(width) - 2, content);
+        assert.deepEqual(rows.slice(1, 1 + expected.length), expected, `${content}`);
+        assert.match(rows[1 + expected.length]!, /^Model|^anthropic/, `${content}`);
+        assert.doesNotMatch(rows.join("\n"), /…/, `${content}`);
+    }
+});
+
+test("a name wider than the pane wraps whole and a user agent has no scope row", (t) => {
+    const name = "b".repeat(50);
+    const projectRun = panel(t, titled(), { agent: { name, scope: "project" } });
+    const userRun = panel(t, titled(), { agent: { name, scope: "user" } });
+    const width = widthWithContent(45);
+    const wrapped = wrapTextWithAnsi(name, 45);
+
+    assert.ok(wrapped.length >= 2);
+    assert.deepEqual(projectRun.right(width).slice(1, 2 + wrapped.length), [...wrapped, "project"]);
+    assert.deepEqual(userRun.right(width).slice(1, 1 + wrapped.length), wrapped);
+    assert.doesNotMatch(userRun.right(width).join("\n"), /project|…/);
+});
+
+test("the Agent row takes a transcript row so the frame keeps its height", (t) => {
+    const inline = panel(t, named("test-writer"));
+    const agent = panel(t, named("test-writer"), { agent: project });
+    const first = (rows: string[]) => rows.findIndex((row) => row.includes("Review the diff."));
+
+    assert.equal(agent.inspector.render(140).length, inline.inspector.render(140).length);
+    assert.equal(first(agent.right(140)) - first(inline.right(140)), 1);
+    assert.equal(agent.right(140).length, inline.right(140).length);
+});
+
+test("a scope row of a narrow pane takes a second transcript row", (t) => {
+    const inline = panel(t, named("test-writer"));
+    const agent = panel(t, named("test-writer"), { agent: LONG_AGENT });
+    const width = widthWithContent(45);
+    const first = (rows: string[]) => rows.findIndex((row) => row.includes("Review the diff."));
+
+    assert.equal(first(agent.right(width)) - first(inline.right(width)), 2);
+    assert.equal(agent.inspector.render(width).length, inline.inspector.render(width).length);
 });

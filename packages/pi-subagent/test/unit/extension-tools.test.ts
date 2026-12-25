@@ -59,6 +59,14 @@ test("report, MCP tools and the four subagent tools are left out", () => {
     assert.deepEqual(actual, ["ext_tool"]);
 });
 
+test("the goal and wakeup tools stay with the main session", () => {
+    const actual = list([toolInfo("goal"), toolInfo("wakeup"), toolInfo("ext_tool")]).map(
+        (tool) => tool.name,
+    );
+
+    assert.deepEqual(actual, ["ext_tool"]);
+});
+
 test("project tools need a trusted project; user tools do not", () => {
     const tools = [toolInfo("project_tool", { scope: "project" }), toolInfo("user_tool")];
 

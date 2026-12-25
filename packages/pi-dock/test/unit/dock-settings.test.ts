@@ -11,7 +11,7 @@ import { createAgentFixture } from "../harness.ts";
 const DEFAULTS = {
     enabled: true,
     displayMode: "detail",
-    style: "ruled",
+    style: "boxed",
     showModel: true,
     showWorkspace: true,
     showUsage: true,
@@ -25,7 +25,7 @@ describe("dock settings schema", () => {
         assert.equal(dockSettings.id, "pi-dock");
     });
 
-    it("defaults to an enabled, ruled dock showing everything", () => {
+    it("defaults to an enabled, boxed dock showing everything", () => {
         const actual = Value.Create(dockSchema);
 
         assert.deepEqual(actual, DEFAULTS);

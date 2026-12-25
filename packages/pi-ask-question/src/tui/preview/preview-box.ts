@@ -134,7 +134,7 @@ export function renderBorderedBox(
         options.colorFn(
             hidden > 0 || hiddenAbove > 0
                 ? hiddenNotice(hiddenAbove, hidden, dashSpan)
-                : `└${"─".repeat(dashSpan)}┘`,
+                : `╰${"─".repeat(dashSpan)}╯`,
         ),
     );
 
@@ -143,7 +143,7 @@ export function renderBorderedBox(
 
 /** Top border, with the title worked into the dashes when there is room for it. */
 function topBorder(dashSpan: number, title: string | undefined): string {
-    const plain = `┌${"─".repeat(dashSpan)}┐`;
+    const plain = `╭${"─".repeat(dashSpan)}╮`;
 
     if (title === undefined || title.length === 0) {
         return plain;
@@ -158,7 +158,7 @@ function topBorder(dashSpan: number, title: string | undefined): string {
 
     const head = `─ ${truncateToWidth(title, budget, "…")} `;
 
-    return `┌${head}${"─".repeat(Math.max(1, dashSpan - visibleWidth(head)))}┐`;
+    return `╭${head}${"─".repeat(Math.max(1, dashSpan - visibleWidth(head)))}╮`;
 }
 
 /** Bottom border with the hidden-line notice, kept exactly `dashSpan` columns wide. */
@@ -171,5 +171,5 @@ function hiddenNotice(above: number, below: number, dashSpan: number): string {
     const fill = Math.max(0, dashSpan - visibleWidth(notice));
     const left = Math.floor(fill / 2);
 
-    return `└${"─".repeat(left)}${notice}${"─".repeat(fill - left)}┘`;
+    return `╰${"─".repeat(left)}${notice}${"─".repeat(fill - left)}╯`;
 }

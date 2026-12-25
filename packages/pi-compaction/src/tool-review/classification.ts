@@ -8,6 +8,16 @@ export type Classify = (
     signal: AbortSignal,
 ) => Promise<ClassifierResult>;
 
+export interface ClassifierRetryCallbacks {
+    readonly onRetryScheduled?: (
+        attempt: number,
+        maxAttempts: number,
+        delayMs: number,
+        errorMessage: string,
+    ) => void;
+    readonly onRetryFinished?: () => void;
+}
+
 /** Availability is rechecked per run so an unconfigured provider is never sent a request. */
 export async function resolveClassifier(
     reference: ModelReference | null,
@@ -78,6 +88,12 @@ async function classifyWithRetry(
     context: ClassifierContext,
     classify: Classify,
     signal: AbortSignal,
+    onRetryScheduled?: (
+        attempt: number,
+        maxAttempts: number,
+        delayMs: number,
+        errorMessage: string,
+    ) => void,
 ): Promise<ClassifierResult> {
     for (let attempt = 0; ; attempt++) {
         signal.throwIfAborted();
@@ -102,9 +118,7 @@ async function classifyWithRetry(
             message = error.message;
         }
         const delayMs = TRANSPORT_RETRY_DELAY_MS * 2 ** attempt;
-        console.warn(
-            `[pi-compaction] Classifier transport retry ${attempt + 1}/${MAX_TRANSPORT_RETRIES} in ${delayMs}ms: ${message}`,
-        );
+        onRetryScheduled?.(attempt + 1, MAX_TRANSPORT_RETRIES, delayMs, message);
         await delay(delayMs, undefined, { signal });
     }
 }
@@ -116,6 +130,7 @@ export async function runRequests(
     concurrency: number,
     signal: AbortSignal,
     progress: (completed: number, total: number) => void,
+    retryCallbacks?: ClassifierRetryCallbacks,
 ): Promise<readonly ClassifierResult[]> {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
         throw new Error("Classifier concurrency must be a positive integer");
@@ -123,6 +138,7 @@ export async function runRequests(
     const cancel = new AbortController();
     const requestSignal = AbortSignal.any([signal, cancel.signal]);
     const results: ClassifierResult[] = new Array(requests.length);
+    const retryingIndices = new Set<number>();
     let cursor = 0;
     let completed = 0;
     let failure: unknown;
@@ -133,7 +149,29 @@ export async function runRequests(
             const index = cursor++;
             const request = requests[index]!;
             try {
-                const result = await classifyWithRetry(request, classify, requestSignal);
+                let result: ClassifierResult;
+                try {
+                    result = await classifyWithRetry(
+                        request,
+                        classify,
+                        requestSignal,
+                        retryCallbacks
+                            ? (attempt, maxAttempts, delayMs, errorMessage) => {
+                                  retryingIndices.add(index);
+                                  retryCallbacks.onRetryScheduled?.(
+                                      attempt,
+                                      maxAttempts,
+                                      delayMs,
+                                      errorMessage,
+                                  );
+                              }
+                            : undefined,
+                    );
+                } finally {
+                    if (retryingIndices.delete(index) && retryingIndices.size === 0) {
+                        retryCallbacks?.onRetryFinished?.();
+                    }
+                }
                 requestSignal.throwIfAborted();
                 if (!isClassifierOverflow(result)) validateAnswers(result, request);
                 results[index] = result;

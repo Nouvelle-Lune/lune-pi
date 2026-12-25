@@ -1,5 +1,6 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { luneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { displayedStatus } from "../notify/notification-box.ts";
 import { displayLines } from "../render/text.ts";
@@ -9,12 +10,19 @@ import { formatDuration, formatTokens, startValueLines, workspaceLines } from ".
 /** The `d` view: the snapshot, start values, workspace, token usage and diagnostics of one run. */
 export function detailRows(run: Run, theme: Theme, width: number): string[] {
     const rows: string[] = [];
+    // Looked up on every view: Core Theme can be switched while the panel stays open.
+    const tokens = luneThemeTokens(theme);
     const section = (title: string): void => {
         if (rows.length > 0) {
             rows.push("");
         }
 
-        rows.push(theme.bold(theme.fg("mdHeading", title)));
+        // The rule fills the row, so a section reads as a band rather than a line of prose.
+        const label = title.toUpperCase();
+        const rule = width - label.length - 1;
+        const heading = tokens ? tokens.stageText("agent", label) : theme.fg("muted", label);
+
+        rows.push(rule > 0 ? `${heading} ${theme.fg("borderMuted", "─".repeat(rule))}` : heading);
     };
     const line = (text: string, color: ThemeColor = "text"): void => {
         for (const part of displayLines(text)) {
@@ -62,7 +70,7 @@ export function detailRows(run: Run, theme: Theme, width: number): string[] {
             `${formatTokens(run.usage.cacheWrite)}`,
     );
     line(`Total ${formatTokens(run.usage.total)} tokens · $${run.usage.cost.toFixed(3)}`);
-    line("Not included in the main session's totals.", "muted");
+    line("The main session's totals include each turn once it has ended.", "muted");
 
     const turn = run.lastTurn;
 

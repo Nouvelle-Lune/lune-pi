@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { createThemeExtension } from "../src/extension.ts";
+import { fakeEditorSlot } from "./harness/pi.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
 
 const luneTheme = createThemeExtension({ piVersion: VERSION, keyText });
@@ -79,6 +80,11 @@ test("persisted theme is reapplied by real Pi reload and session replacement", a
         uiContext: {
             setHeader: (header: Parameters<ExtensionUIContext["setHeader"]>[0]) =>
                 headers.push(header),
+            setWidget() {},
+            onTerminalInput: () => () => {},
+            setWorkingMessage() {},
+            setWorkingIndicator() {},
+            ...fakeEditorSlot().hooks,
         } as unknown as ExtensionUIContext,
         onError: (error: ExtensionError) => errors.push(error),
     };
@@ -96,5 +102,5 @@ test("persisted theme is reapplied by real Pi reload and session replacement", a
     await runtime.newSession();
     assert.deepEqual(errors, []);
     assert.equal(typeof headers.at(-1), "function");
-    assert.deepEqual(await files.readScope("global"), { enabled: true });
+    assert.deepEqual(await files.readScope("global"), { $version: 2, enabled: true });
 });

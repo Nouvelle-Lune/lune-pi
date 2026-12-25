@@ -1,6 +1,14 @@
-import { userMessageHeading } from "../run/guide.ts";
+import { argsSummary } from "../render/text.ts";
+import { outputNote, userMessageHeading } from "../run/guide.ts";
 import type { Run } from "../run/run.ts";
-import type { AutoRating, AutoRisk, RunSnapshot, RunUsage, TurnRecord } from "../run/types.ts";
+import type {
+    ArchiveActor,
+    AutoRating,
+    AutoRisk,
+    RunSnapshot,
+    RunUsage,
+    TurnRecord,
+} from "../run/types.ts";
 
 /** How much of a summary or task a run list shows; one run shows all of it. */
 const PREVIEW_CHARS = 200;
@@ -18,7 +26,10 @@ export function workspaceLines(run: Run): string[] {
 
     if (snapshot.worktree) {
         lines.push(
-            `Worktree: ${snapshot.worktree.path}`,
+            `Worktree: ${snapshot.worktree.path}` +
+                (run.worktreeRemoved
+                    ? " (removed unchanged; the next message to the run creates it again)"
+                    : ""),
             `Base commit: ${snapshot.worktree.baseCommit}`,
         );
     }
@@ -39,6 +50,12 @@ export function startValueLines(run: Run): string[] {
         `Model: ${snapshot.model} (${modelOrigin(snapshot)})`,
         `Thinking: ${snapshot.thinking} (${thinkingOrigin(snapshot)})`,
         `Tools: ${snapshot.tools.join(", ")} (from ${snapshot.sources.tools})`,
+        ...(snapshot.skills
+            ? [`Skills: ${snapshot.skills.map((skill) => skill.name).join(", ")}`]
+            : []),
+        ...(snapshot.maxRequests === undefined
+            ? []
+            : [`Request limit: ${snapshot.maxRequests} per turn`]),
     ];
 }
 
@@ -119,9 +136,13 @@ export function formatStarted(run: Run): string {
     ].join("\n");
 }
 
-/** One run in full: everything `subagent_status` knows, the last turn's whole report included. */
-export function formatRunStatus(run: Run): string {
-    const lines = [heading(run), ...titleLines(run)];
+/**
+ * One run in full: everything `subagent_status` knows, the last turn's whole report included.
+ * `archivedBy` is who archived the run, when the branch archives it. For the main agent, `outputTag`
+ * marks what the run wrote; without it, the text is for the user, who sees whose report it is.
+ */
+export function formatRunStatus(run: Run, archivedBy?: ArchiveActor, outputTag?: string): string {
+    const lines = [heading(run), ...titleLines(run), ...archivedLines(archivedBy)];
 
     if (run.loadError) {
         lines.push(`The run file could not be read: ${run.loadError}`);
@@ -137,15 +158,29 @@ export function formatRunStatus(run: Run): string {
     lines.push("", "Task:", run.snapshot?.task ?? "");
 
     if (run.lastTurn) {
-        lines.push("", ...turnLines(run.lastTurn, false));
+        lines.push(
+            "",
+            ...(outputTag === undefined ? [] : [outputNote(outputTag)]),
+            ...turnLines(run.lastTurn, false, outputTag),
+        );
     }
 
     return lines.join("\n");
 }
 
-/** The runs of the current branch, one block each, with previews instead of whole reports. */
-export function formatRunList(runs: readonly Run[], elsewhere: number): string {
-    const blocks = runs.map((run) => {
+/**
+ * The unarchived runs of the current branch, one block each, with previews instead of whole
+ * reports. `runs` holds every run of the branch; `archive` says which of them are archived, and
+ * the list names those by ID only.
+ */
+export function formatRunList(
+    runs: readonly Run[],
+    elsewhere: number,
+    archive: ReadonlyMap<string, ArchiveActor> = new Map(),
+): string {
+    const listed = runs.filter((run) => !archive.has(run.id));
+    const hidden = runs.filter((run) => archive.has(run.id)).map((run) => run.id);
+    const blocks = listed.map((run) => {
         if (run.loadError) {
             return [heading(run), `The run file could not be read: ${run.loadError}`].join("\n");
         }
@@ -166,8 +201,17 @@ export function formatRunList(runs: readonly Run[], elsewhere: number): string {
 
     if (runs.length === 0) {
         notes.push("No subagent runs on the current branch.");
+    } else if (listed.length === 0) {
+        notes.push(
+            `Every run on the current branch is archived: ${hidden.join(", ")}. ` +
+                "Pass a runId to read one.",
+        );
     } else {
         notes.push("Call subagent_status with a runId for a run's whole report.");
+
+        if (hidden.length > 0) {
+            notes.push(`Archived, not listed: ${hidden.join(", ")}.`);
+        }
     }
 
     if (elsewhere > 0) {
@@ -229,6 +273,15 @@ function heading(run: Run): string {
     return `Run ${run.id}: ${run.state}${run.readOnly ? ", read-only" : ""}`;
 }
 
+/** One line after the heading and title of a run that the branch archives. */
+function archivedLines(archivedBy: ArchiveActor | undefined): string[] {
+    if (archivedBy === undefined) {
+        return [];
+    }
+
+    return [archivedBy === "user" ? "Archived by the user." : "Archived by you."];
+}
+
 function startedHeading(run: Run): string {
     return `Started run ${run.id}: ${run.state}.`;
 }
@@ -251,6 +304,15 @@ function runningLines(run: Run): string[] {
             ? `Turn running for ${formatDuration(Date.now() - Date.parse(started))}`
             : "Turn running",
     ];
+
+    lines.push(`Tool calls this turn: ${run.turnToolCalls}`);
+
+    for (const tool of run.runningTools.values()) {
+        lines.push(
+            `Running tool: ${tool.name} ${argsSummary(tool.args)} ` +
+                `(${formatDuration(Date.now() - tool.startedAt)})`,
+        );
+    }
 
     if (run.activity) {
         lines.push(run.activity);
@@ -313,7 +375,9 @@ function diagnosticLines(run: Run): string[] {
     ];
 }
 
-function turnLines(turn: TurnRecord, preview: boolean): string[] {
+function turnLines(turn: TurnRecord, preview: boolean, outputTag?: string): string[] {
+    const open = outputTag === undefined ? [] : [`<${outputTag}>`];
+    const close = outputTag === undefined ? [] : [`</${outputTag}>`];
     const duration = Date.parse(turn.endedAt) - Date.parse(turn.startedAt);
     const lines = [
         `Last turn: ${turn.state}, ended ${turn.endedAt}` +
@@ -322,6 +386,10 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
 
     if (turn.stoppedBy) {
         lines.push(`Stopped by: ${turn.stoppedBy}`);
+    }
+
+    if (turn.requestLimit !== undefined) {
+        lines.push(`The turn reached its limit of ${turn.requestLimit} model requests.`);
     }
 
     if (turn.userWrote) {
@@ -348,6 +416,8 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
             continue;
         }
 
+        lines.push(...open);
+
         if (earlier.reason) {
             lines.push(`Reason: ${earlier.reason}`);
         }
@@ -356,11 +426,11 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
             lines.push(`Question: ${earlier.question}`);
         }
 
-        lines.push("Summary:", earlier.summary, "");
+        lines.push("Summary:", earlier.summary, ...close, "");
     }
 
     if (turn.report) {
-        lines.push(`Report: ${turn.report.status}`);
+        lines.push(`Report: ${turn.report.status}`, ...open);
 
         if (turn.report.reason) {
             lines.push(`Reason: ${turn.report.reason}`);
@@ -373,7 +443,7 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
         lines.push(preview ? `Summary: ${clip(turn.report.summary)}` : "Summary:");
 
         if (!preview) {
-            lines.push(turn.report.summary);
+            lines.push(turn.report.summary, ...close);
         }
     } else {
         const message = turn.unreportedMessage ?? "";
@@ -383,7 +453,11 @@ function turnLines(turn: TurnRecord, preview: boolean): string[] {
         if (preview) {
             lines.push(`Last message: ${message === "" ? "none" : clip(message)}`);
         } else {
-            lines.push(message === "" ? "The run left no message." : "Last message:", message);
+            lines.push(
+                ...(message === ""
+                    ? ["The run left no message.", ""]
+                    : ["Last message:", ...open, message, ...close]),
+            );
         }
     }
 

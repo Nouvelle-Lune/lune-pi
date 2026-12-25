@@ -3,13 +3,13 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { SessionFile } from "./session-index.ts";
-import type { LocalSession } from "./session.ts";
+import type { ReadSession } from "./session.ts";
+import type { SessionFile } from "./session-store.ts";
+import { requestEnds } from "./text.ts";
 
 /**
- * Pi session files whose sessions have the fields `SessionManager.listAll` builds.
- * listAll keeps no cache and reads every file again on each call; these are read through
- * the index.
+ * Pi session files, read as `SessionManager.listAll` reads them. listAll keeps no cache and
+ * reads every file again on each call; these are read through the session store.
  */
 export class PiSessions {
     private readonly sessionDir: string;
@@ -94,68 +94,85 @@ async function withStats(paths: readonly string[], signal: AbortSignal): Promise
     return files.filter((file) => file !== undefined);
 }
 
-/** Pi's buildSessionInfo, field for field; undefined where it returns null. */
+/** Reads what Pi's buildSessionInfo does; undefined where it returns null. */
 async function readSession(
     path: string,
     stats: Stats,
     signal: AbortSignal,
-): Promise<LocalSession | undefined> {
+): Promise<ReadSession | undefined> {
     let header: Record<string, unknown> | undefined;
     let name: string | undefined;
     let messageCount = 0;
-    let firstMessage = "";
     let lastActivity: number | undefined;
     const texts: string[] = [];
-    const lines = createInterface({
-        input: createReadStream(path, { encoding: "utf8", signal }),
-        crlfDelay: Infinity,
-    });
-    for await (const line of lines) {
-        const entry = parseLine(line);
-        if (!entry) continue;
-        if (!header) {
-            if (entry["type"] !== "session" || typeof entry["id"] !== "string") return undefined;
-            header = entry;
-            continue;
+    const requests: string[] = [];
+    signal.throwIfAborted();
+    const input = createReadStream(path, { encoding: "utf8" });
+    // Cancel readline, not the stream: a pending open, read or close can still fail after
+    // readline has removed its error listener. Own those errors until the file actually closes.
+    const closed = new Promise<void>((resolve) => input.once("close", resolve));
+    let failure: Error | undefined;
+    const onError = (error: Error) => {
+        failure = error;
+    };
+    input.once("error", onError);
+    const lines = createInterface({ input, crlfDelay: Infinity, signal });
+    try {
+        for await (const line of lines) {
+            signal.throwIfAborted();
+            const entry = parseLine(line);
+            if (!entry) continue;
+            if (!header) {
+                if (entry["type"] !== "session" || typeof entry["id"] !== "string") break;
+                header = entry;
+                continue;
+            }
+            if (entry["type"] === "session_info") {
+                const value = entry["name"];
+                name = (typeof value === "string" ? value.trim() : "") || undefined;
+            }
+            if (entry["type"] !== "message") continue;
+            messageCount++;
+            const message = entry["message"];
+            if (!isRecord(message) || !("content" in message)) continue;
+            if (message["role"] !== "user" && message["role"] !== "assistant") continue;
+            const timestamp = message["timestamp"];
+            const activity = typeof timestamp === "number" ? timestamp : timeOf(entry["timestamp"]);
+            if (activity !== undefined) lastActivity = Math.max(lastActivity ?? 0, activity);
+            const text = textOf(message["content"]);
+            if (!text) continue;
+            texts.push(text);
+            if (message["role"] === "user") requests.push(text);
         }
-        if (entry["type"] === "session_info") {
-            const value = entry["name"];
-            name = (typeof value === "string" ? value.trim() : "") || undefined;
-        }
-        if (entry["type"] !== "message") continue;
-        messageCount++;
-        const message = entry["message"];
-        if (!isRecord(message) || !("content" in message)) continue;
-        if (message["role"] !== "user" && message["role"] !== "assistant") continue;
-        const timestamp = message["timestamp"];
-        const activity = typeof timestamp === "number" ? timestamp : timeOf(entry["timestamp"]);
-        if (activity !== undefined) lastActivity = Math.max(lastActivity ?? 0, activity);
-        const text = textOf(message["content"]);
-        if (!text) continue;
-        texts.push(text);
-        if (!firstMessage && message["role"] === "user") firstMessage = text;
+    } finally {
+        lines.close();
+        input.destroy();
+        await closed;
+        input.off("error", onError);
     }
+    signal.throwIfAborted();
+    if (failure) throw failure;
     if (!header) return undefined;
     const headerTime =
         typeof header["timestamp"] === "string" ? timeOf(header["timestamp"]) : undefined;
-    const parent = header["parentSession"];
     return {
-        source: "pi",
-        path,
-        id: header["id"] as string,
-        cwd: typeof header["cwd"] === "string" ? header["cwd"] : "",
-        name,
-        parentSessionPath: typeof parent === "string" ? parent : undefined,
-        created: new Date(header["timestamp"] as string),
-        modified:
-            lastActivity !== undefined && lastActivity > 0
-                ? new Date(lastActivity)
-                : headerTime !== undefined
-                  ? new Date(headerTime)
-                  : stats.mtime,
-        messageCount,
-        firstMessage: firstMessage || "(no messages)",
-        allMessagesText: texts.join(" "),
+        session: {
+            source: "pi",
+            path,
+            id: header["id"] as string,
+            cwd: typeof header["cwd"] === "string" ? header["cwd"] : "",
+            name,
+            created: new Date(header["timestamp"] as string),
+            modified:
+                lastActivity !== undefined && lastActivity > 0
+                    ? new Date(lastActivity)
+                    : headerTime !== undefined
+                      ? new Date(headerTime)
+                      : stats.mtime,
+            messageCount,
+            ...requestEnds(requests),
+        },
+        text: texts.join(" "),
     };
 }
 

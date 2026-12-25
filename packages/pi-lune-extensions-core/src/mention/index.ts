@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ResourceScope } from "../resources/resources.ts";
 import { createMentionAutocomplete } from "./autocomplete.ts";
@@ -14,21 +14,20 @@ import {
     type Mention,
 } from "./mention.ts";
 import { ExternalSessionParseError, type LocalSession } from "./session.ts";
+import { REFERENCE_DIRECTORY } from "./text.ts";
 import { buildTranscript } from "./transcript.ts";
 
 export interface MentionOptions {
     /**
-     * Bytes the session index may keep, asked again on every load of the session list.
-     * Without it, or when it rejects, the index keeps INDEX_BUDGET_BYTES.
+     * Bytes of message text to keep searchable, asked again on every load of the session list.
+     * Without it, or when it rejects, INDEX_BUDGET_MB applies.
      */
     indexBudget?(ctx: ExtensionContext): Promise<number>;
-    /** Characters kept per text field, asked again on every session-list load. */
-    indexTextLimit?(ctx: ExtensionContext): Promise<number>;
 }
 
 /**
  * `@` lists local sessions with pi's file matches, and `@@` lists sessions only. A picked
- * session becomes a source-specific token. On submit, each such token becomes an `@` reference to
+ * session becomes a source-specific token. On submit, each token becomes the absolute path to
  * a filtered copy of that session, which the model reads when it needs the background.
  */
 export function installMentions(
@@ -52,12 +51,11 @@ export function installMentions(
                 if (catalog !== sessions) return;
                 ctx.ui.notify(`Session list failed: ${errorMessage(error)}`, "error");
             };
-            const { indexBudget, indexTextLimit } = options;
+            const { indexBudget } = options;
             const sessions = new SessionCatalog(
                 ctx.sessionManager.getSessionDir(),
                 report,
                 indexBudget && (() => indexBudget(ctx)),
-                indexTextLimit && (() => indexTextLimit(ctx)),
             );
             catalog = sessions;
             if (ctx.mode !== "tui") return;
@@ -128,7 +126,7 @@ class TranscriptCache {
 
     async file(session: LocalSession): Promise<string | undefined> {
         const stats = await stat(session.path);
-        const version = `${stats.ino}:${stats.size}:${stats.mtimeMs}:${session.name ?? ""}`;
+        const version = `${stats.ino}:${stats.size}:${stats.mtimeMs}:${session.name ?? ""}\0${session.cwd}`;
         const cached = this.written.get(session.path);
         if (cached?.version === version) {
             if (!cached.files) return undefined;
@@ -151,13 +149,16 @@ class TranscriptCache {
 
 async function writeTranscript(session: LocalSession): Promise<TranscriptFiles> {
     const content = await readFile(session.path);
-    const directory = join(tmpdir(), "pi-lune-session-refs");
+    const directory = resolve(tmpdir(), REFERENCE_DIRECTORY);
     await mkdir(directory, { recursive: true });
-    // Hash the full snapshot: metadata can change without moving the active branch's leaf.
+    // Hash the full snapshot: metadata can change without moving the active branch's leaf, and
+    // Antigravity keeps the title and project outside the file.
     const hash = createHash("sha256")
         .update(content)
         .update("\0")
         .update(session.name ?? "")
+        .update("\0")
+        .update(session.cwd)
         .digest("hex");
     const name = `${session.source}.${session.id}.${hash}`;
     const rawFile = join(directory, `${name}.jsonl`);

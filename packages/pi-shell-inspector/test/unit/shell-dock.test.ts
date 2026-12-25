@@ -5,7 +5,7 @@
  * editor, and its private `shellDockSummary` decides what that line says for every combination of
  * job states: one running shell (command, elapsed seconds, refresh hint), one completed shell (its
  * runtime) or the per-status count list of a mixed job list. Every segment is requested in its own
- * status colour - accent while running, success when completed, error for failed and killed - and
+ * status colour - warning while running, success when completed, error for failed, and dim for killed - and
  * the ` · ` separators plus the `/shell to open` hint stay dim, so the dock never reads as one
  * uniformly coloured block. The tests drive a real `ShellManager`
  * through a fake UI that records every `setWidget` and `theme.fg` call, so they assert
@@ -16,11 +16,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
-import { ShellDock } from "../../src/shell/shell-dock.ts";
+import { ForegroundRuns } from "../../src/shell/foreground-runs.ts";
+import { moveToBackgroundHint, ShellDock } from "../../src/shell/shell-dock.ts";
 import { ShellManager, type ShellJobStatus } from "../../src/shell/shell-manager.ts";
+import { createFakeBashOperations } from "../helpers/fake-bash-operations.ts";
 import {
     createFakeContext,
     createFakeUi,
@@ -336,9 +338,9 @@ describe("shell dock", () => {
             );
         });
 
-        it("uses the count list for a single killed shell and marks it as an error", () => {
-            // Contract: a killed shell has no dedicated single-job format, and its count is drawn in
-            // the error colour like a failure - a killed background shell is worth noticing.
+        it("uses the count list for a single killed shell and marks it as dim", () => {
+            // Contract: a killed shell has no dedicated single-job format, and its count is drawn
+            // dim so a settled manual or timeout kill stays quiet beside active failures.
             addJob("job-1", "sleep 60", "killed");
 
             render();
@@ -349,14 +351,14 @@ describe("shell dock", () => {
                 "a single killed shell must use the count list",
             );
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "error" && call.text === "1 killed"),
-                `the killed segment must be drawn in the error colour, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "dim" && call.text === "1 killed"),
+                `the killed segment must be drawn dim, got ${JSON.stringify(ui.fgCalls)}`,
             );
         });
 
         it("draws the count list in the status colours of its segments", () => {
             // Contract: the count list keeps the status colours of the mixed single-format cases and
-            // joins them with a dim separator; only the hint is dim as a whole.
+            // joins them with a dim separator; only the hint and killed count are dim as a whole.
             addJob("running", "sleep 30");
             addJob("completed", "echo done", "completed");
             addJob("failed", "exit 1", "failed");
@@ -365,8 +367,8 @@ describe("shell dock", () => {
             render();
 
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "accent" && call.text === "1 running"),
-                `the running segment must be accented, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "warning" && call.text === "1 running"),
+                `the running segment must use the warning colour, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
                 ui.fgCalls.some((call) => call.color === "success" && call.text === "1 completed"),
@@ -377,8 +379,8 @@ describe("shell dock", () => {
                 `the failed segment must be red, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
-                ui.fgCalls.some((call) => call.color === "error" && call.text === "1 killed"),
-                `the killed segment must be red, got ${JSON.stringify(ui.fgCalls)}`,
+                ui.fgCalls.some((call) => call.color === "dim" && call.text === "1 killed"),
+                `the killed segment must be dim, got ${JSON.stringify(ui.fgCalls)}`,
             );
             assert.ok(
                 ui.fgCalls.some((call) => call.color === "dim" && call.text === " · "),
@@ -422,7 +424,7 @@ describe("shell dock", () => {
         });
 
         it("keeps the command and elapsed seconds of the single running shell uncoloured", () => {
-            // Contract: only the running count is accented; the command and elapsed seconds are plain
+            // Contract: only the running count uses warning; the command and elapsed seconds are plain
             // and the separators dim, so the summary is not one uniformly coloured block.
             addJob("job-1", "sleep 30");
             setJobTimes("job-1", 100);
@@ -431,8 +433,8 @@ describe("shell dock", () => {
 
             assert.deepEqual(
                 ui.fgCalls.filter((call) => call.color !== "dim"),
-                [{ color: "accent", text: "1 running shell" }],
-                "only the running count may be accented; command and elapsed time stay plain",
+                [{ color: "warning", text: "1 running shell" }],
+                "only the running count may use warning; command and elapsed time stay plain",
             );
             assert.deepEqual(
                 [
@@ -645,7 +647,6 @@ describe("shell dock", () => {
                 },
                 "the clear must be a setWidget(undefined) for the dock key",
             );
-            assert.equal(dock.isSelected(), false, "clearing the dock must drop the selection");
         });
 
         it("does nothing without an interactive UI", () => {
@@ -659,6 +660,72 @@ describe("shell dock", () => {
                 [],
                 "a UI-less clear must not touch the widget registry",
             );
+        });
+    });
+    describe("move hint for long-running foreground commands", () => {
+        const HINT_DELAY_MS = 1_000;
+        const MOVE_KEY = "ctrl+b";
+        let runs: ForegroundRuns;
+
+        beforeEach(() => {
+            // The terminal-free dock only needs the hint timer; leave the refresh interval real.
+            mock.timers.enable({ apis: ["setTimeout"] });
+            runs = new ForegroundRuns({
+                manager,
+                moveKey: MOVE_KEY,
+                hintDelayMs: HINT_DELAY_MS,
+                operations: createFakeBashOperations(),
+            });
+            dock = new ShellDock(manager, runs);
+        });
+
+        afterEach(() => {
+            runs.clear();
+            mock.timers.reset();
+        });
+
+        const expectedHint = () =>
+            stripTerminalSequences(moveToBackgroundHint(ui.theme as unknown as Theme, MOVE_KEY));
+
+        it("hides the row while a foreground command is still short and there are no shells", () => {
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+
+            render();
+
+            assert.equal(ui.mountedWidget("belowEditor", WIDGET_KEY), undefined);
+        });
+
+        it("shows the hint alone for a long foreground command when there are no shells", () => {
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+
+            render();
+
+            assert.equal(stripTerminalSequences(line()), expectedHint());
+        });
+
+        it("adds the hint to the summary of the shells that exist", () => {
+            addJob("job-1", "sleep 30");
+            runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+
+            render();
+
+            const actual = stripTerminalSequences(line());
+            assert.ok(actual.includes(expectedHint()));
+            assert.ok(actual.includes("sleep 30"), "the shell summary stays");
+        });
+
+        it("drops the hint, and the row with it, once the long command ends", () => {
+            const handle = runs.begin({ id: "fg", command: "sleep 9", cwd: "/work" });
+            mock.timers.tick(HINT_DELAY_MS);
+            render();
+            assert.ok(ui.mountedWidget("belowEditor", WIDGET_KEY));
+
+            handle.end();
+            dock.render();
+
+            assert.equal(ui.mountedWidget("belowEditor", WIDGET_KEY), undefined);
         });
     });
 });

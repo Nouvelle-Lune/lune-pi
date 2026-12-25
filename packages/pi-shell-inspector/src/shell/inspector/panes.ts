@@ -1,16 +1,26 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { luneThemeTokens, type LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import type { ShellJob } from "../shell-manager.ts";
 import { cell, fill } from "./cells.ts";
-import { jobMeta, statusColor, type CommandPreviews, type ThemeColor } from "./job-format.ts";
+import {
+    foregroundMeta,
+    jobMeta,
+    statusColor,
+    statusMarker,
+    type CommandPreviews,
+    type ForegroundRow,
+    type InspectorRow,
+    type ThemeColor,
+} from "./job-format.ts";
 import type { WrappedOutput } from "./output-rows.ts";
 import type { OutputViewport } from "./output-viewport.ts";
 import { paintScrollbar, scrollThumb } from "./scrollbar.ts";
 
 export interface JobListView {
-    /** Only the jobs the pane shows, beginning at `start` in the whole list. */
-    visibleJobs: readonly Readonly<ShellJob>[];
+    /** Only the rows the pane shows, beginning at `start` in the whole list. */
+    visibleJobs: readonly InspectorRow[];
     start: number;
     totalJobs: number;
     selectedIndex: number;
@@ -19,8 +29,8 @@ export interface JobListView {
 
 /**
  * The left pane.
- * › ● npm test                    running
- *   ● npm example bash ...        running
+ * › ◐ npm test                    running
+ *   ◐ npm example bash ...        running
  */
 export function renderJobList(
     theme: Theme,
@@ -30,6 +40,7 @@ export function renderJobList(
     height: number,
 ): string[] {
     const contentWidth = width - 2;
+    const tokens = luneThemeTokens(theme);
 
     const rows = view.visibleJobs.map((job, offset) => {
         const color = statusColor(job.status);
@@ -40,16 +51,20 @@ export function renderJobList(
         // reserves a gap column so it never touches the status text.
         const nameWidth = Math.max(4, contentWidth - 5 - visibleWidth(status));
         const preview = previews.fit(job.label ?? job.command, nameWidth);
-        const name = selected ? theme.bold(preview) : preview;
+        const name = selected
+            ? theme.bold(bodyText(theme, tokens, preview))
+            : theme.fg("muted", preview);
 
         const gap = Math.max(1, contentWidth - 4 - visibleWidth(name) - visibleWidth(status));
 
-        return cell(
+        const row = cell(
             (selected ? theme.fg("accent", "›") : " ") +
-                ` ${theme.fg(color, "●")} ${name}` +
+                ` ${theme.fg(color, statusMarker(job.status))} ${name}` +
                 `${" ".repeat(gap)}${status}`,
             width,
         );
+
+        return selected ? paintSelectedRow(theme, tokens, row) : row;
     });
 
     return paintScrollbar(
@@ -61,6 +76,60 @@ export function renderJobList(
 
 export function renderEmptyList(theme: Theme, width: number, height: number): string[] {
     return fill([cell(theme.fg("muted", "No background shell running"), width)], width, height);
+}
+
+export interface ForegroundDetailsView {
+    row: ForegroundRow;
+    /** How the move shortcut reads, for the note on moving every foreground command at once. */
+    moveKeyLabel: string;
+}
+
+/**
+ * The right pane for a foreground command: what runs and where. Its output streams in the
+ * transcript, so the pane only says how to move it.
+ */
+export function renderForegroundDetails(
+    theme: Theme,
+    previews: CommandPreviews,
+    view: ForegroundDetailsView,
+    width: number,
+    height: number,
+): string[] {
+    const { row } = view;
+    const contentWidth = width - 2;
+    const color = statusColor(row.status);
+    const tokens = luneThemeTokens(theme);
+    const command = theme.bold(
+        bodyText(theme, tokens, previews.fit(row.command, Math.max(4, contentWidth - 2))),
+    );
+    const key = (text: string): string => theme.fg("text", text);
+    const muted = (text: string): string => theme.fg("muted", text);
+
+    const rows: string[] = [
+        cell(`${theme.fg(color, statusMarker(row.status))} ${command}`, width),
+        ...wrap(
+            theme,
+            theme.fg(color, row.status) + muted(` · ${foregroundMeta(row)}`),
+            contentWidth,
+        ),
+        cell("", width),
+        ...wrap(
+            theme,
+            muted("Its output streams in the transcript while the agent waits for it."),
+            contentWidth,
+        ),
+        cell("", width),
+        ...wrap(
+            theme,
+            key("b") +
+                muted(" moves it to a background shell; ") +
+                key(view.moveKeyLabel) +
+                muted(" moves every foreground command."),
+            contentWidth,
+        ),
+    ];
+
+    return fill(rows, width, height);
 }
 
 export interface DetailsView {
@@ -81,10 +150,13 @@ export function renderDetails(
     const { job, output } = view;
     const contentWidth = width - 2;
     const color = statusColor(job.status);
-    const command = theme.bold(previews.fit(job.command, Math.max(4, contentWidth - 2)));
+    const tokens = luneThemeTokens(theme);
+    const command = theme.bold(
+        bodyText(theme, tokens, previews.fit(job.command, Math.max(4, contentWidth - 2))),
+    );
 
     const rows: string[] = [
-        cell(`${theme.fg(color, "●")} ${command}`, width),
+        cell(`${theme.fg(color, statusMarker(job.status))} ${command}`, width),
         ...wrap(
             theme,
             theme.fg(color, job.status) + theme.fg("muted", ` · ${jobMeta(job)}`),
@@ -101,8 +173,8 @@ export function renderDetails(
     const window = view.viewport.view(output, available, view.showScrollbar);
 
     const header = [
-        theme.bold("Output"),
-        theme.fg("muted", ` · ${output.lineCount} ${output.lineCount === 1 ? "line" : "lines"}`),
+        theme.fg("muted", "OUTPUT"),
+        theme.fg("dim", ` · ${output.lineCount} ${output.lineCount === 1 ? "line" : "lines"}`),
     ];
 
     if (window.newestHidden > 0) {
@@ -135,4 +207,34 @@ export function renderDetails(
 
 function wrap(theme: Theme, text: string, width: number, color?: ThemeColor): string[] {
     return wrapTextWithAnsi(text, width).map((line) => (color ? theme.fg(color, line) : line));
+}
+
+/** Body text under the theme's own ink; the standalone fallback keeps the plain `text` token. */
+function bodyText(theme: Theme, tokens: LuneThemeTokens | undefined, text: string): string {
+    return tokens ? tokens.inkText(text) : theme.fg("text", text);
+}
+
+/**
+ * Paints a whole row with the neutral raised surface the other Lune surfaces use for selection.
+ *
+ * The last column stays unpainted: the scrollbar paint replaces it, and a background reset cut
+ * there would corrupt the escape sequence.
+ */
+function paintSelectedRow(theme: Theme, tokens: LuneThemeTokens | undefined, row: string): string {
+    const body = row.endsWith(" ") ? row.slice(0, -1) : row;
+
+    // The theme's own painter re-applies the surface across inner resets and closes it after the row.
+    if (tokens) {
+        return `${tokens.paintRow(body, "surfaceActive")}${row.slice(body.length)}`;
+    }
+
+    // Reapply the background across ANSI resets while keeping the scrollbar column unpainted.
+    const painted = body
+        .split(/(\x1b\[[\d;:]*m)/)
+        .map((part, index) =>
+            index % 2 === 0 && part.length > 0 ? theme.bg("userMessageBg", part) : part,
+        )
+        .join("");
+
+    return `${painted}${row.slice(body.length)}`;
 }

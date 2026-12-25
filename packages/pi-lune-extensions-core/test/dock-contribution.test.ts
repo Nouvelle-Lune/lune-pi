@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createDockContribution, type IndependentDock } from "../src/dock/index.ts";
+import {
+    createDockContribution,
+    DOCK_TICK_MS,
+    dockMoon,
+    type IndependentDock,
+} from "../src/dock/index.ts";
 import { getDockRegistry } from "../src/dock/host.ts";
 import { getCoreHost } from "../src/core/host.ts";
 
@@ -32,6 +37,15 @@ function fixture() {
     const context = (mode = "tui") => ({ ui: {}, mode }) as ExtensionContext;
     return { handle, writes, context, cleared: () => clears };
 }
+
+describe("running mark", () => {
+    it("turns one phase each tick and starts over after four", () => {
+        const actual = [0, 1, 2, 3, 4].map((tick) => dockMoon(tick * DOCK_TICK_MS));
+
+        assert.deepEqual(actual, ["◐", "◓", "◑", "◒", "◐"]);
+        assert.equal(dockMoon(DOCK_TICK_MS - 1), "◐", "a phase lasts a whole tick");
+    });
+});
 
 describe("contributor adapter", () => {
     it("preserves independent rendering and switches immediately as a host enables or disables", () => {

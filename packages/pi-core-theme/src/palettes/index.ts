@@ -26,13 +26,13 @@ export interface PaletteEntry {
 /** Settings order. Each file is also a standalone Pi theme listed in package.json. */
 export const palettes = {
     "pi-core-dark": {
-        label: "Lune Core Dark",
-        description: "Moonlight blues on midnight navy",
+        label: "Lune Core Night",
+        description: "Moon-white and native blue on a black night sky",
         definition: dark,
     },
     "pi-core-light": {
-        label: "Lune Core Light",
-        description: "Moonlight blues on pale paper",
+        label: "Lune Core Day",
+        description: "Native blue on cool moon-white daylight",
         definition: light,
     },
     "pi-core-aurora": {

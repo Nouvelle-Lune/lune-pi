@@ -134,8 +134,22 @@ Keep definition scope and workspace isolation separate: a project definition can
   uncommitted changes. It is not a sandbox and does not isolate external services.
 
 A worktree does not automatically install dependencies or copy local configuration. The package
-never automatically merges, commits or deletes it. Do not create a worktree or install dependencies
+never merges or commits its changes, and archiving a run removes only an unchanged worktree. Do not create a worktree or install dependencies
 just to create this definition.
+
+### Skills and request limit
+
+Both fields are optional. Leave them out unless the task gives a reason, and say when you do.
+
+- **`skills`** puts the full text of the named skills in the run's system prompt. Recommend it when
+  the role always follows an existing skill, instead of copying the skill into the body or telling
+  the run to read its file. Use exact names from the skills listed in your session, as a YAML list
+  or a comma-separated string. A skill that the run cannot find fails the start. The text counts
+  toward every request, so do not add skills that only some tasks need: runs find those themselves.
+- **`maxRequests`** is the most model requests one turn may take, a whole number of at least 1. At
+  the limit the run is told to report, and it is stopped if it keeps working. Recommend it only when
+  the user wants to cap cost or time. Without it, the Request limit in the Subagents settings
+  applies, which is off by default.
 
 ### Definition body
 
@@ -158,8 +172,9 @@ to update it or use a different name; do not overwrite it as part of creating a 
 
 Check the draft against the definition format:
 
-- The YAML mapping has only `name`, `description`, `model`, `thinking`, `tools` and `isolation`.
-  Do not add fields such as `scope`, `skills`, `allowed-tools`, `permissionMode` or `systemPrompt`.
+- The YAML mapping has only `name`, `description`, `model`, `thinking`, `tools`, `isolation`,
+  `skills` and `maxRequests`. Do not add fields such as `scope`, `allowed-tools`, `permissionMode`
+  or `systemPrompt`.
 - `name` and `description` are non-empty strings. A name starts with a letter or digit, contains
   only letters, digits, `.`, `_` or `-`, and is at most 64 characters. `run-<digits>` is reserved.
   Use the approved name exactly; do not silently normalize or rename it.
@@ -169,7 +184,8 @@ Check the draft against the definition format:
 
 Explain any omitted optional fields: `model` follows the main model, `thinking` is routed with
 `model: auto` and otherwise follows the main thinking level within model limits, `tools` inherits
-`defaultTools`, and `isolation` defaults to `shared`. The main agent cannot change these values when
+`defaultTools`, `isolation` defaults to `shared`, no `skills` are preloaded, and `maxRequests`
+follows the Subagents settings. The main agent cannot change these values when
 it starts the agent; it gives only the task and a title.
 
 Show the chosen scope, exact destination path, recommendation summary, and complete Markdown file

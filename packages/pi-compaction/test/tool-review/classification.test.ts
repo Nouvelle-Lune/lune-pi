@@ -731,3 +731,125 @@ test("runRequests rejects a concurrency that is not a positive integer without c
         assert.equal(called, false, `concurrency ${concurrency} must not classify`);
     }
 });
+
+test("runRequests invokes retryCallbacks without console output and fires onRetryFinished once concurrent retries settle", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
+    const attempts = new Map<string, number>();
+    const scheduled: { attempt: number; maxAttempts: number; delayMs: number; message: string }[] =
+        [];
+    let finishedCount = 0;
+
+    const classify = async (context: ClassifierContext): Promise<ClassifierResult> => {
+        const id = Object.keys(context.questions)[0]!;
+        const attempt = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, attempt);
+        if (id === "a" && attempt === 1) throw connectionReset();
+        if (id === "b" && attempt <= 2)
+            return result({}, { stopReason: "error", errorMessage: TRANSIENT_SOCKET_ERROR });
+        return result({ [id]: { type: "bool", probability: 0.2 } });
+    };
+
+    const run = runRequests(
+        [contextWith(["a"]), contextWith(["b"])],
+        classify,
+        2,
+        new AbortController().signal,
+        () => undefined,
+        {
+            onRetryScheduled: (attempt, maxAttempts, delayMs, message) => {
+                scheduled.push({ attempt, maxAttempts, delayMs, message });
+            },
+            onRetryFinished: () => {
+                finishedCount++;
+            },
+        },
+    );
+    run.catch(() => undefined);
+
+    await settleMicrotasks();
+    assert.equal(scheduled.length, 2);
+    assert.equal(finishedCount, 0);
+
+    // First request settles at 500 ms while the second request schedules its second retry.
+    mock.timers.tick(500);
+    await settleMicrotasks();
+    assert.equal(scheduled.length, 3);
+    assert.equal(finishedCount, 0, "onRetryFinished must wait until all retrying requests settle");
+
+    mock.timers.tick(1_000);
+    const results = await run;
+    assert.equal(results.length, 2);
+    assert.equal(finishedCount, 1);
+    assert.deepEqual(
+        scheduled.map(({ attempt, maxAttempts, delayMs }) => ({ attempt, maxAttempts, delayMs })),
+        [
+            { attempt: 1, maxAttempts: 2, delayMs: 500 },
+            { attempt: 1, maxAttempts: 2, delayMs: 500 },
+            { attempt: 2, maxAttempts: 2, delayMs: 1_000 },
+        ],
+    );
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(error.mock.callCount(), 0);
+});
+
+test("runRequests fires onRetryFinished once without console output when retries settle by failure or abort", async (t) => {
+    const warn = t.mock.method(console, "warn", () => undefined);
+    const error = t.mock.method(console, "error", () => undefined);
+
+    // Terminal sibling failure cancels an active retry backoff.
+    const retrying = deferred();
+    let failureFinished = 0;
+    const failedRun = runRequests(
+        [contextWith(["retrying"]), contextWith(["terminal"])],
+        async (context) => {
+            if (context.questions.retrying) {
+                retrying.resolve();
+                throw connectionReset();
+            }
+            await retrying.promise;
+            await settleMicrotasks();
+            throw new Error("invalid request");
+        },
+        2,
+        new AbortController().signal,
+        () => undefined,
+        {
+            onRetryFinished: () => {
+                failureFinished++;
+            },
+        },
+    );
+    await assert.rejects(failedRun, /invalid request/);
+    assert.equal(failureFinished, 1);
+
+    // Parent abort cancels multiple active retry backoffs.
+    const abort = new AbortController();
+    const p1 = deferred();
+    const p2 = deferred();
+    let abortFinished = 0;
+    const abortedRun = runRequests(
+        [contextWith(["a"]), contextWith(["b"])],
+        async (context) => {
+            if (context.questions.a) p1.resolve();
+            else p2.resolve();
+            throw connectionReset();
+        },
+        2,
+        abort.signal,
+        () => undefined,
+        {
+            onRetryFinished: () => {
+                abortFinished++;
+            },
+        },
+    );
+    abortedRun.catch(() => undefined);
+    await Promise.all([p1.promise, p2.promise]);
+    await settleMicrotasks();
+    abort.abort(new Error("user cancelled"));
+    await assert.rejects(abortedRun, /user cancelled/);
+    assert.equal(abortFinished, 1);
+    assert.equal(warn.mock.callCount(), 0);
+    assert.equal(error.mock.callCount(), 0);
+});

@@ -17,7 +17,7 @@ function choice<const T extends readonly string[]>(values: T, initial: T[number]
 export const dockSchema = Type.Object({
     enabled: Type.Boolean({ default: true }),
     displayMode: choice(["base", "detail", "full"] as const, "detail"),
-    style: choice(DOCK_STYLES, "ruled"),
+    style: choice(DOCK_STYLES, "boxed"),
     showModel: Type.Boolean({ default: true }),
     showWorkspace: Type.Boolean({ default: true }),
     showUsage: Type.Boolean({ default: true }),

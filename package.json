@@ -12,21 +12,22 @@
         "packages/pi-compaction",
         "packages/pi-recap",
         "packages/pi-subagent",
-        "packages/lune-memory"
+        "packages/pi-goal"
     ],
     "engines": {
         "node": ">=22.19.0"
     },
     "packageManager": "npm@11.6.2",
     "scripts": {
-        "build": "npm run build --workspace=@lune_99/pi-lune-extensions-core && npm run build --workspace=@lune_99/pi-recap && npm run build --workspace=@lune_99/lune-memory",
+        "build": "npm run build --workspace=@lune_99/pi-lune-extensions-core && npm run build --workspace=@lune_99/pi-recap",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "lint": "eslint . --max-warnings=0",
         "typecheck": "npm run build && npm run typecheck --workspaces",
-        "test": "npm run build && npm test --workspaces",
+        "test": "npm run build && node --experimental-strip-types --test 'packages/*/test/**/*.test.ts'",
         "pack:check": "npm pack --workspaces --dry-run --ignore-scripts",
-        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check"
+        "core:check": "node scripts/check-core-range.mjs",
+        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check && npm run core:check"
     },
     "repository": {
         "type": "git",
@@ -35,8 +36,6 @@
     "license": "MIT",
     "devDependencies": {
         "@eslint/js": "10.0.1",
-        "@xterm/headless": "6.0.0",
-        "esbuild": "^0.28.2",
         "eslint": "10.13.0",
         "globals": "17.13.0",
         "prettier": "3.8.3",

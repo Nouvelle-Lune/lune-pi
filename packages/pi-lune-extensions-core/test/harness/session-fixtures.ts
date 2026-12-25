@@ -91,11 +91,12 @@ export function sessionInfo(overrides: Partial<LocalSession> = {}): LocalSession
         path: "/sessions/s.jsonl",
         id: "01a14931-31bb-7000-8000-000000000001",
         cwd: "/work/project",
+        name: undefined,
         created: new Date("2026-01-01T00:00:00Z"),
         modified: new Date("2026-01-01T01:00:00Z"),
         messageCount: 2,
-        firstMessage: "first message",
-        allMessagesText: "first message",
+        firstRequest: "",
+        lastRequest: "",
         ...overrides,
     };
 }
@@ -109,6 +110,9 @@ export function isolateExternalSessions(t: TestContext, root: string) {
         CODEX_HOME: path.join(root, "codex"),
         CLAUDE_CONFIG_DIR: path.join(root, "claude"),
         PI_CODING_AGENT_DIR: path.join(root, "agent"),
+        // Antigravity's folder is fixed under the home folder; os.homedir() reads these.
+        HOME: path.join(root, "home"),
+        USERPROFILE: path.join(root, "home"),
     };
     const previous = new Map(Object.keys(homes).map((key) => [key, process.env[key]]));
     for (const [key, value] of Object.entries(homes)) process.env[key] = value;
@@ -122,5 +126,8 @@ export function isolateExternalSessions(t: TestContext, root: string) {
         codexHome: homes.CODEX_HOME,
         claudeHome: homes.CLAUDE_CONFIG_DIR,
         agentDir: homes.PI_CODING_AGENT_DIR,
+        home: homes.HOME,
+        agyHome: path.join(homes.HOME, ".gemini", "antigravity-cli"),
+        agyIdeHome: path.join(homes.HOME, ".gemini", "antigravity"),
     };
 }

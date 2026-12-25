@@ -16,6 +16,7 @@ import { HoverState, installHoverTracking } from "../ui/hover.ts";
 import { installLinkHover } from "../ui/link-hover.ts";
 import { createOutputBrowser } from "../ui/output-panel.ts";
 import { ExpansionState } from "../ui/expansion.ts";
+import { workingStatusWidth } from "../ui/prompt-editor.ts";
 import {
     createToolRenderers,
     NATIVE_RENDERERS,
@@ -24,9 +25,27 @@ import {
 } from "./cards.ts";
 import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } from "./transcript.ts";
 import { installThinking } from "./thinking.ts";
+import { installUserMessages } from "./user-message.ts";
+import { installPinnedMessage } from "./pinned-message.ts";
+import { SkillCatalog } from "./skill.ts";
+import { SpineTracker } from "./spine.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
-import { publishThemeRenderer } from "../protocol.ts";
+import { RecordCard } from "./record-card.ts";
+import { VoiceCard } from "./voice.ts";
+import { narrative } from "./narrative.ts";
+import type { LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
+import {
+    controlBorderColor,
+    inkColor,
+    inkText,
+    paintRow,
+    stageColor,
+    stageText,
+    surface,
+} from "../ui/style.ts";
 import { animationInterval, ToolActivity } from "./tool/activity.ts";
+import { cleanVoice } from "./tool/presentation.ts";
 import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
     INSTRUMENTED_WRITE_RENDERER,
@@ -34,8 +53,10 @@ import {
     type WriteExecutionMetadataStore,
 } from "./tool/diff/write-execution.ts";
 
-/** Register one resolver for the extension lifetime; inactive sessions simply defer to Pi. */
-/** Resolves Pi tool renderers and owns session-scoped transcript hooks, mouse tracking and animation clocks. */
+/**
+ * Resolves Pi tool renderers and owns session-scoped transcript hooks, mouse tracking and animation
+ * clocks. Its one resolver lives as long as the extension; without a mounted session it defers to Pi.
+ */
 export function createThemeRendererHost(
     pi: ExtensionAPI,
     metadata: WriteExecutionMetadataStore,
@@ -89,8 +110,7 @@ export function createThemeRendererHost(
         }
         return renderers;
     };
-    if (typeof pi.registerToolRenderer === "function")
-        pi.registerToolRenderer((name, next) => resolve(name, next()));
+    pi.registerToolRenderer((name, next) => resolve(name, next()));
     return {
         mount(current: ExtensionContext) {
             context = current;
@@ -106,6 +126,11 @@ export function createThemeRendererHost(
             const activity = new ToolActivity();
             const expansion = new ExpansionState();
             const interaction = new ActivityInteraction(hover, expansion, outputBrowser.open);
+            const renderVoice: LuneThemeRenderer["renderVoice"] = (voice, options, theme) => {
+                const told = cleanVoice(voice);
+                const surface = options.key && { key: options.key, interaction };
+                return told && new VoiceCard(told, options.expanded, theme, surface);
+            };
             const releaseThemeRenderer = publishThemeRenderer({
                 version: 1,
                 renderActivity: (activity, options, theme) =>
@@ -116,21 +141,79 @@ export function createThemeRendererHost(
                         expandKey,
                         options.key && { key: options.key, interaction },
                     ),
+                renderRecord: (record, options, theme) =>
+                    new RecordCard(
+                        record,
+                        options.expanded,
+                        theme,
+                        options.key && { key: options.key, interaction },
+                    ),
+                get renderVoice() {
+                    return narrative() ? renderVoice : undefined;
+                },
+                tokens: (theme) => ({
+                    stageColor: (stage) => stageColor(theme, stage),
+                    stageText: (stage, text) => stageText(theme, stage, text),
+                    inkColor: () => inkColor(theme),
+                    inkText: (text) => inkText(theme, text),
+                    controlBorderColor: () => controlBorderColor(theme),
+                    surface: (layer) => surface(theme, layer),
+                    paintRow: (line, layer) => paintRow(theme, line, surface(theme, layer)),
+                }),
             });
             const subscriptions: (() => void)[] = [];
             const widgetKey = "pi-core-theme-runtime";
             const repaint = () => {
                 if (!disposed) tui?.requestRender();
             };
-            const groups = installTranscriptGroups(current, () => tui, hover, expansion);
-            const thinking = installThinking(current, () => tui, hover, expansion);
+            const spine = new SpineTracker();
+            const skills = new SkillCatalog(() => pi.getCommands());
+            // Pi still counts the agent busy a moment after agent_end, so the turn is followed here.
+            let turnStart: number | undefined;
+            const groups = installTranscriptGroups(
+                current,
+                () => tui,
+                hover,
+                expansion,
+                spine,
+                activity,
+                { running: () => turnStart !== undefined, thought: () => thinking.live() },
+                skills,
+            );
+            const thinking = installThinking(
+                current,
+                () => tui,
+                hover,
+                expansion,
+                spine,
+                {
+                    tellsThought: groups.tellsThought,
+                    leadsRound: groups.leadsRound,
+                    turnWork: groups.turnWork,
+                    followMessage: groups.followMessage,
+                },
+                () => turnStart,
+            );
+            const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
+            const pinnedMessage = installPinnedMessage(() => tui, {
+                heads: userMessages.heads,
+                renderPinned: (message, width) =>
+                    groups.renderPinned(message, width) ??
+                    userMessages.renderPinned(message, width),
+            });
             controls = {
                 activity,
                 toggleTool: groups.toggleTool,
                 openOutput: outputBrowser.open,
                 isGrouped: groups.isGrouped,
+                isTurnStart: groups.isTurnStart,
+                continuesEdit: groups.continuesEdit,
+                changeFiles: groups.changeFiles,
+                spineRevision: groups.spineRevision,
             };
-            let rendererPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;
+            const policyKey = () =>
+                [config.mode, config.imagePlaceholders, ...config.excludeRenderers].join("\0");
+            let rendererPolicy = policyKey();
             const syncMouse = () => {
                 if (tui?.mode !== "fullscreen") return;
                 const enabled = config.fullscreenMouse;
@@ -139,10 +222,33 @@ export function createThemeRendererHost(
                 mouseTracking = enabled;
                 hover.clear();
             };
+            // A narrative turn tells its live line in Pi's working status, which stays in view by the
+            // prompt however far the turn runs; it hands the status back when the turn ends.
+            let holdsStatus = false;
+            const syncStatus = () => {
+                const ui = current.ui;
+                const line =
+                    !disposed && tui
+                        ? thinking.status(workingStatusWidth(tui.terminal.columns))
+                        : undefined;
+                if (line === undefined) {
+                    if (!holdsStatus) return;
+                    holdsStatus = false;
+                    ui.setWorkingMessage();
+                    ui.setWorkingIndicator();
+                    return;
+                }
+                if (!holdsStatus) {
+                    holdsStatus = true;
+                    // The live line brings its own star, so Pi's spinner steps aside.
+                    ui.setWorkingIndicator({ frames: [] });
+                }
+                ui.setWorkingMessage(line);
+            };
             const syncAnimation = (repaintNow = false) => {
                 const interval = disposed
                     ? 0
-                    : thinking.active
+                    : thinking.active || thinking.narrating
                       ? THINKING_FRAME_MS
                       : executing.size
                         ? animationInterval()
@@ -155,22 +261,26 @@ export function createThemeRendererHost(
                     lastThinkingFrame = -1;
                     if (interval) {
                         timer = setInterval(() => {
-                            if (!thinking.active) return repaint();
+                            if (interval !== THINKING_FRAME_MS) return repaint();
                             const frame = thinkingFrame();
                             if (lastThinkingFrame === frame) return;
                             lastThinkingFrame = frame;
+                            syncStatus();
                             repaint();
                         }, interval);
                         timer.unref();
                     }
                 }
+                syncStatus();
                 if (repaintNow || changed) repaint();
             };
             const refresh = () => {
                 if (disposed) return;
+                skills.refresh();
                 refreshToolRenderers(tui, resolve, true);
                 groups.refresh();
                 thinking.refresh();
+                userMessages.refresh();
                 repaint();
             };
             // The empty widget only acquires Pi's lazy TUI; native jump-to-latest owns navigation.
@@ -187,20 +297,22 @@ export function createThemeRendererHost(
                     };
                 }
                 syncMouse();
+                pinnedMessage.sync();
                 return {
                     render: () => [],
                     invalidate() {
                         hover.clear();
+                        // Pi invalidates every component right after it switched its screen mode.
+                        pinnedMessage.sync();
                     },
                 };
             });
-            if (typeof current.ui.onTerminalInput === "function")
-                subscriptions.push(
-                    current.ui.onTerminalInput((data) => {
-                        if (/\x1b\[<35;\d+;\d+M/.test(data)) hover.beginMove(repaint);
-                        return undefined;
-                    }),
-                );
+            subscriptions.push(
+                current.ui.onTerminalInput((data) => {
+                    if (/\x1b\[<35;\d+;\d+M/.test(data)) hover.beginMove(repaint);
+                    return undefined;
+                }),
+            );
             subscriptions.push(
                 pi.on("message_update", (event) => {
                     if (event.message.role !== "assistant") return;
@@ -263,11 +375,19 @@ export function createThemeRendererHost(
                 }),
             );
             subscriptions.push(
+                pi.on("agent_start", () => {
+                    turnStart = Date.now();
+                    skills.refresh();
+                    syncAnimation(true);
+                }),
+            );
+            subscriptions.push(
                 pi.on("agent_end", () => {
+                    turnStart = undefined;
                     thinking.finish();
                     activity.finish();
                     executing.clear();
-                    syncAnimation();
+                    syncAnimation(true);
                 }),
             );
             subscriptions.push(pi.on("session_tree", refresh));
@@ -278,7 +398,7 @@ export function createThemeRendererHost(
                 update() {
                     syncMouse();
                     syncAnimation();
-                    const nextPolicy = `${config.mode}\0${config.excludeRenderers.join("\0")}`;
+                    const nextPolicy = policyKey();
                     if (nextPolicy !== rendererPolicy) {
                         rendererPolicy = nextPolicy;
                         refresh();
@@ -289,11 +409,14 @@ export function createThemeRendererHost(
                     disposed = true;
                     clearTimeout(replay);
                     if (timer) clearInterval(timer);
+                    syncStatus();
                     stopHoverTracking();
                     releaseThemeRenderer();
                     outputBrowser.dispose();
                     for (const unsubscribe of subscriptions.splice(0).reverse()) unsubscribe();
                     expansion.collapse();
+                    pinnedMessage.dispose();
+                    userMessages.dispose();
                     thinking.dispose();
                     groups.dispose();
                     context = undefined;

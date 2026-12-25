@@ -4,6 +4,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ClassifierContext, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
 import type { ExtensionContext, SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import {
+    checkpointRecord,
     reviewToolHistory,
     summarizeReview,
     type ChunkDecision,
@@ -12,7 +13,14 @@ import {
 } from "../../src/tool-review/review.ts";
 import { truncateToolResult, type ResultChunk } from "../../src/tool-review/candidates.ts";
 import type { CompactionPolicy } from "../../src/options.ts";
-import { assistantText, assistantToolCall, policy, toolResult, user } from "../harness/fixtures.ts";
+import {
+    assistantText,
+    assistantToolCall,
+    policy,
+    toolResult,
+    toolResultBlocks,
+    user,
+} from "../harness/fixtures.ts";
 
 function setup(
     history: AgentMessage[],
@@ -20,6 +28,7 @@ function setup(
         prefix?: AgentMessage[];
         contextWindow?: number;
         policy?: CompactionPolicy;
+        minResultChars?: number;
         classify?: (request: ClassifierContext) => Partial<ClassifierResult>;
         onProgress?: (update: ToolReviewProgress) => void;
     } = {},
@@ -79,6 +88,7 @@ function setup(
             2,
             new AbortController().signal,
             options.onProgress ?? (() => undefined),
+            options.minResultChars,
         );
     return { run, captured, classifier, registryCalls };
 }
@@ -139,10 +149,14 @@ test("review sends one minimal candidate and one safeToDrop question per request
 
 test("review deletes a pair only when all its chunks meet the safeToDrop threshold", async () => {
     // A retained chunk keeps the invocation; approved chunks can still be omitted from its result.
+    // Two text blocks within MAX_TOOL_RESULT_CHARS (2,000) produce two chunks so one can drop.
     const messages = [
         user("inspect"),
         assistantToolCall("r", "read", {}),
-        toolResult("r", "read", "A".repeat(4_000) + "B".repeat(4_000)),
+        toolResultBlocks("r", "read", [
+            { type: "text", text: "A".repeat(1_000) },
+            { type: "text", text: "B".repeat(1_000) },
+        ]),
     ];
     const harness = setup(messages, {
         classify: (request) => ({
@@ -161,8 +175,8 @@ test("review deletes a pair only when all its chunks meet the safeToDrop thresho
     );
     assert.deepEqual(actual.report.removedCalls, []);
     const serialized = JSON.stringify(actual.messagesToSummarize);
-    assert.ok(serialized.includes("omitted UTF-16 range 0-4000"));
-    assert.ok(serialized.includes("B".repeat(4_000)));
+    assert.ok(serialized.includes("omitted UTF-16 range 0-1000"));
+    assert.ok(serialized.includes("B".repeat(1_000)));
     assert.ok(serialized.includes('"toolCall"'));
 });
 
@@ -382,12 +396,15 @@ test("prefix candidates are rewritten within their own native region", async () 
 });
 
 test("a 64k catalog window keeps an overflowing Japanese fragment without preserving approved siblings", async () => {
-    const kept = "証拠".repeat(2_000);
-    const dropped = "失効".repeat(2_000);
+    const kept = "証拠".repeat(500);
+    const dropped = "失効".repeat(500);
     const messages = [
         user("解析".repeat(10_000)),
         assistantToolCall("r", "read", { path: "報告.md" }),
-        toolResult("r", "read", kept + dropped),
+        toolResultBlocks("r", "read", [
+            { type: "text", text: kept },
+            { type: "text", text: dropped },
+        ]),
         assistantText("完了".repeat(10_000)),
     ];
     const harness = setup(messages, {
@@ -412,9 +429,10 @@ test("a 64k catalog window keeps an overflowing Japanese fragment without preser
     const result = actual.messagesToSummarize.find((message) => message.role === "toolResult");
     assert.ok(result?.role === "toolResult");
     assert.deepEqual(result.content, [
+        { type: "text", text: kept },
         {
             type: "text",
-            text: kept + "\n[pi-compaction omitted UTF-16 range 4000-8000 (4000 code units)]\n",
+            text: "\n[pi-compaction omitted UTF-16 range 0-1000 (1000 code units)]\n",
         },
     ]);
 });
@@ -537,4 +555,28 @@ test("summarizeReview separates placeholders and unreviewed keeps from drops", (
         removedCalls: summary.removedCalls,
     };
     assert.deepEqual(actual, expected);
+});
+
+test("review records serializedCharsBefore/serializedCharsAfter in report and checkpointRecord, and skips short results when minResultChars is set", async () => {
+    const messages = [
+        user("inspect"),
+        assistantToolCall("short", "read", { path: "short.ts" }),
+        toolResult("short", "read", "SHORT_BODY"),
+        assistantToolCall("long", "read", { path: "long.ts" }),
+        toolResult("long", "read", "L".repeat(2_500)),
+    ];
+    const harness = setup(messages, {
+        minResultChars: 2_100,
+    });
+    const actual = await harness.run();
+    assert.equal(harness.captured.length, 1);
+    assert.deepEqual(actual.report.protectedTools, [{ id: "short", reasons: ["below-min-chars"] }]);
+    assert.deepEqual(actual.report.removedCalls, ["long"]);
+    assert.equal(typeof actual.report.serializedCharsBefore, "number");
+    assert.equal(typeof actual.report.serializedCharsAfter, "number");
+    assert.ok(actual.report.serializedCharsBefore! > actual.report.serializedCharsAfter!);
+
+    const record = checkpointRecord(actual.report);
+    assert.equal(record.serializedCharsBefore, actual.report.serializedCharsBefore);
+    assert.equal(record.serializedCharsAfter, actual.report.serializedCharsAfter);
 });

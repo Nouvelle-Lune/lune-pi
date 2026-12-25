@@ -119,7 +119,7 @@ export function requestHeaders(request: { questions: readonly AnswerMessageQuest
 export function formatPendingMessage(requestId: string): string {
     return [
         "Questions are pending. Continue any independent work.",
-        "The user's answers will arrive as a follow-up message.",
+        "If the user answers in the panel, the answers arrive as a follow-up message.",
         `Request id: ${requestId}`,
     ].join("\n");
 }
@@ -128,7 +128,7 @@ export function formatPendingMessage(requestId: string): string {
 export function formatInterruptedMessage(requestId: string): string {
     return [
         "Interrupted before the user answered. The questions stay pending.",
-        "The user's answers will arrive as a follow-up message.",
+        "If the user answers in the panel, the answers arrive as a follow-up message.",
         `Request id: ${requestId}`,
     ].join("\n");
 }

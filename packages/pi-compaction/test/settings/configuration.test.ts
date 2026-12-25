@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { DEFAULT_SUMMARY_RETRY } from "../../src/options.ts";
 import { resolveCompactionSettings } from "../../src/settings/schema.ts";
 import { createCompactionSection } from "../../src/settings/section.ts";
 import { withCompactionSettings } from "../harness/settings-host.ts";
@@ -17,6 +19,15 @@ test("configuration defaults enable session-following summaries and automatic cl
         assert.equal(actual.classifier, null);
         assert.equal(actual.jevEnabled, false);
         assert.equal(actual.classifierConcurrency, 2);
+        assert.equal(actual.preserveFailureSignals, true);
+        assert.equal(actual.summaryMaxRetries, 3);
+        assert.equal(actual.jevMinResultChars, 500);
+        assert.equal(actual.softCompactionMode, "off");
+        assert.equal(actual.softCompactionDropThreshold, 0.6);
+        assert.equal(actual.softCompactionMinChars, 1_500);
+        assert.equal(actual.softCompactionTriggerRatio, 0.85);
+        assert.equal(actual.softCompactionMaxPostRatio, 0.5);
+        assert.equal(actual.softCompactionMaxConsecutivePasses, 2);
         assert.deepEqual(actual.policy, {
             deleteThreshold: 0.7,
             deletableTools: [
@@ -38,6 +49,20 @@ test("configuration defaults enable session-following summaries and automatic cl
         });
         assert.deepEqual(resolved?.summaryModel, expected);
         assert.equal(resolved?.summaryThinkingLevel, "high");
+        assert.equal(resolved?.preserveFailureSignals, true);
+        assert.deepEqual(resolved?.summaryRetry, DEFAULT_SUMMARY_RETRY);
+        assert.deepEqual(resolved?.softCompaction, {
+            mode: "off",
+            triggerRatio: 0.85,
+            maxPostMaskRatio: 0.5,
+            minChars: 1_500,
+            dropThreshold: 0.6,
+            keepRecentTokens: 20_000,
+            minReclaimTokens: 10_000,
+            maxConsecutivePasses: 2,
+            classifier: null,
+            concurrency: 2,
+        });
         assert.equal(resolveCompactionSettings({ ...actual, enabled: false }), null);
     });
 });
@@ -69,12 +94,15 @@ test("preprocessing supports automatic or explicit classifiers without endpoint 
             enabled: true,
             model: null,
             concurrency: 2,
+            minResultChars: 500,
         });
         await settings.set("classifier", CLASSIFIER_REFERENCE);
+        await settings.set("jevMinResultChars", 0);
         assert.deepEqual(resolveCompactionSettings(settings.snapshot())?.jev, {
             enabled: true,
             model: CLASSIFIER_REFERENCE,
             concurrency: 2,
+            minResultChars: 0,
         });
         await assert.rejects(
             settings.set("policy", {
@@ -135,6 +163,7 @@ test("classifier concurrency resolves into the Jev options and is validated by t
             enabled: true,
             model: null,
             concurrency: 5,
+            minResultChars: 500,
         });
         for (const value of [1, 16]) {
             await settings.set("classifierConcurrency", value);
@@ -142,5 +171,67 @@ test("classifier concurrency resolves into the Jev options and is validated by t
         }
         for (const value of [0, 17, 1.5])
             await assert.rejects(settings.set("classifierConcurrency", value), /Invalid/);
+    });
+});
+
+test("new retry, failure-signal, and soft-compaction settings resolve and load legacy JSON with defaults", async () => {
+    await withCompactionSettings("lune-legacy-load-", async (settings, environment) => {
+        const legacy = {
+            enabled: true,
+            summaryModel: SUMMARY_REFERENCE,
+            summaryThinkingLevel: "low",
+            jevEnabled: true,
+            classifier: CLASSIFIER_REFERENCE,
+            classifierConcurrency: 3,
+            policy: {
+                deleteThreshold: 0.55,
+                deletableTools: ["read", "bash"],
+            },
+        };
+        const globalPath = environment.settingsPath("global");
+        await mkdir(dirname(globalPath), { recursive: true });
+        await writeFile(globalPath, JSON.stringify(legacy), "utf8");
+        await settings.reload();
+
+        const loaded = settings.snapshot();
+        assert.equal(loaded.preserveFailureSignals, true);
+        assert.equal(loaded.summaryMaxRetries, 3);
+        assert.equal(loaded.jevMinResultChars, 500);
+        assert.equal(loaded.softCompactionMode, "off");
+        assert.equal(loaded.softCompactionDropThreshold, 0.6);
+        assert.equal(loaded.softCompactionMinChars, 1_500);
+        assert.equal(loaded.softCompactionTriggerRatio, 0.85);
+        assert.equal(loaded.softCompactionMaxPostRatio, 0.5);
+        assert.equal(loaded.softCompactionMaxConsecutivePasses, 2);
+        assert.deepEqual(loaded.policy, legacy.policy);
+
+        await settings.set("preserveFailureSignals", false);
+        await settings.set("summaryMaxRetries", 0);
+        await settings.set("softCompactionMode", "jev");
+        await settings.set("softCompactionDropThreshold", 0.75);
+        await settings.set("softCompactionMinChars", 2_000);
+        await settings.set("softCompactionTriggerRatio", 0.9);
+        await settings.set("softCompactionMaxPostRatio", 0.45);
+        await settings.set("softCompactionMaxConsecutivePasses", 4);
+
+        const resolved = resolveCompactionSettings(settings.snapshot())!;
+        assert.equal(resolved.preserveFailureSignals, false);
+        assert.deepEqual(resolved.summaryRetry, {
+            ...DEFAULT_SUMMARY_RETRY,
+            enabled: false,
+            maxRetries: 0,
+        });
+        assert.deepEqual(resolved.softCompaction, {
+            mode: "jev",
+            triggerRatio: 0.9,
+            maxPostMaskRatio: 0.45,
+            minChars: 2_000,
+            dropThreshold: 0.75,
+            keepRecentTokens: 20_000,
+            minReclaimTokens: 10_000,
+            maxConsecutivePasses: 4,
+            classifier: CLASSIFIER_REFERENCE,
+            concurrency: 3,
+        });
     });
 });

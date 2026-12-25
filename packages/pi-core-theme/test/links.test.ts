@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { getCapabilities, hyperlink, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
-import { initTheme } from "@earendil-works/pi-coding-agent";
+import {
+    getCapabilities,
+    hyperlink,
+    Markdown,
+    setCapabilities,
+    visibleWidth,
+} from "@earendil-works/pi-tui";
+import { getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
 import {
     getThemeByName,
     setThemeInstance,
@@ -116,16 +122,12 @@ test("linkText leaves text unchanged when hyperlinks are off", (t) => {
     assert.equal(linkText(text), text);
 });
 
-test("transformMarkdown with hyperlinks off only turns bare URLs into links", (t) => {
+test("terminals without hyperlinks leave URL display to Pi", (t) => {
     hyperlinks(t, false);
     const { dir } = workspace(t);
     inDirectory(t, dir);
-    const actual = markdown(
-        "Open https://example.com/x, `src/a.ts` and src/a.ts and [a](src/a.ts)",
-    );
-    const expected =
-        "Open [https://example.com/x](https://example.com/x), `src/a.ts` and src/a.ts and [a](src/a.ts)";
-    assert.equal(actual, expected);
+    const source = "Open https://example.com/x, `src/a.ts` and src/a.ts and [a](src/a.ts)";
+    assert.equal(markdown(source), source);
 });
 
 test("transformMarkdown links inline code that names an existing path", (t) => {
@@ -150,13 +152,18 @@ test("transformMarkdown links explicit inline code for files and directories out
     assert.equal(actual, expected);
 });
 
-test("transformMarkdown links URLs while leaving a bare existing path in prose unlinked", (t) => {
+test("Pi handles bare URLs and reference definitions without Lune wrapping them in links", (t) => {
     hyperlinks(t, true);
+    initTheme("dark");
     const { dir } = workspace(t);
     inDirectory(t, dir);
-    const actual = markdown("Open https://example.com/a, then src/a.ts.");
-    const expected = "Open [https://example.com/a](https://example.com/a), then src/a.ts.";
-    assert.equal(actual, expected);
+    const url = "https://example.com/path_(v2)?x=1&y=2";
+    const source = `Open ${url}，then src/a.ts and [docs][ref].\n\n[ref]: https://example.com/docs`;
+    const actual = markdown(source);
+    assert.equal(actual, source);
+    const rendered = new Markdown(actual, 0, 0, getMarkdownTheme()).render(120).join("\n");
+    const targets = [...rendered.matchAll(/\x1b\]8;;([^\x1b\x07]+)/g)].map((match) => match[1]);
+    assert.deepEqual(targets, [url, "https://example.com/docs"]);
 });
 
 test("transformMarkdown leaves source, commands, diffs, logs and stacks unlinked", (t) => {
@@ -289,6 +296,40 @@ test("transformMarkdown links complete inline code paths with spaces and parenth
     assert.equal(actual, expected);
 });
 
+test("authored file links keep every target, including fragments and line ranges", (t) => {
+    hyperlinks(t, true);
+    const { dir } = workspace(t);
+    const source = [
+        "[source](src/a.ts:12:3) [lines](src/a.ts#L2-L5) [missing](missing.ts)",
+        "[`README.md`](README.md#intro) [range](src/a.ts:3-7) [build](Makefile:12)",
+        "[`src/a.ts`][source-ref] and https://example.com/①",
+        "[source-ref]: src/a.ts#L2",
+        "[web](https://example.com/a#intro) [mail](mailto:me@example.com)",
+        `[absolute](${join(dir, "README.md")}#top)`,
+    ].join("\n");
+    for (const messageType of ["user", "assistant"] as const) {
+        const actual = transformMarkdown(
+            source,
+            { messageType, isStreaming: false, availableWidth: 100 },
+            dir,
+        );
+        assert.equal(actual, source);
+    }
+});
+
+test("inline code resolves literal @ and Unicode spaces against the session directory", (t) => {
+    hyperlinks(t, true);
+    const { dir, url } = workspace(t);
+    const file = "@team　notes.ts";
+    writeFileSync(join(dir, file), "export {};\n");
+    const actual = transformMarkdown(
+        `Open \`${file}\` or [source](src/a.ts:1).`,
+        { messageType: "user", isStreaming: false, availableWidth: 100 },
+        dir,
+    );
+    assert.equal(actual, `Open [\`${file}\`](<${url(file)}>) or [source](src/a.ts:1).`);
+});
+
 test("transformMarkdown preserves an explicit Markdown link to a missing path", (t) => {
     hyperlinks(t, true);
     const { dir } = workspace(t);
@@ -297,22 +338,13 @@ test("transformMarkdown preserves an explicit Markdown link to a missing path", 
     assert.equal(markdown(text), text);
 });
 
-test("transformMarkdown and toolHref link explicit extensionless file targets", (t) => {
+test("inline code and tool headings link explicit extensionless file targets", (t) => {
     hyperlinks(t, true);
     const { dir, url } = workspace(t);
     inDirectory(t, dir);
     writeFileSync(join(dir, "Makefile"), "all:\n");
-    assert.equal(markdown("[build](Makefile:12)"), `[build](<${url("Makefile")}>)`);
     assert.equal(markdown("Edit `./Makefile:3`"), `Edit [\`./Makefile:3\`](<${url("Makefile")}>)`);
     assert.equal(toolHref("read", { path: "Makefile:12" }, dir), url("Makefile"));
-});
-
-test("transformMarkdown gives Markdown links to local paths a file target", (t) => {
-    hyperlinks(t, true);
-    const { dir, url } = workspace(t);
-    inDirectory(t, dir);
-    assert.equal(markdown("[rel](src/a.ts:42)"), `[rel](<${url("src/a.ts")}>)`);
-    assert.equal(markdown(`[abs](${join(dir, "README.md")}#top)`), `[abs](<${url("README.md")}>)`);
 });
 
 test("transformMarkdown leaves images, web links, code blocks and non-paths unchanged", (t) => {
@@ -454,4 +486,24 @@ test("outputPreview keeps the same href on every row of a wrapped URL", (t) => {
     const preview = outputPreview(href, 20, 10, false);
     assert.ok(preview.lines.length > 1);
     for (const row of preview.lines) assert.ok(row.includes(`\x1b]8;;${href}\x1b\\`), row);
+});
+
+test("transformMarkdown formats admonitions with bracketed ASCII markers", (t) => {
+    hyperlinks(t, false);
+    const input = [
+        "> [!NOTE] Read carefully",
+        "> [!TIP] Try this",
+        "> [!IMPORTANT] Required step",
+        "> [!WARNING] Watch out",
+        "> [!CAUTION]",
+    ].join("\n");
+    const actual = markdown(input);
+    const expected = [
+        "> **[i] NOTE** Read carefully",
+        "> **[+] TIP** Try this",
+        "> **[!] IMPORTANT** Required step",
+        "> **[!] WARNING** Watch out",
+        "> **[X] CAUTION**",
+    ].join("\n");
+    assert.equal(actual, expected);
 });

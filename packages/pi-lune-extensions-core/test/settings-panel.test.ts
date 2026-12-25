@@ -9,19 +9,14 @@ import {
     type ExtensionContext,
     type Theme,
 } from "@earendil-works/pi-coding-agent";
-import {
-    stripTerminalSequences,
-    truncateToWidth,
-    visibleWidth,
-    type Component,
-    type TUI,
-} from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import luneCore from "../src/extension.ts";
-import { coreSettings } from "../src/core/settings.ts";
+import { fixture, keys, schema, PanelUi } from "./harness/settings-panel.ts";
+import { coreSettings, MENTION_CACHE_MAX_MB } from "../src/core/settings.ts";
+import { INDEX_BUDGET_MB } from "../src/mention/budget.ts";
 import { isolateExternalSessions } from "./harness/session-fixtures.ts";
 import { defineSettings, assertSettingsSchema } from "../src/settings/index.ts";
 import { acquireSettings } from "../src/settings/advanced.ts";
-import { createSettingsSandbox } from "../src/testing/index.ts";
 import type { SettingsBackend } from "../src/settings/backend.ts";
 import {
     defineSettingsPanel,
@@ -37,149 +32,6 @@ import {
     createSettingsSection,
     createDefinedSettingsSection,
 } from "../src/panel/host.ts";
-
-const keys = {
-    enter: "\r",
-    escape: "\x1b",
-    down: "\x1b[B",
-    tab: "\t",
-    scope: "\x07",
-    reset: "\x12",
-    saveReload: "\x13",
-    removedReload: "\x0c",
-    backspace: "\x7f",
-    end: "\x1b[F",
-    left: "\x1b[D",
-    right: "\x1b[C",
-};
-const theme = {
-    fg: (_color: string, text: string) => text,
-    bold: (text: string) => text,
-} as unknown as Theme;
-
-class PanelUi {
-    panel: (Component & { dispose?: () => void; focused?: boolean }) | undefined;
-    renders = 0;
-    private readonly renderWaiters = new Set<() => void>();
-    readonly tui = {
-        requestRender: () => {
-            this.renders++;
-            for (const check of [...this.renderWaiters]) check();
-        },
-    } as unknown as TUI;
-
-    async custom(
-        factory: (tui: TUI, theme: Theme, keybindings: unknown, done: () => void) => Component,
-    ): Promise<void> {
-        await new Promise<void>((resolve) => {
-            this.panel = factory(this.tui, theme, {}, resolve);
-            this.panel.focused = true;
-        });
-    }
-
-    text(width = 100): string {
-        return this.panel!.render(width).map(stripTerminalSequences).join("\n");
-    }
-
-    waitFor(condition: () => boolean): Promise<void> {
-        if (condition()) return Promise.resolve();
-        return new Promise<void>((resolve) => {
-            const check = () => {
-                if (!condition()) return;
-                this.renderWaiters.delete(check);
-                resolve();
-            };
-            this.renderWaiters.add(check);
-        });
-    }
-
-    press(key: string): void {
-        this.panel!.handleInput!(key);
-    }
-    async save(key = keys.enter): Promise<void> {
-        this.press(key);
-        await this.waitFor(() => !this.text().includes("Saving / loading"));
-    }
-}
-
-function schema() {
-    return Type.Object({
-        enabled: Type.Boolean({ default: true }),
-        density: Type.Union([Type.Literal("base"), Type.Literal("full")], {
-            default: "base",
-        }),
-        count: Type.Integer({ default: 1, minimum: 0 }),
-        caption: Type.Union([Type.String(), Type.Null()], { default: "default" }),
-    });
-}
-
-async function fixture(t: TestContext, options: { projectTrusted?: boolean } = {}) {
-    const projectTrusted = options.projectTrusted ?? true;
-    const sandbox = await createSettingsSandbox({ prefix: "lune-panel-" });
-    const root = path.dirname(sandbox.agentDir);
-    const ui = new PanelUi();
-    const ctx = {
-        mode: "tui",
-        hasUI: true,
-        cwd: sandbox.cwd,
-        ui,
-        isProjectTrusted: () => projectTrusted,
-    } as unknown as ExtensionContext;
-    const definition = defineSettings({ id: "sample", schema: schema() });
-    const settingsPath = (scope: "global" | "project") => sandbox.settingsFile(definition, scope);
-    const lease = await sandbox.acquire(definition, { projectTrusted });
-    const manager = lease.settings;
-    let previewsCreated = 0;
-    let previewsDisposed = 0;
-    const section = createSettingsSection(manager, {
-        label: "Sample",
-        fields: {
-            count: {
-                label: "Count",
-                description: "Number of visible sample items.",
-                presentation: true,
-                preview: ({ value, values, scope }) => {
-                    previewsCreated++;
-                    return {
-                        render: (width) => [
-                            truncateToWidth(
-                                `Sample ${value} / ${values.density} / ${scope}`,
-                                width,
-                            ),
-                        ],
-                        invalidate() {},
-                        dispose() {
-                            previewsDisposed++;
-                        },
-                    };
-                },
-            },
-            caption: {
-                preview: ({ value }) => ({
-                    render: () => [JSON.stringify(value)],
-                    invalidate() {},
-                }),
-            },
-        },
-    });
-    const releases: Array<() => void | Promise<void>> = [registerSettingsSection(ui, section)];
-    t.after(async () => {
-        ui.panel?.dispose?.();
-        for (const release of releases) await release();
-        await sandbox.dispose();
-    });
-    return {
-        manager,
-        ctx,
-        ui,
-        section,
-        releases,
-        root,
-        sandbox,
-        settingsPath,
-        previews: () => ({ created: previewsCreated, disposed: previewsDisposed }),
-    };
-}
 
 /** Runs Core's own Pi entry against a recording host and returns its handlers and commands. */
 async function startCore(
@@ -332,44 +184,37 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         assert.equal(core.handlers.get("session_shutdown")?.size, 0);
     });
 
-    test("Core lists both Mention settings and edits them inside the menu", async (t) => {
+    test("Core lists the Mention cache size and edits it inside the menu", async (t) => {
         const { ctx, ui, releases, root, sandbox } = await fixture(t);
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
         const opening = core.commands.get("lune-core-settings")!.handler("core", core.context);
 
-        assert.match(ui.text(), /Mention →\s+cache 4 MB · text 8000 chars/);
+        assert.match(ui.text(), new RegExp(`Mention →\\s+cache ${INDEX_BUDGET_MB} MB`));
         assert.doesNotMatch(ui.text(), /Session cache size/);
         ui.press(keys.enter);
         assert.match(ui.text(), /Lune settings › Mention/);
-        assert.match(ui.text(), /Session cache size\s+4 MB/);
-        assert.match(ui.text(), /Session text limit\s+8000 characters/);
+        assert.match(ui.text(), new RegExp(`Session cache size\\s+${INDEX_BUDGET_MB} MB`));
+        assert.doesNotMatch(ui.text(), /Session text limit/);
         ui.press(keys.enter);
         ui.press(keys.end);
-        ui.press(keys.backspace);
+        for (const _ of String(INDEX_BUDGET_MB)) ui.press(keys.backspace);
         ui.press("8");
         await ui.save();
 
         assert.match(ui.text(), /Session cache size\s+8 MB/);
-        ui.press(keys.down);
-        ui.press(keys.enter);
-        ui.press(keys.end);
-        for (let i = 0; i < 4; i++) ui.press(keys.backspace);
-        ui.press("12000");
-        await ui.save();
-        assert.match(ui.text(), /Session text limit\s+12000 characters/);
-        const expected = { $version: 2, mention: { cacheSizeMB: 8, textLimit: 12000 } };
+        const expected = { $version: 3, mention: { cacheSizeMB: 8 } };
         const actual = JSON.parse(
             await readFile(sandbox.settingsFile(coreSettings, "global"), "utf8"),
         );
         assert.deepEqual(actual, expected);
         ui.press(keys.escape);
-        assert.match(ui.text(), /Mention →\s+cache 8 MB · text 12000 chars/);
+        assert.match(ui.text(), /Mention →\s+cache 8 MB/);
         ui.press(keys.escape);
         await opening;
     });
 
-    test("a Core cache size outside 1 to 64 MB is rejected and nothing is saved", async (t) => {
+    test("a Core cache size outside its bounds is rejected and nothing is saved", async (t) => {
         const { ctx, ui, releases, root, sandbox } = await fixture(t);
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
@@ -378,8 +223,8 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         ui.press(keys.enter);
         ui.press(keys.end);
-        ui.press(keys.backspace);
-        for (const key of "100") ui.press(key);
+        for (const _ of String(INDEX_BUDGET_MB)) ui.press(keys.backspace);
+        for (const key of String(MENTION_CACHE_MAX_MB + 1)) ui.press(key);
         ui.press(keys.enter);
 
         assert.match(ui.text(), /Invalid value for Session cache size/);
@@ -401,13 +246,12 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         ui.press(keys.scope);
 
-        assert.match(ui.text(), /Session cache size\s+4 MB · global only/);
-        assert.match(ui.text(), /Session text limit\s+8000 characters · global only/);
+        assert.match(
+            ui.text(),
+            new RegExp(`Session cache size\\s+${INDEX_BUDGET_MB} MB · global only`),
+        );
         ui.press(keys.enter);
         assert.match(ui.text(), /Session cache size can only be set globally/);
-        ui.press(keys.down);
-        ui.press(keys.enter);
-        assert.match(ui.text(), /Session text limit can only be set globally/);
         await assert.rejects(readFile(sandbox.settingsFile(coreSettings, "project"), "utf8"), {
             code: "ENOENT",
         });
@@ -500,7 +344,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         await ui.save();
         assert.equal(manager.get("enabled"), false);
         assert.match(ui.text(), /Enabled preview: false/);
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press(keys.escape);
         await opening;
     });
@@ -548,7 +392,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
             assert.equal(manager.get("count"), 4);
             assert.match(ui.text(), /Saved; Settings change listeners failed/);
             assert.match(ui.text(200), /Saved, but reload failed: read unavailable/);
-            assert.doesNotMatch(ui.text(), /Type to search|Enter to save|Unsaved/);
+            assert.doesNotMatch(ui.text(), /Type search|Enter save|UNSAVED/i);
             await ui.save(keys.saveReload);
             assert.equal(notifications, 1);
             ui.press(keys.escape);
@@ -647,7 +491,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         ui.press(keys.end);
         ui.press(keys.backspace);
         ui.press("4");
-        assert.match(ui.text(), /Preview · Unsaved/);
+        assert.match(ui.text(), /PREVIEW · UNSAVED/);
         assert.match(ui.text(), /Sample 4 \/ base \/ global/);
         assert.equal(manager.get("count"), 1);
         await assert.rejects(readFile(settingsPath("global")), {
@@ -655,7 +499,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         });
         await ui.save();
         assert.equal(manager.get("count"), 4);
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press(keys.escape);
         await opening;
     });
@@ -690,7 +534,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         ui.press(keys.enter);
         ui.press(keys.down);
         assert.match(ui.text(), /Density style: full/);
-        assert.match(ui.text(), /Preview · Unsaved/);
+        assert.match(ui.text(), /PREVIEW · UNSAVED/);
         assert.equal(manager.get("density"), "base");
         await assert.rejects(readFile(settingsPath("global")), {
             code: "ENOENT",
@@ -702,7 +546,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         ui.press(keys.down);
         await ui.save();
         assert.equal(manager.get("density"), "full");
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press(keys.escape);
         await opening;
     });
@@ -757,14 +601,14 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         const mainPanel = ui.panel!.render(width).map(stripTerminalSequences);
         assertPanelFrame(mainPanel);
-        assert.match(mainPanel.at(-2) ?? "", /↑↓ select · Enter change/);
+        assert.match(mainPanel.at(-2) ?? "", /↑↓ select {2}Enter change/);
         assert.match(mainPanel.at(-2) ?? "", /Tab\/←→ section/);
 
         ui.press(keys.enter);
         const plainChoices = ui.panel!.render(width).map(stripTerminalSequences);
         assertPanelFrame(plainChoices);
         assert.match(plainChoices[1] ?? "", /Density · global/);
-        assert.match(plainChoices.at(-2) ?? "", /Type to search.*Enter save/);
+        assert.match(plainChoices.at(-2) ?? "", /Type search.*Enter save/);
         assert.doesNotMatch(plainChoices.at(-2) ?? "", /section|Ctrl\+G scope|Ctrl\+R reset/);
 
         ui.press(keys.escape);
@@ -773,7 +617,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         const previewChoices = ui.panel!.render(width).map(stripTerminalSequences);
         assertPanelFrame(previewChoices);
         assert.match(previewChoices[1] ?? "", /Count · global/);
-        assert.match(previewChoices.at(-2) ?? "", /Type to search.*Enter save/);
+        assert.match(previewChoices.at(-2) ?? "", /Type search.*Enter save/);
         ui.press(keys.down);
         assert.match(ui.text(), /Count preview: 4/);
 
@@ -943,7 +787,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         assert.equal(manager.get("count"), 4);
         assert.deepEqual(observed, [{ id: "sample", value: 4 }]);
         assert.match(ui.text(), /Lune settings · global/);
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press(keys.escape);
         await opening;
     });
@@ -987,7 +831,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         assert.equal(manager.inspect("enabled").globalValue, undefined);
         assert.equal(reloaded, true);
         assert.match(ui.text(), /Lune settings · project/);
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press("\x1b[27;5;9~");
         assert.match(ui.text(), /Lune settings · project/);
         ui.press("\x1b[103;5u");
@@ -1029,14 +873,14 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         await writeFile(path.join(root, "agent"), "blocked");
         await ui.save(keys.saveReload);
         assert.match(ui.text(), /ENOTDIR|EEXIST/);
-        assert.match(ui.text(), /Preview · Unsaved/);
+        assert.match(ui.text(), /PREVIEW · UNSAVED/);
         assert.equal(manager.get("count"), 1);
         assert.equal(reloads, 0);
         await rm(path.join(root, "agent"));
         await ui.save(keys.saveReload);
         assert.equal(manager.get("count"), 4);
         assert.equal(reloads, 1);
-        assert.doesNotMatch(ui.text(), /Unsaved/);
+        assert.doesNotMatch(ui.text(), /UNSAVED/i);
         ui.press(keys.escape);
         await opening;
     });
@@ -1530,7 +1374,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         ui.press(keys.enter);
         assert.match(ui.text(), /Type a new value/);
         assert.doesNotMatch(ui.text(), /sk-live/);
-        assert.match(ui.text(), /empty Enter keeps current/);
+        assert.match(ui.text(), /empty Enter keep current/);
         ui.press(keys.enter);
         assert.equal(lease.settings.get("apiKey"), "sk-live-1234");
         assert.match(ui.text(), /Lune settings · global/);
@@ -1646,7 +1490,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         assert.match(ui.text(), /Settings could not be loaded:/);
         assert.match(ui.text(), /Migration failed: boom/);
         assert.match(ui.text(), /Fix the problem, then press Ctrl\+S to retry\./);
-        assert.match(ui.text(), /Tab\/←→ section · Ctrl\+S retry · Esc close/);
+        assert.match(ui.text(), /Tab\/←→ section {2}Ctrl\+S retry {2}Esc close/);
         ui.press(keys.right);
         assert.match(ui.text(), /Count/);
         assert.doesNotMatch(ui.text(), /could not be loaded/);
@@ -1731,6 +1575,110 @@ describe("settings section metadata", { concurrency: false, timeout: 10000 }, ()
                 }),
             { name: "TypeError", message: /Invalid choice for setting "density"/ },
         );
+    });
+
+    test("applies theme hierarchy across rules, headers, tabs, selection, preview and key hints", async (t) => {
+        const FG: Record<string, string> = {
+            text: "\x1b[38;5;1m",
+            muted: "\x1b[38;5;2m",
+            dim: "\x1b[38;5;3m",
+            accent: "\x1b[38;5;4m",
+            borderMuted: "\x1b[38;5;5m",
+            error: "\x1b[38;5;6m",
+        };
+        const tagTheme = {
+            fg: (color: string, text: string) => `${FG[color] ?? ""}${text}\x1b[39m`,
+            bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+        } as unknown as Theme;
+        const { ctx, section, releases } = await fixture(t);
+        const styledUi = new PanelUi(tagTheme);
+        const styledCtx = { ...ctx, ui: styledUi } as unknown as ExtensionContext;
+        releases[0]!();
+        releases.push(registerSettingsSection(styledUi, section));
+        releases.push(
+            registerSettingsSection(styledUi, {
+                id: "other",
+                label: "Other",
+                fields: [],
+                scopes: [],
+                subscribe: () => () => {},
+                reload: async () => {},
+            }),
+        );
+        releases.push(
+            registerSettingsSection(styledUi, {
+                id: "broken",
+                label: "Broken",
+                fields: [],
+                scopes: [],
+                unavailable: "boom",
+                subscribe: () => () => {},
+                reload: async () => {},
+            }),
+        );
+
+        const opening = openSettingsPanel(styledCtx, { section: "sample" });
+        styledUi.press(keys.down);
+        styledUi.press(keys.down);
+        const lines = styledUi.panel!.render(100);
+        const rule = `${FG.borderMuted}${"─".repeat(100)}\x1b[39m`;
+
+        assert.equal(lines[0], rule);
+        assert.equal(
+            lines[1],
+            `\x1b[1m${FG.text}Lune settings\x1b[39m\x1b[22m${FG.dim} · \x1b[39m${FG.muted}global\x1b[39m`,
+        );
+        assert.equal(
+            lines[2],
+            `${FG.error}Broken\x1b[39m${FG.dim} / \x1b[39m${FG.muted}Other\x1b[39m${FG.dim} / \x1b[39m\x1b[1m${FG.text}Sample\x1b[39m\x1b[22m`,
+        );
+        assert.ok(lines.some((line) => line.includes(`\x1b[1m${FG.text}→ Count`)));
+        assert.ok(lines.some((line) => line.includes(`${FG.borderMuted} │ \x1b[39m`)));
+        assert.ok(lines.some((line) => line.includes(`${FG.muted}PREVIEW\x1b[39m`)));
+
+        const hintRow = lines.at(-2)!;
+        assert.ok(hintRow.includes(`${FG.text}↑↓\x1b[39m ${FG.muted}select\x1b[39m`));
+        assert.ok(hintRow.includes(`  ${FG.text}Esc\x1b[39m ${FG.muted}close\x1b[39m`));
+
+        styledUi.press(keys.enter);
+        const editLines = styledUi.panel!.render(100);
+        assert.equal(
+            editLines[1],
+            `\x1b[1m${FG.text}Count\x1b[39m\x1b[22m${FG.dim} · \x1b[39m${FG.muted}global\x1b[39m`,
+        );
+        assert.ok(editLines.some((line) => line.includes(`${FG.muted}PREVIEW · UNSAVED\x1b[39m`)));
+
+        styledUi.press(keys.escape);
+        styledUi.press(keys.escape);
+        await opening;
+    });
+
+    test("chooses the richest footer key-hint tier that fits the panel width", async (t) => {
+        const { ctx, ui } = await fixture(t);
+        const opening = openSettingsPanel(ctx);
+        const hintAt = (width: number) => stripTerminalSequences(ui.panel!.render(width).at(-2)!);
+
+        assert.equal(
+            hintAt(100),
+            "↑↓ select  Enter change  Tab/←→ section  Ctrl+G scope  Ctrl+S reload  Ctrl+R reset  Esc close",
+        );
+        assert.equal(
+            hintAt(80),
+            "↑↓ select  Enter change  Tab section  Ctrl+G scope  Ctrl+R reset  Esc close",
+        );
+        assert.equal(hintAt(50), "↑↓ select  Enter change  Ctrl+G scope  Esc close");
+        assert.equal(hintAt(30), "Enter change  Esc close");
+        assert.ok(visibleWidth(hintAt(15)) <= 15);
+
+        ui.press(keys.down);
+        ui.press(keys.down);
+        ui.press(keys.enter);
+        assert.equal(hintAt(45), "Enter save  Ctrl+S save/reload  Esc back");
+        assert.equal(hintAt(25), "Enter save  Esc back");
+
+        ui.press(keys.escape);
+        ui.press(keys.escape);
+        await opening;
     });
 });
 

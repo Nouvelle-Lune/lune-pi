@@ -2,11 +2,13 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-ask-question.svg)](https://www.npmjs.com/package/@lune_99/pi-ask-question) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-ask-question.svg)](https://www.npmjs.com/package/@lune_99/pi-ask-question) [![license](https://img.shields.io/npm/l/@lune_99/pi-ask-question.svg)](https://github.com/Nouvelle-Lune/lune-pi/blob/main/packages/pi-ask-question/LICENSE)
 
-![Lune Ask Question preview](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-panel.png)
+![A question panel over the session: how should the table mark a tide after midnight? Three options, a field for your own answer, and a preview of the first option](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-panel.png)
 
-**Structured questions for [Pi](https://pi.dev): the model asks, the panel opens, and your answer reaches it when you are ready.**
+**The one who asks before it guesses: structured questions for [Pi](https://pi.dev), answered when you are ready.**
 
-`ask_user_questions` is for the decisions the model should not make on its own. By default, asking is asynchronous: the question waits in the session while the model keeps working on everything that does not depend on it, and your answer - or a skip - arrives back as a message that resumes it. When the next step depends on the answer, the model can ask in block mode and wait for you instead. Read the panel, take your time, and answer when you get to it.
+Some decisions are yours, and `ask_user_questions` is how the model hands them to you. It is patient. By default, the question waits in the session while the model keeps working on everything that does not depend on it, and your answer, or a skip, arrives back as a message that resumes it. When the next step depends on the answer, the model can ask in block mode and wait for you instead.
+
+![Animation: the panel opens, the preview follows the selected option, the panel is closed and opened again, both questions are answered and submitted, and the agent goes on](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/ask-question.gif)
 
 ## Quick start
 
@@ -73,15 +75,15 @@ Option rows stay keyboard-only - a click neither focuses nor confirms one - and 
 
 Answers land in the transcript and resume the model:
 
-![The Questions answered row: header, question and the selected option or written answer for each question](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-answer-row.png)
+![The Questions answered row with the names of both questions, followed by the change that the agent made with the answers](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-answer-row.png)
 
 ## Pending questions
 
 `Esc` is a defer, not a dismissal: the panel closes, the request stays pending, and the dock under the editor says which question `/question` would show next. A row too narrow for the whole question shows its header instead; nothing is cut. While a blocking call waits, the dock shows `agent waiting`, and `/question` opens that request first.
 
-With the optional **Lune Dock** host active, this independent row is replaced by a shared one-line dock. Press Down in an empty main editor, select a module with Left/Right, and press Enter to open its panel directly. Closing the panel returns to dock focus. The plugin publishes its own single-line `base`, `detail`, and `full` Components through the Dock protocol in `@lune_99/pi-lune-extensions-core/dock`; `/dock` controls density, visibility and order. Idle state remains available in the shared Dock, and hiding the plugin keeps its snapshots current. Removing the host restores the independent row.
+With the optional **Lune Dock** host active, this independent row is replaced by a shared one-line dock. Press Down in an empty main editor, select a module with Left/Right, and press Enter to open its panel directly. Closing the panel returns to dock focus. The plugin publishes its own single-line `base`, `detail`, and `full` Components through the Dock protocol in `@lune_99/pi-lune-extensions-core/dock`; `/dock` controls density, visibility and order. Without a pending question, the module shows only while the shared Dock has focus, and hiding the plugin keeps its snapshots current. Removing the host restores the independent row.
 
-![The below-editor dock: 1 pending question, the next question and the /question hint](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-dock.png)
+![Lune Dock under the editor, with the item Ask and one pending request](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-ask-question/docs/question-dock.png)
 
 A question that just arrived surfaces immediately, while one you only deferred waits its turn. A request that arrives while a panel is open does not need `/question`: answering the current one hands the panel over to the next.
 
@@ -94,12 +96,11 @@ npm run typecheck
 npm run tui:demo                # real pi TUI, scripted model, one question
 LAQ_DEMO=two npm run tui:demo   # queue a second request to watch the handover
 LAQ_DEMO=multi npm run tui:demo # one request with three questions, to watch the tabs
-npm run docs:images             # regenerate docs/*.svg + docs/*.png (needs rsvg-convert)
 ```
 
-`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, and `typebox` are supplied by the Pi host at runtime, so the package declares them as `peerDependencies` with a `"*"` range and never bundles them. They are repeated in `devDependencies` so local typecheck and tests resolve the same modules Pi injects.
+`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, and `typebox` are supplied by the Pi host at runtime, so the package declares them as `peerDependencies` and never bundles them. They are repeated in `devDependencies` so local typecheck and tests resolve the same modules Pi injects.
 
-The Dock contribution comes from `@lune_99/pi-lune-extensions-core/dock`. Core is a required runtime dependency (`@lune_99/pi-lune-extensions-core@^0.2.1` from npm); no sibling checkout or local build is needed. The optional Dock host is separate: without a compatible host, the plugin keeps its independent status bar.
+The Dock contribution comes from `@lune_99/pi-lune-extensions-core/dock`. Core is a required runtime dependency, which npm installs with the package; no sibling checkout or local build is needed. The optional Dock host is separate: without a compatible host, the plugin keeps its independent status bar.
 
 ## License
 

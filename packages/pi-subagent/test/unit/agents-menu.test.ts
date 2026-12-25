@@ -69,6 +69,7 @@ async function setup(
         available?: string[];
         models?: Record<string, ModelMetadata>;
         mainModel?: string;
+        skills?: Array<{ name: string; description?: string }>;
     } = {},
 ) {
     const sandbox = await createSettingsSandbox({ prefix: "lune-agents-menu-" });
@@ -79,6 +80,7 @@ async function setup(
     const edits: Array<{ previous: string; edited: AgentDefinition }> = [];
     const panel = createSubagentPanel({
         catalog: () => undefined,
+        skills: () => options.skills ?? [],
         onEdit: (previous, edited) => edits.push({ previous, edited }),
     });
     const section = createDefinedSettingsSection(lease.settings, panel);
@@ -146,7 +148,15 @@ test("the Subagents section lists the auto settings and the Custom agents menu a
 
     assert.deepEqual(
         section.fields.map((field) => field.id),
-        ["allowedModels", "autoClassifier", "autoOnly", "tiers", "agents"],
+        [
+            "allowedModels",
+            "autoClassifier",
+            "autoOnly",
+            "unloadIdleAfter",
+            "maxRequests",
+            "tiers",
+            "agents",
+        ],
     );
     assert.equal(menu.label, "Custom agents");
     assert.equal(menu.editor, "menu");
@@ -214,7 +224,7 @@ test("a file that does not load is a disabled row with the problem as descriptio
     assert.ok(row!.disabled?.(ctx, "global"));
 });
 
-test("an agent's page lists Name, Description, Model, Thinking, Tools and Isolation", async (t) => {
+test("an agent's page lists Name, Description, Model, Thinking, Tools, Isolation, Skills and Request limit", async (t) => {
     const { write, open, page } = await setup(t);
 
     write("global", "reviewer.md", REVIEWER);
@@ -223,7 +233,7 @@ test("an agent's page lists Name, Description, Model, Thinking, Tools and Isolat
 
     assert.deepEqual(
         fields.map((field) => field.id),
-        ["name", "description", "model", "thinking", "tools", "isolation"],
+        ["name", "description", "model", "thinking", "tools", "isolation", "skills", "maxRequests"],
     );
     assert.equal(fields[2]!.inspect().value, "prov/big");
     assert.deepEqual(fields[4]!.inspect().value, ["read", "grep"]);
@@ -615,4 +625,55 @@ test("the agent summary says automatic thinking for auto with a classifier", asy
     assert.match(summary("auto")!, /automatic thinking/);
     assert.doesNotMatch(summary("auto")!, /main thinking/);
     assert.match(summary("plain")!, /main thinking/);
+});
+
+test("the skills field offers the session's skills and keeps a saved missing one as unavailable", async (t) => {
+    const { write, open, page, load } = await setup(t, {
+        skills: [{ name: "lint", description: "Lints." }],
+    });
+
+    write("global", "reviewer.md", agentFile("reviewer", "skills: [gone]\n"));
+
+    const field = byId(page(open("global").fields[0]!, "global"), "skills");
+    const choices = await load(field);
+
+    assert.deepEqual(field.inspect().value, ["gone"]);
+    assert.equal(field.choiceSource!.multiple, true);
+    assert.deepEqual(
+        choices.map((choice) => [choice.value, choice.badge]),
+        [
+            ["lint", undefined],
+            ["gone", "Unavailable"],
+        ],
+    );
+});
+
+test("the skills and request limit fields write their frontmatter and Ctrl+R removes it", async (t) => {
+    const { write, open, page, edits } = await setup(t);
+    const file = write("global", "reviewer.md", REVIEWER);
+    const fields = page(open("global").fields[0]!, "global");
+
+    await byId(fields, "skills").set(["lint", "docs"], "global");
+    await byId(fields, "maxRequests").set(7, "global");
+
+    const written = edits.at(-1)!.edited;
+
+    assert.deepEqual([written.skills, written.maxRequests], [["lint", "docs"], 7]);
+    assert.match(readFileSync(file, "utf8"), /^skills: \[lint, docs\]$/m);
+    assert.match(readFileSync(file, "utf8"), /^maxRequests: 7$/m);
+
+    await byId(fields, "skills").reset("global");
+    await byId(fields, "maxRequests").reset("global");
+
+    assert.equal(readFileSync(file, "utf8"), REVIEWER);
+});
+
+test("a request limit below 1 is refused and leaves the file alone", async (t) => {
+    const { write, open, page } = await setup(t);
+    const file = write("global", "reviewer.md", REVIEWER);
+    const fields = page(open("global").fields[0]!, "global");
+
+    await assert.rejects(byId(fields, "maxRequests").set(0, "global"), /maxRequests/);
+
+    assert.equal(readFileSync(file, "utf8"), REVIEWER);
 });

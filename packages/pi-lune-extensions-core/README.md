@@ -2,13 +2,21 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-lune-extensions-core.svg)](https://www.npmjs.com/package/@lune_99/pi-lune-extensions-core) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-lune-extensions-core.svg)](https://www.npmjs.com/package/@lune_99/pi-lune-extensions-core) [![license](https://img.shields.io/npm/l/@lune_99/pi-lune-extensions-core.svg)](LICENSE)
 
-Shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions:
+**The one behind the scenes: it keeps the settings drawer, passes the messages on, and finds your earlier sessions.**
+
+![Typing @ in the editor offers sessions of Pi, Claude Code and Codex beside the files of the project](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/mentions.png)
+
+You rarely notice Core, and that is its job. For users it adds the `/lune-core-settings` panel and `@` session mentions. For authors it is a set of shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions:
 
 - **Settings** — typed options stored as JSON files, with defaults, a global and a
   per-project level, and upgrades when your options change shape.
 - **Settings Panel** — an optional terminal screen (`/lune-core-settings`) where users edit
   those options.
 - **Dock** — a one-line status area that several extensions can share.
+- **Message delivery** — tells the agent what happened outside its run, such as the end of a
+  background job, exactly once and also after an interruption.
+- **Theme** — makes your messages, tool rows and panels look like
+  [Pi Core Theme](https://www.npmjs.com/package/@lune_99/pi-core-theme) while the user has it on.
 - **Resource cleanup** — `scopedExtension` and `ResourceScope` undo whatever your extension
   set up when Pi shuts the session down.
 
@@ -206,38 +214,62 @@ See [Dock](docs/dock.md).
 
 ## Mentions
 
-Core's Pi entry adds local Pi, Codex and Claude Code sessions to the same `@` completion list.
+Core's Pi entry adds local Pi, Codex, Claude Code and Antigravity sessions to the same `@`
+completion list.
 
 The list after `@` starts with up to three local sessions from every project, newest first.
-Each row shows its source (`[pi]`, `[codex]` or `[claude]`), age, project and title.
+Each row shows its source (`[pi]`, `[codex]`, `[claude]` or `[agy]`), age, project and title, then
+`›` and your newest request in that session. A session without a name is titled by your first
+request. Both show your own words: attached images, reference copies, expanded skills and tagged
+blocks are left out, and other absolute paths are cut to their last part. A short newest request
+such as `commit to dev` gives way to the newest longer one.
 Type after `@` to filter by source, title, project or id. Files whose name contains what you typed come before
 the sessions, so Tab still picks the file you typed. File matches are Pi's own.
 
-Type `@@` to list only sessions from all three tools together. It searches by source, title, project, id and
-the text of its messages, and shows up to 50 matches.
+Type `@@` to list only sessions from all four tools together, newest first. Type keywords after
+it to search the source, title, project and message text of every session; up to
+50 matches show, best first (BM25). Separate keywords with spaces. The list holds the sessions
+with every keyword; when there are none, it holds those with the most, if that is at least half.
+A keyword also matches the longer words it starts, so the list narrows as you type. When a keyword
+is only in the messages, the row shows that place instead of your newest request. A keyword
+that starts a session id puts that session first. Sessions with the keywords in their title,
+project or source come before sessions with them only in their messages, so `@@codex` lists
+Codex sessions first. A camel-case word is also found by its parts, and Chinese and Japanese
+text is matched by pairs of characters. A space continues the keywords while the list is open;
+after the list closes, Tab opens it again. A later word with a `/`, a quote or another `@` is
+not a keyword, so it completes as usual.
 
 ```text
 继续这个 @@recap
-→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么
-  [claude]  6d  lune-recap       如果我把recap的焦点检测去掉会怎么样？
+→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么 › 把空闲时间改成可以在设置里配置
+  [claude]  6d  lune-dock        Dock item order › …move the recap item behind the shell item
 ```
 
-Picking a row inserts `@session:<id>` for Pi, `@codex:<id>` for Codex or `@claude:<id>` for
-Claude Code. The prefixes identify references; both completion lists combine all three sources.
-Codex reads `<CODEX_HOME>/sessions/` (default `~/.codex/sessions/`) and Claude Code reads
-`<CLAUDE_CONFIG_DIR>/projects/` (default `~/.claude/projects/`). Codex archived sessions and
-both tools' subagent sessions are excluded. Codex titles come from its optional
-`session_index.jsonl`; Claude Code uses its custom or generated session title.
+Picking a row inserts `@session:<id>` for Pi, `@codex:<id>` for Codex, `@claude:<id>` for
+Claude Code or `@agy:<id>` for Antigravity. The prefixes identify references; both completion
+lists combine all four sources. Codex reads `<CODEX_HOME>/sessions/` (default
+`~/.codex/sessions/`) and Claude Code reads `<CLAUDE_CONFIG_DIR>/projects/` (default
+`~/.claude/projects/`). Antigravity reads the CLI's `~/.gemini/antigravity-cli/` and the
+IDE's `~/.gemini/antigravity/`. Each folder lists its conversations in
+`conversation_summaries.db` and keeps each transcript in
+`brain/<id>/.system_generated/logs/transcript_full.jsonl`. A listed conversation without a
+transcript in the same folder is skipped; this also skips the CLI conversations that the IDE's
+list repeats. Codex archived sessions and the subagent sessions of all three
+tools are excluded. Codex titles come from its optional `session_index.jsonl`; Claude Code uses
+its custom or generated session title. Antigravity takes the title and the project (the first
+local workspace) from its conversation list.
 
 When you send the prompt, Core saves an exact JSONL copy in the system temporary directory.
 Pi rebuilds its active branch with `SessionManager.inMemory()` and `buildSessionProjection()`,
 including compaction and context edits. Codex applies compaction replacement history and turn
 rollbacks; Claude Code follows the active parent chain and reconnects messages preserved by
-compaction. The filtered copy keeps your prompts, assistant text and readable compaction
+compaction. Antigravity drops the steps that a rewind replaced and keeps the last compaction
+summary with the messages after it. The filtered copy keeps your prompts, assistant text and readable compaction
 summaries. Thinking, images, tool calls and output, system context and encrypted compaction
 payloads are left out. The result is written to
-`<os.tmpdir()>/pi-lune-session-refs/<source>.<session id>.<snapshot hash>.md` (at most 40 KB), and the token
-becomes an `@` reference to that file, so the agent reads it only when it needs it.
+`<os.tmpdir()>/pi-lune-session-refs/<source>.<session id>.<snapshot hash>.md` (at most 40 KB).
+Core replaces the token with the file’s absolute path, quoting paths that contain whitespace.
+The agent reads the file only when it needs the earlier conversation.
 The Markdown links to the complete `<source>.<session id>.<snapshot hash>.jsonl` copy in the same
 directory for details it leaves out; it does not expose the original session file path.
 Copies remain available across Pi restarts until the operating system reclaims them; cleanup
@@ -250,26 +282,31 @@ Core leaves both the original session file and the complete JSONL copy unchanged
 when Pi upgrades an older session format in memory. If an id matches no session or more than one, the
 prompt is not sent and your text returns to the editor.
 
-Core loads all three sources into its `SessionCatalog` when a session starts. It keeps what it
-read from each session file in `<agentDir>/lune-cache/session-index.json`, written owner-only
-because it holds the message text, and reads a file again only when its inode, size or
-modification time changed. Because every load reads the whole index and every change rewrites
-it, the index holds at most 4 MB by default: session files are taken newest first by
-modification time until the next one does not fit. Older sessions are neither read nor listed,
-and a typed reference to one is not found. Open `/lune-core-settings`, then **Core › Mention**,
-to configure **Session cache size** (1 to 64 MB) and **Session text limit** (a positive integer,
-defaulting to 8,000 characters). The text limit applies separately to each session's first
-message and searchable message text, so `@@` searches only those retained characters. Both
-settings are global and apply at the next load of the list; other running Pi processes read
-them again when their next session starts. Changing the text limit rebuilds the cached text,
-so increasing it makes more text searchable. Otherwise Pi sessions get the same fields as
-Pi's `SessionManager.listAll()`. A new index or a changed text limit reads every file that
-fits; with large session stores it can take a few seconds.
-An unreadable index is reported and rebuilt from the session files. Lookups use the list and
-reload it in the background when it is older than one minute, so a new session can take up to
-a minute to appear. A plain `@` never waits for the list. `@@` lists only sessions, so it waits
-for the first load, and your next keystroke ends that wait. Searching reuses the existing
-lower-case text cache.
+Core loads all four sources into its `SessionCatalog` when a session starts. It stores what it
+read from each session file in the SQLite database `<agentDir>/lune-cache/session-index.db`, which
+all Pi processes share, and reads a file again only when its inode, size or modification time
+changed. The database and its log files are owner-only, because they hold the message text. Only
+the list is held in memory; `@@` searches the database. The first start reads every session file,
+which can take several seconds with large session stores.
+
+The searchable text is the whole conversation, including what a compaction later replaced with a
+summary, but no tool output. The database mirrors the session files, so it grows only with them: a
+changed session replaces its entry, and a deleted session file takes its entry along. Its size is
+bounded as well: `@@` searches the message text of the newest sessions, up to 256 MB in total by
+default, and the database takes about 1.5 times as much disk space. Older sessions stay listed and
+are found by title, project and source; only their message text is left out. Open
+`/lune-core-settings`, then **Core › Mention**, to change **Session cache size** (1 to 4096 MB). It
+is global and applies at the next load of the list; other running Pi processes read it when their
+next session starts.
+
+A damaged database is reported and rebuilt from the session files, and it can be deleted at any
+time while Pi is not running. If it cannot be written, that is reported and the list still works,
+but each Pi process then reads every session file. The database needs `node:sqlite`, so the session
+lists work when Pi runs on Node.js, and not in a Pi build that lacks this module.
+
+Lookups use the list and reload it in the background when it is older than one minute, so a new
+session can take up to a minute to appear. A plain `@` never waits for the list. `@@` lists only
+sessions, so it waits for the first load, and your next keystroke ends that wait.
 Unchanged reference snapshots reuse `TranscriptCache`. A typed reference that is not in the
 list makes Core reload it before sending the prompt. Invalid or unsupported Codex and Claude
 Code files are silently excluded, and failed parses are cached until their files change.
@@ -285,9 +322,8 @@ The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
 `defineSettingsPanel`, `registerSettingsPanel`, `ResourceScope`, `scopedExtension` and
 `createDockContribution`, plus their central types. Importing the root or `/panel` does not
 load terminal renderers or the Pi SDK. TypeBox is the required runtime peer; Pi packages are
-optional peers needed by the capabilities you use (supported ranges: pi-ai `^1.0.4`,
-pi-coding-agent `^1.0.4`, pi-tui `^1.0.0`, typebox `^1.3.27`). The default file backend loads
-Pi's path API when settings are first acquired.
+optional peers needed by the capabilities you use. Core supports Pi **1.11.0 or newer**. The
+default file backend loads Pi's path API when settings are first acquired.
 
 | Entry        | Purpose                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------- |
@@ -295,6 +331,8 @@ Pi's path API when settings are first acquired.
 | `/panel`     | Panel definitions, registrations, choice/preview types and `modelChoices`               |
 | `/panel/tui` | `openSettingsPanel` and its terminal renderer                                           |
 | `/dock`      | `createDockContribution`, Dock snapshot types and `LUNE_DOCK_PROTOCOL_VERSION`          |
+| `/delivery`  | `MessageDelivery` for messages to the agent, and `StartGate` for starting runs          |
+| `/theme`     | `ThemedCard`, tool presenters and colors for looking like Pi Core Theme                 |
 | `/resources` | `ResourceScope`, `scopedExtension` and the disposable contract                          |
 | `/testing`   | `createSettingsSandbox` for tests; never import it from production code                 |
 
@@ -304,12 +342,15 @@ Guides:
 - [Settings and persistence](docs/settings.md)
 - [Panels, choices and previews](docs/panel.md)
 - [Dock contributions and hosts](docs/dock.md)
+- [Message delivery](docs/delivery.md)
+- [The look of the Lune theme](docs/theme.md)
 - [Custom backend and explicit acquisition](docs/custom-backend.md)
 - [Host compatibility, ownership and migration](docs/public-api-design.md)
 - [Changelog](CHANGELOG.md)
 
 Advanced entries: `/settings/advanced` (manual acquisition), `/settings/backend`
-(custom storage), `/panel/host` and `/dock/host` (custom hosts). Internal files are not public import paths.
+(custom storage), `/panel/host` and `/dock/host` (custom hosts), and `/theme/host` (a theme of your
+own). Internal files are not public import paths.
 
 ## Development
 
@@ -334,13 +375,14 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/settings/`                             | Definitions, session binding, leased views, per-namespace file storage and migrations    |
 | `src/panel/`                                | Panel declarations, binding projection, choices and terminal rendering                   |
 | `src/dock/`                                 | Dock contributions, UI-scoped registry and protocol checks                               |
+| `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
+| `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |
 | `extension.ts`, `src/extension.ts`          | Native Pi entry, the shared settings command and Core's Settings/Panel ownership         |
 | `test/harness/`                             | Isolated Settings fixtures and temporary storage                                         |
-| `.github/workflows/ci.yml`                  | CI: `npm ci`, typecheck, tests and a package dry run                                     |
 | `test/tui/`                                 | The offline interactive demo and its mock provider                                       |
 
 Keep business workflows in their own extensions. Use intentional package exports rather
@@ -350,18 +392,12 @@ Before changing ownership or shared protocols, review the
 
 ### Format and validate
 
-After changing TypeScript or TSX, run the required formatter, then the checks:
+Run `npm run format` and `npm run lint` at the repository root, then the checks of this package here:
 
 ```sh
-bash .scripts/format-ts.sh
 npm run typecheck
 npm test
 ```
-
-The formatter currently uses `/opt/homebrew/bin/node` and
-`$HOME/.config/editor-format/format.mjs`. These are local tooling prerequisites, not npm
-package dependencies. If either is missing, report the formatter check as blocked; do not
-silently skip it or alter the script to make validation pass.
 
 `npm test` performs a fresh build through `pretest`. `npm run typecheck` checks both source
 and tests; `npm run build` produces JavaScript and declarations in `dist`. The build clears

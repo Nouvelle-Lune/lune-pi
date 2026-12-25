@@ -40,6 +40,8 @@ const environmentVariables = (root: string) => ({
     PI_CODING_AGENT_DIR: join(root, "agent"),
     CODEX_HOME: join(root, "codex"),
     CLAUDE_CONFIG_DIR: join(root, "claude"),
+    HOME: join(root, "home"),
+    USERPROFILE: join(root, "home"),
     TMPDIR: join(root, "tmp"),
     TMP: join(root, "tmp"),
     TEMP: join(root, "tmp"),
@@ -167,11 +169,11 @@ for (const { scenario, lateFailure } of scenarioCases) {
         assert.equal(output.mention?.action, "transform");
         const text = output.mention?.text;
         assert.ok(text, `a mention must still complete:\n${actual.stdout}`);
-        const expectedPrefix = `@${join(
+        const expectedPrefix = join(
             environment.tempDir,
             "pi-lune-session-refs",
             `pi.${TARGET_ID}.`,
-        )}`;
+        );
         assert.ok(text.startsWith(expectedPrefix), text);
         assert.ok(text.endsWith(".md"), text);
         assert.deepEqual(output.mention?.images, []);

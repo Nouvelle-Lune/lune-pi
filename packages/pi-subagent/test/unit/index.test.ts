@@ -9,7 +9,7 @@ import { createSettingsSandbox } from "@lune_99/pi-lune-extensions-core/testing"
 
 import extension from "../../src/index.ts";
 import { projectDefinitionsDir } from "../../src/paths.ts";
-import { RUN_NOTIFICATION_TYPE } from "../../src/notify/notifier.ts";
+import { RUN_NOTIFICATION_TYPE } from "../../src/notify/run-notification.ts";
 import { subagentSettings } from "../../src/settings/schema.ts";
 import { SUBAGENT_TOOL_NAMES } from "../../src/tools/subagent-tools.ts";
 import { fakeCtx, fakePi, tempAgentDir, toolInfo, writeDefinition } from "./support.ts";
@@ -57,7 +57,7 @@ test("loading registers the agents command, the notification renderer and the li
     assert.equal(pi.tools.size, 0);
 });
 
-test("session_start registers the four tools with the loaded definitions in the agent enum", async (t) => {
+test("session_start registers the five tools with the loaded definitions in the agent enum", async (t) => {
     const { agentDir, pi, fire } = load(t);
     const { ctx } = fakeCtx();
 
@@ -167,6 +167,19 @@ test("session_shutdown drops the roster until the next session_start", async (t)
     await fire("session_shutdown", {}, ctx);
 
     assert.deepEqual(await beforeAgentStart(ctx), {});
+});
+
+test("session_start creates the report delivery, and session_shutdown removes it", async (t) => {
+    const { pi, fire } = load(t);
+    const { ctx } = fakeCtx();
+    const listeners = () => pi.handlers.get("turn_end")?.length ?? 0;
+
+    assert.equal(listeners(), 0, "no session yet");
+    await fire("session_start", {}, ctx);
+    assert.equal(listeners(), 1);
+
+    await fire("session_shutdown", {}, ctx);
+    assert.equal(listeners(), 0);
 });
 
 test("tree events and shutdown before any session_start do nothing and do not throw", async (t) => {

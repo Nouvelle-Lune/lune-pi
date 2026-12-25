@@ -1,31 +1,52 @@
-# Preview assets
+# How the pictures are made
 
-The previews are native screenshots and a window recording of Pi running all seven monorepo plugins in Ghostty. The model replies use Pi's official offline faux provider. File edits, shell processes, tool rendering, panels, keyboard input, Recap and compaction execute through their normal runtime paths.
+Every picture and animation in the READMEs shows a real Pi session. Pi 1.11.0 runs with the nine packages of this repository and with Lune Memory. It edits real files, starts real processes and draws its own interface. Two things are staged:
 
-## Regenerate
+- **The project.** `tidewatch`, a small tide table for a harbor, is invented, and so are its files, its names and the earlier sessions in the `@` list.
+- **The model.** A server on the same computer plays the model and sends prepared replies, so the pictures can be taken again. No model provider is called. Times, speeds and costs in the pictures come from this server and are not measurements.
 
-Requires macOS 15 or later, Ghostty in `/Applications`, Swift command-line tools, Python 3, Pi, and macOS screen-recording permission for the launching app. Pi's `fd` helper must be installed; the script includes the existing agent's `bin` directory in its own `PATH`.
+## From the session to the picture
 
-From a prepared checkout with the repository-level `capture-readme-previews` skill available, stage all previews under `.scratch/`:
+The pictures are not screenshots of a terminal application. The last set was made without one, because Ghostty was not installed on the computer:
 
-```bash
-npm run build
-node .pi/skills/capture-readme-previews/scripts/capture-readme-previews.mjs \
-  --output .scratch/readme-previews/review
-```
+1. **Record.** Pi runs in a real pseudo-terminal with a fixed size, from 100 to 110 columns. A script types, clicks and presses keys. Everything Pi writes to the terminal is recorded, with the time.
+2. **Replay.** [xterm.js](https://xtermjs.org) 6 draws the recorded output in a headless Chrome, with Menlo, and FiraCode Nerd Font Mono for the icons.
+3. **Take the picture.** Chrome saves the screen at a chosen moment. An animation is a series of these pictures, 12 for each second, at the original speed. The last picture stays for some seconds longer.
 
-The command opens dedicated Ghostty windows, records the full walkthrough as `walkthrough.mp4`, extracts the question interaction as `walkthrough.gif`, and takes PNG screenshots of the workspace and plugin panels. Each palette gets a fresh Pi process, so its startup palette and terminal background are captured together. Inspect the staged output before writing it to `docs/previews`; that explicit output also updates the corresponding package README images. `capture.json` records the capture method, terminal geometry, package versions and source entry hashes.
+Nobody edits the content of a picture. Some pictures are cropped to whole rows of the terminal, and the colors are reduced to 256. Another terminal can draw letters, line spacing and symbols a little differently.
 
-The terminal profile uses Menlo at 12 points and requests 128 columns by 44 rows. The actual dimensions depend on the display and are recorded in the manifest. The script uses temporary agent settings and a sample project; raw PTY output, an asciicast input/output trace and lifecycle events remain under `.scratch/real-demo/` for diagnosis. It does not use the user's credentials or make model API requests.
+Pi runs with an environment of its own, without API keys, and with separate settings, sessions and memory in a temporary home. All packages keep their defaults, with these exceptions:
 
-The skill's bundled `terminal.py` runs Pi in a PTY attached to the real Ghostty terminal and accepts replayed keyboard input over a local socket. A headless terminal reads that output only to check which panel is open. Screenshots come from macOS `screencapture`; ScreenCaptureKit records the selected Ghostty window, and AVFoundation/ImageIO extract the GIF from that video.
+- Core Theme is on, with **Palette background** and the palette in the picture.
+- Pi's own search tools `grep`, `find` and `ls` are on.
+- The Compaction pictures have the review of tool history on.
+- The Subagent pictures have three model tiers set.
+- The pictures of the Dock styles each have their style set.
 
-Use a separate output directory while editing a scenario:
+## The pictures
 
-```bash
-node .pi/skills/capture-readme-previews/scripts/capture-readme-previews.mjs \
-  --suite repository --output .scratch/preview-review
-node .pi/skills/capture-readme-previews/scripts/capture-readme-previews.mjs \
-  --suite repository --workspace-only --palette pi-core-aurora \
-  --output .scratch/aurora-review
-```
+| File                                                         | What it shows                                                                     |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `walkthrough.gif`                                            | One turn from the question to the answer, and an edit that opens to its diff      |
+| `ask-question.gif`                                           | A question panel: previews, close and open again, two answers, the change         |
+| `move-to-background.gif`                                     | `Cmd+B` moves a running command to the background, and its result comes back      |
+| `goal-rail.png`                                              | A goal that waits for a wakeup and is met                                         |
+| `goal-dock.png`                                              | The Dock while the goal waits                                                     |
+| `goal-panel.png`, `goal-panel-met.png`                       | The Goal panel while the goal waits, and after it was met                         |
+| `mentions.png`, `mentions-search.png`                        | The lists after `@` and after `@@midnight`                                        |
+| `context.png`                                                | The `/context` browser                                                            |
+| [Core Theme](../../packages/pi-core-theme/docs/)             | `theme-overview.png`, `theme-diff.png`, `theme-settings.png` and the ten palettes |
+| [Dock](../../packages/pi-dock/docs/)                         | `dock-overview.png` and one picture for each of the five styles                   |
+| [Ask Question](../../packages/pi-ask-question/docs/)         | `question-panel.png`, `question-dock.png`, `question-answer-row.png`              |
+| [Shell Inspector](../../packages/pi-shell-inspector/assets/) | `preview.png`                                                                     |
+| [Subagent](../../packages/pi-subagent/docs/)                 | `subagent-overview.png`, `subagent-inspector.png`, `subagent-auto-tiers.png`      |
+| [Compaction](../../packages/pi-compaction/docs/)             | `compaction-settings.png`, `compaction-review.png`                                |
+| [Recap](../../packages/pi-recap/docs/)                       | `recap-widget.png`, `recap-settings.png`                                          |
+
+A picture that belongs to one package lies in that package, and the root README uses it from there. Some of these folders are part of the npm package, so keep their pictures small. Pictures that more than one README needs, and those of Goal and Core, lie here.
+
+## Make them again
+
+The scripts are local tools and are not part of the repository. The last set was made with `.scratch/readme-capture/`, a folder that Git ignores: `scenes.mjs` records a scene, `render.mjs` and `gif.mjs` draw it, and `place.py` crops, compresses and places the results. Without these scripts, follow the three steps above.
+
+Look at every new picture at full size before you use it. Reject a picture with cut text, an error, a warning, a half-drawn animation, or a real name, path or session.

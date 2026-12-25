@@ -8,6 +8,7 @@ import {
     type Component,
 } from "@earendil-works/pi-tui";
 import { palettes, type PaletteDefinition } from "./palettes/index.ts";
+import { indexLabel, inkText, keyLabel } from "./ui/style.ts";
 
 type MoonKey = "w" | "i" | "p" | "b" | "d";
 type MoonColors = Readonly<Record<MoonKey, Color>>;
@@ -151,18 +152,15 @@ export function createLuneHeader(
         render(width) {
             const inner = width - indent;
             if (inner < 1) return [];
-            // Read per render: Pi may hand over a live theme that a palette switch changes.
-            const moon = moonPalette(theme);
-            const light = theme.appearance === "light";
-            const keyColor = light ? moon.b : moon.p;
-            const taglineColor = light ? moon.d : moon.i;
+            // Blue belongs to the crescent: keys are plain body text, without a background,
+            // and the tagline stays quiet.
             const hint = (key: string, action: string) =>
-                key ? `${theme.style(key, { fg: keyColor })} ${theme.fg("muted", action)}` : "";
+                key ? `${keyLabel(theme, key)} ${theme.fg("muted", action)}` : "";
 
             // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
             const identity = [
-                `${theme.bold(theme.fg("text", "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
-                theme.style("Light tools. Deeper work.", { fg: taglineColor }),
+                `${theme.bold(inkText(theme, "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
+                theme.fg("muted", "Light tools. Deeper work."),
             ];
             const hintGroups = [
                 [
@@ -220,7 +218,7 @@ export function createLuneHeader(
                     hint("!!", "shell, not in context"),
                     hint("drop files", "attach"),
                 ].filter(Boolean);
-                lines.push("", dim("Shortcuts"), ...columns(shortcuts, inner, 3));
+                lines.push("", indexLabel(theme, ["Shortcuts"]), ...columns(shortcuts, inner, 3));
             }
 
             const pad = " ".repeat(indent);

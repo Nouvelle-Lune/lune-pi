@@ -1,6 +1,6 @@
 import { date, jsonl, object, sessionId, string, textContent, type JsonObject } from "./jsonl.ts";
-import type { ConversationMessage, ExternalSession } from "./session.ts";
-import { cleanBody, cleanLine } from "./text.ts";
+import { spoken, type ConversationMessage, type ExternalSession } from "./session.ts";
+import { cleanBody } from "./text.ts";
 
 interface HistoryNode {
     message: ConversationMessage;
@@ -25,8 +25,10 @@ export function parseCodexSession(content: string, path: string): ExternalSessio
     const created = date(meta.timestamp, "session_meta.timestamp");
     let modified = created;
     let history: HistoryNode | null = null;
+    /** Like `history`, but a compaction does not cut it short. */
+    let said: HistoryNode | null = null;
     // Persistent heads let rollback restore history across a compaction without copying every turn.
-    const turns: (HistoryNode | null)[] = [];
+    const turns: { history: HistoryNode | null; said: HistoryNode | null }[] = [];
     let inTurn = false;
     let turnHasUser = false;
     let leafId: string | null = null;
@@ -44,10 +46,11 @@ export function parseCodexSession(content: string, path: string): ExternalSessio
             const message = responseMessage(item);
             if (message) {
                 if (message.role === "user") {
-                    if (!inTurn || !turnHasUser) turns.push(history);
+                    if (!inTurn || !turnHasUser) turns.push({ history, said });
                     turnHasUser = true;
                 }
                 append(message);
+                said = { message, previous: said };
                 leafId = typeof item.id === "string" ? item.id : null;
             }
         } else if (record.type === "compacted") {
@@ -58,16 +61,33 @@ export function parseCodexSession(content: string, path: string): ExternalSessio
             const summary = string(compacted.message, "compacted.message");
             const checkpointOnly = turns.length === 0;
             let hasSummary = false;
+            // Replacement messages repeat what was said, except those a fork took from its parent.
+            // Those are older than anything said here, so they go in front of it.
+            const saidHere = historyMessages(said);
+            const saidTexts = new Set(saidHere.map((message) => message.text));
+            said = null;
+            const keep = (message: ConversationMessage) => {
+                const isNew =
+                    message.role === "summary"
+                        ? saidHere.length === 0
+                        : !saidTexts.has(message.text);
+                if (isNew) said = { message, previous: said };
+            };
             history = null;
             for (const raw of compacted.replacement_history) {
                 const message = responseMessage(object(raw), summary);
                 if (!message) continue;
-                if (checkpointOnly && message.role === "user") turns.push(history);
+                if (checkpointOnly && message.role === "user") turns.push({ history, said });
                 if (message.role === "summary") hasSummary = true;
                 append(message);
+                keep(message);
             }
-            if (summary.trim() && !hasSummary)
-                append({ role: "summary", text: cleanBody(summary) });
+            if (summary.trim() && !hasSummary) {
+                const message: ConversationMessage = { role: "summary", text: cleanBody(summary) };
+                append(message);
+                keep(message);
+            }
+            for (const message of saidHere) said = { message, previous: said };
             leafId = null;
         } else if (record.type === "event_msg") {
             const event = object(record.payload);
@@ -82,18 +102,15 @@ export function parseCodexSession(content: string, path: string): ExternalSessio
                     throw new Error("Invalid Codex rollback num_turns");
                 }
                 for (let index = 0; index < count && turns.length > 0; index++) {
-                    history = turns.pop()!;
+                    ({ history, said } = turns.pop()!);
                 }
                 inTurn = false;
                 leafId = null;
             }
         }
     }
-    const messages: ConversationMessage[] = [];
-    for (let node: HistoryNode | null = history; node; node = node.previous) {
-        messages.push(node.message);
-    }
-    messages.reverse();
+    const messages = historyMessages(history);
+    const { text, counts } = spoken(historyMessages(said));
     return {
         session: {
             source: "codex",
@@ -102,15 +119,19 @@ export function parseCodexSession(content: string, path: string): ExternalSessio
             cwd,
             created,
             modified,
-            messageCount: messages.filter((message) => message.role !== "summary").length,
-            firstMessage: cleanLine(
-                messages.find((message) => message.role === "user")?.text ?? "",
-            ),
-            allMessagesText: messages.map((message) => message.text).join("\n"),
+            name: undefined,
+            ...counts,
         },
+        text,
         messages,
         leafId,
     };
+}
+
+function historyMessages(last: HistoryNode | null): ConversationMessage[] {
+    const messages: ConversationMessage[] = [];
+    for (let node = last; node; node = node.previous) messages.push(node.message);
+    return messages.reverse();
 }
 
 function responseMessage(item: JsonObject, summary?: string): ConversationMessage | undefined {

@@ -13,6 +13,7 @@ import {
 import { createThemeExtension } from "../src/extension.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { themeRegistrations } from "./harness/pi.ts";
 
 const luneTheme = createThemeExtension({ piVersion: VERSION, keyText });
 
@@ -46,6 +47,7 @@ async function runtimeFixture(t: TestContext, mode: ExtensionContext["mode"] = "
             return () => listeners.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const emit = async (name: string, current = ctx) => {
         for (const handler of [...(handlers.get(name) ?? [])])
@@ -88,12 +90,12 @@ test("Core theme starts off and committed panel edits install and restore the he
     await assert.rejects(runtime.readRawScope("global"), { code: "ENOENT" });
     await field.set(true, "global");
     assert.equal(typeof runtime.calls[0], "function");
-    assert.deepEqual(await runtime.readScope("global"), { enabled: true });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: true });
     await runtime.section().reload();
     assert.equal(runtime.calls.length, 1);
     await field.set(false, "global");
     assert.deepEqual(runtime.calls.slice(1), [undefined]);
-    assert.deepEqual(await runtime.readScope("global"), { enabled: false });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: false });
 });
 
 test("persisted project overrides and reload control the effective Core theme", async (t) => {
@@ -114,6 +116,38 @@ test("persisted project overrides and reload control the effective Core theme", 
     await runtime.section().reload();
     assert.deepEqual(runtime.calls.slice(1), [undefined]);
 });
+
+for (const { stored, mode } of [
+    { stored: "compact", mode: "narrative" },
+    { stored: "on", mode: "on" },
+]) {
+    test(`a version 1 stored ${stored} tool display loads as ${mode} and is written back upgraded`, async (t) => {
+        const runtime = await runtimeFixture(t);
+        await runtime.writeScope("global", { mode: stored, palette: "pi-core-nebula" });
+        await runtime.writeScope("project", { mode: stored, fullscreenMouse: false });
+        await runtime.emit("session_start");
+        const inspect = (path: string) =>
+            runtime
+                .section()
+                .fields.find((field) => field.id === path)!
+                .inspect();
+
+        const actual = {
+            mode: inspect("mode"),
+            palette: inspect("palette").value,
+            fullscreenMouse: inspect("fullscreenMouse").value,
+            global: await runtime.readScope("global"),
+            project: await runtime.readScope("project"),
+        };
+
+        assert.equal(actual.mode.value, mode);
+        assert.equal(actual.mode.source, "project");
+        assert.equal(actual.palette, "pi-core-nebula");
+        assert.equal(actual.fullscreenMouse, false);
+        assert.deepEqual(actual.global, { $version: 2, mode, palette: "pi-core-nebula" });
+        assert.deepEqual(actual.project, { $version: 2, mode, fullscreenMouse: false });
+    });
+}
 
 test("Core theme restores the previous session and releases all hooks on shutdown", async (t) => {
     // Session replacement must retire the old field and project appearance together.
@@ -168,6 +202,6 @@ test("a failed header installation reports a committed Settings notification err
         return true;
     });
     assert.equal(field.inspect().value, true);
-    assert.deepEqual(await runtime.readScope("global"), { enabled: true });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: true });
     assert.deepEqual(runtime.calls, []);
 });

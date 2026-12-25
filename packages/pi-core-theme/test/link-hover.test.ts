@@ -6,6 +6,10 @@ import {
     hyperlink,
     setCapabilities,
     stripTerminalSequences,
+    type Terminal,
+    Text,
+    TuiAltScreen,
+    TuiMainScreen,
     wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { patchMethod } from "../src/ui/hover.ts";
@@ -291,6 +295,73 @@ function fakeTui(screen: string[] = ["no link", `abc ${hyperlink("text", URL_A)}
 const move = (x: number, y: number, code = 35) => `\x1b[<${code};${x};${y}M`;
 const frameUnderlined = (tui: { applyLineResets: (l: string[]) => string[] }, screen: string[]) =>
     underlined(tui.applyLineResets([...screen]).join(""));
+
+function captureTerminal() {
+    let input: (data: string) => void;
+    let output = "";
+    const terminal: Terminal = {
+        columns: 40,
+        rows: 8,
+        kittyProtocolActive: false,
+        start(handler) {
+            input = handler;
+        },
+        write(data) {
+            output += data;
+        },
+        stop() {},
+        drainInput: async () => {},
+        moveBy() {},
+        hideCursor() {},
+        showCursor() {},
+        clearLine() {},
+        clearFromCursor() {},
+        clearScreen() {},
+        setTitle() {},
+        setProgress() {},
+        setProgramStatus() {},
+    };
+    return { terminal, send: (data: string) => input(data), output: () => output };
+}
+
+test("regular mode keeps the link clickable and drops its underline until the theme is removed", (t) => {
+    hyperlinks(t);
+    const { terminal, output } = captureTerminal();
+    const tui = new TuiMainScreen(terminal);
+    tui.addChild(new Text(hyperlink(styled, URL_A), 0, 0));
+    const stop = installLinkHover(tui, () => tui.requestRender());
+    t.after(stop);
+
+    tui.renderNow();
+    const linked = cells(output()).filter((cell) => cell.href === URL_A);
+    assert.equal(linked.map((cell) => cell.char).join(""), "text");
+    assert.equal(underlined(output()), "");
+
+    stop();
+    tui.renderNow(true);
+    assert.equal(underlined(output()), "text");
+});
+
+test("fullscreen mode underlines the link only while the pointer is over it", (t) => {
+    hyperlinks(t);
+    const { terminal, send } = captureTerminal();
+    const tui = new TuiAltScreen(terminal);
+    tui.addChild(new Text(hyperlink(styled, URL_A), 0, 0));
+    t.after(installLinkHover(tui, () => tui.requestRender()));
+    tui.start();
+    t.after(() => tui.stop());
+
+    tui.renderNow();
+    const row = tui.getScreenLines().findIndex((line) => line.includes("text"));
+    assert.ok(row >= 0);
+    assert.equal(underlined(tui.getScreenLines()[row]!), "");
+    send(move(1, row + 1));
+    tui.renderNow();
+    assert.equal(underlined(tui.getScreenLines()[row]!), "text");
+    send(move(6, row + 1));
+    tui.renderNow();
+    assert.equal(underlined(tui.getScreenLines()[row]!), "");
+});
 
 test("installLinkHover decorates lines before the original and passes its result through", (t) => {
     hyperlinks(t);

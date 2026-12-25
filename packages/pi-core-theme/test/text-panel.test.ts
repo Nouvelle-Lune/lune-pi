@@ -5,6 +5,8 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { TextPanel, type TextPanelItem } from "../src/ui/text-panel.ts";
+import { createPalette } from "../src/palette.ts";
+import { inkText, paintRow, surface } from "../src/ui/style.ts";
 
 function fixture(items: TextPanelItem[], copy = async (_text: string) => {}) {
     initTheme("dark");
@@ -254,4 +256,96 @@ test("copy failures are reported without closing the selected category or claimi
     ]);
     assert.equal(runtime.closed(), false);
     assert.match(runtime.render().join("\n"), /content/);
+});
+
+const footer = (lines: string[]) => lines.at(-2)!;
+
+test("a single output footer shows text key caps with muted actions and separates outer frame from inner dividers", () => {
+    const runtime = fixture([{ label: "Output", content: numbered(5) }]);
+    const theme = getThemeByName("dark")!;
+    const raw = runtime.panel.render(120);
+    const rawFooter = footer(raw);
+    const text = stripVTControlCharacters(rawFooter);
+    assert.match(text, / ↑↓ scroll/);
+    assert.match(text, / c copy/);
+    assert.match(text, / Esc close/);
+    // Keys are unpadded, so each hint is separated from the next by two spaces.
+    assert.match(text, /copy {2}Esc close/);
+    assert.ok(rawFooter.includes(`${theme.fg("text", "c")} ${theme.fg("muted", "copy")}`));
+    assert.ok(rawFooter.includes(`${theme.fg("text", "Esc")} ${theme.fg("muted", "close")}`));
+    const borderPrefix = theme.fg("border", "╭").split("╭")[0]!;
+    const dividerPrefix = theme.fg("borderMuted", "─").split("─")[0]!;
+    assert.ok(raw[0]!.startsWith(`${borderPrefix}╭`));
+    assert.ok(raw.at(-1)!.startsWith(`${borderPrefix}╰`));
+    assert.ok(raw[2]!.includes(`${dividerPrefix}─`));
+    assert.ok(raw[1]!.includes(theme.bold(inkText(theme, "Fixture"))));
+});
+
+test("categorized TextPanel uses inkText for titles and selected labels and paints surfaceActive on selected sidebar rows", () => {
+    initTheme("dark");
+    const theme = createPalette("pi-core-dark", getThemeByName("dark")!);
+    const panel = new TextPanel({
+        title: "Panel Title",
+        navigationTitle: "Categories",
+        items: [
+            { label: "First", content: "first-body" },
+            { label: "Second", content: "second-body" },
+        ],
+        theme: () => theme,
+        rows: () => 24,
+        repaint() {},
+        close() {},
+        copy: async () => {},
+        notify() {},
+    });
+    const rows = panel.render(100);
+    const joined = rows.join("\n");
+    assert.ok(joined.includes(theme.bold(inkText(theme, "Panel Title"))));
+    assert.ok(joined.includes(theme.bold(inkText(theme, "First"))));
+    assert.ok(joined.includes(theme.fg("muted", "Second")));
+    const active = surface(theme, "surfaceActive");
+    const activePrefix = paintRow(theme, "X", active).split("X")[0]!;
+    assert.ok(
+        rows.some(
+            (row) =>
+                row.includes(activePrefix) && stripVTControlCharacters(row).includes("› First"),
+        ),
+    );
+});
+
+test("the category footer lists category navigation and closes with Esc", () => {
+    const runtime = fixture([
+        { label: "Overview", content: "a" },
+        { label: "Memory", content: "b" },
+    ]);
+    const text = footer(runtime.render(120));
+    assert.match(text, / ↑↓ categories/);
+    assert.match(text, / Esc close/);
+});
+
+test("the footer picks the richest hint set that fits and never cuts a hint", () => {
+    const runtime = fixture([{ label: "Output", content: numbered(5) }]);
+    const widths = [120, 70, 38, 30, 20];
+    const shown = widths.map((width) => {
+        const lines = runtime.render(width);
+        for (const line of lines) assert.ok(visibleWidth(line) <= width, `fits ${width}`);
+        return footer(lines);
+    });
+    assert.match(shown[0]!, /Home\/End/);
+    assert.doesNotMatch(shown[2]!, /Home\/End|PgUp/);
+    for (const text of shown) {
+        assert.doesNotMatch(text, /…/, "A hint is dropped whole, never truncated");
+        assert.match(text, /Esc/);
+        assert.match(text, / c /);
+    }
+    // Narrower frames carry strictly fewer words.
+    const words = shown.map(
+        (text) =>
+            text
+                .replace(/[│\s]+/g, " ")
+                .trim()
+                .split(" ").length,
+    );
+    for (let i = 1; i < words.length; i++) assert.ok(words[i]! <= words[i - 1]!);
+    assert.doesNotMatch(shown.at(-1)!, /close|copy|scroll/);
 });

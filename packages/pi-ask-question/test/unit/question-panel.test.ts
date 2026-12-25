@@ -96,7 +96,7 @@ function innerLines(panel: QuestionPanel, width = 80): string[] {
 
 /** The preview box is the only inner element that draws its own top border. */
 function hasPreviewBox(panel: QuestionPanel, width = 80): boolean {
-    return innerLines(panel, width).some((line) => line.includes("┌"));
+    return innerLines(panel, width).some((line) => line.includes("╭"));
 }
 
 function type(panel: QuestionPanel, text: string): void {
@@ -189,7 +189,7 @@ describe("question panel", () => {
             const inner = innerLines(panel, 120);
 
             assert.equal(
-                inner.filter((line) => line.includes("┌─ Postgres ")).length,
+                inner.filter((line) => line.includes("╭─ Postgres ")).length,
                 1,
                 `the box carries the option name in its border: ${JSON.stringify(inner)}`,
             );
@@ -407,6 +407,128 @@ describe("question panel", () => {
 
             assert.ok(tall > short, `more content must mean a taller panel: ${tall} vs ${short}`);
         });
+
+        it("draws rounded outer corners, borderMuted inner separators, and neutral text/userMessageBg styling", () => {
+            const mark = (name: string, value: string) =>
+                `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+            const taggedTheme = {
+                ...createFakeTheme(),
+                fg: (color: string, value: string) => mark(color, value),
+                bg: (color: string, value: string) => mark(`bg:${color}`, value),
+                bold: (value: string) => mark("bold", value),
+            } as unknown as ReturnType<typeof createFakeTheme>;
+            const questions: AskQuestion[] = [
+                {
+                    header: "Storage",
+                    question: "Which database?",
+                    options: [{ label: "Postgres" }, { label: "SQLite" }],
+                },
+                {
+                    header: "Auth",
+                    question: "Which auth?",
+                    options: [{ label: "JWT" }],
+                },
+            ];
+            const request = questionManager.create(questions);
+            const panel = new QuestionPanel({
+                manager: questionManager,
+                request,
+                tui: createFakeTui(),
+                theme: taggedTheme,
+                keybindings: createFakeKeybindings(),
+                close: () => undefined,
+                onDeferred: () => undefined,
+            });
+
+            panel.handleInput(UP);
+            panel.handleInput(ENTER);
+            type(panel, "DuckDB");
+            panel.handleInput(ENTER);
+
+            const lines = panel
+                .render(100)
+                .map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"));
+            const joined = lines.join("\n");
+
+            assert.match(lines[0]!, /^<border>╭─+╮<\/border>$/);
+            assert.match(lines.at(-1)!, /^<border>╰─+╯<\/border>$/);
+            assert.match(
+                lines[2]!,
+                /^<border>├<\/border><borderMuted>─+<\/borderMuted><border>┤<\/border>$/,
+            );
+            assert.match(lines[1]!, /<bold><text>Questions<\/text><\/bold>/);
+            assert.match(
+                joined,
+                /<bg:userMessageBg><bold><text> □ Auth <\/text><\/bold><\/bg:userMessageBg>/,
+            );
+            assert.doesNotMatch(joined, /<bg:selectedBg>/);
+            assert.match(
+                joined,
+                /<accent>›<\/accent> <dim>○<\/dim> <text><bold>1\. JWT<\/bold><\/text>/,
+            );
+
+            panel.handleInput(SHIFT_TAB);
+            const onFirst = panel
+                .render(100)
+                .map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"))
+                .join("\n");
+            assert.match(
+                onFirst,
+                /<bg:userMessageBg><bold><text> ■ Storage <\/text><\/bold><\/bg:userMessageBg>/,
+            );
+            assert.match(onFirst, /<dim>✎<\/dim> <text>DuckDB<\/text>/);
+            assert.doesNotMatch(onFirst, /<accent>DuckDB<\/accent>/);
+
+            panel.handleInput(TAB);
+            panel.handleInput(ENTER);
+            const submit = panel
+                .render(100)
+                .map((line) => line.replace(/\x1b_([^\x07]*)\x07/g, "<$1>"))
+                .join("\n");
+            assert.match(
+                submit,
+                /<bg:userMessageBg><bold><text> ✓ Submit <\/text><\/bold><\/bg:userMessageBg>/,
+            );
+            assert.match(submit, /<bold><text>Ready to submit<\/text><\/bold>/);
+        });
+
+        it("renders key hints as text key plus muted action separated by two spaces and drops low-rank hints when narrow", () => {
+            const mark = (name: string, value: string) =>
+                `\x1b_${name}\x07${value}\x1b_/${name}\x07`;
+            const taggedTheme = {
+                ...createFakeTheme(),
+                fg: (color: string, value: string) => mark(color, value),
+                bg: (color: string, value: string) => mark(`bg:${color}`, value),
+                bold: (value: string) => mark("bold", value),
+            } as unknown as ReturnType<typeof createFakeTheme>;
+            const request = questionManager.create([
+                { header: "Storage", question: "First", options: [{ label: "A" }] },
+                { header: "Auth", question: "Second", options: [{ label: "B" }] },
+            ]);
+            const panel = new QuestionPanel({
+                manager: questionManager,
+                request,
+                tui: createFakeTui(),
+                theme: taggedTheme,
+                keybindings: createFakeKeybindings(),
+                close: () => undefined,
+                onDeferred: () => undefined,
+            });
+
+            const wideFooter = panel
+                .render(100)
+                .at(-2)!
+                .replace(/\x1b_([^\x07]*)\x07/g, "<$1>");
+            assert.match(
+                wideFooter,
+                /<text>↑↓<\/text> <muted>select<\/muted> {2}<text>Enter<\/text> <muted>confirm<\/muted> {2}<text>Tab\/←→<\/text> <muted>switch<\/muted> {2}<text>⇧S<\/text> <muted>skip<\/muted> {2}<text>Esc<\/text> <muted>close<\/muted>/,
+            );
+
+            const narrowFooter = stripTerminalSequences(panel.render(34).at(-2)!)
+                .slice(1, -1)
+                .trim();
+            assert.equal(narrowFooter, "Enter confirm  Esc close");
+        });
     });
 
     describe("option preview", () => {
@@ -454,7 +576,7 @@ describe("question panel", () => {
             assert.ok(labelLine, "the focused option is rendered");
             assert.match(
                 labelLine,
-                /┌/,
+                /╭/,
                 "the preview box shares the row band with the option rows",
             );
 
@@ -541,7 +663,7 @@ describe("question panel", () => {
             const { panel } = createFixture(PREVIEW_QUESTIONS);
 
             const lines = innerLines(panel, 80);
-            const boxTop = lines.findIndex((line) => line.includes("┌"));
+            const boxTop = lines.findIndex((line) => line.includes("╭"));
             const customRow = lines.findIndex((line) => line.includes("Type something"));
 
             assert.ok(boxTop >= 0, "the narrow layout keeps the preview");
@@ -571,8 +693,8 @@ describe("question panel", () => {
 
             for (const width of [120, 80]) {
                 const inner = innerLines(panel, width);
-                const boxTop = inner.findIndex((line) => line.includes("┌"));
-                const boxBottom = inner.findIndex((line) => line.includes("└"));
+                const boxTop = inner.findIndex((line) => line.includes("╭"));
+                const boxBottom = inner.findIndex((line) => line.includes("╰"));
 
                 assert.ok(boxTop >= 0, `the preview box is rendered at ${width} columns`);
                 assert.ok(
@@ -604,12 +726,12 @@ describe("question panel", () => {
 
             const wide = renderLines(panel, 160);
             assert.ok(
-                wide.some((line) => line.includes("1. Postgres") && line.includes("┌")),
+                wide.some((line) => line.includes("1. Postgres") && line.includes("╭")),
                 "side by side at 160 columns",
             );
 
             const narrow = innerLines(panel, 80);
-            const boxTop = narrow.findIndex((line) => line.includes("┌"));
+            const boxTop = narrow.findIndex((line) => line.includes("╭"));
             const customRow = narrow.findIndex((line) => line.includes("Type something"));
             assert.ok(boxTop > customRow, `stacked after the resize: ${JSON.stringify(narrow)}`);
 
@@ -625,14 +747,14 @@ describe("question panel", () => {
                 for (const width of [140, 100, 80]) {
                     const { panel } = createFixture(LONG_PREVIEW_QUESTIONS, { rows });
                     const inner = innerLines(panel, width);
-                    const boxTop = inner.findIndex((line) => line.includes("┌"));
+                    const boxTop = inner.findIndex((line) => line.includes("╭"));
 
                     if (boxTop < 0) {
                         continue;
                     }
 
                     assert.ok(
-                        inner.findIndex((line) => line.includes("└")) > boxTop,
+                        inner.findIndex((line) => line.includes("╰")) > boxTop,
                         `clipped preview box at ${rows} rows / ${width} columns: ${JSON.stringify(inner)}`,
                     );
                 }
@@ -1189,8 +1311,8 @@ describe("question panel", () => {
             const severalFooter = innerLines(several.panel).at(-1)!;
             const singleFooter = innerLines(single.panel).at(-1)!;
 
-            assert.match(severalFooter, /Enter submit · Tab switch · Esc back to options/);
-            assert.match(singleFooter, /Enter submit · Esc back to options/);
+            assert.match(severalFooter, /Enter submit {2}Tab switch {2}Esc back to options/);
+            assert.match(singleFooter, /Enter submit {2}Esc back to options/);
             assert.equal(singleFooter.includes("Tab switch"), false);
         });
     });
@@ -1662,9 +1784,10 @@ describe("question panel", () => {
             );
             const width = 140;
             const topBorder = () =>
-                renderLines(panel, width).find((line) => line.includes("┌─ Postgres"));
+                renderLines(panel, width).find((line) => line.includes("╭─ Postgres"));
             const before = topBorder();
 
+            assert.ok(before, "the preview box top border must exist before scrolling");
             wheel(panel, locate(panel, "short", width), 5);
 
             assert.equal(topBorder(), before);

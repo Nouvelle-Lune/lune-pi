@@ -242,7 +242,7 @@ test("a report call whose run still works on it is marked as being written, stat
 
     const themed = new TranscriptRenderer(fakeTheme({ tag: true })).render(run, 80);
 
-    assert.equal(themed[0], "<toolTitle:Report> <muted:done><dim: · ><warning:writing>");
+    assert.equal(themed[0], "<toolTitle:Report> <muted:done><dim: · ><muted:writing>");
     assert.ok(themed.includes("    <muted:Almost there.>"));
     assert.equal(render(run)[0], "Report done · writing");
 });
@@ -885,4 +885,12 @@ test("a risk line wraps in a narrow pane and no row is wider than the pane", (t)
         "High risk (72%, threshold 40%), so the model comes from at least the deep tier.",
     );
     assert.ok(block.every((row) => visibleWidth(row) <= width));
+});
+
+test("running tool calls in the transcript use the muted running marker", (t) => {
+    const run = runOf(t, [assistant([call("t1", "read", { path: "src/a.ts" })])]);
+    run.state = "running";
+
+    const themed = new TranscriptRenderer(fakeTheme({ tag: true })).render(run, 80);
+    assert.equal(themed[0], "<muted:◐> <toolTitle:read> <muted:src/a.ts>");
 });

@@ -1,6 +1,19 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import {
+    ComposerBanner,
+    ThemedCard,
+    type ComposerBannerContent,
+    type LuneRecord,
+    type LuneToolFieldItem,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import type { CompactionRunListener, CompactionRunUpdate } from "../compaction-controller.ts";
+import { errorMessage, notifyOrLog } from "../reporting.ts";
+import {
+    parseSoftCompactionRecord,
+    SOFT_COMPACTION_ENTRY_TYPE,
+    type SoftCompactionRecord,
+} from "../soft-compaction.ts";
 import type { ProtectedTool } from "../tool-review/candidates.ts";
 import { summarizeReview, type ToolReviewReport } from "../tool-review/review.ts";
 
@@ -19,7 +32,7 @@ export type ProtectedCategory = "recent" | "error" | "not-permitted" | "nested" 
 
 const PROTECTED_CATEGORIES: readonly (readonly [ProtectedCategory, readonly string[]])[] = [
     ["recent", ["retained-region"]],
-    ["error", ["error-result"]],
+    ["error", ["error-result", "failure-signal"]],
     ["not-permitted", ["tool-not-deletable"]],
     ["nested", ["incomplete-nested-calls", "nested-tool-not-deletable", "nested-call-failed"]],
     ["media", ["non-text-result"]],
@@ -136,6 +149,7 @@ export type ReviewProgressState = "preparing" | "reviewing" | "summarizing";
 
 export interface ReviewProgressView {
     readonly state: ReviewProgressState;
+    readonly retry?: { readonly attempt: number; readonly maxAttempts: number };
     /** Known once the review has indexed the summarized history. */
     readonly calls?: { readonly total: number; readonly reviewed: number };
     readonly batches?: { readonly completed: number; readonly total: number };
@@ -156,6 +170,9 @@ export function reviewProgressView(update: CompactionRunUpdate): ReviewProgressV
     if (!state) return undefined;
     return {
         state,
+        ...(update.retryAttempt !== undefined && update.retryMaxAttempts !== undefined
+            ? { retry: { attempt: update.retryAttempt, maxAttempts: update.retryMaxAttempts } }
+            : {}),
         ...(update.candidateTools === undefined || update.protectedTools === undefined
             ? {}
             : {
@@ -224,12 +241,13 @@ function count(value: number, singular: string, plural = `${singular}s`): string
 }
 
 function leads(glyph: string, theme: Theme): readonly string[] {
-    const marker = theme.fg("accent", glyph);
-    return [`${marker} ${TITLE}`, marker];
+    // The glyph marks state without claiming the accent reserved for focus.
+    const marker = theme.fg("muted", glyph);
+    return [`${marker} ${theme.fg("text", TITLE)}`, marker];
 }
 
-/** `−3 calls · −13 fragments · 989k → 515k`, with the edits outranking the size. */
-function resultParts(record: ToolReviewRecord): Part[] {
+/** The applied edits, outranking the size wherever both appear. */
+function editParts(record: ToolReviewRecord): Part[] {
     const edits: Part[] = [];
     if (record.removedCalls > 0)
         edits.push({ text: `−${count(record.removedCalls, "call")}`, rank: 9 });
@@ -240,10 +258,29 @@ function resultParts(record: ToolReviewRecord): Part[] {
     if (record.unreviewed > 0)
         edits.push({ text: `${record.unreviewed} kept unreviewed`, rank: 5 });
     if (edits.length === 0) edits.push({ text: "nothing removed", rank: 9 });
+    return edits;
+}
+
+/** The collapsed result row: the edits, then the size they produced. */
+function resultParts(record: ToolReviewRecord): Part[] {
     return [
-        ...edits,
+        ...editParts(record),
         { text: `${size(record.charsBefore)} → ${size(record.charsAfter)}`, rank: 6 },
     ];
+}
+
+/** The edits as one plain line, for surfaces that lay out their own rows. */
+function editSummary(record: ToolReviewRecord): string {
+    return editParts(record)
+        .map((part) => part.text)
+        .join(" · ");
+}
+
+/** One plain line of the applied result, for surfaces that draw their own layout. */
+function resultSummary(record: ToolReviewRecord): string {
+    return resultParts(record)
+        .map((part) => part.text)
+        .join(" · ");
 }
 
 /** One row that keeps the editor in place: preparing, request progress, then the edits while the summary runs. */
@@ -252,6 +289,11 @@ export function reviewProgressLine(view: ReviewProgressView, width: number, them
     const muted = (text: string): string => theme.fg("muted", text);
     const parts: Part[] = [];
     if (view.state !== "reviewing") parts.push({ text: muted(view.state), rank: 7 });
+    if ((view.state === "reviewing" || view.state === "summarizing") && view.retry)
+        parts.push({
+            text: muted(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`),
+            rank: 8,
+        });
     if (view.state === "summarizing" && view.result) parts.push(...resultParts(view.result));
     else if (view.calls)
         parts.push(
@@ -322,44 +364,167 @@ export function reviewEntryLines(
 /** Pi adds no padding around custom entries; one column lines the entry up with Pi's own notices. */
 const ENTRY_PADDING = " ";
 
-class ReviewEntryComponent implements Component {
-    private readonly record: ToolReviewRecord;
-    private readonly theme: Theme;
-    private readonly expanded: boolean;
+const entryRows = (lines: (width: number) => string[]): Component => ({
+    render: (width) => lines(width - ENTRY_PADDING.length).map((line) => ENTRY_PADDING + line),
+    invalidate() {},
+});
 
-    constructor(record: ToolReviewRecord, theme: Theme, expanded: boolean) {
-        this.record = record;
-        this.theme = theme;
-        this.expanded = expanded;
+/** The saved result in the theme's vocabulary: the outcome on the row, the detail behind it. */
+function reviewCard(record: ToolReviewRecord): LuneRecord {
+    const fields: LuneToolFieldItem[] = [
+        { label: "edits", value: editSummary(record) },
+        {
+            label: "size",
+            value: `${size(record.charsBefore)} → ${size(record.charsAfter)} (truncation ${saved(record.charsBefore - record.charsAfterTruncation)}, classifier ${saved(record.charsAfterTruncation - record.charsAfter)})`,
+        },
+    ];
+    if (record.protectedReasons.length > 0) {
+        fields.push({
+            label: "protected",
+            value: record.protectedReasons
+                .map((reason) => `${reason.count} ${CATEGORY_LABELS[reason.category]}`)
+                .join(" · "),
+        });
     }
 
-    render(width: number): string[] {
-        return reviewEntryLines(
-            this.record,
-            width - ENTRY_PADDING.length,
-            this.theme,
-            this.expanded,
-        ).map((line) => ENTRY_PADDING + line);
-    }
+    return {
+        title: TITLE,
+        stage: "thinking",
+        status: "done",
+        summary: resultSummary(record),
+        detail: record.model,
+        detailTone: "dim",
+        blocks: [
+            {
+                kind: "meta",
+                items: [
+                    { label: "model", value: record.model },
+                    {
+                        label: "reviewed",
+                        value: `${record.candidateTools}/${record.candidateTools + record.protectedTools}`,
+                    },
+                    { label: "protected", value: `${record.protectedTools}` },
+                ],
+            },
+            { kind: "fields", items: fields },
+        ],
+    };
+}
 
-    invalidate(): void {}
+function softModeLabel(record: SoftCompactionRecord): string {
+    if (record.mode !== "jev") return "heuristic";
+    return record.model ? `jev · ${record.model}` : "jev";
+}
+
+export function softCompactionEntryLines(
+    record: SoftCompactionRecord,
+    width: number,
+    theme: Theme,
+    expanded: boolean,
+): string[] {
+    if (width < 1) return [];
+    const muted = (text: string): string => theme.fg("muted", text);
+    const separator = muted(" · ");
+    const marker = muted("◇");
+    const lead = [`${marker} ${theme.fg("text", "Soft compact")}`, marker];
+    const summary: Part[] = [
+        { text: `−${count(record.maskedCalls, "call")}`, rank: 9 },
+        { text: `${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`, rank: 6 },
+    ];
+    if (!expanded) return [fitRow({ leads: lead, parts: summary }, width, separator) ?? ""];
+    const details: Part[] = [
+        { text: muted(`${record.keptCandidates} kept`), rank: 4 },
+        { text: muted(`${record.protectedCalls} protected`), rank: 3 },
+        { text: muted(`pass ${record.passNumber}`), rank: 2 },
+        { text: muted(`−${size(record.reclaimedTokens)} tok`), rank: 5 },
+    ];
+    const head: Row = { leads: lead, parts: [{ text: muted(softModeLabel(record)), rank: 0 }] };
+    const rows: Row[] =
+        width < COMPACT_NOTICE_WIDTH
+            ? [{ leads: lead, parts: [...summary, ...details] }]
+            : width < FULL_NOTICE_WIDTH
+              ? [head, { leads: ["  "], parts: [...summary, ...details] }]
+              : [head, { leads: ["  "], parts: details }, { leads: ["  "], parts: summary }];
+    return rows.flatMap((row) => fitRow(row, width, separator) ?? []);
+}
+
+function softCompactionCard(record: SoftCompactionRecord): LuneRecord {
+    const fields: LuneToolFieldItem[] = [
+        {
+            label: "size",
+            value: `${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`,
+        },
+        { label: "reclaimed", value: `−${size(record.reclaimedTokens)} tok` },
+    ];
+
+    return {
+        title: "Soft compact",
+        stage: "thinking",
+        status: "done",
+        summary: `−${count(record.maskedCalls, "call")} · ${size(record.tokensBefore)} → ${size(record.tokensAfter)} tok`,
+        detail: softModeLabel(record),
+        detailTone: "dim",
+        blocks: [
+            {
+                kind: "meta",
+                items: [
+                    { label: "mode", value: softModeLabel(record) },
+                    { label: "masked", value: `${record.maskedCalls}` },
+                    { label: "kept", value: `${record.keptCandidates}` },
+                    { label: "protected", value: `${record.protectedCalls}` },
+                    { label: "pass", value: `${record.passNumber}` },
+                ],
+            },
+            { kind: "fields", items: fields },
+        ],
+    };
+}
+
+/** The banner body: the current state, then the call review or the result it applied. */
+function progressBody(view: ReviewProgressView): string {
+    const parts: string[] = [];
+    if (view.state !== "reviewing") parts.push(view.state);
+    if ((view.state === "reviewing" || view.state === "summarizing") && view.retry)
+        parts.push(`retrying ${view.retry.attempt}/${view.retry.maxAttempts}`);
+    if (view.state === "summarizing" && view.result) parts.push(resultSummary(view.result));
+    else if (view.calls)
+        parts.push(count(view.calls.total, "call"), `${view.calls.reviewed} in review`);
+    return parts.join(" · ");
+}
+
+function progressBanner(view: ReviewProgressView): ComposerBannerContent {
+    const { batches } = view;
+    return {
+        glyph: "◐",
+        label: "TOOL REVIEW",
+        body: progressBody(view),
+        ...(batches && { right: `${batches.completed}/${batches.total} requests` }),
+        stage: "thinking",
+        maxLines: 1,
+    };
 }
 
 class ReviewProgressComponent implements Component {
     private view: ReviewProgressView;
     private broken = false;
-    private readonly theme: () => Theme;
+    private readonly row: Component;
     private readonly onRenderError: (error: unknown) => void;
     private readonly onDispose: () => void;
 
     constructor(
         view: ReviewProgressView,
-        theme: () => Theme,
+        theme: Theme,
         onRenderError: (error: unknown) => void,
         onDispose: () => void,
     ) {
         this.view = view;
-        this.theme = theme;
+        this.row = new ComposerBanner(() => progressBanner(this.view), {
+            plain: {
+                render: (width) => [reviewProgressLine(this.view, width, theme)],
+                invalidate() {},
+            },
+            theme,
+        });
         this.onRenderError = onRenderError;
         this.onDispose = onDispose;
     }
@@ -368,10 +533,10 @@ class ReviewProgressComponent implements Component {
         this.view = view;
     }
 
-    render(width: number): string[] {
+    render(width: number): readonly string[] {
         if (this.broken) return [];
         try {
-            return [reviewProgressLine(this.view, width, this.theme())];
+            return this.row.render(width);
         } catch (error) {
             this.broken = true;
             this.onRenderError(error);
@@ -398,8 +563,23 @@ const unstyledTheme = { fg: (_color: string, text: string) => text } as unknown 
  */
 export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
     // Pi passes its live theme, so colors follow a theme switch when the entry is rebuilt.
-    pi.registerEntryRenderer(REVIEW_ENTRY_TYPE, (entry, options, theme) => {
-        return new ReviewEntryComponent(parseToolReviewRecord(entry.data), theme, options.expanded);
+    pi.registerEntryRenderer(REVIEW_ENTRY_TYPE, (entry, { expanded }, theme) => {
+        const record = parseToolReviewRecord(entry.data);
+        return new ThemedCard("renderRecord", () => reviewCard(record), {
+            plain: entryRows((width) => reviewEntryLines(record, width, theme, expanded)),
+            expanded,
+            key: record,
+            theme,
+        });
+    });
+    pi.registerEntryRenderer(SOFT_COMPACTION_ENTRY_TYPE, (entry, { expanded }, theme) => {
+        const record = parseSoftCompactionRecord(entry.data);
+        return new ThemedCard("renderRecord", () => softCompactionCard(record), {
+            plain: entryRows((width) => softCompactionEntryLines(record, width, theme, expanded)),
+            expanded,
+            key: record,
+            theme,
+        });
     });
     let mounted: { component: ReviewProgressComponent; requestRender: () => void } | undefined;
     let shown = false;
@@ -430,20 +610,30 @@ export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
             (tui, theme) => {
                 const component = new ReviewProgressComponent(
                     view,
-                    () => theme,
+                    theme,
                     (error) => {
-                        console.error("[pi-compaction] Review progress failed to render", error);
-                        // Pi is mid-render; replacing a widget now would edit the tree it is drawing.
+                        // Pi is mid-render; mutating widgets or writing to stderr now corrupts the frame.
                         queueMicrotask(() => {
                             if (mounted?.component !== component) return;
+                            let clearError: unknown;
                             try {
                                 ctx.ui.setWidget(REVIEW_NOTICE_WIDGET, undefined);
-                            } catch (clearError) {
-                                console.error(
-                                    "[pi-compaction] Review progress cleanup failed",
-                                    clearError,
-                                );
+                            } catch (cleanupError) {
+                                clearError = cleanupError;
+                            } finally {
+                                shown = false;
+                                mounted = undefined;
                             }
+                            const detail = clearError
+                                ? `${errorMessage(error)}; cleanup failed: ${errorMessage(clearError)}`
+                                : errorMessage(error);
+                            notifyOrLog(
+                                ctx,
+                                `Lune compaction review progress failed to render: ${detail}`,
+                                "error",
+                                "[pi-compaction] Review progress failed to render",
+                                clearError ? [error, clearError] : error,
+                            );
                         });
                     },
                     () => {
@@ -457,7 +647,7 @@ export function createReviewNotice(pi: ExtensionAPI): CompactionRunListener {
         );
     };
     return (update, ctx) => {
-        if (!ctx.hasUI) return;
+        if (!ctx?.hasUI) return;
         showProgress(update && reviewProgressView(update), ctx);
         if (update?.stage === "complete" && update.jev) {
             // Appending inside session_compact puts the entry right after the checkpoint, before

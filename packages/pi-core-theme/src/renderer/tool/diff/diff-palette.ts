@@ -1,350 +1,108 @@
-import {
-    ANSI_SGR_PATTERN,
-    expandSgrReset,
-    filterSgrSequences,
-    readSgrColorSequence,
-    toSgrParams,
-} from "./ansi-utils.ts";
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { ansi256ToRgb } from "../../../utils/ansi-color.ts";
-import { fitToWidth } from "./diff-text.ts";
-import { mergeSpans, type DiffSpan } from "./diff-inline.ts";
-import type { DiffLineKind } from "./diff-parse.ts";
-export interface DiffTheme {
-    fg(color: string, text: string): string;
-    bg?(color: string, text: string): string;
-    bold?(text: string): string;
-    getFgAnsi?(color: string): string;
-    getBgAnsi?(color: string): string;
-}
-export interface RgbColor {
-    r: number;
-    g: number;
-    b: number;
+import type { DiffSpan } from "./diff-inline.ts";
+
+type Rgb = readonly [red: number, green: number, blue: number];
+
+/** Codes for the background of a changed line, and of the words in it that changed. */
+export interface ChangeColors {
+    row: string;
+    words: string;
 }
 export interface DiffPalette {
-    addRowBgAnsi: string;
-    removeRowBgAnsi: string;
-    addEmphasisBgAnsi: string;
-    removeEmphasisBgAnsi: string;
+    add: ChangeColors;
+    remove: ChangeColors;
 }
-// Row tints come only from the active palette's diff colors, so diffs follow the theme's hues.
+
+// Row tints prefer the active palette's diff/status surfaces; inline highlights mix toward the foreground.
 const ROW_BACKGROUND_MIX_RATIO = 0.14;
-const INLINE_EMPHASIS_MIX_RATIO = 0.3;
-export const ANSI_BG_RESET = "\x1b[49m";
-function sequenceResetsBackground(params: number[]): boolean {
-    let index = 0;
-    while (index < params.length) {
-        const param = params[index] ?? 0;
-        if (param === 0 || param === 49) {
-            return true;
-        }
-        const colorSequence = readSgrColorSequence(params, index);
-        index += colorSequence ? colorSequence.length : 1;
-    }
-    return false;
+const INLINE_EMPHASIS_MIX_RATIO = 0.24;
+
+/** The color a theme code stands for; undefined for the terminal's own color. */
+function parseColor(ansi: string): Rgb | undefined {
+    const rgb = /\x1b\[[34]8;2;(\d+);(\d+);(\d+)m/.exec(ansi);
+    if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    const indexed = /\x1b\[[34]8;5;(\d+)m/.exec(ansi);
+    return indexed ? ansi256ToRgb(Number(indexed[1])) : undefined;
 }
-function stripBackgroundResetParams(params: number[]): number[] {
-    const filtered: number[] = [];
-    for (let i = 0; i < params.length; i++) {
-        const param = params[i] ?? 0;
-        if (param === 0) {
-            filtered.push(...expandSgrReset(param)!);
-            continue;
-        }
-        if (param === 49) {
-            continue;
-        }
-        const colorSequence = readSgrColorSequence(params, i);
-        if (colorSequence) {
-            filtered.push(...colorSequence);
-            i += colorSequence.length - 1;
-            continue;
-        }
-        filtered.push(param);
-    }
-    return filtered;
+
+function mix(base: Rgb, tint: Rgb, ratio: number): Rgb {
+    const channel = (index: 0 | 1 | 2) => base[index] * (1 - ratio) + tint[index] * ratio;
+    return [channel(0), channel(1), channel(2)];
 }
-export function stabilizeBackgroundResets(text: string): string {
-    if (!text) {
-        return text;
-    }
-    return filterSgrSequences(text, stripBackgroundResetParams);
+
+function backgroundCode(color: Rgb): string {
+    return `\x1b[48;2;${color.map(Math.round).join(";")}m`;
 }
-export function keepBackgroundAcrossResets(text: string, rowBg: string): string {
-    if (!text) {
-        return text;
-    }
-    return text.replace(ANSI_SGR_PATTERN, (sequence, rawParams: string) => {
-        const params = toSgrParams(rawParams);
-        if (params.length === 0 || !sequenceResetsBackground(params)) {
-            return sequence;
-        }
-        return `${sequence}${rowBg}`;
-    });
+
+function sameColor(left: Rgb, right: Rgb): boolean {
+    return left.every((channel, index) => channel === right[index]);
 }
-export function colorizeSegment(
-    theme: DiffTheme,
-    color: "dim" | "toolDiffAdded" | "toolDiffRemoved",
-    text: string,
-    rowBg: string | undefined,
-): string {
-    let themedText: string;
-    try {
-        themedText = theme.fg(color, text);
-    } catch {
-        themedText = text;
-    }
-    if (!rowBg) {
-        return themedText;
-    }
-    const stableText = keepBackgroundAcrossResets(themedText, rowBg);
-    return `${rowBg}${stableText}${rowBg}`;
-}
-function applyBackgroundToVisualRow(
-    text: string,
-    width: number,
-    rowBgAnsi: string,
-    restoreBgAnsi: string,
-): string {
-    if (width <= 0) {
-        return "";
-    }
-    const fitted = fitToWidth(text, width);
-    const withStableBackground = keepBackgroundAcrossResets(fitted, rowBgAnsi);
-    return stabilizeBackgroundResets(`${rowBgAnsi}${withStableBackground}${restoreBgAnsi}`);
-}
-export function applyLineBackgroundToWrappedRows(
-    rows: string[],
-    width: number,
-    rowBgAnsi: string,
-    restoreBgAnsi: string,
-): string[] {
-    if (rows.length === 0) {
-        return [applyBackgroundToVisualRow("", width, rowBgAnsi, restoreBgAnsi)];
-    }
-    return rows.map((row) => applyBackgroundToVisualRow(row, width, rowBgAnsi, restoreBgAnsi));
-}
-function ansi256ToRgbColor(code: number): RgbColor {
-    const [r, g, b] = ansi256ToRgb(code);
-    return { r, g, b };
-}
-export function parseAnsiColorCode(ansi: string | undefined): RgbColor | null {
-    if (!ansi) {
-        return null;
-    }
-    const rgbMatch = /\x1b\[(?:3|4)8;2;(\d{1,3});(\d{1,3});(\d{1,3})m/.exec(ansi);
-    if (rgbMatch) {
-        const r = Number.parseInt(rgbMatch[1] ?? "0", 10);
-        const g = Number.parseInt(rgbMatch[2] ?? "0", 10);
-        const b = Number.parseInt(rgbMatch[3] ?? "0", 10);
-        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-            return {
-                r: Math.max(0, Math.min(255, r)),
-                g: Math.max(0, Math.min(255, g)),
-                b: Math.max(0, Math.min(255, b)),
-            };
-        }
-    }
-    const bitMatch = /\x1b\[(?:3|4)8;5;(\d{1,3})m/.exec(ansi);
-    if (bitMatch) {
-        const code = Number.parseInt(bitMatch[1] ?? "0", 10);
-        if (Number.isFinite(code)) {
-            return ansi256ToRgbColor(code);
-        }
-    }
-    const basicMatch = /\x1b\[(?:3|4)([0-7])m/.exec(ansi);
-    if (basicMatch) return ansi256ToRgbColor(Number(basicMatch[1]));
-    const brightMatch = /\x1b\[(?:9|10)([0-7])m/.exec(ansi);
-    if (brightMatch) return ansi256ToRgbColor(Number(brightMatch[1]) + 8);
-    return null;
-}
-function rgbToBgAnsi(color: RgbColor): string {
-    const r = Math.max(0, Math.min(255, Math.round(color.r)));
-    const g = Math.max(0, Math.min(255, Math.round(color.g)));
-    const b = Math.max(0, Math.min(255, Math.round(color.b)));
-    return `\x1b[48;2;${r};${g};${b}m`;
-}
-function mixRgb(base: RgbColor, tint: RgbColor, ratio: number): RgbColor {
-    const clamped = Math.max(0, Math.min(1, ratio));
-    return {
-        r: base.r * (1 - clamped) + tint.r * clamped,
-        g: base.g * (1 - clamped) + tint.g * clamped,
-        b: base.b * (1 - clamped) + tint.b * clamped,
-    };
-}
-function extractThemeBackgroundAnsi(text: string): string | undefined {
-    if (!text || !text.includes("\x1b[")) {
-        return undefined;
-    }
-    ANSI_SGR_PATTERN.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = ANSI_SGR_PATTERN.exec(text)) !== null) {
-        const parsed = toSgrParams(match[1] ?? "");
-        for (let index = 0; index < parsed.length; index += 1) {
-            const param = parsed[index] ?? 0;
-            if ((param >= 40 && param <= 47) || (param >= 100 && param <= 107)) {
-                return `\x1b[${param}m`;
-            }
-            const colorSequence = readSgrColorSequence(parsed, index);
-            if (colorSequence?.[0] === 48) {
-                return `\x1b[${colorSequence.join(";")}m`;
-            }
-            if (colorSequence) {
-                index += colorSequence.length - 1;
-            }
-        }
-    }
-    return undefined;
-}
-export function readThemeAnsi(
-    theme: DiffTheme,
-    kind: "fg" | "bg",
-    slot: string,
-): string | undefined {
-    try {
-        if (kind === "fg" && typeof theme.getFgAnsi === "function") {
-            return theme.getFgAnsi(slot);
-        }
-        if (kind === "bg") {
-            if (typeof theme.getBgAnsi === "function") {
-                return theme.getBgAnsi(slot);
-            }
-            if (typeof theme.bg === "function") {
-                return extractThemeBackgroundAnsi(theme.bg(slot, " "));
-            }
-        }
-    } catch {
-        return undefined;
-    }
-    return undefined;
-}
-export function resolveDiffPalette(theme: DiffTheme): DiffPalette {
+
+export function resolveDiffPalette(theme: Theme): DiffPalette {
     // The neutral tool surface is closest to the terminal background diffs usually sit on.
-    const baseBg = parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
-        parseAnsiColorCode(readThemeAnsi(theme, "bg", "userMessageBg")) ??
-        parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolSuccessBg")) ?? { r: 32, g: 35, b: 42 };
-    const addFg = parseAnsiColorCode(readThemeAnsi(theme, "fg", "toolDiffAdded")) ?? {
-        r: 88,
-        g: 173,
-        b: 88,
+    const base = parseColor(theme.getBgAnsi("toolPendingBg")) ??
+        parseColor(theme.getBgAnsi("userMessageBg")) ??
+        parseColor(theme.getBgAnsi("toolSuccessBg")) ?? [32, 35, 42];
+    const change = (
+        surface: "toolSuccessBg" | "toolErrorBg",
+        text: "toolDiffAdded" | "toolDiffRemoved",
+        fallback: Rgb,
+    ): ChangeColors => {
+        const tint = parseColor(theme.getFgAnsi(text)) ?? fallback;
+        const own = parseColor(theme.getBgAnsi(surface));
+        const row = own && !sameColor(own, base) ? own : mix(base, tint, ROW_BACKGROUND_MIX_RATIO);
+        return {
+            row: backgroundCode(row),
+            words: backgroundCode(mix(row, tint, INLINE_EMPHASIS_MIX_RATIO)),
+        };
     };
-    const removeFg = parseAnsiColorCode(readThemeAnsi(theme, "fg", "toolDiffRemoved")) ?? {
-        r: 196,
-        g: 98,
-        b: 98,
-    };
-    const addRowBg = mixRgb(baseBg, addFg, ROW_BACKGROUND_MIX_RATIO);
-    const removeRowBg = mixRgb(baseBg, removeFg, ROW_BACKGROUND_MIX_RATIO);
-    const addEmphasisBg = mixRgb(baseBg, addFg, INLINE_EMPHASIS_MIX_RATIO);
-    const removeEmphasisBg = mixRgb(baseBg, removeFg, INLINE_EMPHASIS_MIX_RATIO);
     return {
-        addRowBgAnsi: rgbToBgAnsi(addRowBg),
-        removeRowBgAnsi: rgbToBgAnsi(removeRowBg),
-        addEmphasisBgAnsi: rgbToBgAnsi(addEmphasisBg),
-        removeEmphasisBgAnsi: rgbToBgAnsi(removeEmphasisBg),
+        add: change("toolSuccessBg", "toolDiffAdded", [88, 173, 88]),
+        remove: change("toolErrorBg", "toolDiffRemoved", [196, 98, 98]),
     };
 }
-export function getLineBackground(
-    kind: DiffLineKind,
-    palette: DiffPalette,
-    emphasis: boolean,
-): string | undefined {
-    if (kind === "add") {
-        return emphasis ? palette.addEmphasisBgAnsi : palette.addRowBgAnsi;
-    }
-    if (kind === "remove") {
-        return emphasis ? palette.removeEmphasisBgAnsi : palette.removeRowBgAnsi;
-    }
-    return undefined;
-}
-function applyBackgroundToVisibleRange(
-    ansiText: string,
-    start: number,
-    end: number,
-    backgroundAnsi: string,
-    restoreBackgroundAnsi: string,
+
+/** Sets the changed words of a line off; `styled` shows the text that the spans were taken from. */
+export function highlightWords(
+    styled: string,
+    spans: readonly DiffSpan[],
+    colors: ChangeColors,
 ): string {
-    if (!ansiText || start >= end || end <= 0) {
-        return ansiText;
-    }
-    const rangeStart = Math.max(0, start);
-    const rangeEnd = Math.max(rangeStart, end);
     let output = "";
-    let visibleIndex = 0;
-    let index = 0;
-    let inRange = false;
-    while (index < ansiText.length) {
-        if (ansiText[index] === "\x1b") {
-            const sequenceEnd = ansiText.indexOf("m", index);
-            if (sequenceEnd !== -1) {
-                output += ansiText.slice(index, sequenceEnd + 1);
-                index = sequenceEnd + 1;
-                continue;
-            }
-        }
-        if (visibleIndex === rangeStart && !inRange) {
-            output += backgroundAnsi;
-            inRange = true;
-        }
-        if (visibleIndex === rangeEnd && inRange) {
-            output += restoreBackgroundAnsi;
-            inRange = false;
-        }
-        output += ansiText[index] ?? "";
-        visibleIndex++;
-        index++;
-    }
-    if (inRange) {
-        output += restoreBackgroundAnsi;
-    }
-    return output;
-}
-export function applyInlineSpanHighlight(
-    plainText: string,
-    renderedText: string,
-    spans: DiffSpan[],
-    emphasisBgAnsi: string | undefined,
-    rowBgAnsi: string | undefined,
-    fallbackBgAnsi: string | undefined,
-): string {
-    if (!renderedText || !plainText || spans.length === 0 || !emphasisBgAnsi) {
-        return renderedText;
-    }
-    const sorted = mergeSpans(
-        spans
-            .map((span) => ({
-                start: Math.max(0, Math.min(plainText.length, span.start)),
-                end: Math.max(0, Math.min(plainText.length, span.end)),
-            }))
-            .filter((span) => span.end > span.start),
-    );
-    if (sorted.length === 0) {
-        return renderedText;
-    }
-    const restoreBackgroundAnsi = rowBgAnsi ?? fallbackBgAnsi ?? ANSI_BG_RESET;
-    let highlighted = renderedText;
-    for (let index = sorted.length - 1; index >= 0; index--) {
-        const span = sorted[index];
-        if (!span) {
+    let column = 0;
+    let next = 0;
+    let inside = false;
+    for (let index = 0; index < styled.length; ) {
+        if (styled[index] === "\x1b") {
+            const end = styled.indexOf("m", index) + 1;
+            output += styled.slice(index, end);
+            index = end;
             continue;
         }
-        highlighted = applyBackgroundToVisibleRange(
-            highlighted,
-            span.start,
-            span.end,
-            emphasisBgAnsi,
-            restoreBackgroundAnsi,
-        );
+        if (inside && column === spans[next]!.end) {
+            output += colors.row;
+            inside = false;
+            next++;
+        }
+        if (!inside && column === spans[next]?.start) {
+            output += colors.words;
+            inside = true;
+        }
+        output += styled[index]!;
+        index++;
+        column++;
     }
-    return highlighted;
+    return inside ? `${output}${colors.row}` : output;
 }
-export function resolveShikiTheme(theme: DiffTheme): string {
-    if (process.env.DIFF_THEME) return process.env.DIFF_THEME;
+
+export function resolveShikiTheme(theme: Theme): string {
     const background =
-        parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolSuccessBg")) ??
-        parseAnsiColorCode(readThemeAnsi(theme, "bg", "toolPendingBg")) ??
-        parseAnsiColorCode(readThemeAnsi(theme, "bg", "userMessageBg"));
+        parseColor(theme.getBgAnsi("toolSuccessBg")) ??
+        parseColor(theme.getBgAnsi("toolPendingBg")) ??
+        parseColor(theme.getBgAnsi("userMessageBg"));
     if (!background) return "github-dark";
-    const luminance = (background.r * 299 + background.g * 587 + background.b * 114) / 1000;
+    const [red, green, blue] = background;
+    const luminance = (red * 299 + green * 587 + blue * 114) / 1000;
     return luminance >= 128 ? "github-light" : "github-dark";
 }

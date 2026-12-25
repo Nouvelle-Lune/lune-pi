@@ -9,7 +9,8 @@
  * a `custom()` that instantiates the component eagerly so a test can drive it, session
  * entries appended to a mutable branch array, and `sendMessage` calls recorded as delivery
  * attempts. A call is never a delivery: only `commitSendMessage` models pi having accepted
- * the message into the session. The real TUI is not simulated.
+ * the message into the session. An idle session is sent its messages from a timer, see
+ * `flushDelivery`. The real TUI is not simulated.
  */
 import assert from "node:assert/strict";
 
@@ -267,6 +268,8 @@ export interface FakeContextOptions {
     mode?: string;
     hasUI?: boolean;
     branch?: FakeBranchEntry[];
+    /** Value of `ctx.isIdle()`; the agent is idle by default. */
+    isIdle?: () => boolean;
 }
 
 export function createFakeContext(options: FakeContextOptions = {}): ExtensionContext {
@@ -278,7 +281,7 @@ export function createFakeContext(options: FakeContextOptions = {}): ExtensionCo
         sessionManager: {
             getBranch: () => options.branch ?? [],
         },
-        isIdle: () => true,
+        isIdle: options.isIdle ?? (() => true),
         isProjectTrusted: () => true,
         signal: undefined,
         abort: () => undefined,
@@ -315,7 +318,8 @@ export interface FakePiHost {
     activateBranch(branch: FakeBranchEntry[]): void;
     /** Write the message of a recorded attempt into the session, as pi does once accepted. */
     commitSendMessage(index: number): CommittedMessage;
-    fire(event: string, ctx: ExtensionContext): Promise<void>;
+    /** Fire one event; resolves to the last result a handler returned, as `turn_end` uses it. */
+    fire(event: string, ctx: ExtensionContext, payload?: object): Promise<unknown>;
 }
 
 export function createFakePiHost(
@@ -372,8 +376,8 @@ export function createFakePiHost(
             activeBranch.push({ type: "custom", customType, data });
         },
 
-        // Recording the call is all this does: pi may still drop a steered message before it
-        // reaches the session, so acceptance is modeled by `commitSendMessage` instead.
+        // Recording the call is all this does: acceptance is modeled by `commitSendMessage`, so a
+        // test can stand between the two.
         sendMessage(message: SendMessageCall["message"], options: SendMessageCall["options"]) {
             sendMessageCalls.push({ message, options });
         },
@@ -423,12 +427,40 @@ export function createFakePiHost(
             return committed;
         },
 
-        async fire(event, ctx) {
+        async fire(event, ctx, payload) {
+            let result: unknown;
+
             for (const handler of handlers.get(event) ?? []) {
-                await handler({ type: event }, ctx);
+                result = (await handler({ type: event, ...payload }, ctx)) ?? result;
             }
+
+            return result;
         },
     };
+}
+
+/** What a `turn_end` handler asks of the run: the entries to store and whether to go on. */
+export interface TurnBoundary {
+    entries: FakeCommittedMessageEntry[];
+    continue?: boolean;
+}
+
+/** Fire pi's `turn_end` of a turn that completed. */
+export async function endTurn(
+    host: FakePiHost,
+    ctx: ExtensionContext,
+): Promise<TurnBoundary | undefined> {
+    const result = await host.fire("turn_end", ctx, { outcome: "completed", entries: [] });
+
+    return result as TurnBoundary | undefined;
+}
+
+/**
+ * Let an idle session send what waits. An answer asks for a delivery with no quiet time, and this
+ * later timer runs after that one. Not for tests that mock the timers.
+ */
+export function flushDelivery(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 5));
 }
 
 /** A fake host with one load of the extension on it, and the question manager that load owns. */

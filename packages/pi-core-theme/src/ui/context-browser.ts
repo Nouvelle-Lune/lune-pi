@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { formatTokens } from "../utils/format-tokens.ts";
+import { indexLabel, inkColor, inkText, stageColor, type Stage } from "./style.ts";
 import { TextPanel, type TextPanelItem, type TextPanelOptions } from "./text-panel.ts";
 
 type Color = Parameters<Theme["fg"]>[0];
@@ -18,15 +19,10 @@ export interface ContextCategory {
 
 type PanelHost = Pick<TextPanelOptions, "theme" | "rows" | "repaint" | "close" | "copy" | "notify">;
 
-// Category colors are semantic Pi tokens; the active palette owns every foreground and background.
-const CATEGORY_COLORS = [
-    "thinkingLow",
-    "thinkingMedium",
-    "thinkingHigh",
-    "thinkingXhigh",
-    "customMessageLabel",
-    "success",
-] as const;
+// Six distinct stage hues keep categories legible without flooding the chart in blue.
+const CATEGORY_STAGES: readonly Stage[] = ["read", "edit", "search", "run", "agent", "thinking"];
+const categoryColor = (theme: Theme, index: number) =>
+    stageColor(theme, CATEGORY_STAGES[index % CATEGORY_STAGES.length]!);
 
 function align(left: string, right: string, width: number): string {
     const end = truncateToWidth(right, Math.max(0, width - visibleWidth(left) - 1), "…");
@@ -53,7 +49,9 @@ function composition(
             cumulative += category.tokens;
             // This chart shows category estimates; Pi's reported usage remains in the header.
             const end = Math.min(width, Math.round((cumulative / usage.contextWindow) * width));
-            const segment = theme.fg(CATEGORY_COLORS[index]!, "█".repeat(end - previous));
+            const segment = theme.style("█".repeat(end - previous), {
+                fg: categoryColor(theme, index),
+            });
             previous = end;
             return segment;
         })
@@ -92,7 +90,7 @@ function renderOverview(
         usage.contextWindow > 0 ? `  ${((tokens / usage.contextWindow) * 100).toFixed(1)}%` : "";
     const lines = [
         "",
-        theme.bold(theme.fg("mdHeading", "Context window")),
+        theme.bold(inkText(theme, "Context window")),
         theme.fg(
             "dim",
             `${usage.tokens === null ? "?" : formatTokens(usage.tokens)} / ${usage.contextWindow > 0 ? formatTokens(usage.contextWindow) : "?"} tokens · Pi context usage`,
@@ -101,10 +99,12 @@ function renderOverview(
         composition(usage, categories, width, theme),
         "",
         ...categories.flatMap((category, index) => {
-            const color = CATEGORY_COLORS[index]!;
+            const color = categoryColor(theme, index);
             return metricRows(
-                theme.fg(color, "● ") + theme.fg("text", category.label),
-                theme.fg(color, category.tokens.toLocaleString("en-US") + share(category.tokens)),
+                theme.style("● ", { fg: color }) + theme.fg("text", category.label),
+                theme.style(category.tokens.toLocaleString("en-US") + share(category.tokens), {
+                    fg: color,
+                }),
                 width,
             );
         }),
@@ -126,9 +126,7 @@ function renderDocument(content: string, width: number, theme: Theme): string[] 
             continue;
         }
         const heading = !code && line.match(/^#{1,6}\s+(.+)$/);
-        const text = heading
-            ? theme.bold(theme.fg("mdHeading", heading[1]!))
-            : theme.fg("text", line);
+        const text = heading ? theme.bold(inkText(theme, heading[1]!)) : theme.fg("text", line);
         rows.push(...wrapTextWithAnsi(text, width));
     }
     return rows;
@@ -136,8 +134,16 @@ function renderDocument(content: string, width: number, theme: Theme): string[] 
 
 function renderHeader(usage: ContextUsage, width: number, theme: Theme): string[] {
     const { tokens, contextWindow, percent } = usage;
-    const color: Color = percent !== null && percent >= 90 ? "warning" : "accent";
-    const title = theme.fg("accent", "◐ ") + theme.bold(theme.fg("text", "LUNE · Context"));
+    const color: Color =
+        percent !== null && percent > 90
+            ? "error"
+            : percent !== null && percent > 70
+              ? "warning"
+              : "muted";
+    // Blue belongs to the crescent; the surface name is an index label in heading ink.
+    const title =
+        theme.fg("accent", "◐ ") +
+        theme.bold(indexLabel(theme, ["Lune", "Context"], inkColor(theme)));
     const amount = `${tokens === null ? "?" : formatTokens(tokens)} / ${contextWindow > 0 ? formatTokens(contextWindow) : "?"} tokens`;
     const remaining =
         tokens !== null && contextWindow > 0 ? Math.max(0, contextWindow - tokens) : null;
@@ -176,7 +182,7 @@ export function createContextPanel(
             label: category.label,
             content: category.content,
             badge: formatTokens(category.tokens),
-            color: CATEGORY_COLORS[index]!,
+            color: (theme: Theme) => categoryColor(theme, index),
             render: renderDocument,
         })),
     ];
@@ -185,7 +191,7 @@ export function createContextPanel(
         title: "LUNE · Context",
         maxHeight: 24,
         items,
-        navigationTitle: "Categories · est. tokens",
+        navigationTitle: "Categories / est. tokens",
         header: (width, theme) =>
             renderHeader(usage, width, theme).slice(0, host.rows() < 18 ? 1 : 3),
     });

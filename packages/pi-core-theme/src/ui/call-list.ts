@@ -1,10 +1,10 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
 import { callCounts } from "../renderer/tool/presentation.ts";
 import { overallStatus, type CallStatus } from "../renderer/tool/activity.ts";
-import { Disclosure } from "./disclosure.ts";
-import { statusMark } from "./style.ts";
+import { Disclosure, openHint, type DisclosureAlign } from "./disclosure.ts";
+import { stageText, statusMark, toolStage, type Stage } from "./style.ts";
 
 const PREVIEW_LIMIT = 5;
 
@@ -30,7 +30,10 @@ export class CallList {
         const focus = running ? current : total - 1;
         return Math.max(0, Math.min(total - count, focus - count + 1));
     }
-    /** `indent` is part of the returned row so hint hit-testing matches what is painted. */
+    /**
+     * `indent` is part of the returned row so hint hit-testing matches what is painted.
+     * A null stage suppresses the stage implied by the label.
+     */
     renderHeader(
         theme: Theme,
         width: number,
@@ -40,11 +43,17 @@ export class CallList {
         hovered: boolean,
         indent = "",
         parentStatus?: CallStatus,
+        align: DisclosureAlign = "inline",
+        stage?: Stage | null,
     ): string {
         const status = overallStatus(parentStatus ? [...statuses, parentStatus] : statuses);
-        const title = `${indent}${statusMark(status, theme)} ${theme.bold(theme.fg("toolTitle", label))}  ${callCounts(theme, statuses)}`;
-        if (expanded) return truncateToWidth(title, width, "…");
-        return this.header.render(theme, width, 0, hovered, title);
+        const resolved = stage === undefined ? toolStage(label) : (stage ?? undefined);
+        const heading = resolved
+            ? theme.bold(stageText(theme, resolved, label))
+            : theme.bold(theme.fg("toolTitle", label));
+        const title = `${indent}${statusMark(status, theme)} ${heading}  ${callCounts(theme, statuses)}`;
+        if (expanded) return openHint(theme, width, title, undefined, align);
+        return this.header.render(theme, width, 0, hovered, title, undefined, align);
     }
     renderOverflow(
         theme: Theme,
@@ -57,7 +66,7 @@ export class CallList {
     ): string[] {
         const hidden = total - this.previewCount(total, expanded);
         if (expanded || hidden <= 0) return [];
-        const text = `… ${hidden} more ${hidden === 1 ? "call" : "calls"}`;
+        const text = `[+] ${hidden} more ${hidden === 1 ? "call" : "calls"}`;
         return [this.overflow.render(theme, width, row, hovered, indent, text)];
     }
     contains(event: TuiMouseEvent): boolean {

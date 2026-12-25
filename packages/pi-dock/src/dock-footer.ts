@@ -1,10 +1,16 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
+import {
+    composerFrame,
+    luneThemeTokens,
+    type ComposerFrameHost,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { DockView, type VisibleDockItem } from "./dock-renderer.ts";
 import {
     CELL_SEPARATOR,
     modelSegmentVariants,
+    renderBorderInfoParts,
     renderContextCell,
     renderInfoRow,
     renderModelSegment,
@@ -32,6 +38,8 @@ export interface DockFooterInput {
     selectedId: string | undefined;
     mode: LuneDockDisplayMode;
     layout: DockLayout;
+    /** Set false in self-contained previews so live composer attachment never alters them. */
+    attached?: boolean;
 }
 
 /** Classic keeps Pi's own footer; every other style takes it over. */
@@ -44,8 +52,48 @@ const MIN_MODEL_ROW_WIDTH = 40;
 /** A box narrower than this has no room for its border and a cell, so it degrades to compact. */
 const MIN_BOX_WIDTH = 24;
 
+/**
+ * Reapplies the tray background across inner ANSI resets so the telemetry strip stays unbroken.
+ *
+ * The Lune theme's own painter already does that against its palette's `surfaceRaised` variable;
+ * without the theme the footer keeps Pi's `userMessageBg`, which is the same token by another name.
+ */
+function paintSurface(theme: Theme, text: string): string {
+    const tokens = luneThemeTokens(theme);
+    if (tokens) return tokens.paintRow(text, "surfaceRaised");
+    return text
+        .split(/(\x1b\[[\d;:]*m)/)
+        .map((part, index) =>
+            index % 2 === 0 ? (part ? theme.bg("userMessageBg", part) : "") : part,
+        )
+        .join("");
+}
+
 /** Longest first, so a narrow row still advertises some key. */
-const KEY_HINTS = ["←→ select · enter open · esc back", "enter open · esc back", "enter open"];
+const KEY_HINTS: readonly (readonly (readonly [key: string, action: string])[])[] = [
+    [
+        ["←→", "select"],
+        ["enter", "open"],
+        ["esc", "back"],
+    ],
+    [
+        ["enter", "open"],
+        ["esc", "back"],
+    ],
+    [["enter", "open"]],
+];
+
+/**
+ * Each key is body text with its muted action beside it, as in the Core Theme header; the
+ * contrast, not a background, marks the key.
+ */
+function keyHints(theme: Theme): string[] {
+    return KEY_HINTS.map((hint) =>
+        hint
+            .map(([key, action]) => theme.fg("text", key) + " " + theme.fg("muted", action))
+            .join("  "),
+    );
+}
 
 interface Rows {
     dock: string | undefined;
@@ -72,6 +120,9 @@ export class DockFooter {
     render(width: number, theme: Theme, input: DockFooterInput): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
+        const frame = input.attached === false ? undefined : composerFrame();
+        if (frame && input.layout.style === "boxed" && width >= MIN_BOX_WIDTH)
+            return this.renderAttached(width, theme, input, frame);
         switch (input.layout.style) {
             case "classic":
                 return this.renderClassic(width, theme, input);
@@ -83,8 +134,94 @@ export class DockFooter {
             case "minimal":
                 return this.renderCompact(width, theme, input);
             case "ruled":
-                return this.renderRuled(width, theme, input);
+                return this.renderRuled(width, theme, input, frame !== undefined);
         }
+    }
+
+    /**
+     * Lower half of the unified boxed composer deck: the editor owns the `├...┤` seam directly
+     * above (needed for Pi's fullscreen `minSize: 3` editor slot), so this deck draws the cell/model
+     * row, optional statuses, a surface-raised telemetry tray and the clean rounded bottom border —
+     * all in the editor's active border colour.
+     */
+    private renderAttached(
+        width: number,
+        theme: Theme,
+        input: DockFooterInput,
+        frame: ComposerFrameHost,
+    ): string[] {
+        const inner = width - 4;
+        const edge = frame.borderColor ?? ((text: string) => theme.fg("border", text));
+        const cell = (content: string) =>
+            " " +
+            edge("│") +
+            content +
+            " ".repeat(Math.max(0, inner - visibleWidth(content))) +
+            edge("│") +
+            " ";
+
+        const lines: string[] = [];
+        const row = this.renderAttachedDockRow(inner - 2, theme, input);
+        if (row !== undefined)
+            lines.push(
+                " " +
+                    edge("│") +
+                    " " +
+                    row +
+                    " ".repeat(Math.max(0, inner - 2 - visibleWidth(row))) +
+                    " " +
+                    edge("│") +
+                    " ",
+            );
+        const statuses =
+            input.status && renderStatusRow(input.status.extensionStatuses, inner, theme);
+        if (statuses) lines.push(cell(statuses));
+
+        const { status, layout } = input;
+        const embedded =
+            status && (layout.showWorkspace || layout.showUsage)
+                ? renderBorderInfoParts(status, inner, theme, {
+                      workspace: layout.showWorkspace,
+                      usage: layout.showUsage,
+                  })
+                : undefined;
+        if (embedded) {
+            const gap = Math.max(
+                1,
+                inner - visibleWidth(embedded.left) - visibleWidth(embedded.right),
+            );
+            const tray = embedded.left + " ".repeat(gap) + embedded.right;
+            lines.push(" " + edge("│") + paintSurface(theme, tray) + edge("│") + " ");
+        }
+        lines.push(" " + edge("╰") + edge("─".repeat(inner)) + edge("╯") + " ");
+        return lines;
+    }
+
+    /** Cells on the left, model flush right without an extra divider bar or grid gap. */
+    private renderAttachedDockRow(
+        width: number,
+        theme: Theme,
+        input: DockFooterInput,
+    ): string | undefined {
+        const hasCells = input.entries.length > 0;
+        const model =
+            input.status && input.layout.showModel && width >= MIN_MODEL_ROW_WIDTH
+                ? renderModelSegment(input.status, theme, Math.floor(width * 0.5))
+                : "";
+        if (!hasCells && !model) return undefined;
+        const leftBudget = model ? Math.max(0, width - visibleWidth(model) - 2) : width;
+        const left = hasCells
+            ? (this.cells.render(
+                  input.entries,
+                  leftBudget,
+                  theme,
+                  input.selectedId,
+                  input.mode,
+              )[0] ?? "")
+            : "";
+        return (
+            left + " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(model))) + model
+        );
     }
 
     /** The original single row: cells with the key hint on the right, nothing else. */
@@ -92,17 +229,22 @@ export class DockFooter {
         const row = this.cells.render(input.entries, width, theme, input.selectedId, input.mode)[0];
         if (row === undefined) return [];
         if (input.selectedId === undefined) return [row];
-        for (const hint of KEY_HINTS) {
+        for (const hint of keyHints(theme)) {
             const gap = width - visibleWidth(row) - visibleWidth(hint);
-            if (gap >= 3) return [row + " ".repeat(gap) + theme.fg("dim", hint)];
+            if (gap >= 3) return [row + " ".repeat(gap) + hint];
         }
         return [row];
     }
 
-    private renderRuled(width: number, theme: Theme, input: DockFooterInput): string[] {
+    private renderRuled(
+        width: number,
+        theme: Theme,
+        input: DockFooterInput,
+        skipTopRule = false,
+    ): string[] {
         const rows = this.renderRows(width, theme, input, false);
         const rule = theme.fg("borderMuted", "─".repeat(width));
-        const lines = [rule];
+        const lines = skipTopRule ? [] : [rule];
         // The rule under the dock row carries the key hints and doubles as the closing rule.
         if (rows.dock !== undefined) {
             lines.push(
@@ -113,7 +255,7 @@ export class DockFooter {
         if (rows.info !== undefined) lines.push(rows.info);
         if (rows.statuses !== undefined) lines.push(rows.statuses);
         if (rows.info !== undefined || rows.statuses !== undefined) lines.push(rule);
-        return lines.length === 1 ? [] : lines;
+        return lines.length === (skipTopRule ? 0 : 1) ? [] : lines;
     }
 
     private renderBoxed(width: number, theme: Theme, input: DockFooterInput): string[] {
@@ -183,7 +325,8 @@ export class DockFooter {
 
         const segment =
             " ".repeat(Math.max(0, right.width - visibleWidth(right.text))) + right.text;
-        const tail = (hasCells && right.text ? theme.fg("dim", CELL_SEPARATOR) : "") + segment;
+        const tail =
+            (hasCells && right.text ? theme.fg("borderMuted", CELL_SEPARATOR) : "") + segment;
         const left = hasCells
             ? (this.cells.render(
                   input.entries,
@@ -211,8 +354,8 @@ export class DockFooter {
         // Minimal has no info row to share the line with, so the right side may claim more of it.
         const budget = Math.floor(width * (minimal ? 0.6 : 0.5)) - SEPARATOR_WIDTH;
         if (inlineHints && input.selectedId !== undefined) {
-            const hint = KEY_HINTS.find((candidate) => visibleWidth(candidate) <= budget);
-            if (hint) return flush(theme.fg("dim", hint));
+            const hint = keyHints(theme).find((candidate) => visibleWidth(candidate) <= budget);
+            if (hint) return flush(hint);
         }
         if (!status || width < MIN_MODEL_ROW_WIDTH) return flush("");
         if (minimal && layout.showUsage) {
@@ -221,7 +364,7 @@ export class DockFooter {
             const models = layout.showModel ? modelSegmentVariants(status, theme) : [""];
             for (const model of models) {
                 const combined = model
-                    ? model + theme.fg("dim", CELL_SEPARATOR) + context
+                    ? model + theme.fg("borderMuted", CELL_SEPARATOR) + context
                     : context;
                 if (visibleWidth(combined) <= budget) return flush(combined);
             }
@@ -258,16 +401,13 @@ export class DockFooter {
     }
 
     /** The hint rides the rule under the cells, so it never takes width from a cell or the model. */
-    private renderHintRule(width: number, theme: Theme): string {
-        for (const hint of KEY_HINTS) {
+    renderHintRule(width: number, theme: Theme, ruleColor?: (text: string) => string): string {
+        const dash = ruleColor ?? ((text: string) => theme.fg("borderMuted", text));
+        for (const hint of keyHints(theme)) {
             const fill = width - visibleWidth(hint) - 3;
             if (fill < 3) continue;
-            return (
-                theme.fg("borderMuted", "─".repeat(fill)) +
-                ` ${theme.fg("dim", hint)} ` +
-                theme.fg("borderMuted", "─")
-            );
+            return dash("─".repeat(fill)) + ` ${hint} ` + dash("─");
         }
-        return theme.fg("borderMuted", "─".repeat(width));
+        return dash("─".repeat(width));
     }
 }

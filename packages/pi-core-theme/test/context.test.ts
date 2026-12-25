@@ -112,7 +112,7 @@ test("the registered context command routes native fullscreen keys, category cli
         tui.renderNow();
         return tui.getScreenLines().map(stripVTControlCharacters);
     };
-    assert.match(screen().join("\n"), /LUNE · Context[\s\S]*1\.0k \/ 128k tokens/);
+    assert.match(screen().join("\n"), /LUNE \/ CONTEXT[\s\S]*1\.0k \/ 128k tokens/);
     assert.equal(activeOverlay!.getBounds()!.width, 100);
     assert.equal(activeOverlay!.getBounds()!.height, 24);
     input!("\x1b[B");

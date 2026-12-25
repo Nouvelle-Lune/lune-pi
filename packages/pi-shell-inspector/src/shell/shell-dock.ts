@@ -1,14 +1,18 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { fitRanked, type RankedPart } from "./dock-line.ts";
+import type { ForegroundRuns } from "./foreground-runs.ts";
+import { formatKeyLabel } from "./key-label.ts";
 import type { ShellManager } from "./shell-manager.ts";
 import { collapseShellCommand } from "./shell-command.ts";
 
 const WIDGET_ID = "pi-shell-inspector";
 
 /**
- * Ranks of the parts after the row's lead: a narrow row drops the lowest first, so failures stay
- * longest and the hint goes first. The lead itself is never left out.
+ * Ranks of the parts after the row's lead: a narrow row drops the lowest first, so the move hint
+ * of a running foreground command stays longest, then failures, and the `/shell` hint goes first.
+ * The lead itself is never left out.
  */
+const MOVE_HINT_RANK = 7;
 const FAILED_RANK = 6;
 const KILLED_RANK = 5;
 const RUNNING_RANK = 4;
@@ -19,12 +23,14 @@ const HINT_RANK = 0;
 
 export class ShellDock {
     private refreshTimer: ReturnType<typeof setInterval> | undefined;
-    private selected = false;
     private ctx: ExtensionContext | undefined;
     private readonly manager: ShellManager;
+    private readonly runs: ForegroundRuns | undefined;
 
-    constructor(manager: ShellManager) {
+    /** Without `runs` the row shows the background shells only. */
+    constructor(manager: ShellManager, runs?: ForegroundRuns) {
         this.manager = manager;
+        this.runs = runs;
     }
 
     private syncRefreshTimer(): void {
@@ -46,19 +52,6 @@ export class ShellDock {
         this.ctx = ctx;
     }
 
-    setSelected(selected: boolean): void {
-        if (this.selected === selected) {
-            return;
-        }
-
-        this.selected = selected;
-        this.render();
-    }
-
-    isSelected(): boolean {
-        return this.selected;
-    }
-
     render(): void {
         if (!this.ctx || !this.ctx.hasUI) {
             return;
@@ -67,14 +60,25 @@ export class ShellDock {
         this.syncRefreshTimer();
 
         const jobs = this.manager.getAllJobsList();
+        const theme = this.ctx.ui.theme;
+        const moveHint =
+            this.runs && this.runs.listLong().length > 0
+                ? moveToBackgroundHint(theme, this.runs.moveKey)
+                : undefined;
 
-        if (jobs.length === 0) {
-            this.selected = false;
+        if (jobs.length === 0 && moveHint === undefined) {
             this.ctx.ui.setWidget(WIDGET_ID, undefined);
             return;
         }
 
-        const { lead, parts } = shellDockSummary(this.ctx, this.manager);
+        // A foreground command alone has nothing to summarize: the row is just its hint.
+        const { lead, parts } =
+            jobs.length === 0
+                ? { lead: moveHint!, parts: [] }
+                : shellDockSummary(this.ctx, this.manager);
+        if (jobs.length > 0 && moveHint !== undefined) {
+            parts.push({ text: moveHint, rank: MOVE_HINT_RANK });
+        }
         const separator = this.ctx.ui.theme.fg("dim", " · ");
 
         // Pi pads string rows by one column on each side; this row keeps the same margins.
@@ -108,9 +112,13 @@ export class ShellDock {
             return;
         }
 
-        this.selected = false;
         this.ctx.ui.setWidget(WIDGET_ID, undefined);
     }
+}
+
+/** How the dock names the move of a running foreground command. */
+export function moveToBackgroundHint(theme: Theme, moveKey: string): string {
+    return theme.fg("text", formatKeyLabel(moveKey)) + theme.fg("dim", " to move to background");
 }
 
 /** The lead names the jobs; the parts after it are left out whole while the row is too wide. */
@@ -131,7 +139,7 @@ function shellDockSummary(
         const runningJob = manager.getRunningJobsList()[0];
         const elapsedTime = Math.floor((Date.now() - runningJob!.startedAt) / 1000);
         return {
-            lead: ctx.ui.theme.fg("accent", `${status.runningCount} running shell`),
+            lead: ctx.ui.theme.fg("warning", `${status.runningCount} running shell`),
             parts: [
                 { text: collapseShellCommand(runningJob!.command), rank: COMMAND_RANK },
                 { text: `${elapsedTime}s`, rank: ELAPSED_RANK },
@@ -163,7 +171,7 @@ function shellDockSummary(
 
     if (status.runningCount > 0) {
         parts.push({
-            text: ctx.ui.theme.fg("accent", `${status.runningCount} running`),
+            text: ctx.ui.theme.fg("warning", `${status.runningCount} running`),
             rank: RUNNING_RANK,
         });
     }
@@ -181,7 +189,7 @@ function shellDockSummary(
     }
     if (status.killedCount > 0) {
         parts.push({
-            text: ctx.ui.theme.fg("error", `${status.killedCount} killed`),
+            text: ctx.ui.theme.fg("dim", `${status.killedCount} killed`),
             rank: KILLED_RANK,
         });
     }

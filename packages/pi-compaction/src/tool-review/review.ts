@@ -1,7 +1,14 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ClassifierContext, ClassifierModel, TextContent, Usage } from "@earendil-works/pi-ai";
 import {
+    type ClassifierContext,
+    type ClassifierModel,
+    type TextContent,
+    type Usage,
+} from "@earendil-works/pi-ai";
+import {
+    convertToLlm,
     estimateTokens,
+    serializeConversation,
     type ExtensionContext,
     type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -15,11 +22,15 @@ import {
     type ResultChunk,
     type ToolPair,
 } from "./candidates.ts";
-import { isClassifierOverflow, runRequests } from "./classification.ts";
+import {
+    isClassifierOverflow,
+    runRequests,
+    type ClassifierRetryCallbacks,
+} from "./classification.ts";
 
-const CHUNK_CHARS = 4_000;
+const CHUNK_CHARS = 2_000;
 
-const SAFE_TO_DROP_QUESTION = {
+export const SAFE_TO_DROP_QUESTION = {
     type: "bool",
     instructions:
         "Estimate whether this fragment of a tool result can be omitted from future model context without removing unique information that is still useful for continuing the current task. Judge the fragment relative to the surrounding task context, tool call, arguments, and recorded outcome. A fragment is safe to drop when its useful information is already reflected elsewhere, has been superseded, is merely transient execution detail, or is no longer relevant to the remaining work. Do not preserve a fragment merely because it could hypothetically be useful later. Use the probability to express uncertainty.",
@@ -66,6 +77,10 @@ export interface ToolReviewReport {
     /** The same size after the per-result truncation cap, before any classifier decision. */
     readonly charsAfterTruncation: number;
     readonly charsAfter: number;
+    /** Effective serialized conversation size entering native compact(), before review edits. */
+    readonly serializedCharsBefore?: number;
+    /** Effective serialized conversation size entering native compact(), after review edits. */
+    readonly serializedCharsAfter?: number;
 }
 
 export interface ToolReviewProgress {
@@ -84,6 +99,8 @@ export async function reviewToolHistory(
     concurrency: number,
     signal: AbortSignal,
     progress: (update: ToolReviewProgress) => void,
+    minResultChars = 0,
+    retryCallbacks?: ClassifierRetryCallbacks,
 ): Promise<{
     messagesToSummarize: AgentMessage[];
     turnPrefixMessages: AgentMessage[];
@@ -93,13 +110,14 @@ export async function reviewToolHistory(
     if (!Number.isSafeInteger(classifier.contextWindow) || classifier.contextWindow <= 0)
         throw new Error("Classifier contextWindow must be a positive integer");
     const budget = Math.floor(classifier.contextWindow * 0.9);
-    const { preparation, projection } = collectReviewInput(event, ctx);
+    const { preparation, projection, rawLengths } = collectReviewInput(event, ctx);
     const index = indexTools(
         preparation.messagesToSummarize,
         preparation.turnPrefixMessages,
         projection,
         preparation.firstKeptEntryId,
         policy,
+        { minResultChars, rawLengths },
     );
     const chunks = index.pairs.flatMap((pair) => chunkResult(pair, CHUNK_CHARS));
     const contexts = new Map(
@@ -153,6 +171,7 @@ export async function reviewToolHistory(
                 completedBatches,
                 totalBatches,
             }),
+        retryCallbacks,
     );
     let oversizedRequests = 0;
     results.forEach((result, position) => {
@@ -185,6 +204,17 @@ export async function reviewToolHistory(
         chunks,
         chunkDecisions,
     );
+    const serializedLength = (history: AgentMessage[], prefix: AgentMessage[]): number =>
+        serializeConversation(convertToLlm(history)).length +
+        serializeConversation(convertToLlm(prefix)).length;
+    const serializedCharsBefore = serializedLength(
+        event.preparation.messagesToSummarize,
+        event.preparation.turnPrefixMessages,
+    );
+    const serializedCharsAfter = serializedLength(
+        filtered.messagesToSummarize,
+        filtered.turnPrefixMessages,
+    );
     const report: ToolReviewReport = {
         model: `${classifier.provider}/${classifier.id}`,
         // Pi Registry classifiers always carry catalog pricing.
@@ -209,6 +239,8 @@ export async function reviewToolHistory(
         ]).length,
         charsAfter: JSON.stringify([filtered.messagesToSummarize, filtered.turnPrefixMessages])
             .length,
+        serializedCharsBefore,
+        serializedCharsAfter,
     };
     return { ...filtered, report };
 }
@@ -415,6 +447,8 @@ export function checkpointRecord(report: ToolReviewReport) {
         requests: report.requests,
         charsBefore: report.charsBefore,
         charsAfter: report.charsAfter,
+        serializedCharsBefore: report.serializedCharsBefore,
+        serializedCharsAfter: report.serializedCharsAfter,
         usage: report.usage,
     };
 }

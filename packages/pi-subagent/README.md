@@ -2,17 +2,17 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-subagent.svg)](https://www.npmjs.com/package/@lune_99/pi-subagent) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-subagent.svg)](https://www.npmjs.com/package/@lune_99/pi-subagent) [![license](https://img.shields.io/npm/l/@lune_99/pi-subagent.svg)](LICENSE)
 
-![Two delegated agents and their reports in Pi](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-overview.png)
+![A turn that started two agents: the main agent updates the README meanwhile, the first report has arrived, and the Dock shows the agent that is still running](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-overview.png)
 
-**Background agents for [Pi](https://pi.dev), with live transcripts, reusable roles and optional Git worktrees.**
+**The one who sends help: background agents for [Pi](https://pi.dev) that report back.**
 
-Hand a review, investigation or implementation task to a subagent while the main agent continues.
-Each run gets a fresh Pi session, reports back when its turn ends and keeps its context for follow-up
-work. Open `/agents` to read the transcript, send a message or stop the run.
+Subagent hands a review, an investigation or an implementation to another agent while the main agent
+continues. Each run gets a fresh Pi session, reports back when its turn ends and keeps its context for
+follow-up work. Open `/agents` to look over its shoulder, send it a message or stop it.
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**, Pi **1.3.0 or newer**, and a model configured in Pi.
+Requires Node.js **22.19.0 or newer**, Pi **1.11.0 or newer**, and a model configured in Pi.
 
 ```bash
 pi install npm:@lune_99/pi-subagent
@@ -39,9 +39,10 @@ directly.
 - **Keep control of a run.** Read its live transcript, steer it while it works, or continue it after
   a completed, failed or interrupted turn. Questions return to the main agent for coordination.
 - **Choose where changes happen.** Share the current working directory or give a run a detached
-  Git worktree. Worktrees stay available for review and later turns; integration remains explicit.
-- **Reuse a role.** Save Markdown definitions with instructions, tools, a model and isolation, or
-  use the included `create-lune-subagent` skill to write one with you.
+  Git worktree. Reports summarize what changed there. Changes stay available for review and later
+  turns, and integration remains explicit.
+- **Reuse a role.** Save Markdown definitions with instructions, tools, a model, isolation and
+  preloaded skills, or use the included `create-lune-subagent` skill to write one with you.
 - **Route models automatically.** Use Jev or another Pi classifier as a task router with `model: auto`.
   It selects the subagent's model from four configured tiers and chooses a supported thinking level.
   A configurable floor raises the model tier for tasks rated high risk.
@@ -50,22 +51,30 @@ directly.
 
 ## Follow the work
 
-![The agents inspector with a run list, live transcript and model details](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-inspector.png)
+![The agents inspector: the run list on the left, and on the right the transcript, model and report of a finished reviewer](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-inspector.png)
 
 The inspector puts runs on the left and the selected transcript on the right. Running runs move to
 the top of the list, and the selection stays on its run when the order changes. Tool calls and
 finished thinking occupy compact rows; messages and reports remain readable in full. The heading
-shows the run's state, model and thinking level. Press `d` for start values, token usage and workspace
-details. It reopens on the run you had selected.
+shows the run's state, model and thinking level; a custom agent's run adds the agent's name. Press
+`d` for start values, token usage and workspace details. It reopens on the run you had selected.
 
-| Action                         | Keys                               |
-| ------------------------------ | ---------------------------------- |
-| Select a run                   | `↑` / `↓` or `k` / `j`             |
-| Scroll the transcript          | `Shift+↑` / `Shift+↓` or `K` / `J` |
-| Jump to oldest / follow newest | `Home` / `End`                     |
-| Write to the selected run      | `Enter`, type, `Enter` to send     |
-| Show details / stop the turn   | `d` / `x`                          |
-| Close                          | `Esc`                              |
+Press `a` to archive a finished run, or `A` to archive every settled run whose report has reached
+the main agent. An archived run leaves the Dock and the main agent's run list. In `/agents`, archived
+runs wait behind an `archived` row at the end of the list; `Enter` on that row shows them. A message
+to an archived run restores it.
+
+| Action                                     | Keys                               |
+| ------------------------------------------ | ---------------------------------- |
+| Select a run                               | `↑` / `↓` or `k` / `j`             |
+| Scroll the transcript                      | `Shift+↑` / `Shift+↓` or `K` / `J` |
+| Jump to oldest / follow newest             | `Home` / `End`                     |
+| Write to the selected run                  | `Enter`, type, `Enter` to send     |
+| Show details / stop the turn               | `d` / `x`                          |
+| Archive or restore the selected run        | `a`                                |
+| Archive every settled run already reported | `A`                                |
+| Show or hide archived runs                 | `Enter` on the archived row        |
+| Close                                      | `Esc`                              |
 
 [Lune Dock](https://www.npmjs.com/package/@lune_99/pi-dock) adds an **Agents** entry with run counts
 and states. Without Dock, the same status appears below the editor with an `/agents` hint.
@@ -91,11 +100,12 @@ line and reason, most severe first. If there are none, report that explicitly.
 ```
 
 This role follows the main agent's model. Add `model: provider/id` to choose one, or `model: auto`
-to use task tiers. Add `isolation: worktree` for a role that should change files separately.
-Run `/reload` after saving a definition.
+to use task tiers. Add `isolation: worktree` for a role that should change files separately,
+`skills: <name>` to start each run with the full text of a skill, or `maxRequests: <number>` to limit
+the model requests of one turn. Run `/reload` after saving a definition.
 
-The main agent starts a role with only a task and a title. The definition's model, thinking, tools
-and isolation always apply; the main agent cannot change them in the call.
+The main agent starts a role with only a task and a title. The definition's settings always apply;
+the main agent cannot change them in the call.
 
 To create a role interactively:
 
@@ -108,7 +118,7 @@ and instructions. You review the complete definition and destination before it w
 
 ## Models and settings
 
-![Subagent model tiers and the high-risk model floor in Lune settings](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-auto-tiers.png)
+![The Auto tiers menu in the Lune settings: a model for each tier, the high-risk floor and its threshold](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-auto-tiers.png)
 
 Install Core's Pi entry to use the settings command:
 
@@ -126,6 +136,10 @@ their model, and inheriting the main agent's model is unchanged.
 started with `model: auto`. **Auto mode only** removes the `model` and `thinking` parameters from
 `subagent_start`, so every inline run routes both automatically; custom agents keep their own model.
 Model choices in Custom agents and Auto tiers follow the subagent allowed list.
+
+**Unload idle runs after** closes the session of a finished run after 10 minutes; a message opens it
+again with its whole conversation. **Request limit** sets how many model requests one turn may take
+before the run is told to report. It is off by default.
 
 | Tier     | Intended work                                      |
 | -------- | -------------------------------------------------- |
@@ -147,17 +161,20 @@ and the run uses the main agent's model. See the [full auto-model behavior](docs
 
 ## Tools and lifecycle
 
-| Tool              | Purpose                                                 |
-| ----------------- | ------------------------------------------------------- |
-| `subagent_start`  | Start one task in a new Pi session                      |
-| `subagent_send`   | Steer an active run or continue it with another message |
-| `subagent_status` | Read states, usage and reports on the current branch    |
-| `subagent_stop`   | Stop the turn while keeping its session and worktree    |
+| Tool               | Purpose                                                                   |
+| ------------------ | ------------------------------------------------------------------------- |
+| `subagent_start`   | Start one task in a new Pi session                                        |
+| `subagent_send`    | Steer an active run or continue it with another message                   |
+| `subagent_status`  | Read states, progress, usage and reports on the branch                    |
+| `subagent_stop`    | Stop the turn while keeping its session and worktree                      |
+| `subagent_archive` | Hide settled runs from the run lists and remove their unchanged worktrees |
 
 Issue separate `subagent_start` calls to start independent runs in parallel. Each call requires `task`.
 
 A run reports `done`, `blocked` or `needs_input`. Stopping it preserves its conversation. Closing
 the main session interrupts active runs; resume the session and use `subagent_send` to continue.
+Archiving a settled run hides it from the lists and removes its worktree if nothing in it changed.
+Its session, reports and any changed worktree stay, and a message to the run restores it.
 
 Runs start with Pi's native tools and its codemode, tool-search and MCP built-ins. Selected tools
 from user or trusted project extensions load their owning extensions. Runs cannot start other
@@ -179,7 +196,7 @@ npm run typecheck --workspace=@lune_99/pi-subagent
 npm run check
 ```
 
-The [preview notes](docs/previews.md) describe how the native screenshots were captured.
+The [preview notes](docs/previews.md) describe how the pictures were made.
 
 ## License
 

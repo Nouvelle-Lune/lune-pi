@@ -13,6 +13,7 @@ import {
 import { createLuneHeader } from "../src/header.ts";
 import { createPalette } from "../src/palette.ts";
 import { createThemePanel } from "../src/panel.ts";
+import { inkText, surface } from "../src/ui/style.ts";
 import type { Static } from "typebox";
 import { Value } from "typebox/value";
 import { themeSettings } from "../src/settings.ts";
@@ -87,8 +88,10 @@ test("header expansion and invalidation read current configured shortcuts", (t) 
     const remapped = header.render(120).map(stripTerminalSequences).join("\n");
     assert.match(remapped, /ctrl\+j interrupt/);
     assert.doesNotMatch(remapped, /escape interrupt|external editor/);
+    assert.match(remapped, /SHORTCUTS/, "the expanded list opens with an uppercase index label");
+    assert.doesNotMatch(remapped, /Shortcuts/);
     header.setExpanded(false);
-    assert.doesNotMatch(header.render(120).map(stripTerminalSequences).join("\n"), /Shortcuts/);
+    assert.doesNotMatch(header.render(120).map(stripTerminalSequences).join("\n"), /SHORTCUTS/);
 });
 
 test("brand pixels use Pi Theme styling in truecolor and 256-color modes", () => {
@@ -181,6 +184,21 @@ test("Lune palette themes tint the crescent with their moon colors, other themes
     assert.ok(light.includes("157;204;255"), "light default moon1 #9dccff");
 });
 
+test("header keys are plain body text without a background, the tagline is muted, and blue is left to the crescent", () => {
+    const palette = createPalette("pi-core-dark", theme());
+    const lines = createLuneHeader(palette, headerOptions).render(120).join("\n");
+    assert.ok(lines.includes(palette.fg("muted", "Light tools. Deeper work.")), "tagline");
+    const expected = `${palette.fg("text", "!")} ${palette.fg("muted", "shell")}`;
+    assert.ok(lines.includes(expected), "key");
+    assert.ok(lines.includes(palette.bold(inkText(palette, "L U N E"))), "wordmark uses inkText");
+    const external = theme();
+    const externalLines = createLuneHeader(external, headerOptions).render(120).join("\n");
+    assert.ok(
+        externalLines.includes(external.bold(inkText(external, "L U N E"))),
+        "external theme wordmark falls back to text via inkText",
+    );
+});
+
 test("the second hint row offers @ for files and sessions, and the model picker moves to the shortcut list", (t) => {
     const previous = getKeybindings();
     t.after(() => setKeybindings(previous));
@@ -202,4 +220,23 @@ test("the second hint row offers @ for files and sessions, and the model picker 
     assert.doesNotMatch(compact, /select model/);
     assert.match(expanded, /@ files and sessions/);
     assert.match(expanded, /ctrl\+l select model/);
+});
+
+test("header hint rows carry no background escape next to the keys", () => {
+    const palette = createPalette("pi-core-dark", theme());
+    const rows = createLuneHeader(palette, headerOptions).render(120);
+    // The moon logo paints its own background colors, so only inspect rows holding hints.
+    const hintRows = rows.filter((row) => stripTerminalSequences(row).includes("shell"));
+    const marker = "\u0000";
+    const raisedBackground = palette
+        .style(marker, { bg: surface(palette, "surfaceRaised") })
+        .split(marker)[0]!;
+    assert.ok(raisedBackground.length > 0, "the raised background produces an escape sequence");
+    assert.ok(hintRows.length > 0, "a hint row is rendered");
+    for (const row of hintRows) {
+        assert.ok(
+            !row.includes(raisedBackground),
+            "the hint row does not paint the raised surface",
+        );
+    }
 });

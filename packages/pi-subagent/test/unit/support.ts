@@ -203,8 +203,10 @@ export function runHost(agentDir: string, theme: Theme = fakeTheme()): RunHost {
         projectTrusted: () => true,
         theme: () => theme,
         extensionTools: () => [],
+        idleUnloadMs: () => undefined,
         onChange: () => undefined,
         onTurnEnd: () => undefined,
+        recordUsage: () => undefined,
     };
 }
 
@@ -219,7 +221,10 @@ export function restoredRun(agentDir: string, runId: string, spec: RunFileSpec =
 }
 
 /** A widget given to `setWidget` as a component factory instead of plain lines. */
-export type WidgetFactory = () => { render(width: number): string[] };
+export type WidgetFactory = (tui: { requestRender(): void }) => {
+    render(width: number): string[];
+    dispose?(): void;
+};
 
 export interface FakeUiState {
     notifications: Array<{ message: string; type: string | undefined }>;
@@ -227,7 +232,11 @@ export interface FakeUiState {
         key: string;
         content: string[] | WidgetFactory | undefined;
         options?: unknown;
+        /** What the factory built, as Pi builds it when the widget is set. */
+        component?: ReturnType<WidgetFactory>;
     }>;
+    /** Redraws that widget components asked the TUI for. */
+    renderRequests: number;
 }
 
 /** The main agent's run as the context shows it; tests change it while a manager holds the context. */
@@ -245,7 +254,9 @@ export function fakeCtx(
         projectTrusted?: boolean;
     } = {},
 ): { ctx: ExtensionContext; ui: FakeUiState; parent: FakeParentState } {
-    const state: FakeUiState = { notifications: [], widgets: [] };
+    const state: FakeUiState = { notifications: [], widgets: [], renderRequests: 0 };
+    const mounted = new Map<string, ReturnType<WidgetFactory>>();
+    const tui = { requestRender: () => void state.renderRequests++ };
     const parent: FakeParentState = { idle: true, aborted: false };
     const ui = {
         theme: options.theme ?? fakeTheme(),
@@ -254,7 +265,14 @@ export function fakeCtx(
             key: string,
             content: string[] | WidgetFactory | undefined,
             options?: unknown,
-        ) => state.widgets.push({ key, content, options }),
+        ) => {
+            // Pi disposes the component it replaces or removes.
+            mounted.get(key)?.dispose?.();
+            mounted.delete(key);
+            const component = typeof content === "function" ? content(tui) : undefined;
+            if (component) mounted.set(key, component);
+            state.widgets.push({ key, content, options, component });
+        },
     };
     const ctx = {
         ui,
@@ -294,11 +312,14 @@ export interface FakePi {
     events: EventBus;
     /** The parent's tools that `getAllTools` returns; none by default. */
     allTools: ToolInfo[];
+    /** Every `appendEntry` call, in order. */
+    entries: Array<{ customType: string; data: unknown }>;
     /** Make the next `count` calls of `sendMessage` throw; `Infinity` keeps throwing. */
     failSends(count: number): void;
 }
 
-export function fakePi(): FakePi {
+/** With a session, `appendEntry` also appends a custom entry to it, as Pi does for the parent. */
+export function fakePi(session?: SessionManager): FakePi {
     let failures = 0;
     const events = createEventBus();
     const pi: FakePi = {
@@ -307,6 +328,7 @@ export function fakePi(): FakePi {
         commands: new Map(),
         renderers: new Map(),
         sent: [],
+        entries: [],
         events,
         allTools: [],
         failSends: (count) => {
@@ -340,6 +362,10 @@ export function fakePi(): FakePi {
         registerMessageRenderer(type: string, renderer: unknown) {
             pi.renderers.set(type, renderer);
         },
+        appendEntry(customType: string, data?: unknown) {
+            pi.entries.push({ customType, data });
+            session?.appendCustomEntry(customType, data);
+        },
         sendMessage(message: SentMessage, options: unknown) {
             if (failures > 0) {
                 failures -= 1;
@@ -360,7 +386,7 @@ export function fakePi(): FakePi {
 export function parentSession(t: TestContext, agentDir: string) {
     const sessionManager = SessionManager.inMemory("/work");
     const { ctx, ui } = fakeCtx({ sessionManager });
-    const pi = fakePi();
+    const pi = fakePi(sessionManager);
     const parentId = sessionManager.getSessionId();
     const managers: RunManager[] = [];
 

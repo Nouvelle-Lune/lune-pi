@@ -528,7 +528,7 @@ describe("custom editors in the panel", () => {
         assert.equal(editor.probes.length, 1);
         assert.match(ui.text(), /EDITOR BODY/);
         assert.equal(ui.title(), "Custom · global");
-        assert.equal(ui.help(), "Enter pick · Esc cancel");
+        assert.equal(ui.help(), "Enter pick  Esc cancel");
     });
 
     test("without component help only Esc cancel is shown", (t) => {

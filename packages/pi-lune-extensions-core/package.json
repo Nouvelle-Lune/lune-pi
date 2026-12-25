@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-lune-extensions-core",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "description": "Shared infrastructure for the Lune series of Pi extensions",
     "type": "module",
     "exports": {
@@ -15,6 +15,10 @@
         "./settings/backend": {
             "types": "./dist/settings/backend.d.ts",
             "default": "./dist/settings/backend.js"
+        },
+        "./delivery": {
+            "types": "./dist/delivery/index.d.ts",
+            "default": "./dist/delivery/index.js"
         },
         "./dock": {
             "types": "./dist/dock/index.d.ts",
@@ -47,6 +51,14 @@
         "./testing": {
             "types": "./dist/testing/index.d.ts",
             "default": "./dist/testing/index.js"
+        },
+        "./theme": {
+            "types": "./dist/theme/index.d.ts",
+            "default": "./dist/theme/index.js"
+        },
+        "./theme/host": {
+            "types": "./dist/theme/host.d.ts",
+            "default": "./dist/theme/host.js"
         }
     },
     "files": [
@@ -84,9 +96,9 @@
         "node": ">=22.19.0"
     },
     "peerDependencies": {
-        "@earendil-works/pi-ai": "^1.0.4",
-        "@earendil-works/pi-coding-agent": "^1.0.4",
-        "@earendil-works/pi-tui": "^1.0.0",
+        "@earendil-works/pi-ai": "^1.11.0",
+        "@earendil-works/pi-coding-agent": "^1.11.0",
+        "@earendil-works/pi-tui": "^1.11.0",
         "typebox": "^1.3.27"
     },
     "peerDependenciesMeta": {
@@ -102,9 +114,9 @@
     },
     "dependencies": {},
     "devDependencies": {
-        "@earendil-works/pi-ai": "1.6.0",
-        "@earendil-works/pi-coding-agent": "1.6.0",
-        "@earendil-works/pi-tui": "1.6.0",
+        "@earendil-works/pi-ai": "1.11.0",
+        "@earendil-works/pi-coding-agent": "1.11.0",
+        "@earendil-works/pi-tui": "1.11.0",
         "@types/node": "^22.20.2",
         "typescript": "5.9.3"
     },

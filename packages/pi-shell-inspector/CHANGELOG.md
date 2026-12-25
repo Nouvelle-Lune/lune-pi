@@ -2,6 +2,49 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
+### Added
+
+- **Move a foreground command to the background.** Press `Cmd+B` (`super+b`) while a foreground `bash` call runs and it becomes a background shell. The process keeps running, the call answers at once with the output printed so far, and the shell's completion reaches the agent like any background shell. After a few seconds the move hint appears in the active Lune tool row and the dock, and `/shell` lists the running foreground commands at the top so `b` moves one. A `bash` call that a codemode script makes is never moved. The key and the delay are set in `~/.pi/agent/lune-settings/pi-shell-inspector.json` (`moveToBackgroundKey`, `moveHintDelaySeconds`). `Cmd+B` needs a terminal that sends it with the Kitty keyboard protocol.
+
+### Changed
+
+- **BREAKING:** **Pi 1.11.0 or newer.** The package accepted any Pi 1 before and is tested with this
+  version. Update Pi first, or stay on Shell Inspector 1.4.0.
+- **The Dock names the shell at work.** With one running shell, the shared Dock shows its label or
+  command and its clock, such as `◓ Shell · npm test · 12s`, instead of `1 running`. Several still
+  show as a count. The mark turns through the moon's phases, and the item leaves the Dock while
+  there is nothing to show.
+- **Aligned `/shell` inspector and Dock styling.** The inspector frame now uses rounded `╭─╮` /
+  `╰─╯` corners with `borderMuted` inner dividers, neutral `userMessageBg` selection rows with
+  ANSI-safe scrollbars, uppercase `OUTPUT` headers and tiered body-text/muted key hints. Running
+  states render in `warning` with `◐` and killed states in `dim` with `○` across the inspector and
+  standalone row, keeping active jobs visually distinct from killed ones and aligned with the Dock.
+- **Background shells as Core Theme rows.** `bash` in background mode, `background_shell` and
+  `kill_background_shell` register Lune tool presenters, so the theme draws them as staged tool rows
+  with job metadata and screen output behind `[+] more`. Foreground `bash` keeps Pi's own
+  `$ <command>` row, labels are stripped of terminal control sequences, and a failed background call
+  keeps the theme's red error summary. Without the theme nothing changes. In the theme's
+  `narrative` tool display, a shell's start, checks and settled notice share one row under its
+  label, such as `● Ran 1 shell   npm test   exit 0 · 1m 1s`.
+
+### Fixed
+
+- **Results reach the agent after an interruption.** When a background shell ended while the agent worked, its result was lost if you then pressed Esc or edited queued messages. It now goes to the agent at the end of the current turn. After Esc it appears in the transcript without starting the agent, which reads it with your next message.
+
+- **A result cannot take the place of what you type.** A result that started a run while Pi was still preparing your message made Pi reject that message, and its text was gone. The result now waits.
+
+- **Characters split between two pieces of output.** Chinese, Japanese and Korean text and emoji could show as `�` in the output of a background shell, in the saved file and in what the agent reads. The output is now decoded as one stream.
+
+- **A theme that fails to draw a result cannot end Pi.** The result keeps its plain look instead.
+
+- **`/tree` keeps the shells of the branch it moves to.** Each background shell now records the assistant message that started it. After `/tree`, the shells that started on the new branch keep running and stay listed, and only the others are stopped. Nothing stops before the move is done, so cancelling the summary no longer kills every shell. Completion notices wait until the move ends and are dropped for stopped shells, so a shell that ends during the summary cannot start a turn on the branch being left.
+
+- **Restored shells show their last known state.** Returning to a branch shows each listed shell with its newest record from the whole session, so a shell that finished on another branch shows as finished. A shell whose last record still says running, for example after a crash, now shows as killed instead of running with no process.
+
+- **Agent kills no longer repeat in a notice.** A shell the agent stops with `kill_background_shell` now sends no settled-shell notice, because the tool result already reports the kill. The notice usually arrived while the next model request ran, so a final reply cost one more request only to read it. Kills from the `/shell` kill key, session shutdown and `/tree` still notify the agent.
+
 ## [1.4.0] - 2026-11-28
 
 ### Changed
@@ -193,7 +236,8 @@
   output retention with full-output spill files, terminal-screen rendering of streamed output, and
   persistence/restore of shell state across session lifecycle events.
 
-[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v1.4.0...HEAD
+[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v2.0.0...HEAD
+[2.0.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v2.0.0
 [1.4.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.4.0
 [1.3.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.3.0
 [0.1.0]: https://www.npmjs.com/package/@lune_99/pi-shell-inspector/v/0.1.0

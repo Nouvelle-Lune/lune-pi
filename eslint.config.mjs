@@ -4,7 +4,15 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-    globalIgnores(["**/dist/**", "**/coverage/**", "**/.scratch/**", "**/.pi/**", "**/.docs/**"]),
+    globalIgnores([
+        "**/dist/**",
+        "**/coverage/**",
+        "**/.scratch/**",
+        "**/.pi/**",
+        "**/.docs/**",
+        // Agents keep whole checkouts of other branches here.
+        "**/.claude/**",
+    ]),
     {
         files: ["**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts}"],
         extends: [js.configs.recommended],
@@ -20,13 +28,6 @@ export default defineConfig(
         },
     },
     {
-        // The lune-memory settings page runs in the browser.
-        files: ["packages/lune-memory/ui/**/*.js"],
-        languageOptions: {
-            globals: globals.browser,
-        },
-    },
-    {
         files: ["**/*.{ts,tsx,mts,cts}"],
         extends: [tseslint.configs.recommended],
         rules: {
@@ -36,6 +37,24 @@ export default defineConfig(
                     argsIgnorePattern: "^_",
                     varsIgnorePattern: "^_",
                     caughtErrorsIgnorePattern: "^_",
+                },
+            ],
+        },
+    },
+    {
+        // The code that users install. Pi hands an extension its own modules by name, and only these.
+        // Any other is found here, where Pi is a development dependency, but not on a user's machine.
+        files: ["packages/*/src/**/*.ts", "packages/*/extension.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            regex: "^@earendil-works/[^/]+/(?!(compat|models|oauth|providers/all)$)",
+                            message: "Pi does not provide this module to installed extensions.",
+                        },
+                    ],
                 },
             ],
         },
