@@ -5,6 +5,11 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stopping Pi during a session scan no longer risks a crash if a file disappears.** The scan
+  waits for each file to close and reports file errors through the session list while Pi is running.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

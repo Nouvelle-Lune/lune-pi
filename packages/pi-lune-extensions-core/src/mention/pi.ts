@@ -108,23 +108,22 @@ async function readSession(
     const requests: string[] = [];
     signal.throwIfAborted();
     const input = createReadStream(path, { encoding: "utf8" });
-    const lines = createInterface({ input, crlfDelay: Infinity });
-    // Node's stream signal option can leave its listener behind on an early return, so abort
-    // through this listener and remove it before returning.
-    const abort = () => {
-        input.destroy();
-        lines.close();
+    // Cancel readline, not the stream: a pending open, read or close can still fail after
+    // readline has removed its error listener. Own those errors until the file actually closes.
+    const closed = new Promise<void>((resolve) => input.once("close", resolve));
+    let failure: Error | undefined;
+    const onError = (error: Error) => {
+        failure = error;
     };
-    signal.addEventListener("abort", abort, { once: true });
+    input.once("error", onError);
+    const lines = createInterface({ input, crlfDelay: Infinity, signal });
     try {
         for await (const line of lines) {
             signal.throwIfAborted();
             const entry = parseLine(line);
             if (!entry) continue;
             if (!header) {
-                if (entry["type"] !== "session" || typeof entry["id"] !== "string") {
-                    return undefined;
-                }
+                if (entry["type"] !== "session" || typeof entry["id"] !== "string") break;
                 header = entry;
                 continue;
             }
@@ -145,12 +144,14 @@ async function readSession(
             texts.push(text);
             if (message["role"] === "user") requests.push(text);
         }
-        signal.throwIfAborted();
     } finally {
-        signal.removeEventListener("abort", abort);
         lines.close();
         input.destroy();
+        await closed;
+        input.off("error", onError);
     }
+    signal.throwIfAborted();
+    if (failure) throw failure;
     if (!header) return undefined;
     const headerTime =
         typeof header["timestamp"] === "string" ? timeOf(header["timestamp"]) : undefined;
