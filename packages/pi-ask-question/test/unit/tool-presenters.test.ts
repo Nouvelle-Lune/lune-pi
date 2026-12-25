@@ -6,23 +6,17 @@
  * renderer tests.
  */
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type {
+    LuneToolPresenter,
+    LuneToolPresenterContext,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import type { AnswerMessageQuestion } from "../../src/core/question-types.ts";
-import {
-    LUNE_TOOL_PRESENTERS,
-    acquireQuestionToolPresenters,
-    lookupToolPresenter,
-    luneThemeTokens,
-    registerQuestionToolPresenters,
-    registerToolPresenter,
-    type LuneThemeTokens,
-    type LuneToolPresenterContext,
-    type LuneToolPresenterRegistry,
-} from "../../src/tui/lune-theme.ts";
-import { createFakeTheme } from "../harness.ts";
+import { questionToolPresenters } from "../../src/tui/tool-presenters.ts";
+import { createFakeContext, loadAskQuestion } from "../harness.ts";
 
 const QUESTIONS: AnswerMessageQuestion[] = [
     {
@@ -51,35 +45,9 @@ function askArgs(questionList: unknown, mode?: "continue" | "block"): Record<str
     return mode === undefined ? { questions: questionList } : { questions: questionList, mode };
 }
 
-/** The presenter the registry holds for `name`, so the tests read what Core Theme would call. */
-function presenter(name: string) {
-    const found = lookupToolPresenter(name);
-
-    assert.ok(found, `${name} must be registered`);
-
-    return found;
+function presenter(name: keyof typeof questionToolPresenters): LuneToolPresenter {
+    return questionToolPresenters[name];
 }
-
-function registry(): LuneToolPresenterRegistry | undefined {
-    return (globalThis as unknown as Record<symbol, unknown>)[LUNE_TOOL_PRESENTERS] as
-        | LuneToolPresenterRegistry
-        | undefined;
-}
-
-const RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-
-/** The tools register on load, as they do in the extension, so the tests read that registry. */
-let releaseRegistered: () => void;
-
-beforeEach(() => {
-    releaseRegistered = registerQuestionToolPresenters();
-});
-
-afterEach(() => {
-    releaseRegistered();
-    Reflect.deleteProperty(globalThis, LUNE_TOOL_PRESENTERS);
-    Reflect.deleteProperty(globalThis, RENDERER);
-});
 
 describe("ask_user_questions presenter", () => {
     it("reports a pending request as waiting and names the panel action", () => {
@@ -679,95 +647,20 @@ describe("withdraw_user_questions presenter", () => {
     });
 });
 
-describe("question presenter registry", () => {
-    it("registers both question tools", () => {
-        const release = registerQuestionToolPresenters();
+describe("presenter registration", () => {
+    const TOOLS = ["ask_user_questions", "withdraw_user_questions"];
 
-        assert.ok(registry()?.presenters.has("ask_user_questions"));
-        assert.ok(registry()?.presenters.has("withdraw_user_questions"));
-        assert.equal(registry()?.version, 1);
+    it("lets the theme find a presenter for each tool from load until the session ends", async () => {
+        const host = loadAskQuestion();
 
-        release();
+        for (const name of TOOLS) {
+            assert.equal(lookupToolPresenter(name)?.version, 1, name);
+        }
 
-        assert.equal(registry()?.presenters.size, 0);
-    });
+        await host.fire("session_shutdown", createFakeContext());
 
-    it("keeps the presenters for a session that still holds them", () => {
-        const first = acquireQuestionToolPresenters();
-        const second = acquireQuestionToolPresenters();
-
-        first();
-
-        assert.ok(
-            registry()?.presenters.has("ask_user_questions"),
-            "one session closing must not take the tools from another",
-        );
-
-        second();
-
-        assert.equal(registry()?.presenters.size, 0);
-    });
-
-    it("does not remove a presenter that a later registration replaced", () => {
-        const release = registerQuestionToolPresenters();
-        const replacement = { version: 1 as const };
-        const releaseReplacement = registerToolPresenter("ask_user_questions", replacement);
-
-        release();
-
-        assert.equal(
-            registry()?.presenters.get("ask_user_questions"),
-            replacement,
-            "releasing an older set must not remove the presenter of a newer load",
-        );
-
-        releaseReplacement();
-
-        assert.equal(registry()?.presenters.size, 0);
+        for (const name of TOOLS) {
+            assert.equal(lookupToolPresenter(name), undefined, name);
+        }
     });
 });
-
-describe("lune theme lookup", () => {
-    it("finds nothing while the theme is off", () => {
-        assert.equal(luneThemeTokens(createFakeTheme()), undefined);
-    });
-
-    it("ignores a renderer of another contract version", () => {
-        defineRenderer({ version: 2, tokens: () => ({}) });
-
-        assert.equal(luneThemeTokens(createFakeTheme()), undefined);
-    });
-
-    it("passes the current theme to the published tokens", () => {
-        const theme = createFakeTheme();
-        const tokens = {} as LuneThemeTokens;
-        const seen: Theme[] = [];
-
-        defineRenderer({
-            version: 1,
-            tokens: (value: Theme) => {
-                seen.push(value);
-
-                return tokens;
-            },
-        });
-
-        assert.equal(luneThemeTokens(theme), tokens);
-        assert.deepEqual(seen, [theme]);
-    });
-
-    it("keeps a surface standalone when the tokens throw", () => {
-        defineRenderer({
-            version: 1,
-            tokens: () => {
-                throw new Error("broken tokens");
-            },
-        });
-
-        assert.equal(luneThemeTokens(createFakeTheme()), undefined);
-    });
-});
-
-function defineRenderer(renderer: unknown): void {
-    Object.defineProperty(globalThis, RENDERER, { value: renderer, configurable: true });
-}

@@ -30,7 +30,7 @@ import { createInteractiveTuiReference } from "../../../node_modules/@earendil-w
 
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
-import { LUNE_THEME_RENDERER, type LuneThemeRenderer, type LuneVoice } from "../src/protocol.ts";
+import { luneThemeRenderer, type LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 
 const WIDTH = 80;
@@ -156,9 +156,7 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
     };
     /** A custom message another extension tells as a voice. */
     const speak = async (voice: LuneVoice) => {
-        const renderer = (globalThis as Record<symbol, unknown>)[
-            LUNE_THEME_RENDERER
-        ] as LuneThemeRenderer;
+        const renderer = luneThemeRenderer()!;
         const message = {
             role: "custom" as const,
             customType: "watch",

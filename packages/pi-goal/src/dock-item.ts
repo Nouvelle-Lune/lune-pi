@@ -5,13 +5,13 @@ import {
     type DockHandle,
     type LuneDockSnapshot,
 } from "@lune_99/pi-lune-extensions-core/dock";
+import { registerComposerLabel } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { GoalLabel } from "./box-label.ts";
 import { NO_GOAL } from "./commands.ts";
 import type { Goal } from "./goal.ts";
 import { openGoalPanel } from "./goal-panel.ts";
 import type { GoalHost } from "./host.ts";
-import { registerComposerLabel } from "./lune-theme.ts";
 import { OPEN_MARK, signOf } from "./marks.ts";
 import { fitRanked, type RankedPart } from "./ranked-line.ts";
 import { describeWakeup, standingOf, type Standing } from "./status.ts";

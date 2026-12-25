@@ -201,45 +201,21 @@ Write diffs capture a bounded UTF-8 preimage through Pi's native write operation
 external write tools keep their ownership, and older results without preimages keep
 normal output instead of displaying fabricated diffs.
 
-## Themed custom messages
+## Other extensions
 
-Pi's tool-renderer chain does not reach custom messages, so the theme publishes a
-renderer for them. While the theme renders tools,
-`globalThis[Symbol.for("@lune_99/pi-core-theme/renderer/v1")]` holds
-`{ version: 1, renderActivity(activity, { expanded, key? }, theme) }`; it is removed when the
-theme turns off or the session ends. `renderActivity` draws a Lune call tree: a heading
-with attention counts, one tool-style row per entry, and each entry's error and output
-underneath, keeping the last lines until Pi's expand toggle opens it. Passing a stable
-`key` in the options (for example the message's own data) makes the card clickable like a
-tool card: the heading's `[+] more` and any hidden-output row open it, a click on
-an open card closes it (its output is capped like a tool card's, with a row that opens the
-full-output browser), and Pi rebuilding the component keeps the state. When an entry's
-`output` is only a retained tail, `fullOutputPath` names the complete log for that browser.
-`renderVoice(voice, { expanded, key? }, theme)` lets a message speak on the spine of the
-`narrative` tool display, as `├─ NAME ✧ what it says`. It is missing in the other displays, so
-the message keeps its own look there. `place: "opens"` heads the work below it, like a message
-of yours, and stays at the top of the screen in fullscreen. `place: "closes"` ends the work above
-it with the turn's totals. A tool call speaks the same way when its presenter returns a `voice`
-with the heading; a presenter's `told` names an ordinary call, such as `Set 1 wakeup`. A voice
-with `quiet` stays grey, for one that only carries on with what an earlier one set.
+The theme also draws the messages, tool rows and labels of extensions that take part, such as the
+other Lune packages. Those extensions keep their own look while the theme is off. How to take part is
+described in Core's
+[theme guide](https://github.com/Nouvelle-Lune/lune-pi/blob/main/packages/pi-lune-extensions-core/docs/theme.md).
 
-Consumers look the
-value up on every render, keep their own renderer for when it is absent, and declare the
-types locally so the theme stays optional. The contract lives in `src/protocol.ts`.
-
-## Labels on the input box
-
-An extension can keep a short label at the right end of the input box's bottom edge, such as
-`╰──── GOAL ✧ waiting until 14:32 ──╯`. It adds the label to the `labels` map of
-`globalThis[Symbol.for("@lune_99/pi-core-theme/composer-labels/v1")]`, which is
-`{ version: 1, labels: new Map() }` and which either side creates. `render(width, theme)` runs on
-every frame and returns one styled row of at most `width` columns, or `undefined` for none. The
-label shortens itself, because the edge drops one that does not fit.
-
-The box draws labels while `drawsLabels` is `true` on
-`globalThis[Symbol.for("@lune_99/pi-core-theme/composer-frame/v1")]`. `onFrameChange()` tells the
-label that this changed, so the extension can show its text elsewhere. A Dock attached to the box
-takes its bottom edge, so an extension with a Dock item leaves out its label while a Dock is there.
+- **Cards.** A message can be a call tree or a row that opens. The heading's `[+] more` and any
+  hidden-output row open it, and a click on an open card closes it. Its output is capped like a tool
+  card's, with a row that opens the full-output browser.
+- **Voices.** In the `narrative` tool display a message or a finished call can speak on the spine, as
+  `├─ NAME ✧ what it says`. One that heads the work below it stays at the top of the screen in
+  fullscreen, like a message of yours. One that ends the work above it closes the turn with its totals.
+- **Labels.** The input box carries short labels at the right end of its bottom edge, such as
+  `╰──── GOAL ✧ waiting until 14:32 ──╯`. A Dock attached to the box takes this edge.
 
 ## Development
 

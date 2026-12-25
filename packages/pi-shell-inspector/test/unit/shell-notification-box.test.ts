@@ -17,6 +17,8 @@ import { afterEach, describe, it } from "node:test";
 
 import { keyHint, keyText, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import type { LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import { renderBackgroundShellNotificationBox } from "../../src/shell/shell-notification-box.ts";
 import {
@@ -340,44 +342,10 @@ describe("background shell notification box", () => {
     });
 });
 
-/** Where Lune Core publishes its theme renderer; Core is an optional peer, so tests publish a fake. */
-const THEME_RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
+type RenderActivityArgs = Parameters<LuneThemeRenderer["renderActivity"]>;
 
-/** The activity payload of the theme renderer contract, restated because the box does not export it. */
-interface ThemeActivity {
-    title: string;
-    summary?: string;
-    stage?: "thinking" | "search" | "read" | "edit" | "run" | "agent";
-    told?: { verb: string; one: string; many?: string; named?: boolean };
-    entries: {
-        name: string;
-        summary?: string;
-        stage?: "thinking" | "search" | "read" | "edit" | "run" | "agent";
-        status: "running" | "done" | "failed" | "cancelled";
-        detail?: string;
-        durationMs?: number;
-        error?: string;
-        output?: string;
-        fullOutputPath?: string;
-    }[];
-}
-
-type RenderActivityArgs = [
-    activity: ThemeActivity,
-    options: { expanded: boolean; key?: object },
-    theme: Theme,
-];
-
-interface FakeThemedComponent extends Component {
-    renderWidths: number[];
-    invalidations: number;
-}
-
-interface FakeRenderer {
-    version: 1;
-    renderActivity: (...args: RenderActivityArgs) => FakeThemedComponent;
+interface FakeRenderer extends LuneThemeRenderer {
     calls: RenderActivityArgs[];
-    components: FakeThemedComponent[];
 }
 
 /** A renderer that records every call and returns a component whose lines name its creation order. */
@@ -385,33 +353,20 @@ function createFakeRenderer(label = "themed"): FakeRenderer {
     const renderer: FakeRenderer = {
         version: 1,
         calls: [],
-        components: [],
         renderActivity: (...args) => {
-            const index = renderer.components.length;
-            const component: FakeThemedComponent = {
-                renderWidths: [],
-                invalidations: 0,
-                render(width: number) {
-                    component.renderWidths.push(width);
-                    return [`${label}#${index}@${width}`];
-                },
-                invalidate() {
-                    component.invalidations += 1;
-                },
-            };
+            const index = renderer.calls.push(args) - 1;
 
-            renderer.calls.push(args);
-            renderer.components.push(component);
-
-            return component;
+            return { render: (width) => [`${label}#${index}@${width}`], invalidate() {} };
         },
     };
 
     return renderer;
 }
 
-function publishRenderer(renderer: unknown): void {
-    (globalThis as Record<symbol, unknown>)[THEME_RENDERER_KEY] = renderer;
+const releases: (() => void)[] = [];
+
+function publishRenderer(renderer: LuneThemeRenderer): void {
+    releases.push(publishThemeRenderer(renderer));
 }
 
 function createBox(
@@ -432,9 +387,9 @@ function createBox(
 }
 
 describe("background shell notification box under Lune Core's theme", () => {
-    // The renderer lives on globalThis, so a leaked value would retheme every later test.
+    // A renderer left published would retheme every later test.
     afterEach(() => {
-        delete (globalThis as Record<symbol, unknown>)[THEME_RENDERER_KEY];
+        for (const release of releases.splice(0)) release();
     });
 
     it("draws its own band when no renderer is published", () => {
@@ -443,17 +398,6 @@ describe("background shell notification box under Lune Core's theme", () => {
         const actual = box.render(WIDTH).map((line) => line.trimEnd());
 
         assert.equal(actual[1], " ● 1 background shell settled");
-    });
-
-    it("draws its own band when the published renderer has another version", () => {
-        const renderer = { ...createFakeRenderer(), version: 2 };
-        publishRenderer(renderer);
-        const { box } = createBox([job()]);
-
-        const actual = box.render(WIDTH).map((line) => line.trimEnd());
-
-        assert.equal(actual[1], " ● 1 background shell settled");
-        assert.equal(renderer.calls.length, 0, "an unknown contract version must not be called");
     });
 
     it("returns the themed component's lines and passes the theme through", () => {
@@ -683,62 +627,6 @@ describe("background shell notification box under Lune Core's theme", () => {
         assert.equal(actual, expected);
     });
 
-    it("calls the renderer once across repeated renders and reuses its component", () => {
-        const renderer = createFakeRenderer();
-        publishRenderer(renderer);
-        const { box } = createBox([job()]);
-
-        box.render(WIDTH);
-        box.render(WIDTH);
-        const actual = box.render(40);
-
-        assert.equal(renderer.calls.length, 1);
-        assert.deepEqual(renderer.components[0]!.renderWidths, [WIDTH, WIDTH, 40]);
-        assert.deepEqual(actual, ["themed#0@40"]);
-    });
-
-    it("builds a new component when a different renderer object appears", () => {
-        const first = createFakeRenderer("first");
-        const second = createFakeRenderer("second");
-        const { box } = createBox([job()]);
-
-        publishRenderer(first);
-        const before = box.render(WIDTH);
-        publishRenderer(second);
-        const after = box.render(WIDTH);
-        box.render(WIDTH);
-
-        assert.deepEqual(before, [`first#0@${WIDTH}`]);
-        assert.deepEqual(after, [`second#0@${WIDTH}`]);
-        assert.equal(first.calls.length, 1);
-        assert.equal(
-            second.calls.length,
-            1,
-            "the second renderer is also called once, not per frame",
-        );
-    });
-
-    it("switches a box already on screen to the themed renderer and back", () => {
-        const renderer = createFakeRenderer();
-        const { box } = createBox([job()]);
-
-        const plainBefore = box.render(WIDTH).map((line) => line.trimEnd());
-
-        publishRenderer(renderer);
-        const themed = box.render(WIDTH);
-
-        delete (globalThis as Record<symbol, unknown>)[THEME_RENDERER_KEY];
-        const plainAfter = box.render(WIDTH).map((line) => line.trimEnd());
-
-        assert.equal(plainBefore[1], " ● 1 background shell settled");
-        assert.deepEqual(themed, [`themed#0@${WIDTH}`]);
-        assert.deepEqual(
-            plainAfter,
-            plainBefore,
-            "turning the theme off restores the unchanged band",
-        );
-    });
-
     it("forwards the expanded option", () => {
         const collapsed = createFakeRenderer();
         const expanded = createFakeRenderer();
@@ -787,66 +675,5 @@ describe("background shell notification box under Lune Core's theme", () => {
         createBox([job()]).box.render(WIDTH);
 
         assert.notEqual(renderer.calls[0]![1].key, renderer.calls[1]![1].key);
-    });
-
-    it("forwards a mouse event to the themed component and returns its result", () => {
-        const renderer = createFakeRenderer();
-        publishRenderer(renderer);
-        const { box } = createBox([job()]);
-        box.render(WIDTH);
-        const received: unknown[] = [];
-        const result = { consumed: true };
-        renderer.components[0]!.handleMouse = ((event: unknown) => {
-            received.push(event);
-            return result;
-        }) as unknown as Component["handleMouse"];
-        const event = { type: "press", x: 3, y: 1 } as unknown as Parameters<
-            NonNullable<Component["handleMouse"]>
-        >[0];
-
-        const actual = box.handleMouse?.(event);
-
-        assert.equal(received.length, 1);
-        assert.equal(received[0], event);
-        assert.equal(actual, result as unknown);
-    });
-
-    it("ignores mouse events when no theme renderer is published", () => {
-        const { box } = createBox([job()]);
-        box.render(WIDTH);
-        const event = { type: "press", x: 3, y: 1 } as unknown as Parameters<
-            NonNullable<Component["handleMouse"]>
-        >[0];
-
-        const actual = box.handleMouse?.(event);
-
-        assert.equal(actual, undefined);
-    });
-
-    it("ignores mouse events before the first themed render", () => {
-        const renderer = createFakeRenderer();
-        publishRenderer(renderer);
-        const { box } = createBox([job()]);
-        const event = { type: "press", x: 3, y: 1 } as unknown as Parameters<
-            NonNullable<Component["handleMouse"]>
-        >[0];
-
-        const actual = box.handleMouse?.(event);
-
-        assert.equal(actual, undefined);
-        assert.equal(renderer.calls.length, 0);
-    });
-
-    it("invalidates the themed component, and is safe to call before one exists", () => {
-        const renderer = createFakeRenderer();
-        const { box } = createBox([job()]);
-
-        box.invalidate();
-        publishRenderer(renderer);
-        box.render(WIDTH);
-        box.invalidate();
-        box.invalidate();
-
-        assert.equal(renderer.components[0]!.invalidations, 2);
     });
 });

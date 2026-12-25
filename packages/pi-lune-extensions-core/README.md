@@ -11,6 +11,8 @@ Shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions
 - **Dock** — a one-line status area that several extensions can share.
 - **Message delivery** — tells the agent what happened outside its run, such as the end of a
   background job, exactly once and also after an interruption.
+- **Theme** — makes your messages, tool rows and panels look like
+  [Pi Core Theme](https://www.npmjs.com/package/@lune_99/pi-core-theme) while the user has it on.
 - **Resource cleanup** — `scopedExtension` and `ResourceScope` undo whatever your extension
   set up when Pi shuts the session down.
 
@@ -326,6 +328,7 @@ default file backend loads Pi's path API when settings are first acquired.
 | `/panel/tui` | `openSettingsPanel` and its terminal renderer                                           |
 | `/dock`      | `createDockContribution`, Dock snapshot types and `LUNE_DOCK_PROTOCOL_VERSION`          |
 | `/delivery`  | `MessageDelivery` for messages to the agent, and `StartGate` for starting runs          |
+| `/theme`     | `ThemedCard`, tool presenters and colors for looking like Pi Core Theme                 |
 | `/resources` | `ResourceScope`, `scopedExtension` and the disposable contract                          |
 | `/testing`   | `createSettingsSandbox` for tests; never import it from production code                 |
 
@@ -336,12 +339,14 @@ Guides:
 - [Panels, choices and previews](docs/panel.md)
 - [Dock contributions and hosts](docs/dock.md)
 - [Message delivery](docs/delivery.md)
+- [The look of the Lune theme](docs/theme.md)
 - [Custom backend and explicit acquisition](docs/custom-backend.md)
 - [Host compatibility, ownership and migration](docs/public-api-design.md)
 - [Changelog](CHANGELOG.md)
 
 Advanced entries: `/settings/advanced` (manual acquisition), `/settings/backend`
-(custom storage), `/panel/host` and `/dock/host` (custom hosts). Internal files are not public import paths.
+(custom storage), `/panel/host` and `/dock/host` (custom hosts), and `/theme/host` (a theme of your
+own). Internal files are not public import paths.
 
 ## Development
 
@@ -367,6 +372,7 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/panel/`                                | Panel declarations, binding projection, choices and terminal rendering                   |
 | `src/dock/`                                 | Dock contributions, UI-scoped registry and protocol checks                               |
 | `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
+| `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |

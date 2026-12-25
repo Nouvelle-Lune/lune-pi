@@ -1,32 +1,18 @@
 import { stripVTControlCharacters } from "node:util";
 import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type {
+    ComposerBannerContent,
+    ComposerDockHost,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import {
-    COMPOSER_FRAME_SYMBOL,
+    composerDock,
     composerLabels,
-    type ComposerBannerOptions,
-    type ComposerFrameHost,
-} from "../protocol.ts";
+    publishComposerFrame,
+} from "@lune_99/pi-lune-extensions-core/theme/host";
 import { singleLine } from "../renderer/tool/summary.ts";
 import { ImagePlaceholders, sessionImages } from "./image-placeholders.ts";
 import { paintRow, SEPARATOR, stageText, surface } from "./style.ts";
-
-/**
- * Handshake with the dock, declared on both sides so neither package imports the other. Each side
- * reads the other's handle live, so load order and runtime toggles never leave a stale frame.
- */
-const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
-
-interface ComposerDockHost {
-    readonly version: 1;
-    attachesToComposer(): boolean;
-    /** Optional focus key-hint rule embedded into the `├...┤` seam while the dock has focus. */
-    renderFocusRule?(
-        innerWidth: number,
-        theme: Theme,
-        ruleColor?: (text: string) => string,
-    ): string | undefined;
-}
 
 /**
  * Columns the framed editor spends on its left gutter, mirrored as right padding: a space, the
@@ -43,7 +29,7 @@ const MIN_FRAME_WIDTH = 24;
 export function renderAboveBanner(
     width: number,
     theme: Theme,
-    { glyph, label, body, stage = "thinking", right, maxLines = 2 }: ComposerBannerOptions,
+    { glyph, label, body, stage = "thinking", right, maxLines = 2 }: ComposerBannerContent,
 ): string[] {
     if (width <= 0 || maxLines <= 0) return [];
     const heading =
@@ -332,11 +318,7 @@ export class PromptEditor extends CustomEditor {
 
     /** Read on every frame: the dock publishes and withdraws its deck without notifying the editor. */
     private dockHost(width: number): ComposerDockHost | undefined {
-        if (width < MIN_FRAME_WIDTH) return undefined;
-        const dock = (globalThis as Record<symbol, unknown>)[DOCK_DECK_SYMBOL] as
-            | ComposerDockHost
-            | undefined;
-        return dock?.version === 1 && dock.attachesToComposer() ? dock : undefined;
+        return width < MIN_FRAME_WIDTH ? undefined : composerDock();
     }
 }
 
@@ -370,27 +352,18 @@ export function installPromptEditor(
         });
         return activeEditor;
     };
-    const frame: ComposerFrameHost = {
+    ui.setEditorComponent(factory);
+    const releaseFrame = publishComposerFrame({
         version: 1,
         active: true,
         borderColor: (text: string) =>
             activeEditor ? activeEditor.borderColor(text) : ui.theme.fg("border", text),
         renderAboveBanner,
         drawsLabels: true,
-    };
-    const hosts = globalThis as Record<symbol, unknown>;
-    ui.setEditorComponent(factory);
-    hosts[COMPOSER_FRAME_SYMBOL] = frame;
-    announceFrame();
+    });
     return () => {
         activeEditor = undefined;
         if (ui.getEditorComponent() === factory) ui.setEditorComponent(undefined);
-        // Another owner may have replaced the frame while this release was pending.
-        if (hosts[COMPOSER_FRAME_SYMBOL] === frame) delete hosts[COMPOSER_FRAME_SYMBOL];
-        announceFrame();
+        releaseFrame();
     };
-}
-
-function announceFrame(): void {
-    for (const label of composerLabels()) label.onFrameChange?.();
 }

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 
-import {
-    lookupToolPresenter,
-    type LuneToolExpandedPresentation,
-    type LuneToolHeadingPresentation,
-    type LuneToolPresenterContext,
-} from "../../src/render/lune-theme.ts";
-import { acquireSubagentToolPresenters } from "../../src/render/tool-presenters.ts";
+import type {
+    LuneToolExpandedPresentation,
+    LuneToolHeadingPresentation,
+    LuneToolPresenter,
+    LuneToolPresenterContext,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
+
+import extension from "../../src/index.ts";
+import { subagentToolPresenters } from "../../src/render/tool-presenters.ts";
 import { SUBAGENT_TOOL_NAMES } from "../../src/tools/subagent-tools.ts";
 import type {
     SubagentArchiveDetails,
@@ -17,17 +20,7 @@ import type {
     SubagentStatusOneDetails,
     SubagentStopDetails,
 } from "../../src/tools/tool-details.ts";
-
-/** Retains the package presenters for one test and releases them afterwards. */
-function present(t: TestContext): void {
-    t.after(acquireSubagentToolPresenters());
-}
-
-function registeredEverywhere(): void {
-    for (const name of SUBAGENT_TOOL_NAMES) {
-        assert.equal(lookupToolPresenter(name)?.version, 1, name);
-    }
-}
+import { fakeCtx, fakePi, tempAgentDir } from "./support.ts";
 
 function context(
     toolName: string,
@@ -36,26 +29,26 @@ function context(
     return { toolName, args: {}, isPartial: false, isError: false, ...overrides };
 }
 
+function presenterOf(toolName: string): LuneToolPresenter {
+    const presenter = (subagentToolPresenters as Record<string, LuneToolPresenter>)[toolName];
+
+    assert.ok(presenter, `${toolName} has no presenter`);
+
+    return presenter;
+}
+
 function heading(
     toolName: string,
     overrides: Partial<LuneToolPresenterContext> = {},
 ): LuneToolHeadingPresentation | undefined {
-    const presenter = lookupToolPresenter(toolName);
-
-    assert.ok(presenter, `${toolName} has no presenter`);
-
-    return presenter.presentHeading?.(context(toolName, overrides));
+    return presenterOf(toolName).presentHeading?.(context(toolName, overrides));
 }
 
 function expanded(
     toolName: string,
     overrides: Partial<LuneToolPresenterContext> = {},
 ): LuneToolExpandedPresentation | undefined {
-    const presenter = lookupToolPresenter(toolName);
-
-    assert.ok(presenter, `${toolName} has no presenter`);
-
-    return presenter.presentExpanded?.(context(toolName, overrides));
+    return presenterOf(toolName).presentExpanded?.(context(toolName, overrides));
 }
 
 function result(details: unknown, text = ""): Partial<LuneToolPresenterContext> {
@@ -123,49 +116,26 @@ const statusOne: SubagentStatusOneDetails = {
     reportText: "Run aaaa0002: idle\nReport: needs_input",
 };
 
-test("acquiring registers the five presenters and releasing removes them", () => {
-    const release = acquireSubagentToolPresenters();
+test("the theme finds a presenter for each tool from load until the session ends", async (t) => {
+    tempAgentDir(t);
+    const pi = fakePi();
 
-    registeredEverywhere();
+    extension(pi.api);
 
-    release();
+    for (const name of SUBAGENT_TOOL_NAMES) {
+        assert.equal(lookupToolPresenter(name)?.version, 1, name);
+    }
+
+    for (const handler of pi.handlers.get("session_shutdown") ?? []) {
+        await handler({}, fakeCtx().ctx);
+    }
 
     for (const name of SUBAGENT_TOOL_NAMES) {
         assert.equal(lookupToolPresenter(name), undefined, name);
     }
 });
 
-test("overlapping acquisitions keep the presenters until the last release", () => {
-    const first = acquireSubagentToolPresenters();
-    const second = acquireSubagentToolPresenters();
-
-    // Releasing the second load twice must not release the first load's share.
-    second();
-    second();
-
-    registeredEverywhere();
-
-    first();
-
-    for (const name of SUBAGENT_TOOL_NAMES) {
-        assert.equal(lookupToolPresenter(name), undefined, name);
-    }
-
-    // A load after every release registers a fresh set.
-    const third = acquireSubagentToolPresenters();
-
-    registeredEverywhere();
-
-    third();
-
-    for (const name of SUBAGENT_TOOL_NAMES) {
-        assert.equal(lookupToolPresenter(name), undefined, name);
-    }
-});
-
-test("subagent_start heads with the role, the title and the run on its isolation", (t) => {
-    present(t);
-
+test("subagent_start heads with the role, the title and the run on its isolation", () => {
     assert.deepEqual(
         heading("subagent_start", {
             args: { task: "Review src/a.ts.", title: "Security review" },
@@ -192,9 +162,7 @@ test("subagent_start heads with the role, the title and the run on its isolation
     );
 });
 
-test("subagent_start expands into start values and its task, with the task as full output", (t) => {
-    present(t);
-
+test("subagent_start expands into start values and its task, with the task as full output", () => {
     const full = expanded("subagent_start", result(startDetails));
 
     assert.deepEqual(full, {
@@ -216,18 +184,14 @@ test("subagent_start expands into start values and its task, with the task as fu
     });
 });
 
-test("a task written as markdown is presented as markdown", (t) => {
-    present(t);
-
+test("a task written as markdown is presented as markdown", () => {
     const task = "# Review\n\n- read src/a.ts\n- report findings";
     const taskBlock = expanded("subagent_start", result({ ...startDetails, task }))!.blocks[2];
 
     assert.deepEqual(taskBlock, { kind: "markdown", text: task });
 });
 
-test("subagent_send heads with the run, its title and the message, and marks a steer", (t) => {
-    present(t);
-
+test("subagent_send heads with the run, its title and the message, and marks a steer", () => {
     assert.deepEqual(heading("subagent_send", result(sendDetails)), {
         stage: "agent",
         summary: '#aaaa0001 "Security review" · Check b.ts too.',
@@ -244,9 +208,7 @@ test("subagent_send heads with the run, its title and the message, and marks a s
     });
 });
 
-test("subagent_send expands into its delivery and message", (t) => {
-    present(t);
-
+test("subagent_send expands into its delivery and message", () => {
     assert.deepEqual(expanded("subagent_send", result(sendDetails)), {
         blocks: [
             {
@@ -263,9 +225,7 @@ test("subagent_send expands into its delivery and message", (t) => {
     });
 });
 
-test("subagent_status heads a list with the counts and waits when a run needs input", (t) => {
-    present(t);
-
+test("subagent_status heads a list with the counts and waits when a run needs input", () => {
     assert.deepEqual(heading("subagent_status", result(statusRuns)), {
         stage: "read",
         summary: "all runs",
@@ -299,9 +259,7 @@ test("subagent_status heads a list with the counts and waits when a run needs in
     });
 });
 
-test("subagent_status heads one run with its state, or that it needs input", (t) => {
-    present(t);
-
+test("subagent_status heads one run with its state, or that it needs input", () => {
     assert.deepEqual(heading("subagent_status", result(statusOne)), {
         stage: "read",
         summary: "#aaaa0002 · Fix tests",
@@ -328,9 +286,7 @@ test("subagent_status heads one run with its state, or that it needs input", (t)
     });
 });
 
-test("subagent_status reports a run's state on its subject, and an unknown state as none", (t) => {
-    present(t);
-
+test("subagent_status reports a run's state on its subject, and an unknown state as none", () => {
     const actual = ["running", "idle", "interrupted", "paused"].map((state) => {
         const details = { ...statusOne, reportStatus: "done", state };
 
@@ -341,9 +297,7 @@ test("subagent_status reports a run's state on its subject, and an unknown state
     assert.deepEqual(actual, expected);
 });
 
-test("subagent_status of one run expands into its facts and the whole report", (t) => {
-    present(t);
-
+test("subagent_status of one run expands into its facts and the whole report", () => {
     assert.deepEqual(expanded("subagent_status", result(statusOne)), {
         blocks: [
             {
@@ -364,9 +318,7 @@ test("subagent_status of one run expands into its facts and the whole report", (
     });
 });
 
-test("subagent_status lists every run as a field and counts the branches", (t) => {
-    present(t);
-
+test("subagent_status lists every run as a field and counts the branches", () => {
     assert.deepEqual(
         expanded("subagent_status", result({ ...statusRuns, otherBranches: 2, archivedCount: 1 })),
         {
@@ -407,9 +359,7 @@ const stopDetails: SubagentStopDetails = {
     state: "interrupted",
 };
 
-test("subagent_stop heads with the run and how it ended, and expands into its facts", (t) => {
-    present(t);
-
+test("subagent_stop heads with the run and how it ended, and expands into its facts", () => {
     assert.deepEqual(heading("subagent_stop", result(stopDetails)), {
         stage: "agent",
         summary: "#aaaa0001 · Security review",
@@ -461,9 +411,7 @@ const archiveDetails: SubagentArchiveDetails = {
     refused: 1,
 };
 
-test("subagent_archive heads with the archived runs and counts the refusals", (t) => {
-    present(t);
-
+test("subagent_archive heads with the archived runs and counts the refusals", () => {
     assert.deepEqual(heading("subagent_archive", result(archiveDetails)), {
         stage: "agent",
         summary: "aaaa0001, aaaa0002, aaaa0003 +1",
@@ -495,9 +443,7 @@ test("subagent_archive heads with the archived runs and counts the refusals", (t
     });
 });
 
-test("subagent_archive expands into each run and the refusals the result text names", (t) => {
-    present(t);
-
+test("subagent_archive expands into each run and the refusals the result text names", () => {
     const text = 'Archived aaaa0001 "One".\nNot archived: aaaa0005 is running.';
     const full = expanded("subagent_archive", result(archiveDetails, text));
 
@@ -517,9 +463,7 @@ test("subagent_archive expands into each run and the refusals the result text na
     });
 });
 
-test("a model-controlled title reaches no single-line slot as a terminal sequence", (t) => {
-    present(t);
-
+test("a model-controlled title reaches no single-line slot as a terminal sequence", () => {
     // An OSC 52 clipboard write, a screen clear and line breaks all arrive from the model.
     const title = "audit\n\x1b]52;c;YWJj\x07\x1b[2Jtail";
     const clean = "audit tail";
@@ -561,9 +505,7 @@ test("a model-controlled title reaches no single-line slot as a terminal sequenc
     assert.equal(stopHeading.detail, "not running (idle)");
 });
 
-test("malformed persisted details never throw and read as absent", (t) => {
-    present(t);
-
+test("malformed persisted details never throw and read as absent", () => {
     const malformed: Array<[string, unknown]> = [
         [
             "subagent_start",
@@ -644,9 +586,7 @@ test("malformed persisted details never throw and read as absent", (t) => {
     );
 });
 
-test("a result without a usable content list still expands a refusing archive", (t) => {
-    present(t);
-
+test("a result without a usable content list still expands a refusing archive", () => {
     const details = {
         kind: "subagent_archive",
         archived: [{ runId: "aaaa0001", title: "One" }],
@@ -668,9 +608,7 @@ test("a result without a usable content list still expands a refusing archive", 
     });
 });
 
-test("a presenter without a result still answers for the call that is on screen", (t) => {
-    present(t);
-
+test("a presenter without a result still answers for the call that is on screen", () => {
     assert.deepEqual(heading("subagent_status", { args: {} }), {
         stage: "read",
         summary: "all runs",

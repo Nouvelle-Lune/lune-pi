@@ -18,6 +18,7 @@ import {
     visibleWidth,
     wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import { luneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import {
     formatAnswer,
@@ -27,7 +28,6 @@ import {
     summarizeText,
 } from "../../core/question-format.ts";
 import type { AskQuestion, AskQuestionAnswer } from "../../core/question-types.ts";
-import { luneThemeTokens, type LuneThemeTokens } from "../lune-theme.ts";
 import {
     MIN_BLOCK_ROWS,
     STACKED_GAP_ROWS,
@@ -251,7 +251,7 @@ export class QuestionPanelRenderer {
 
     private renderHeader(width: number): string {
         const contentWidth = width - 2;
-        const tokens = this.luneTokens();
+        const tokens = luneThemeTokens(this.theme);
         const title = this.theme.bold(
             tokens ? tokens.stageText("agent", "Questions") : this.theme.fg("text", "Questions"),
         );
@@ -260,11 +260,6 @@ export class QuestionPanelRenderer {
         const gap = Math.max(1, contentWidth - visibleWidth(title) - visibleWidth(status));
 
         return this.cell(`${title}${" ".repeat(gap)}${this.theme.fg("muted", status)}`, width);
-    }
-
-    /** Core Theme's tokens while the theme draws the panel; absent keeps the standalone colours. */
-    private luneTokens(): LuneThemeTokens | undefined {
-        return luneThemeTokens(this.theme);
     }
 
     /** The hints of the current mode, in reading order; a narrow footer gives up the lowest rank. */
@@ -365,7 +360,7 @@ export class QuestionPanelRenderer {
 
         // One question needs no label at all: the tab strip is what names the questions, and
         // the question text already says what is being asked.
-        const tokens = this.luneTokens();
+        const tokens = luneThemeTokens(this.theme);
         const prompt = tokens
             ? this.theme.bold(tokens.inkText(question.question))
             : this.theme.fg("text", this.theme.bold(question.question));
@@ -612,7 +607,7 @@ export class QuestionPanelRenderer {
         target?: TabTarget;
     }> {
         const plain = (text: string) => text;
-        const tokens = this.luneTokens();
+        const tokens = luneThemeTokens(this.theme);
         // The focused tab sits on the theme's active surface; without tokens it keeps pi's own.
         const activeTab = (text: string) =>
             tokens

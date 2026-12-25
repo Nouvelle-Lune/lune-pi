@@ -7,10 +7,10 @@ import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-
 import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import {
-    COMPOSER_FRAME_SYMBOL,
-    type ComposerBannerOptions,
+    composerFrame,
+    type ComposerBannerContent,
     type ComposerFrameHost,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { installPromptEditor, renderAboveBanner } from "../src/ui/prompt-editor.ts";
 
 // SGR background codes: 40-47, 48;..., 100-107.
@@ -36,18 +36,11 @@ function fakeUi(uiTheme: Theme) {
 function bannerFixture(t: TestContext) {
     initTheme("dark");
     const theme = getThemeByName("dark")!;
-    const globals = globalThis as Record<symbol, unknown>;
-    const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_FRAME_SYMBOL);
-    delete globals[COMPOSER_FRAME_SYMBOL];
     const fake = fakeUi(theme);
     const release = installPromptEditor(fake.ui, () => true);
     assert.ok(release, "The fixture installs the prompt editor");
-    t.after(() => {
-        release();
-        delete globals[COMPOSER_FRAME_SYMBOL];
-        if (previous) Object.defineProperty(globals, COMPOSER_FRAME_SYMBOL, previous);
-    });
-    const frame = globals[COMPOSER_FRAME_SYMBOL] as ComposerFrameHost | undefined;
+    t.after(release);
+    const frame = composerFrame();
     assert.ok(frame, "installPromptEditor publishes the composer frame");
     return { theme, frame };
 }
@@ -56,14 +49,14 @@ function installedBanner(
     frame: ComposerFrameHost,
     width: number,
     theme: Theme,
-    options: ComposerBannerOptions,
+    options: ComposerBannerContent,
 ): string[] {
     const render = frame.renderAboveBanner;
     assert.ok(render, "The composer frame exposes renderAboveBanner");
     return render(width, theme, options);
 }
 
-const BANNER: ComposerBannerOptions = { glyph: "◐", label: "recap", body: "Live recap" };
+const BANNER: ComposerBannerContent = { glyph: "◐", label: "recap", body: "Live recap" };
 const plain = (rows: readonly string[]) => rows.map(stripVTControlCharacters);
 
 test("banners return no rows at or below zero width", (t) => {
@@ -122,7 +115,7 @@ test("standard banners keep the editor margins and paint the raised surface betw
 
 test("standard banners keep the right text only when two columns separate it from the body", (t) => {
     const { theme } = bannerFixture(t);
-    const label: ComposerBannerOptions = { glyph: "◐", label: "recap", body: "", right: "abcd" };
+    const label: ComposerBannerContent = { glyph: "◐", label: "recap", body: "", right: "abcd" };
 
     const kept = plain(renderAboveBanner(40, theme, { ...label, body: "B".repeat(20) }))[0]!;
     const dropped = plain(renderAboveBanner(40, theme, { ...label, body: "B".repeat(21) }))[0]!;

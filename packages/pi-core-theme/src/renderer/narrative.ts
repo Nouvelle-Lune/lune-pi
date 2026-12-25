@@ -3,7 +3,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { hyperlink, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
-import type { LuneActivityTold } from "../protocol.ts";
+import type { LuneActivityTold } from "@lune_99/pi-lune-extensions-core/theme";
 import {
     inkText,
     meta,

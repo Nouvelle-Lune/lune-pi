@@ -25,7 +25,7 @@ import { createPalette } from "../src/palette.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import {
-    LUNE_THEME_RENDERER,
+    luneThemeRenderer,
     type LuneActivityOptions,
     type LuneRecord,
     type LuneStage,
@@ -33,7 +33,7 @@ import {
     type LuneThemeTokens,
     type LuneTone,
     type LuneToolBlock,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { hoverText, stageText } from "../src/ui/style.ts";
@@ -54,13 +54,10 @@ const STAGE_FALLBACKS: Readonly<Record<LuneStage, keyof Theme["colors"]>> = {
 
 /**
  * Mounts the real Core Theme host so the tests read the renderer exactly as a companion package
- * does: through the shared symbol, with the host-owned interaction state and output browser.
+ * does: through Core's public entry, with the host-owned interaction state and output browser.
  */
 function recordFixture(t: TestContext) {
     const previousConfig = { ...config, excludeRenderers: [...config.excludeRenderers] };
-    const globals = globalThis as Record<symbol, unknown>;
-    const previousRenderer = Object.getOwnPropertyDescriptor(globals, LUNE_THEME_RENDERER);
-    delete globals[LUNE_THEME_RENDERER];
     initTheme("dark");
     const theme = getThemeByName("dark")!;
     setThemeInstance(theme);
@@ -95,11 +92,9 @@ function recordFixture(t: TestContext) {
     t.after(() => {
         mounted.dispose();
         setConfig(previousConfig);
-        delete globals[LUNE_THEME_RENDERER];
-        if (previousRenderer) Object.defineProperty(globals, LUNE_THEME_RENDERER, previousRenderer);
     });
-    const renderer = globals[LUNE_THEME_RENDERER] as LuneThemeRenderer | undefined;
-    assert.ok(renderer, "The mounted host publishes a renderer under the shared symbol");
+    const renderer = luneThemeRenderer();
+    assert.ok(renderer, "The mounted host publishes a renderer");
     return {
         theme,
         renderer,

@@ -35,6 +35,8 @@
 
 - **Characters split between two pieces of output.** Chinese, Japanese and Korean text and emoji could show as `�` in the output of a background shell, in the saved file and in what the agent reads. The output is now decoded as one stream.
 
+- **A theme that fails to draw a result cannot end Pi.** The result keeps its plain look instead.
+
 - **`/tree` keeps the shells of the branch it moves to.** Each background shell now records the assistant message that started it. After `/tree`, the shells that started on the new branch keep running and stay listed, and only the others are stopped. Nothing stops before the move is done, so cancelling the summary no longer kills every shell. Completion notices wait until the move ends and are dropped for stopped shells, so a shell that ends during the summary cannot start a turn on the branch being left.
 
 - **Restored shells show their last known state.** Returning to a branch shows each listed shell with its newest record from the whole session, so a shell that finished on another branch shows as finished. A shell whose last record still says running, for example after a crash, now shows as killed instead of running with no process.

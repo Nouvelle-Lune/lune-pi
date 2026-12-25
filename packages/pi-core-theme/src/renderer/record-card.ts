@@ -6,7 +6,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import type { LuneRecord } from "../protocol.ts";
+import type { LuneRecord } from "@lune_99/pi-lune-extensions-core/theme";
 import { Disclosure, openHint } from "../ui/disclosure.ts";
 import {
     hoverText,

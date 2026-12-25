@@ -1,147 +1,19 @@
-/**
- * Lune presentation of the question tools, plus the live lookups of what Core Theme publishes.
- *
- * Core Theme may load before or after this package, be switched off, or be reloaded, so the whole
- * coordination is a `globalThis` symbol and every lookup happens per render. The package never
- * imports Core Theme; these structural declarations are the contract. Without the theme the tools
- * and the panel keep their own standalone rendering.
- */
-import type { Theme, ThemeBg } from "@earendil-works/pi-coding-agent";
-import {
-    stripTerminalSequences,
-    truncateToWidth,
-    type Color,
-    type Component,
-} from "@earendil-works/pi-tui";
+/** How the Lune theme shows the question tools, and the readers for the results they left behind. */
+import { stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
+import type {
+    LuneTone,
+    LuneToolBlock,
+    LuneToolExpandedPresentation,
+    LuneToolHeadingPresentation,
+    LuneToolMetaItem,
+    LuneToolPresenter,
+    LuneToolPresenterContext,
+} from "@lune_99/pi-lune-extensions-core/theme";
 
 import { formatAnswer, singleLine } from "../core/question-format.ts";
 import type { AskQuestionAnswer } from "../core/question-types.ts";
 import type { AskUserQuestionsDetails } from "../tools/ask-user-questions.ts";
 import type { WithdrawUserQuestionsDetails } from "../tools/withdraw-user-questions.ts";
-
-/** Published by Core Theme only while it draws the transcript; absent means the theme is off. */
-export const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-
-/** Core Theme hosts tool presenters here; whichever side loads first creates the registry. */
-export const LUNE_TOOL_PRESENTERS = Symbol.for("@lune_99/pi-core-theme/tool-presenter/v1");
-
-export type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
-export type LuneActivityStatus = "running" | "done" | "failed" | "cancelled" | "waiting";
-export type LuneTone = "text" | "muted" | "dim" | "accent" | "success" | "warning" | "error";
-export type LuneSurface = "surfaceRaised" | "surfaceActive";
-
-export interface LuneToolMetaItem {
-    readonly label: string;
-    readonly value: string;
-    readonly tone?: LuneTone;
-}
-
-export interface LuneToolFieldItem {
-    readonly label: string;
-    readonly value: string;
-    readonly tone?: LuneTone;
-}
-
-export interface LuneToolQaItem {
-    readonly header?: string;
-    readonly question: string;
-    readonly answer?: string;
-    readonly answerTone?: LuneTone;
-}
-
-export type LuneToolBlock =
-    | { readonly kind: "meta"; readonly items: readonly LuneToolMetaItem[] }
-    | { readonly kind: "section"; readonly title: string }
-    | { readonly kind: "fields"; readonly items: readonly LuneToolFieldItem[] }
-    | { readonly kind: "qa"; readonly items: readonly LuneToolQaItem[] }
-    | { readonly kind: "markdown"; readonly text: string; readonly maxLines?: number }
-    | {
-          readonly kind: "text";
-          readonly text: string;
-          readonly tone?: LuneTone;
-          readonly maxLines?: number;
-      };
-
-export interface LuneToolPresenterContext {
-    readonly toolName: string;
-    readonly args: Readonly<Record<string, unknown>>;
-    readonly cwd?: string;
-    readonly isPartial: boolean;
-    readonly isError: boolean;
-    readonly result?: {
-        readonly content: readonly { readonly type: string; readonly text?: string }[];
-        readonly details?: unknown;
-    };
-}
-
-export interface LuneToolHeadingPresentation {
-    /** Optional 6-stage color override for the tool name. */
-    readonly stage?: LuneStage;
-    /** Optional semantic status override; `waiting` drives the amber `?` mark. */
-    readonly status?: LuneActivityStatus;
-    /** A single-line summary that replaces the generic one. */
-    readonly summary?: string;
-    /** Right-aligned metadata replacing `N lines`; `""` suppresses that fact. */
-    readonly detail?: string;
-    readonly detailTone?: LuneTone;
-}
-
-export interface LuneToolExpandedPresentation {
-    readonly blocks: readonly LuneToolBlock[];
-    readonly fullOutput?: { readonly title?: string; readonly text: string };
-}
-
-export interface LuneToolPresenter {
-    readonly version: 1;
-    presentHeading?(context: LuneToolPresenterContext): LuneToolHeadingPresentation | undefined;
-    presentExpanded?(context: LuneToolPresenterContext): LuneToolExpandedPresentation | undefined;
-}
-
-export interface LuneToolPresenterRegistry {
-    readonly version: 1;
-    readonly presenters: Map<string, LuneToolPresenter>;
-}
-
-/** A transcript record: a heading plus the structured blocks Core Theme renders under it. */
-export interface LuneRecord {
-    readonly title: string;
-    readonly stage?: LuneStage;
-    readonly status: LuneActivityStatus;
-    readonly summary?: string;
-    readonly detail?: string;
-    readonly detailTone?: LuneTone;
-    readonly blocks: readonly LuneToolBlock[];
-    readonly collapsedBlocks?: readonly LuneToolBlock[];
-    readonly fullOutput?: { readonly title?: string; readonly text: string };
-}
-
-/** Core Theme's palette-bound tokens, for surfaces that draw before a card exists. */
-export interface LuneThemeTokens {
-    stageColor(stage: LuneStage): Color;
-    stageText(stage: LuneStage, text: string): string;
-    inkColor(): Color;
-    inkText(text: string): string;
-    controlBorderColor(): Color;
-    surface(layer: LuneSurface): Color | ThemeBg;
-    paintRow(line: string, layer: LuneSurface): string;
-}
-
-/** The part of Core Theme's renderer contract this package uses; Core Theme is never a dependency. */
-export interface LuneThemeRenderer {
-    readonly version: 1;
-    renderRecord?(
-        record: LuneRecord,
-        options: {
-            expanded: boolean;
-            /** Lets the theme remember what a click opened; pi rebuilds message components often. */
-            key?: object;
-        },
-        theme: Theme,
-    ): Component;
-    tokens?(theme: Theme): LuneThemeTokens;
-}
-
-const hosts = globalThis as Record<symbol, unknown>;
 
 /** A question as a heading or a Q&A row shows it; corrupt entries are dropped. */
 export interface PresentedQuestion {
@@ -279,112 +151,6 @@ function readText(value: unknown): string | undefined {
     const text = typeof value === "string" ? singleLine(value) : "";
 
     return text.length === 0 ? undefined : text;
-}
-
-/**
- * Register on the global registry, or on the one an earlier load left. Core Theme may load before
- * or after this package, so the registry is created by whichever side arrives first.
- */
-export function registerToolPresenter(name: string, presenter: LuneToolPresenter): () => void {
-    let registry = hosts[LUNE_TOOL_PRESENTERS] as LuneToolPresenterRegistry | undefined;
-
-    if (!registry || registry.version !== 1 || !(registry.presenters instanceof Map)) {
-        registry = { version: 1, presenters: new Map() };
-        Object.defineProperty(hosts, LUNE_TOOL_PRESENTERS, {
-            value: registry,
-            configurable: true,
-        });
-    }
-
-    registry.presenters.set(name, presenter);
-
-    return () => {
-        if (registry.presenters.get(name) === presenter) {
-            registry.presenters.delete(name);
-        }
-    };
-}
-
-export function lookupToolPresenter(name: string): LuneToolPresenter | undefined {
-    const registry = hosts[LUNE_TOOL_PRESENTERS] as LuneToolPresenterRegistry | undefined;
-
-    return registry?.version === 1 && registry.presenters instanceof Map
-        ? registry.presenters.get(name)
-        : undefined;
-}
-
-/** Looked up on every render: the theme can be switched while a surface stays on screen. */
-export function luneThemeRenderer(): LuneThemeRenderer | undefined {
-    const renderer = hosts[LUNE_THEME_RENDERER] as LuneThemeRenderer | undefined;
-
-    return renderer?.version === 1 ? renderer : undefined;
-}
-
-/** Core Theme's tokens, or none while the theme is off; a malformed one never breaks a surface. */
-export function luneThemeTokens(theme: Theme): LuneThemeTokens | undefined {
-    const renderer = luneThemeRenderer();
-
-    if (!renderer?.tokens) {
-        return undefined;
-    }
-
-    try {
-        return renderer.tokens(theme) ?? undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-/**
- * The presenters, registered as one set. Several sessions in one process share this module but
- * own separate loads, and the registry holds one presenter per tool name: a load that released
- * its copy on shutdown would take the tools away from the sessions that are still running.
- */
-let presenterLease: { release: () => void; sessions: number } | undefined;
-
-/** Hold the presenters for one session; the returned release is idempotent. */
-export function acquireQuestionToolPresenters(): () => void {
-    if (!presenterLease) {
-        presenterLease = { release: registerQuestionToolPresenters(), sessions: 0 };
-    }
-
-    const lease = presenterLease;
-    lease.sessions += 1;
-
-    let released = false;
-
-    return () => {
-        if (released) {
-            return;
-        }
-
-        released = true;
-        lease.sessions -= 1;
-
-        if (lease.sessions > 0) {
-            return;
-        }
-
-        if (presenterLease === lease) {
-            presenterLease = undefined;
-        }
-
-        lease.release();
-    };
-}
-
-/** Register both question tools; the returned release removes only what this call registered. */
-export function registerQuestionToolPresenters(): () => void {
-    const releases = [
-        registerToolPresenter("ask_user_questions", askPresenter),
-        registerToolPresenter("withdraw_user_questions", withdrawPresenter),
-    ];
-
-    return () => {
-        for (const release of releases.reverse()) {
-            release();
-        }
-    };
 }
 
 /** How many question headers a heading names before it counts the rest. */
@@ -605,6 +371,11 @@ const withdrawPresenter: LuneToolPresenter = {
 
         return { blocks };
     },
+};
+
+export const questionToolPresenters = {
+    ask_user_questions: askPresenter,
+    withdraw_user_questions: withdrawPresenter,
 };
 
 function withdrawTone(status: WithdrawUserQuestionsDetails["status"] | undefined): LuneTone {

@@ -4,19 +4,10 @@ import type {
     ThemeBg,
     ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import {
-    visibleWidth,
-    wrapTextWithAnsi,
-    type Component,
-    type TuiMouseEvent,
-} from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { ThemedCard, type LuneActivity } from "@lune_99/pi-lune-extensions-core/theme";
 
-import {
-    activityStatus,
-    luneThemeRenderer,
-    type LuneActivity,
-    type LuneThemeRenderer,
-} from "../render/lune-theme.ts";
+import { activityStatus } from "../render/lune-theme.ts";
 import { bandRow, clipToWidth, displayLines, EXPAND_KEY } from "../render/text.ts";
 import type { ReportStatus, RunState } from "../run/types.ts";
 import { formatDuration } from "../tools/format.ts";
@@ -32,8 +23,8 @@ const PREVIEW_LINES = 5;
 const BODY_INDENT = "    ";
 
 /**
- * Render a batch of ended turns as a band: a header, one row per run and the start of each report.
- * Returns undefined for a message without runs, which leaves it to Pi's own custom-message row.
+ * Render a batch of ended turns, which the Lune theme draws as an activity. Returns undefined for a
+ * message without runs, which leaves it to Pi's own custom-message row.
  */
 export function renderRunNotificationBox(
     message: { content: unknown; details?: RunNotificationDetails },
@@ -46,18 +37,58 @@ export function renderRunNotificationBox(
         return undefined;
     }
 
-    return new RunNotificationBox(
-        runs,
-        typeof message.content === "string" ? message.content : "",
-        options,
+    const content = typeof message.content === "string" ? message.content : "";
+
+    return new ThemedCard("renderActivity", () => runsActivity(runs, content), {
+        plain: new RunNotificationBox(runs, content, options, theme),
+        expanded: options.expanded,
+        key: runs,
         theme,
-    );
+    });
+}
+
+/** The runs in the theme's vocabulary. */
+function runsActivity(runs: readonly RunNotificationRun[], content: string): LuneActivity {
+    const total = runs.length;
+
+    return {
+        title: total === 1 ? "subagent" : "subagents",
+        summary: total === 1 ? undefined : `${total} runs`,
+        // Every run is delegated work, so the card and its rows share the agent stage hue.
+        stage: "agent",
+        // Each run is named, so the row says which subagent spoke.
+        told: { verb: "Heard from", one: "agent", named: true },
+        entries: runs.map((run) => ({
+            id: run.runId,
+            name: run.name,
+            stage: "agent",
+            summary: run.question ?? run.reason ?? firstLine(bodyOf(run, content)),
+            status: activityStatus(run.state, run.reportStatus),
+            detail:
+                [activityDetailStatus(run), earlierCount(run), run.copied ? "copied" : undefined]
+                    .filter((part) => part !== undefined)
+                    .join(" · ") || undefined,
+            durationMs: run.durationMs,
+            error: run.error,
+            output: displayLines(
+                [
+                    bodyOf(run, content),
+                    ...(run.earlierReports ?? []).map((earlier) =>
+                        [
+                            earlierTitle(earlier),
+                            ...earlierFields(earlier),
+                            sliceOf(earlier.summary, content),
+                        ].join("\n"),
+                    ),
+                ].join("\n\n"),
+            ).join("\n"),
+        })),
+    };
 }
 
 /**
- * Lines are cached per width, because the transcript renders the box on every frame. While the Lune
- * theme is active the box draws its activity card instead; the renderer is looked up on every frame
- * because the theme can be switched while the message stays on screen.
+ * The runs as a band: a header, one row per run and the start of each report. Lines are cached per
+ * width, because the transcript renders the box on every frame.
  */
 class RunNotificationBox implements Component {
     private readonly runs: readonly RunNotificationRun[];
@@ -68,7 +99,6 @@ class RunNotificationBox implements Component {
 
     private cachedWidth: number | undefined;
     private cachedLines: string[] | undefined;
-    private themed: { renderer: LuneThemeRenderer; component: Component } | undefined;
 
     constructor(
         runs: readonly RunNotificationRun[],
@@ -86,33 +116,9 @@ class RunNotificationBox implements Component {
     invalidate(): void {
         this.cachedWidth = undefined;
         this.cachedLines = undefined;
-        this.themed?.component.invalidate();
-    }
-
-    handleMouse(event: TuiMouseEvent): ReturnType<NonNullable<Component["handleMouse"]>> {
-        return this.themed?.component.handleMouse?.(event);
     }
 
     render(width: number): readonly string[] {
-        const renderer = luneThemeRenderer();
-
-        if (renderer) {
-            if (this.themed?.renderer !== renderer) {
-                this.themed = {
-                    renderer,
-                    component: renderer.renderActivity(
-                        this.activity(),
-                        { expanded: this.expanded, key: this.runs },
-                        this.theme,
-                    ),
-                };
-            }
-
-            return this.themed.component.render(width);
-        }
-
-        this.themed = undefined;
-
         if (this.cachedLines !== undefined && this.cachedWidth === width) {
             return this.cachedLines;
         }
@@ -163,48 +169,6 @@ class RunNotificationBox implements Component {
         return ["", ...rows, ""].map((row) => bandRow(this.theme, token, row, inner, paddingX));
     }
 
-    private activity(): LuneActivity {
-        const total = this.runs.length;
-
-        return {
-            title: total === 1 ? "subagent" : "subagents",
-            summary: total === 1 ? undefined : `${total} runs`,
-            // Every run is delegated work, so the card and its rows share the agent stage hue.
-            stage: "agent",
-            // Each run is named, so the row says which subagent spoke.
-            told: { verb: "Heard from", one: "agent", named: true },
-            entries: this.runs.map((run) => ({
-                id: run.runId,
-                name: run.name,
-                stage: "agent",
-                summary: run.question ?? run.reason ?? firstLine(this.body(run)),
-                status: activityStatus(run.state, run.reportStatus),
-                detail:
-                    [
-                        activityDetailStatus(run),
-                        earlierCount(run),
-                        run.copied ? "copied" : undefined,
-                    ]
-                        .filter((part) => part !== undefined)
-                        .join(" · ") || undefined,
-                durationMs: run.durationMs,
-                error: run.error,
-                output: displayLines(
-                    [
-                        this.body(run),
-                        ...(run.earlierReports ?? []).map((earlier) =>
-                            [
-                                earlierTitle(earlier),
-                                ...earlierFields(earlier),
-                                this.slice(earlier.summary),
-                            ].join("\n"),
-                        ),
-                    ].join("\n\n"),
-                ).join("\n"),
-            })),
-        };
-    }
-
     private headerText(): string {
         if (this.runs.length === 1) {
             const run = this.runs[0]!;
@@ -241,7 +205,9 @@ class RunNotificationBox implements Component {
 
     /** The start of the report summary, or of an unreported turn's last message. */
     private reportRows(run: RunNotificationRun, width: number): string[] {
-        const lines = displayLines(this.body(run)).flatMap((line) => wrapTextWithAnsi(line, width));
+        const lines = displayLines(bodyOf(run, this.content)).flatMap((line) =>
+            wrapTextWithAnsi(line, width),
+        );
 
         while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") {
             lines.pop();
@@ -283,21 +249,9 @@ class RunNotificationBox implements Component {
             rows.push(...this.bodyRows(`Question: ${earlier.question}`, width, "accent"));
         }
 
-        rows.push(...this.bodyRows(this.slice(earlier.summary), width, "toolOutput"));
+        rows.push(...this.bodyRows(sliceOf(earlier.summary, this.content), width, "toolOutput"));
 
         return rows;
-    }
-
-    private body(run: RunNotificationRun): string {
-        return run.body ? this.slice(run.body) : "";
-    }
-
-    /** A text as the message content holds it; details carry only its offsets. */
-    private slice(slice: ContentSlice): string {
-        const start = Math.max(0, Math.min(slice.start, this.content.length));
-        const end = Math.max(start, Math.min(slice.end, this.content.length));
-
-        return this.content.slice(start, end);
     }
 
     private bodyRows(text: string, width: number, color: ThemeColor): string[] {
@@ -317,6 +271,18 @@ class RunNotificationBox implements Component {
 
         return "toolSuccessBg";
     }
+}
+
+function bodyOf(run: RunNotificationRun, content: string): string {
+    return run.body ? sliceOf(run.body, content) : "";
+}
+
+/** A text as the message content holds it; details carry only its offsets. */
+function sliceOf(slice: ContentSlice, content: string): string {
+    const start = Math.max(0, Math.min(slice.start, content.length));
+    const end = Math.max(start, Math.min(slice.end, content.length));
+
+    return content.slice(start, end);
 }
 
 function notes(run: RunNotificationRun): string[] {

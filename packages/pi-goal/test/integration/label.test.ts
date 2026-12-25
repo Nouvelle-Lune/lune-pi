@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
+import { composerLabels, publishComposerFrame } from "@lune_99/pi-lune-extensions-core/theme/host";
+
 import {
     blocked,
     clock,
@@ -17,36 +19,23 @@ import {
     until,
 } from "../harness.ts";
 
-const FRAME = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-const LABELS = Symbol.for("@lune_99/pi-core-theme/composer-labels/v1");
-const hosts = globalThis as Record<symbol, unknown>;
-
-interface Label {
-    render(width: number, theme: typeof plainTheme): string | undefined;
-    onFrameChange(): void;
-}
-
-const labels = () => [...(hosts[LABELS] as { labels: Map<string, Label> }).labels.values()];
-
 /** Stands in for Core Theme's input box: it says whether it draws labels and reads them. */
 function inputBox(t: TestContext, draws: boolean) {
+    let release: (() => void) | undefined;
     const set = (on: boolean) => {
-        if (on) hosts[FRAME] = { version: 1, active: true, drawsLabels: true };
-        else delete hosts[FRAME];
+        release?.();
+        release = on
+            ? publishComposerFrame({ version: 1, active: true, drawsLabels: true })
+            : undefined;
     };
     set(draws);
     t.after(() => set(false));
-    return {
-        set(on: boolean) {
-            set(on);
-            for (const label of labels()) label.onFrameChange();
-        },
-    };
+    return { set };
 }
 
 /** What the input box would draw now. */
 function label(width = 80): string | undefined {
-    const texts = labels().flatMap((item) => item.render(width, plainTheme) ?? []);
+    const texts = composerLabels().flatMap((item) => item.render(width, plainTheme as never) ?? []);
     return texts[0];
 }
 

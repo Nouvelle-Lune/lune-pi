@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 const execute = promisify(execFile);
 const repository = path.resolve(import.meta.dirname, "..");
 
-test("root, Panel and delivery entries import and execute with only the required TypeBox peer installed", async (t) => {
+test("root, Panel, delivery and theme entries import and execute with only the required TypeBox peer installed", async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "lune-optional-peers-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const modules = path.join(root, "node_modules");
@@ -34,6 +34,8 @@ import * as core from "@lune_99/pi-lune-extensions-core";
 import * as delivery from "@lune_99/pi-lune-extensions-core/delivery";
 import * as panel from "@lune_99/pi-lune-extensions-core/panel";
 import * as testing from "@lune_99/pi-lune-extensions-core/testing";
+import * as theme from "@lune_99/pi-lune-extensions-core/theme";
+import * as themeHost from "@lune_99/pi-lune-extensions-core/theme/host";
 assert.deepEqual(Object.keys(core).sort(), ["ResourceScope", "bindSettings", "createDockContribution", "defineSettings", "defineSettingsPanel", "readGlobalSettings", "registerSettingsPanel", "scopedExtension"]);
 assert.deepEqual(Object.keys(testing), ["createSettingsSandbox"]);
 const sandbox = await testing.createSettingsSandbox();
@@ -50,6 +52,8 @@ const source = panel.modelChoices({ scopes: ["all"], specialChoices: [{ value: n
 const choices = await source.load({ scope: "global", values: {}, signal: new AbortController().signal, context: { scopedModels: [], modelRegistry: { getAvailable: () => [] } } });
 assert.deepEqual(choices, [{ value: null, label: "Automatic" }]);
 assert.deepEqual(Object.keys(delivery).sort(), ["MessageDelivery", "StartGate"]);
+assert.deepEqual(Object.keys(theme).sort(), ["ComposerBanner", "ThemedCard", "composerFrame", "luneThemeRenderer", "luneThemeTokens", "publishComposerDock", "registerComposerLabel", "registerToolPresenters"]);
+assert.deepEqual(Object.keys(themeHost).sort(), ["composerDock", "composerLabels", "lookupToolPresenter", "publishComposerFrame", "publishThemeRenderer"]);
 const resources = new core.ResourceScope();
 let released = false;
 resources.defer(() => { released = true; });

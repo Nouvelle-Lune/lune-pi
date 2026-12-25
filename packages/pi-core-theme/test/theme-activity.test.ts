@@ -9,13 +9,10 @@ import {
 } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import {
-    LUNE_THEME_RENDERER,
-    publishThemeRenderer,
     type LuneActivity,
     type LuneActivityEntry,
     type LuneStage,
-    type LuneThemeRenderer,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { ActivityCard, ActivityInteraction } from "../src/renderer/activity-card.ts";
 import { HIDDEN_OUTPUT, RESULT_INDENT, RESULT_LEAD } from "../src/renderer/cards.ts";
 import { SPINE_GUTTER, spineRail, withSpineSlot, type SpineSlot } from "../src/renderer/spine.ts";
@@ -26,69 +23,6 @@ import { nestedArgs, nestedCalls, overallStatus } from "../src/renderer/tool/act
 import { attentionCounts, callCounts } from "../src/renderer/tool/presentation.ts";
 import { stageText } from "../src/ui/style.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
-
-const globals = globalThis as Record<symbol, unknown>;
-
-function renderer(): LuneThemeRenderer {
-    return {
-        version: 1,
-        renderActivity: () => ({ render: () => [], invalidate() {} }),
-    };
-}
-
-function protocolFixture(t: TestContext) {
-    // Another test file in the same process may leave a host mounted; start from a clean slate.
-    const previous = Object.getOwnPropertyDescriptor(globals, LUNE_THEME_RENDERER);
-    delete globals[LUNE_THEME_RENDERER];
-    t.after(() => {
-        delete globals[LUNE_THEME_RENDERER];
-        if (previous) Object.defineProperty(globals, LUNE_THEME_RENDERER, previous);
-    });
-}
-
-test("the published renderer is found under the shared symbol and the release removes it", (t) => {
-    protocolFixture(t);
-    const published = renderer();
-
-    const release = publishThemeRenderer(published);
-    const whilePublished = globals[LUNE_THEME_RENDERER];
-    release();
-
-    assert.equal(LUNE_THEME_RENDERER, Symbol.for("@lune_99/pi-core-theme/renderer/v1"));
-    assert.equal(whilePublished, published);
-    assert.equal(LUNE_THEME_RENDERER in globals, false);
-});
-
-test("an older release leaves a newer publisher in place and is safe to call twice", (t) => {
-    protocolFixture(t);
-    const older = renderer();
-    const newer = renderer();
-    const releaseOlder = publishThemeRenderer(older);
-    const releaseNewer = publishThemeRenderer(newer);
-
-    releaseOlder();
-    releaseOlder();
-    const afterOlderRelease = globals[LUNE_THEME_RENDERER];
-    releaseNewer();
-
-    assert.equal(afterOlderRelease, newer);
-    assert.equal(LUNE_THEME_RENDERER in globals, false);
-});
-
-test("a stale release does not remove a renderer published again after it was released", (t) => {
-    protocolFixture(t);
-    const first = renderer();
-    const second = renderer();
-    const releaseFirst = publishThemeRenderer(first);
-    releaseFirst();
-    const releaseSecond = publishThemeRenderer(second);
-
-    releaseFirst();
-
-    assert.equal(globals[LUNE_THEME_RENDERER], second);
-    releaseSecond();
-    assert.equal(LUNE_THEME_RENDERER in globals, false);
-});
 
 const EXPAND = "ctrl+o";
 let entryCount = 0;

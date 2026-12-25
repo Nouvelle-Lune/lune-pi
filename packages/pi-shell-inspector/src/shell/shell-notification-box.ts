@@ -11,8 +11,8 @@ import {
     visibleWidth,
     wrapTextWithAnsi,
     type Component,
-    type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
+import { ThemedCard, type LuneActivity } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { collapseShellCommand } from "./shell-command.ts";
 import type {
@@ -35,60 +35,7 @@ const BODY_INDENT = "    ";
 const EXPAND_KEY = "ctrl+o";
 
 /**
- * Lune theme renderer key. The `pi-pi-core-theme` extension publishes the renderer only while
- * it draws the transcript, so a missing value means the theme is off or not installed.
- */
-const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-
-/** Lune's stage vocabulary: the theme colours a row by the action its stage names. */
-type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
-
-/** The part of the theme's renderer contract this box uses; the theme is never a dependency. */
-interface LuneThemeRenderer {
-    readonly version: 1;
-    renderActivity(
-        activity: {
-            title: string;
-            summary?: string;
-            /** Stage hue for the heading; every settled job here is a run. */
-            stage?: LuneStage;
-            /** How a narrative transcript tells the batch as one row, such as `Finished 2 shells`. */
-            told?: { verb: string; one: string; many?: string; named?: boolean };
-            entries: readonly {
-                /** The job, which the theme matches to the calls that started and checked it. */
-                id?: string;
-                name: string;
-                summary?: string;
-                /** Stage hue for this row, stated explicitly so the box never relies on the theme's own mapping. */
-                stage?: LuneStage;
-                status: "running" | "done" | "failed" | "cancelled";
-                detail?: string;
-                durationMs?: number;
-                error?: string;
-                output?: string;
-                fullOutputPath?: string;
-            }[];
-        },
-        options: {
-            expanded: boolean;
-            /** Lets the theme remember what a click opened; pi rebuilds this component on every invalidation. */
-            key?: object;
-        },
-        theme: Theme,
-    ): Component;
-}
-
-function luneThemeRenderer(): LuneThemeRenderer | undefined {
-    const renderer = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
-        | LuneThemeRenderer
-        | undefined;
-
-    return renderer?.version === 1 ? renderer : undefined;
-}
-
-/**
- * Render one batched notification as a tool-result band: a status header, one row per settled job
- * and the tail of each job's output.
+ * Render one batched notification, which the Lune theme draws as an activity.
  *
  * Returns undefined for a message without jobs, which leaves the row to pi's own custom-message
  * rendering instead of drawing an empty band.
@@ -104,24 +51,61 @@ export function renderBackgroundShellNotificationBox(
         return undefined;
     }
 
-    return new BackgroundShellNotificationBox(
-        jobs,
-        typeof message.content === "string" ? message.content : "",
-        options,
+    const content = typeof message.content === "string" ? message.content : "";
+
+    return new ThemedCard("renderActivity", () => jobsActivity(jobs, content), {
+        plain: new BackgroundShellNotificationBox(jobs, content, options, theme),
+        expanded: options.expanded,
+        key: jobs,
         theme,
-    );
+    });
 }
 
 /**
- * Transcript band of one batched notification.
+ * The batch as the theme's call tree: one `bash` entry per job, like the theme's own bash rows.
+ *
+ * A killed job was stopped on request, which the theme's vocabulary calls cancelled rather than failed.
+ */
+function jobsActivity(
+    jobs: readonly BackgroundShellNotificationJobDetails[],
+    content: string,
+): LuneActivity {
+    const total = jobs.length;
+
+    return {
+        title: total === 1 ? "background shell" : "background shells",
+        summary: total === 1 ? undefined : `${total} jobs`,
+        // Every job in the batch is a run, so the heading inherits that one stage hue.
+        stage: "run",
+        told: { verb: "Finished", one: "shell" },
+        entries: jobs.map((job) => ({
+            id: job.shellJobId,
+            name: "bash",
+            summary: collapseShellCommand(job.command),
+            stage: "run",
+            status:
+                job.status === "completed"
+                    ? "done"
+                    : job.status === "killed"
+                      ? "cancelled"
+                      : "failed",
+            detail: job.exitCode === undefined ? undefined : `exit ${job.exitCode}`,
+            durationMs: job.durationMs,
+            error: job.error,
+            output: outputText(job, content).split("\n").map(displayLine).join("\n"),
+            fullOutputPath: job.fullOutputPath,
+        })),
+    };
+}
+
+/**
+ * Transcript band of one batched notification: a status header, one row per settled job and the tail
+ * of each job's output.
  *
  * The band is composed line by line instead of nesting `Text` in `Box` because every row has to be
  * wrapped against the width left after the band padding and the body indent, and that width is only
  * known in `render()`. Lines are cached per width: the transcript renders the box on every frame
  * while other output streams, and pi rebuilds the component on each expand or padding change.
- *
- * While the Lune theme is active the box draws its activity card instead. The renderer is
- * looked up on every frame because the theme can be switched while the message stays on screen.
  */
 class BackgroundShellNotificationBox implements Component {
     private readonly jobs: readonly BackgroundShellNotificationJobDetails[];
@@ -132,7 +116,6 @@ class BackgroundShellNotificationBox implements Component {
 
     private cachedWidth: number | undefined;
     private cachedLines: string[] | undefined;
-    private themed: { renderer: LuneThemeRenderer; component: Component } | undefined;
 
     constructor(
         jobs: readonly BackgroundShellNotificationJobDetails[],
@@ -150,33 +133,9 @@ class BackgroundShellNotificationBox implements Component {
     invalidate(): void {
         this.cachedWidth = undefined;
         this.cachedLines = undefined;
-        this.themed?.component.invalidate();
-    }
-
-    handleMouse(event: TuiMouseEvent): ReturnType<NonNullable<Component["handleMouse"]>> {
-        return this.themed?.component.handleMouse?.(event);
     }
 
     render(width: number): readonly string[] {
-        const renderer = luneThemeRenderer();
-
-        if (renderer) {
-            if (this.themed?.renderer !== renderer) {
-                this.themed = {
-                    renderer,
-                    component: renderer.renderActivity(
-                        this.activity(),
-                        { expanded: this.expanded, key: this.jobs },
-                        this.theme,
-                    ),
-                };
-            }
-
-            return this.themed.component.render(width);
-        }
-
-        this.themed = undefined;
-
         if (this.cachedLines !== undefined && this.cachedWidth === width) {
             return this.cachedLines;
         }
@@ -212,40 +171,6 @@ class BackgroundShellNotificationBox implements Component {
 
         // One blank band row above and below, like pi's tool result box.
         return ["", ...rows, ""].map((row) => this.band(row, inner, paddingX));
-    }
-
-    /**
-     * The batch as the theme's call tree: one `bash` entry per job, like the theme's own bash rows.
-     *
-     * A killed job was stopped on request, which the theme's vocabulary calls cancelled rather than failed.
-     */
-    private activity(): Parameters<LuneThemeRenderer["renderActivity"]>[0] {
-        const total = this.jobs.length;
-
-        return {
-            title: total === 1 ? "background shell" : "background shells",
-            summary: total === 1 ? undefined : `${total} jobs`,
-            // Every job in the batch is a run, so the heading inherits that one stage hue.
-            stage: "run",
-            told: { verb: "Finished", one: "shell" },
-            entries: this.jobs.map((job) => ({
-                id: job.shellJobId,
-                name: "bash",
-                summary: collapseShellCommand(job.command),
-                stage: "run",
-                status:
-                    job.status === "completed"
-                        ? "done"
-                        : job.status === "killed"
-                          ? "cancelled"
-                          : "failed",
-                detail: job.exitCode === undefined ? undefined : `exit ${job.exitCode}`,
-                durationMs: job.durationMs,
-                error: job.error,
-                output: this.outputText(job).split("\n").map(displayLine).join("\n"),
-                fullOutputPath: job.fullOutputPath,
-            })),
-        };
     }
 
     /** `<n> background shells settled` / `… failed`, coloured by the batch's worst outcome. */
@@ -293,7 +218,7 @@ class BackgroundShellNotificationBox implements Component {
 
     /** Output tail of one job, with the expand hint while lines stay hidden. */
     private outputRows(job: BackgroundShellNotificationJobDetails, width: number): string[] {
-        const output = this.outputText(job);
+        const output = outputText(job, this.content);
 
         if (output.length === 0) {
             return [];
@@ -322,25 +247,6 @@ class BackgroundShellNotificationBox implements Component {
         return rows;
     }
 
-    /**
-     * The job's output as the message content holds it.
-     *
-     * Details carry the slice, never the text; an entry whose details predate the box has no slice at
-     * all, and both cases end in an empty body rather than a wrong one.
-     */
-    private outputText(job: BackgroundShellNotificationJobDetails): string {
-        const slice = job.output;
-
-        if (!slice) {
-            return "";
-        }
-
-        const start = Math.max(0, Math.min(slice.start, this.content.length));
-        const end = Math.max(start, Math.min(slice.end, this.content.length));
-
-        return stripTerminalSequences(this.content.slice(start, end));
-    }
-
     private bodyRows(text: string, width: number, color: ThemeColor): string[] {
         return wrapTextWithAnsi(text, width).map(
             (line) => BODY_INDENT + this.theme.fg(color, line),
@@ -363,6 +269,25 @@ class BackgroundShellNotificationBox implements Component {
             ? "toolErrorBg"
             : "toolSuccessBg";
     }
+}
+
+/**
+ * The job's output as the message content holds it.
+ *
+ * Details carry the slice, never the text; an entry whose details predate the box has no slice at
+ * all, and both cases end in an empty body rather than a wrong one.
+ */
+function outputText(job: BackgroundShellNotificationJobDetails, content: string): string {
+    const slice = job.output;
+
+    if (!slice) {
+        return "";
+    }
+
+    const start = Math.max(0, Math.min(slice.start, content.length));
+    const end = Math.max(start, Math.min(slice.end, content.length));
+
+    return stripTerminalSequences(content.slice(start, end));
 }
 
 /**

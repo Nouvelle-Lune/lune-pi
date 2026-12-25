@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, test } from "node:test";
 
 import type { MessageRenderOptions } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type { LuneActivity, LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import {
     displayedStatus,
@@ -11,27 +13,20 @@ import {
     stateColor,
 } from "../../src/notify/notification-box.ts";
 import { buildRunNotification, type RunNotice } from "../../src/notify/run-notification.ts";
-import { activityStatus, type LuneActivity } from "../../src/render/lune-theme.ts";
+import { activityStatus } from "../../src/render/lune-theme.ts";
 import { fakeTheme, turn } from "./support.ts";
 
-const RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-const globals = globalThis as Record<symbol, unknown>;
 const options = (expanded = false): MessageRenderOptions =>
     ({ expanded, outputPad: 1 }) as MessageRenderOptions;
 
-let saved: PropertyDescriptor | undefined;
+const releases: (() => void)[] = [];
 
-beforeEach(() => {
-    saved = Object.getOwnPropertyDescriptor(globals, RENDERER_KEY);
-    delete globals[RENDERER_KEY];
-});
+function publish(renderActivity: LuneThemeRenderer["renderActivity"]): void {
+    releases.push(publishThemeRenderer({ version: 1, renderActivity }));
+}
 
 afterEach(() => {
-    delete globals[RENDERER_KEY];
-
-    if (saved) {
-        Object.defineProperty(globals, RENDERER_KEY, saved);
-    }
+    for (const release of releases.splice(0)) release();
 });
 
 function message(batch: RunNotice[]) {
@@ -208,14 +203,11 @@ test("the band is red for a failure, accent for needs_input and green otherwise"
 test("with Core Theme the box delegates to its activity renderer, keeping state and report apart", () => {
     const calls: Array<{ activity: LuneActivity; expanded: boolean }> = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity, opts: { expanded: boolean }) => {
-            calls.push({ activity, expanded: opts.expanded });
+    publish((activity: LuneActivity, opts: { expanded: boolean }) => {
+        calls.push({ activity, expanded: opts.expanded });
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([
         notice("r1", turn({ state: "interrupted", stoppedBy: "user" })),
@@ -247,14 +239,11 @@ test("with Core Theme the box delegates to its activity renderer, keeping state 
 test("with Core Theme the notification and every run use the agent stage hue", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([notice("r1"), notice("r2"), notice("r3")]);
 
@@ -271,14 +260,11 @@ test("with Core Theme the notification and every run use the agent stage hue", (
 test("with Core Theme the notification tells itself as a named row, one agent per run", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([notice("r1"), notice("r2")]);
 
@@ -297,14 +283,11 @@ test("with Core Theme the notification tells itself as a named row, one agent pe
 test("with Core Theme the detail is the task status, or idle for a cut-short turn, not the session state", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([
         notice("r1", turn({ state: "failed", error: "boom" })),
@@ -333,14 +316,11 @@ test("with Core Theme the detail is the task status, or idle for a cut-short tur
 test("with Core Theme a cut-short turn names idle and keeps its other detail parts", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([
         {
@@ -354,31 +334,6 @@ test("with Core Theme a cut-short turn names idle and keeps its other detail par
     const actual = calls[0]!.entries[0]!.detail;
 
     assert.equal(actual, "idle · copied");
-});
-
-test("the renderer is looked up on every render, so removing it restores the standalone box", () => {
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: () => ({ render: () => ["themed"], invalidate() {} }),
-    };
-
-    const { content, details } = message([notice("r1")]);
-    const box = renderRunNotificationBox({ content, details }, options(), fakeTheme())!;
-
-    assert.deepEqual(box.render(60), ["themed"]);
-
-    delete globals[RENDERER_KEY];
-
-    assert.match(box.render(60).join("\n"), /Subagent agent-r1 ended its turn/);
-});
-
-test("a renderer with another protocol version is ignored", () => {
-    globals[RENDERER_KEY] = { version: 2, renderActivity: () => ({ render: () => ["themed"] }) };
-
-    const { content, details } = message([notice("r1")]);
-    const rows = renderRunNotificationBox({ content, details }, options(), fakeTheme())!.render(60);
-
-    assert.doesNotMatch(rows.join("\n"), /themed/);
 });
 
 // Earlier reports
@@ -441,14 +396,11 @@ test("the earlier report rows use the muted, error and accent colours", () => {
 test("with Core Theme the entry counts the earlier reports and appends their text to its output", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([earlierNotice()]);
 
@@ -467,14 +419,11 @@ test("with Core Theme the entry counts the earlier reports and appends their tex
 test("with Core Theme a single earlier report is counted in the singular", () => {
     const calls: LuneActivity[] = [];
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
 
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([
         notice(
@@ -537,13 +486,10 @@ test("activityStatus maps idle + needs_input to waiting, and stateColor/reportCo
     assert.match(rendered, /<accent:Question: Which\?>/);
 
     const calls: LuneActivity[] = [];
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: (activity: LuneActivity) => {
-            calls.push(activity);
-            return { render: () => ["themed"], invalidate() {} };
-        },
-    };
+    publish((activity: LuneActivity) => {
+        calls.push(activity);
+        return { render: () => ["themed"], invalidate() {} };
+    });
 
     const { content, details } = message([
         notice(

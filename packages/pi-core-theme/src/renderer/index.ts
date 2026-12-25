@@ -33,7 +33,8 @@ import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
 import { VoiceCard } from "./voice.ts";
 import { narrative } from "./narrative.ts";
-import { publishThemeRenderer, type LuneThemeRenderer } from "../protocol.ts";
+import type { LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 import {
     controlBorderColor,
     inkColor,
@@ -52,8 +53,10 @@ import {
     type WriteExecutionMetadataStore,
 } from "./tool/diff/write-execution.ts";
 
-/** Register one resolver for the extension lifetime; inactive sessions simply defer to Pi. */
-/** Resolves Pi tool renderers and owns session-scoped transcript hooks, mouse tracking and animation clocks. */
+/**
+ * Resolves Pi tool renderers and owns session-scoped transcript hooks, mouse tracking and animation
+ * clocks. Its one resolver lives as long as the extension; without a mounted session it defers to Pi.
+ */
 export function createThemeRendererHost(
     pi: ExtensionAPI,
     metadata: WriteExecutionMetadataStore,

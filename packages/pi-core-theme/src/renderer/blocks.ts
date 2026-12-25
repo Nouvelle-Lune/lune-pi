@@ -1,7 +1,11 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { config } from "../config/config.ts";
-import type { LuneToolBlock, LuneToolFieldItem, LuneToolQaItem } from "../protocol.ts";
+import type {
+    LuneToolBlock,
+    LuneToolFieldItem,
+    LuneToolQaItem,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { inkText, normalizeTone, SEPARATOR, sectionLabel } from "../ui/style.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
 import { singleLine } from "./tool/summary.ts";

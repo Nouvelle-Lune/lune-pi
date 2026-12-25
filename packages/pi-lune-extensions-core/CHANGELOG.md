@@ -21,6 +21,11 @@ All notable changes are documented here using
   `pi.sendMessage()` alone, a message to a working agent is gone when you press Esc or edit queued
   messages. `StartGate` finds the moment to start a run without losing what you just typed. See
   [the guide](docs/delivery.md).
+- **The look of the Lune theme for other extensions.** With the new `/theme` entry, an extension's
+  messages, notices, tool rows and input-box labels follow Lune Core Theme while you have it on, and
+  keep their own look otherwise, also when the theme fails to draw them. A theme uses `/theme/host`. The
+  global names behind it are the ones that Core Theme and the other packages used before, so older
+  versions of them still take part. See [the guide](docs/theme.md).
 
 ### Changed
 

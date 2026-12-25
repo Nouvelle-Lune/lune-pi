@@ -80,23 +80,24 @@ All notable changes are documented here using
   commands (`!`). The model still gets the paths. Turn **UI · Image placeholders**
   (`imagePlaceholders`) off to see the paths; placeholders already in the input box still send
   theirs.
-- **Structured tool presenters.** Extensions can register headings and structured bodies through
-  `LUNE_TOOL_PRESENTERS`. An expanded tool card shows its body once as partial and final results
-  arrive.
+- **Structured tool presenters.** Extensions can register headings and structured bodies with
+  `registerToolPresenters` from the `/theme` entry of Lune Core. An expanded tool card shows its body
+  once as partial and final results arrive.
 - **Extensions can speak on the spine.** In the `narrative` tool display, another extension can
   open or close a turn, or speak up in between, with a name of its own beside `YOU` and `SKILL`.
-  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part through
-  `renderVoice` of `LUNE_THEME_RENDERER`, and a tool call through `voice` in its presenter's
-  heading. With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
-- **Record cards and theme tokens.** `LUNE_THEME_RENDERER` adds `renderRecord` for collapsible
-  records and `tokens` for sharing stage colors, ink, borders and surfaces with extension UI.
-- **Floating composer banners.** `COMPOSER_FRAME_SYMBOL` adds `renderAboveBanner` for notices
-  above the input box. The raised strip lines up with the editor and shows right-aligned status
+  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part as
+  a `ThemedCard` with `renderVoice`, and a tool call through `voice` in its presenter's heading.
+  With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
+- **Record cards and theme tokens.** Extensions can show collapsible records as a `ThemedCard` with
+  `renderRecord`, and use the theme's stage colors, ink, borders and surfaces in their own panels with
+  `luneThemeTokens`.
+- **Floating composer banners.** A `ComposerBanner` of another extension stands above the input box
+  as part of its frame. The raised strip lines up with the editor and shows right-aligned status
   when space allows.
 - **Labels on the input box.** Another extension can keep a short label at the right end of the
   input box's bottom edge, so its state needs no row of its own. Lune Goal shows
-  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered under
-  `COMPOSER_LABELS`.
+  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered with
+  `registerComposerLabel`.
 
 ### Changed
 

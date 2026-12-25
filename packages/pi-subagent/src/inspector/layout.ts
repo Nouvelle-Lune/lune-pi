@@ -1,7 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-
-import type { LuneThemeTokens } from "../render/lune-theme.ts";
+import type { LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 const LEFT_PANE_RATIO = 0.28;
 const LEFT_PANE_MIN_WIDTH = 22;

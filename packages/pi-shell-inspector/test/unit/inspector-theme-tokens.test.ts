@@ -1,8 +1,8 @@
 /**
  * Palette integration of the `/shell` inspector with the Lune Core Theme.
  *
- * Core Theme publishes a token handle on a versioned global symbol; without it the inspector has to
- * look exactly as it does standalone, so every scenario here is checked against both paths. Token
+ * The published theme renderer carries color tokens; without it the inspector has to look exactly as
+ * it does standalone, so every scenario here is checked against both paths. Token
  * text carries real SGR sequences, which keeps the frame's column arithmetic honest: the styles must
  * not change the layout, only the colors.
  */
@@ -11,12 +11,12 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type { LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import { ShellInspector } from "../../src/shell/shell-inspector.ts";
 import { ShellManager } from "../../src/shell/shell-manager.ts";
 import { readJobScreen } from "../harness.ts";
-
-const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
 /** Run stage hue, ink, and the raised selection surface the tokens resolve to. */
 const STAGE_RUN = "\x1b[36m";
@@ -28,16 +28,17 @@ const RESET_BG = "\x1b[49m";
 const WIDTH = 110;
 const TERMINAL_ROWS = 40;
 
-/** Publish one renderer for the duration of `run`, then restore whatever was there before. */
-function withThemeRenderer<T>(value: unknown, run: () => T): T {
-    const hosts = globalThis as Record<symbol, unknown>;
-    const previous = hosts[LUNE_THEME_RENDERER];
-    hosts[LUNE_THEME_RENDERER] = value;
+/** Publish a renderer with these tokens for the duration of `run`. */
+function withThemeTokens<T>(tokens: LuneThemeTokens, run: () => T): T {
+    const release = publishThemeRenderer({
+        version: 1,
+        renderActivity: () => ({ render: () => [], invalidate() {} }),
+        tokens: () => tokens,
+    });
     try {
         return run();
     } finally {
-        if (previous === undefined) delete hosts[LUNE_THEME_RENDERER];
-        else hosts[LUNE_THEME_RENDERER] = previous;
+        release();
     }
 }
 
@@ -66,13 +67,13 @@ function recordingTheme(): ThemeCalls {
     return { theme, fg, bg };
 }
 
-function themeTokens() {
+function themeTokens(): LuneThemeTokens {
     return {
         stageText: (_stage: string, text: string) => `${STAGE_RUN}${text}${RESET_FG}`,
         inkText: (text: string) => `${INK}${text}${RESET_FG}`,
         paintRow: (line: string, layer: string) =>
             `${layer === "surfaceActive" ? SURFACE_ACTIVE : "\x1b[48;5;235m"}${line}${RESET_BG}`,
-    };
+    } as unknown as LuneThemeTokens;
 }
 
 let manager: ShellManager;
@@ -110,9 +111,7 @@ describe("shell inspector palette tokens", () => {
         try {
             await addJob("job-1", "echo first", "hi\n");
 
-            const lines = withThemeRenderer({ version: 1, tokens: () => themeTokens() }, () =>
-                drawn.render(WIDTH),
-            );
+            const lines = withThemeTokens(themeTokens(), () => drawn.render(WIDTH));
 
             assert.ok(
                 lines[1]!.includes(`${STAGE_RUN}Shell inspector${RESET_FG}`),
@@ -160,44 +159,6 @@ describe("shell inspector palette tokens", () => {
                 "the standalone selected row keeps painting its text",
             );
             assert.ok(lines.every((line) => visibleWidth(line) === WIDTH));
-        } finally {
-            drawn.dispose();
-        }
-    });
-
-    it("ignores a renderer of another version and a token lookup that throws", async () => {
-        const calls = recordingTheme();
-        const drawn = inspector(calls.theme);
-
-        try {
-            await addJob("job-1", "echo first", "hi\n");
-
-            const otherVersion = withThemeRenderer(
-                { version: 2, tokens: () => themeTokens() },
-                () => drawn.render(WIDTH),
-            );
-            assert.ok(otherVersion[1]!.includes("Shell inspector"));
-            assert.equal(
-                otherVersion[1]!.includes(STAGE_RUN),
-                false,
-                "only the published protocol version may style the frame",
-            );
-
-            calls.fg.length = 0;
-            const broken = withThemeRenderer(
-                {
-                    version: 1,
-                    tokens: () => {
-                        throw new Error("malformed theme");
-                    },
-                },
-                () => drawn.render(WIDTH),
-            );
-            assert.ok(
-                calls.fg.some((call) => call.color === "text" && call.text === "Shell inspector"),
-                "a malformed theme must leave the standalone title in place",
-            );
-            assert.equal(broken[1]!.includes(STAGE_RUN), false);
         } finally {
             drawn.dispose();
         }

@@ -3,9 +3,9 @@ import type {
     AgentActivityOutcome,
     ExtensionAPI,
     ExtensionContext,
-    Theme,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { ComposerBanner } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { observeTerminalFocus, type TerminalInputSource } from "./focus.ts";
 import { collectRecapInput, fingerprintRecapInput, type RecapInput } from "./input.ts";
@@ -855,38 +855,6 @@ export class RecapRuntime {
 }
 
 /**
- * Composer banner handshake with Core Theme, declared here rather than imported: the two packages
- * share one versioned global symbol, so either can load first and either can be toggled at runtime.
- */
-const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-
-type LuneStage = "thinking" | "search" | "read" | "edit" | "run" | "agent";
-
-interface ComposerBannerOptions {
-    readonly glyph?: string;
-    readonly label: string;
-    readonly body: string;
-    readonly stage?: LuneStage;
-    readonly right?: string;
-    readonly maxLines?: number;
-}
-
-interface ComposerFrameHost {
-    readonly version: 1;
-    readonly active: boolean;
-    borderColor?(text: string): string;
-    renderAboveBanner?(width: number, theme: Theme, options: ComposerBannerOptions): string[];
-}
-
-function composerFrame(): ComposerFrameHost | undefined {
-    const frame = (globalThis as Record<symbol, unknown>)[COMPOSER_FRAME_SYMBOL] as
-        | ComposerFrameHost
-        | undefined;
-
-    return frame?.version === 1 && frame.active ? frame : undefined;
-}
-
-/**
  * A widget can be removed when the next round starts; notify() would leave
  * stale recap text in the terminal history.
  *
@@ -895,33 +863,8 @@ function composerFrame(): ComposerFrameHost | undefined {
  */
 export function showRecap(ctx: ExtensionContext, text: string, maxLines: () => number): void {
     ctx.ui.setWidget("pi-recap", (_tui, theme) => {
-        // A banner host that already threw is skipped until a different handle replaces it: the
-        // widget renders on every frame, so retrying the same broken host repeats one failure.
-        let brokenFrame: ComposerFrameHost | undefined;
-
-        return {
+        const plain: Component = {
             render: (width) => {
-                // Looked up on every frame: the theme may load, unload, or be switched off while the
-                // widget is mounted, and the strip must follow whichever handle is live.
-                const frame = composerFrame();
-                const limit = maxLines();
-
-                if (frame && frame !== brokenFrame && frame.renderAboveBanner) {
-                    try {
-                        return frame.renderAboveBanner(width, theme, {
-                            glyph: "☾",
-                            label: "RECAP",
-                            body: text,
-                            stage: "thinking",
-                            maxLines: limit,
-                        });
-                    } catch {
-                        // The widget renders outside any error boundary, so it contains the failure
-                        // itself and keeps the recap visible instead of ending the turn.
-                        brokenFrame = frame;
-                    }
-                }
-
                 // The marker and separator recede so the summary body stays readable, not faint.
                 const lead =
                     theme.fg("dim", "☾") +
@@ -930,6 +873,7 @@ export function showRecap(ctx: ExtensionContext, text: string, maxLines: () => n
                     theme.fg("dim", " · ") +
                     theme.fg("muted", text);
                 const rows = wrapTextWithAnsi(lead, width);
+                const limit = maxLines();
                 if (rows.length <= limit) return rows;
 
                 // Same rule as the banner: the last row that fits ends with an ellipsis.
@@ -938,6 +882,17 @@ export function showRecap(ctx: ExtensionContext, text: string, maxLines: () => n
             },
             invalidate() {},
         };
+
+        return new ComposerBanner(
+            () => ({
+                glyph: "☾",
+                label: "RECAP",
+                body: text,
+                stage: "thinking",
+                maxLines: maxLines(),
+            }),
+            { plain, theme },
+        );
     });
 }
 

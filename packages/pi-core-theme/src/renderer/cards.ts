@@ -7,12 +7,12 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision, getToolDisplayConfig } from "../config/config.ts";
-import {
-    lookupToolPresenter,
-    type LuneToolExpandedPresentation,
-    type LuneToolHeadingPresentation,
-    type LuneToolPresenterContext,
-} from "../protocol.ts";
+import type {
+    LuneToolExpandedPresentation,
+    LuneToolHeadingPresentation,
+    LuneToolPresenterContext,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";

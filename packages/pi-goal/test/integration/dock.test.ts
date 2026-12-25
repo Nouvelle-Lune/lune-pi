@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import { getDockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
+import { composerLabels, publishComposerFrame } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import {
     blocked,
@@ -15,10 +16,6 @@ import {
     setWakeup,
     until,
 } from "../harness.ts";
-
-const FRAME = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-const LABELS = Symbol.for("@lune_99/pi-core-theme/composer-labels/v1");
-const hosts = globalThis as Record<symbol, unknown>;
 
 async function docked(t: TestContext) {
     const h = await Harness.create(t);
@@ -42,19 +39,14 @@ function item(h: Harness) {
 const dueTime = (h: Harness) => new Date(h.pendingWakeup()!.dueAt).toTimeString().slice(0, 5);
 
 test("with a Dock the goal is an item, not a label or a status text", async (t) => {
-    hosts[FRAME] = { version: 1, active: true, drawsLabels: true };
-    t.after(() => {
-        delete hosts[FRAME];
-    });
+    t.after(publishComposerFrame({ version: 1, active: true, drawsLabels: true }));
     const h = await docked(t);
     h.script(blocked());
     await h.prompt("/goal OBJ-ALPHA");
     await h.settle(1);
 
-    const { labels } = hosts[LABELS] as {
-        labels: Map<string, { render(width: number, theme: object): string | undefined }>;
-    };
-    assert.equal(labels.get("goal")!.render(80, {}), undefined);
+    const actual = composerLabels().map((label) => label.render(80, {} as never));
+    assert.deepEqual(actual, [undefined]);
     assert.equal(h.statuses.at(-1), undefined);
     assert.equal(item(h).draw("detail"), "? Goal · needs you");
 });

@@ -37,7 +37,7 @@ import {
     type GoalStop,
 } from "./goal.ts";
 import { LoopGuard, type LoopCounts } from "./loop-guard.ts";
-import { voiceRenderer } from "./lune-theme.ts";
+import { tellsVoices } from "./lune-theme.ts";
 import { NOTE_MESSAGE, type NoteDetails } from "./note.ts";
 import {
     ensureObjective,
@@ -876,7 +876,7 @@ export class GoalHost {
 
     /** Tells why the goal stopped, unless the transcript already does so where it stopped. */
     private alert(text: string, level: "warning" | "error"): void {
-        if (!voiceRenderer()) this.tell(text, level);
+        if (!tellsVoices()) this.tell(text, level);
     }
 
     private changed(): void {

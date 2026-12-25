@@ -7,7 +7,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import type { LuneActivity, LuneActivityEntry } from "../protocol.ts";
+import type { LuneActivity, LuneActivityEntry } from "@lune_99/pi-lune-extensions-core/theme";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import type { HoverState } from "../ui/hover.ts";

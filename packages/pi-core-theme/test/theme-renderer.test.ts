@@ -91,11 +91,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import {
-    LUNE_THEME_RENDERER,
-    registerToolPresenter,
-    type LuneThemeRenderer,
+    luneThemeRenderer,
+    registerToolPresenters,
     type LuneVoice,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
@@ -2444,9 +2443,7 @@ test("mouse-disabled tool cards never fall through to Pi's whole-card expansion 
 test("a mounted host publishes the activity renderer, which renders the host's expand key, and dispose retires it", (t) => {
     const runtime = fixture(t);
 
-    const published = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
-        | LuneThemeRenderer
-        | undefined;
+    const published = luneThemeRenderer();
     setConfig({ ...config, previewLines: 0 });
     const activity = published?.renderActivity(
         { title: "Agents", entries: [{ name: "run", status: "done", output: "a\nb" }] },
@@ -2459,7 +2456,7 @@ test("a mounted host publishes the activity renderer, which renders the host's e
 
     assert.equal(published?.version, 1);
     assert.deepEqual(rendered.slice(-1), ["       [+] 2 lines · ctrl+o to expand"]);
-    assert.equal(LUNE_THEME_RENDERER in globalThis, false);
+    assert.equal(luneThemeRenderer(), undefined);
 });
 
 type Expandable = Component & { setExpanded(expanded: boolean): void };
@@ -2571,9 +2568,7 @@ test("opening another card collapses a group that inherited its open card", (t) 
 function activityFixture(t: TestContext) {
     const runtime = fixture(t);
     setConfig({ ...config, previewLines: 3 });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activity = {
         title: "Agents",
         entries: [
@@ -2768,9 +2763,7 @@ function expandedActivity(
 ) {
     const runtime = fixture(t);
     setConfig({ ...config, previewLines: 3, expandedOutputMaxLines: maxLines });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activity = {
         title: "Agents",
         entries: entries.map((entry) => ({ ...entry, status: "done" as const })),
@@ -2909,9 +2902,7 @@ test("hovering the earlier-lines row of a collapsed keyed card lights the headin
 test("an expanded card without a key shows all output and no full-output row", (t) => {
     const runtime = fixture(t);
     setConfig({ ...config, expandedOutputMaxLines: 3 });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const card = published.renderActivity(
         {
             title: "Agents",
@@ -3013,9 +3004,7 @@ test("an unreadable spilled log reports the failure and closes the full-output b
 test("a keyless card with a spilled log shows no full-output row", async (t) => {
     const runtime = fixture(t);
     const fullOutputPath = await spilledLog(t, "spilled log");
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
 
     const card = published.renderActivity(
         {
@@ -3965,9 +3954,7 @@ test("collapsed cards, groups, thinking, and activities leave 1 column on the ri
         getMarkdownTheme(),
     );
     runtime.chat.addChild(assistant);
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activityCard = published.renderActivity(
         {
             title: "Agents",
@@ -5449,8 +5436,7 @@ const editCallBlock = (id: string, path: string): TurnBlock => ({
     name: "edit",
     arguments: { path },
 });
-const published = () =>
-    (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as LuneThemeRenderer;
+const published = () => luneThemeRenderer()!;
 const TOLD = { verb: "Finished", one: "shell" } as const;
 /** A custom message whose renderer draws the activity as Core Theme's own card, as a Lune notice does. */
 const addNotice = (
@@ -6698,13 +6684,15 @@ const WATCH_STEP = { verb: "Set", live: "Setting", one: "watch", many: "watches"
 /** A tool whose finished call speaks with the voice its result carries. */
 const watchTool = (t: TestContext) =>
     t.after(
-        registerToolPresenter("lune_watch", {
-            version: 1,
-            presentHeading: ({ args, result }) => ({
-                told: WATCH_STEP,
-                summary: String(args.label),
-                voice: (result?.details as { voice?: LuneVoice } | undefined)?.voice,
-            }),
+        registerToolPresenters({
+            lune_watch: {
+                version: 1,
+                presentHeading: ({ args, result }) => ({
+                    told: WATCH_STEP,
+                    summary: String(args.label),
+                    voice: (result?.details as { voice?: LuneVoice } | undefined)?.voice,
+                }),
+            },
         }),
     );
 const watchResult = (voice?: LuneVoice) => ({

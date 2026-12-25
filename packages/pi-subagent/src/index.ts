@@ -6,6 +6,7 @@ import {
 import { registerSettingsPanel } from "@lune_99/pi-lune-extensions-core/panel";
 import { ResourceScope } from "@lune_99/pi-lune-extensions-core/resources";
 import { bindSettings } from "@lune_99/pi-lune-extensions-core/settings";
+import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { addExtensionTools, loadToolCatalog, type ToolCatalog } from "./catalog.ts";
 import { formatDefinitionProblems, loadAllDefinitions, renderRoster } from "./definitions.ts";
@@ -15,7 +16,7 @@ import { openSubagentInspector } from "./inspector/inspector.ts";
 import { allowedModelRefs } from "./models.ts";
 import { renderRunNotificationBox } from "./notify/notification-box.ts";
 import { RUN_NOTIFICATION_TYPE, type RunNotificationDetails } from "./notify/run-notification.ts";
-import { acquireSubagentToolPresenters } from "./render/tool-presenters.ts";
+import { subagentToolPresenters } from "./render/tool-presenters.ts";
 import { RunManager } from "./run/run-manager.ts";
 import { createSubagentPanel } from "./settings/panel.ts";
 import { autoModelSettings, subagentSettings } from "./settings/schema.ts";
@@ -30,8 +31,7 @@ export default function (pi: ExtensionAPI): void {
     const resources = new ResourceScope();
     const settings = resources.use(bindSettings(pi, subagentSettings));
 
-    // Core Theme may load before or after this package, and overlapping loads share one set.
-    resources.defer(acquireSubagentToolPresenters());
+    resources.defer(registerToolPresenters(subagentToolPresenters));
 
     resources.use(
         registerSettingsPanel(

@@ -1,16 +1,20 @@
 /**
  * Review notice inside the Lune Core Theme.
  *
- * Both surfaces look the theme up live: the progress row becomes the composer deck's raised banner
- * while the deck is active, and the saved result becomes the theme's record card. Without the theme
- * both keep exactly the standalone rows they had, and the theme component still receives the clicks
- * and invalidations Pi routes to the entry.
+ * The progress row becomes the composer deck's raised banner and the saved result becomes the
+ * theme's record card. These tests cover what is handed to the theme and the standalone rows without
+ * it.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
+import type { ComposerFrameHost, LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
+import {
+    publishComposerFrame,
+    publishThemeRenderer,
+} from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import type { CompactionRunUpdate, CompactionStage } from "../../src/compaction-controller.ts";
 import type { ResultChunk } from "../../src/tool-review/candidates.ts";
@@ -28,19 +32,33 @@ import {
 } from "../../src/ui/review-notice.ts";
 import { plainTheme, recordWidgets } from "../harness/widget-ui.ts";
 
-const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-
-/** Publish one global handle for the duration of `run`, then restore the previous one. */
-function withGlobal<T>(symbol: symbol, value: unknown, run: () => T): T {
-    const hosts = globalThis as Record<symbol, unknown>;
-    const previous = hosts[symbol];
-    hosts[symbol] = value;
+/** Draw with a composer frame that takes banners, for the duration of `run`. */
+function withFrame<T>(
+    renderAboveBanner: NonNullable<ComposerFrameHost["renderAboveBanner"]>,
+    run: () => T,
+): T {
+    const release = publishComposerFrame({ version: 1, active: true, renderAboveBanner });
     try {
         return run();
     } finally {
-        if (previous === undefined) delete hosts[symbol];
-        else hosts[symbol] = previous;
+        release();
+    }
+}
+
+/** Draw with a theme that renders records, for the duration of `run`. */
+function withRecords<T>(
+    renderRecord: NonNullable<LuneThemeRenderer["renderRecord"]>,
+    run: () => T,
+): T {
+    const release = publishThemeRenderer({
+        version: 1,
+        renderActivity: () => ({ render: () => [], invalidate() {} }),
+        renderRecord,
+    });
+    try {
+        return run();
+    } finally {
+        release();
     }
 }
 
@@ -136,15 +154,10 @@ test("progress: the active composer deck draws the notice as its raised banner",
     const component = widgets.component()!;
     const calls: { width: number; theme: Theme; options: unknown }[] = [];
 
-    const lines = withGlobal(
-        COMPOSER_FRAME_SYMBOL,
-        {
-            version: 1,
-            active: true,
-            renderAboveBanner: (width: number, bannerTheme: Theme, options: unknown) => {
-                calls.push({ width, theme: bannerTheme, options });
-                return ["<banner TOOL REVIEW>"];
-            },
+    const lines = withFrame(
+        (width: number, bannerTheme: Theme, options: unknown) => {
+            calls.push({ width, theme: bannerTheme, options });
+            return ["<banner TOOL REVIEW>"];
         },
         () => component.render(100),
     );
@@ -171,15 +184,10 @@ test("progress: the applied result becomes the banner body", () => {
     );
     const calls: unknown[] = [];
 
-    withGlobal(
-        COMPOSER_FRAME_SYMBOL,
-        {
-            version: 1,
-            active: true,
-            renderAboveBanner: (_width: number, _theme: Theme, options: unknown) => {
-                calls.push(options);
-                return ["<banner>"];
-            },
+    withFrame(
+        (_width: number, _theme: Theme, options: unknown) => {
+            calls.push(options);
+            return ["<banner>"];
         },
         () => widgets.component()!.render(80),
     );
@@ -195,41 +203,47 @@ test("progress: the applied result becomes the banner body", () => {
     ]);
 });
 
-test("progress: keeps the standalone row while the theme is inactive", () => {
+test("progress: keeps the standalone row without the theme", () => {
     const theme = plainTheme();
     const widgets = recordWidgets(theme);
     const run = update("chunks", { candidateTools: 2, protectedTools: 1 });
     createReviewNotice(stubPi().pi)(run, context(widgets));
     const view = reviewProgressView(run)!;
-    const component = widgets.component()!;
 
-    assert.deepEqual(
-        withGlobal(
-            COMPOSER_FRAME_SYMBOL,
-            { version: 1, active: false, renderAboveBanner: () => ["<banner>"] },
-            () => component.render(100),
-        ),
-        [reviewProgressLine(view, 100, theme)],
-    );
-    assert.deepEqual(component.render(100), [reviewProgressLine(view, 100, theme)]);
+    const actual = widgets.component()!.render(100);
+
+    assert.deepEqual(actual, [reviewProgressLine(view, 100, theme)]);
 });
 
-/** A click as Pi dispatches it: local and terminal coordinates plus the component bounds. */
-function mouseEvent(): TuiMouseEvent {
-    return {
-        type: "press",
-        button: "left",
-        x: 3,
-        y: 1,
-        screenX: 3,
-        screenY: 8,
-        width: 120,
-        height: 2,
-        shift: false,
-        alt: false,
-        ctrl: false,
-    };
-}
+test("progress: a theme that fails to draw the banner leaves the standalone row on screen", async () => {
+    const theme = plainTheme();
+    const widgets = recordWidgets(theme);
+    const notifications: string[] = [];
+    const ctx = {
+        hasUI: true,
+        ui: {
+            setWidget: widgets.setWidget,
+            notify: (message: string) => notifications.push(message),
+        },
+    } as unknown as ExtensionContext;
+    const run = update("chunks", { candidateTools: 2, protectedTools: 1 });
+    createReviewNotice(stubPi().pi)(run, ctx);
+    const component = widgets.component()!;
+    const expected = [reviewProgressLine(reviewProgressView(run)!, 100, theme)];
+
+    const actual = withFrame(
+        () => {
+            throw new Error("banner failed");
+        },
+        () => component.render(100),
+    );
+    // Removing the notice and telling the user would happen on a microtask.
+    await Promise.resolve();
+
+    assert.deepEqual(actual, expected);
+    assert.equal(widgets.component(), component);
+    assert.deepEqual(notifications, []);
+});
 
 /** Mount the saved-result entry the way Pi does when it draws the transcript. */
 function renderEntry(
@@ -261,14 +275,10 @@ test("entry: draws the saved result as the theme's record card", () => {
         invalidate() {},
     };
 
-    const lines = withGlobal(
-        LUNE_THEME_RENDERER,
-        {
-            version: 1,
-            renderRecord: (luneRecord: unknown, options: unknown, givenTheme: Theme) => {
-                calls.push({ record: luneRecord, options, theme: givenTheme });
-                return inner;
-            },
+    const lines = withRecords(
+        (luneRecord, options, givenTheme) => {
+            calls.push({ record: luneRecord, options, theme: givenTheme });
+            return inner;
         },
         () => component.render(120),
     );
@@ -308,61 +318,20 @@ test("entry: draws the saved result as the theme's record card", () => {
     assert.deepEqual(calls[0]!.options, { expanded: false, key: record });
 });
 
-test("entry: passes the expand gesture to the theme and keeps its component cached", () => {
+test("entry: passes the expand gesture to the theme", () => {
     const record = exampleRecord();
-    const expanded = renderEntry(record, true, plainTheme());
+    const { component } = renderEntry(record, true, plainTheme());
     const calls: unknown[] = [];
-    let renders = 0;
-    const inner: Component = {
-        render: () => {
-            renders += 1;
-            return ["<record>"];
-        },
-        invalidate() {},
-    };
-    const themeRenderer = {
-        version: 1,
-        renderRecord: (_record: unknown, options: unknown) => {
+
+    withRecords(
+        (_record, options) => {
             calls.push(options);
-            return inner;
+            return { render: () => ["<record>"], invalidate() {} };
         },
-    };
+        () => component.render(120),
+    );
 
-    withGlobal(LUNE_THEME_RENDERER, themeRenderer, () => {
-        expanded.component.render(120);
-        expanded.component.render(120);
-    });
-
-    assert.equal(calls.length, 1, "the theme component must be reused across renders");
-    assert.equal(renders, 2, "every frame must still be rendered through it");
-    assert.deepEqual(calls[0], { expanded: true, key: record });
-});
-
-test("entry: forwards invalidation and mouse events to the theme component", () => {
-    const record = exampleRecord();
-    const { component } = renderEntry(record, false, plainTheme());
-    const invalidations: number[] = [];
-    const events: TuiMouseEvent[] = [];
-    const result = { handled: true as const };
-    const inner: Component = {
-        render: () => ["<record>"],
-        invalidate: () => invalidations.push(invalidations.length),
-        handleMouse: (event: TuiMouseEvent) => {
-            events.push(event);
-            return result;
-        },
-    };
-
-    withGlobal(LUNE_THEME_RENDERER, { version: 1, renderRecord: () => inner }, () => {
-        component.render(120);
-
-        const event = mouseEvent();
-        assert.equal(component.handleMouse?.(event), result);
-        assert.equal(events[0], event);
-
-        component.invalidate();
-        assert.deepEqual(invalidations, [0]);
-    });
+    assert.deepEqual(calls, [{ expanded: true, key: record }]);
 });
 
 test("entry: keeps the standalone lines without a theme", () => {
@@ -373,116 +342,6 @@ test("entry: keeps the standalone lines without a theme", () => {
     const expected = reviewEntryLines(record, 119, theme, false).map((line) => " " + line);
 
     assert.deepEqual(component.render(120), expected);
-    assert.equal(component.handleMouse?.(mouseEvent()), undefined);
-});
-
-test("entry: a record renderer that throws falls back to the standalone lines and latches", () => {
-    const record = exampleRecord();
-    const theme = plainTheme();
-    const { component } = renderEntry(record, false, theme);
-    const expected = reviewEntryLines(record, 119, theme, false).map((line) => " " + line);
-    let builds = 0;
-    const broken = {
-        version: 1 as const,
-        renderRecord: () => {
-            builds += 1;
-            throw new Error("record failed");
-        },
-    };
-
-    assert.deepEqual(
-        withGlobal(LUNE_THEME_RENDERER, broken, () => component.render(120)),
-        expected,
-        "a failed card must render exactly the standalone entry",
-    );
-    assert.equal(builds, 1);
-
-    // Pi redraws the entry on every frame; the same broken renderer is never asked again.
-    assert.deepEqual(
-        withGlobal(LUNE_THEME_RENDERER, broken, () => component.render(120)),
-        expected,
-    );
-    assert.equal(builds, 1);
-});
-
-test("entry: a record card whose render throws falls back instead of escaping the frame", () => {
-    const record = exampleRecord();
-    const theme = plainTheme();
-    const { component } = renderEntry(record, false, theme);
-    const expected = reviewEntryLines(record, 119, theme, false).map((line) => " " + line);
-    let renders = 0;
-    let builds = 0;
-    const broken = {
-        version: 1 as const,
-        renderRecord: () => {
-            builds += 1;
-            return {
-                render: () => {
-                    renders += 1;
-                    throw new Error("card failed");
-                },
-                invalidate() {},
-            };
-        },
-    };
-
-    let rendered: readonly string[] = [];
-    assert.doesNotThrow(() => {
-        rendered = withGlobal(LUNE_THEME_RENDERER, broken, () => component.render(120));
-    });
-    assert.deepEqual(rendered, expected);
-    assert.equal(renders, 1);
-
-    assert.deepEqual(
-        withGlobal(LUNE_THEME_RENDERER, broken, () => component.render(120)),
-        expected,
-        "the latched renderer must not be rebuilt on the next frame",
-    );
-    assert.equal(builds, 1);
-    assert.equal(renders, 1);
-});
-
-test("entry: a working renderer recovers after a broken one", () => {
-    const record = exampleRecord();
-    const theme = plainTheme();
-    const { component } = renderEntry(record, false, theme);
-    const broken = {
-        version: 1 as const,
-        renderRecord: () => {
-            throw new Error("record failed");
-        },
-    };
-
-    withGlobal(LUNE_THEME_RENDERER, broken, () => component.render(120));
-
-    const working = {
-        version: 1 as const,
-        renderRecord: () => ({ render: () => ["<working card>"], invalidate() {} }),
-    };
-
-    assert.deepEqual(
-        withGlobal(LUNE_THEME_RENDERER, working, () => component.render(120)),
-        ["<working card>"],
-        "a replaced renderer must be used even though the previous one broke",
-    );
-});
-
-test("entry: a throwing mouse handler reports nothing instead of failing the frame", () => {
-    const record = exampleRecord();
-    const { component } = renderEntry(record, false, plainTheme());
-    const inner: Component = {
-        render: () => ["<record>"],
-        invalidate() {},
-        handleMouse: () => {
-            throw new Error("mouse failed");
-        },
-    };
-
-    withGlobal(LUNE_THEME_RENDERER, { version: 1, renderRecord: () => inner }, () => {
-        component.render(120);
-        assert.doesNotThrow(() => component.handleMouse?.(mouseEvent()));
-        assert.equal(component.handleMouse?.(mouseEvent()), undefined);
-    });
 });
 
 test("progress: retry status appears in the composer banner body during summarizing", () => {
@@ -497,15 +356,10 @@ test("progress: retry status appears in the composer banner body during summariz
     );
     const calls: unknown[] = [];
 
-    withGlobal(
-        COMPOSER_FRAME_SYMBOL,
-        {
-            version: 1,
-            active: true,
-            renderAboveBanner: (_width: number, _theme: Theme, options: unknown) => {
-                calls.push(options);
-                return ["<banner>"];
-            },
+    withFrame(
+        (_width: number, _theme: Theme, options: unknown) => {
+            calls.push(options);
+            return ["<banner>"];
         },
         () => widgets.component()!.render(80),
     );
@@ -536,15 +390,10 @@ test("progress: retry status appears in the composer banner body during reviewin
     );
     const calls: unknown[] = [];
 
-    withGlobal(
-        COMPOSER_FRAME_SYMBOL,
-        {
-            version: 1,
-            active: true,
-            renderAboveBanner: (_width: number, _theme: Theme, options: unknown) => {
-                calls.push(options);
-                return ["<banner>"];
-            },
+    withFrame(
+        (_width: number, _theme: Theme, options: unknown) => {
+            calls.push(options);
+            return ["<banner>"];
         },
         () => widgets.component()!.render(80),
     );
@@ -561,7 +410,7 @@ test("progress: retry status appears in the composer banner body during reviewin
     ]);
 });
 
-test("soft compaction entry: uses Core Theme card when available and falls back when renderRecord throws", () => {
+test("soft compaction entry: draws the saved result as the theme's record card", () => {
     const { pi, renderers } = stubPi();
     createReviewNotice(pi);
     const renderer = renderers.get(SOFT_COMPACTION_ENTRY_TYPE)! as (
@@ -587,14 +436,10 @@ test("soft compaction entry: uses Core Theme card when available and falls back 
     const component = renderer({ data: record }, { expanded: false }, theme);
     const calls: { record: unknown; options: unknown }[] = [];
 
-    const themedLines = withGlobal(
-        LUNE_THEME_RENDERER,
-        {
-            version: 1,
-            renderRecord: (luneRecord: unknown, options: unknown) => {
-                calls.push({ record: luneRecord, options });
-                return { render: (w: number) => [`<soft-card ${w}>`], invalidate() {} };
-            },
+    const themedLines = withRecords(
+        (luneRecord, options) => {
+            calls.push({ record: luneRecord, options });
+            return { render: (w: number) => [`<soft-card ${w}>`], invalidate() {} };
         },
         () => component.render(100),
     );
@@ -628,18 +473,7 @@ test("soft compaction entry: uses Core Theme card when available and falls back 
         ],
     });
 
-    const fallbackExpected = softCompactionEntryLines(record, 99, theme, false).map(
-        (line) => ` ${line}`,
-    );
-    const fallbackLines = withGlobal(
-        LUNE_THEME_RENDERER,
-        {
-            version: 1,
-            renderRecord: () => {
-                throw new Error("card exploded");
-            },
-        },
-        () => component.render(100),
-    );
-    assert.deepEqual(fallbackLines, fallbackExpected);
+    const actual = component.render(100);
+    const expected = softCompactionEntryLines(record, 99, theme, false).map((line) => ` ${line}`);
+    assert.deepEqual(actual, expected);
 });

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { config } from "../../config/config.ts";
-import type { LuneActivityStatus } from "../../protocol.ts";
+import type { LuneActivityStatus } from "@lune_99/pi-lune-extensions-core/theme";
 import { resultText } from "./output.ts";
 import { singleLine, toolHref, toolSummary } from "./summary.ts";
 

@@ -10,9 +10,9 @@ import {
     type TuiMouseEvent,
     type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
+import { luneThemeTokens, type LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { displayedStatus, reportColor, stateColor } from "../notify/notification-box.ts";
-import { luneThemeTokens, type LuneThemeTokens } from "../render/lune-theme.ts";
 import { clipToWidth, displayLine, fitRanked, type RankedPart } from "../render/text.ts";
 import type { RunManager } from "../run/run-manager.ts";
 import type { Run, WorktreeRelease } from "../run/run.ts";

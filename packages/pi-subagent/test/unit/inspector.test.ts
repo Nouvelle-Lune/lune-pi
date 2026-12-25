@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
+
 import { detailRows } from "../../src/inspector/details.ts";
 import { TranscriptRenderer, toolSummary } from "../../src/inspector/transcript.ts";
 import { markUserMessage } from "../../src/run/guide.ts";
@@ -15,13 +17,6 @@ import {
     turn,
     userMessage,
 } from "./support.ts";
-
-const RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-const globals = globalThis as Record<symbol, unknown>;
-
-afterEach(() => {
-    delete globals[RENDERER_KEY];
-});
 
 function conversation(): AgentMessage[] {
     return [
@@ -81,14 +76,16 @@ test("a message the user wrote through the inspector is shown without its marker
 test("with Core Theme published the transcript still draws plain rows and never asks for a card", (t) => {
     let calls = 0;
 
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: () => {
-            calls += 1;
+    t.after(
+        publishThemeRenderer({
+            version: 1,
+            renderActivity: () => {
+                calls += 1;
 
-            return { render: () => ["CARD"], invalidate() {} };
-        },
-    };
+                return { render: () => ["CARD"], invalidate() {} };
+            },
+        }),
+    );
 
     const run = restoredRun(tempAgentDir(t), "r1", { messages: conversation(), turns: [turn()] });
 

@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { config } from "../config/config.ts";
-import type { LuneVoice } from "../protocol.ts";
+import type { LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import { Disclosure } from "../ui/disclosure.ts";
 import { inkText, moonrise, RESULT_MARK, SEPARATOR } from "../ui/style.ts";
 import type { ActivityInteraction } from "./activity-card.ts";

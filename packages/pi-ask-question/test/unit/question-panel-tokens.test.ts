@@ -10,6 +10,12 @@ import { afterEach, describe, it } from "node:test";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type {
+    LuneSurface,
+    LuneThemeRenderer,
+    LuneThemeTokens,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import type { AskQuestion, AskQuestionDraft } from "../../src/core/question-types.ts";
 import {
@@ -17,10 +23,8 @@ import {
     type QuestionPanelRenderState,
 } from "../../src/tui/panel/question-panel-renderer.ts";
 import type { QuestionPanelView } from "../../src/tui/panel/question-panel-controller.ts";
-import type { LuneSurface, LuneThemeTokens } from "../../src/tui/lune-theme.ts";
 import { createFakeTheme } from "../harness.ts";
 
-const RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 const INK = { kind: "indexed", index: 231 } as const;
 
 const QUESTIONS: AskQuestion[] = [
@@ -118,19 +122,27 @@ function tokens(calls: TokenCalls): LuneThemeTokens {
     };
 }
 
-function publish(renderer: unknown): void {
-    Object.defineProperty(globalThis, RENDERER, { value: renderer, configurable: true });
+const releases: (() => void)[] = [];
+
+function publish(tokens?: LuneThemeRenderer["tokens"]): void {
+    releases.push(
+        publishThemeRenderer({
+            version: 1,
+            renderActivity: () => ({ render: () => [], invalidate() {} }),
+            tokens,
+        }),
+    );
 }
 
 afterEach(() => {
-    Reflect.deleteProperty(globalThis, RENDERER);
+    for (const release of releases.splice(0)) release();
 });
 
 describe("question panel with the theme tokens", () => {
     it("titles the panel in the agent stage colour", () => {
         const calls: TokenCalls = { stageText: [], inkText: [], paintRow: [] };
 
-        publish({ version: 1, tokens: () => tokens(calls) });
+        publish(() => tokens(calls));
 
         const lines = unwind(fixture(calls).renderer.render(100, state).lines);
 
@@ -141,7 +153,7 @@ describe("question panel with the theme tokens", () => {
     it("draws the question prompt in the ink colour", () => {
         const calls: TokenCalls = { stageText: [], inkText: [], paintRow: [] };
 
-        publish({ version: 1, tokens: () => tokens(calls) });
+        publish(() => tokens(calls));
 
         const lines = unwind(fixture(calls).renderer.render(100, state).lines).join("\n");
 
@@ -152,7 +164,7 @@ describe("question panel with the theme tokens", () => {
     it("paints the active tab on the active surface", () => {
         const calls: TokenCalls = { stageText: [], inkText: [], paintRow: [] };
 
-        publish({ version: 1, tokens: () => tokens(calls) });
+        publish(() => tokens(calls));
 
         const lines = unwind(fixture(calls).renderer.render(100, state).lines).join("\n");
 
@@ -168,24 +180,19 @@ describe("question panel with the theme tokens", () => {
 
     it("keeps the layout of the standalone panel", () => {
         const standalone = fixture();
+        const expected = standalone.renderer.render(100, state).layout;
 
-        publish({ version: 1, tokens: () => tokens(standalone.calls) });
+        publish(() => tokens(standalone.calls));
 
-        const themed = new QuestionPanelRenderer({
-            view: view(QUESTIONS),
-            theme: standalone.theme,
-        });
+        const actual = standalone.renderer.render(100, state).layout;
 
-        assert.deepEqual(
-            themed.render(100, state).layout,
-            standalone.renderer.render(100, state).layout,
-        );
+        assert.deepEqual(actual, expected);
     });
 
     it("fits every line of a narrow panel", () => {
         const calls: TokenCalls = { stageText: [], inkText: [], paintRow: [] };
 
-        publish({ version: 1, tokens: () => tokens(calls) });
+        publish(() => tokens(calls));
 
         for (const width of [40, 60, 100]) {
             const lines = fixture(calls).renderer.render(width, state).lines;
@@ -224,28 +231,7 @@ describe("question panel without the theme tokens", () => {
     it("draws the same lines for a renderer that publishes no tokens", () => {
         const standalone = rendered();
 
-        publish({ version: 1 });
-
-        assert.deepEqual(fixture().renderer.render(100, state).lines, standalone);
-    });
-
-    it("draws the same lines when the tokens throw", () => {
-        const standalone = rendered();
-
-        publish({
-            version: 1,
-            tokens: () => {
-                throw new Error("broken tokens");
-            },
-        });
-
-        assert.deepEqual(fixture().renderer.render(100, state).lines, standalone);
-    });
-
-    it("draws the same lines for a renderer of another contract version", () => {
-        const standalone = rendered();
-
-        publish({ version: 2, tokens: () => tokens({ stageText: [], inkText: [], paintRow: [] }) });
+        publish();
 
         assert.deepEqual(fixture().renderer.render(100, state).lines, standalone);
     });

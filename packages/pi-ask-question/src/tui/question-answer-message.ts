@@ -1,21 +1,20 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
-
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import type { MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import {
+    ThemedCard,
+    type LuneRecord,
+    type LuneToolQaItem,
+} from "@lune_99/pi-lune-extensions-core/theme";
 
 import { formatAnswer, questionHeaderPrefix, summarizeText } from "../core/question-format.ts";
 import type { AnswerMessageQuestion, AskQuestionAnswer } from "../core/question-types.ts";
 import {
     answerSummary,
     answeredCount,
-    luneThemeRenderer,
     readAnswers,
     readQuestions,
-    type LuneRecord,
-    type LuneThemeRenderer,
-    type LuneToolQaItem,
     type PresentedQuestion,
-} from "./lune-theme.ts";
+} from "./tool-presenters.ts";
 
 export interface AskQuestionAnswerMessageDetails {
     requestId?: string;
@@ -54,117 +53,18 @@ export function renderQuestionAnswerMessage(
     return new Text(lines.join("\n"), 0, 0);
 }
 
-export interface QuestionAnswerMessageOptions {
-    details: AskQuestionAnswerMessageDetails | undefined;
-    /** Follows Pi's global expand toggle. */
-    expanded: boolean;
-    /** The message's own data, so what a click opened survives pi rebuilding the component. */
-    key: object;
-    theme: Theme;
-}
-
-/**
- * The answer message as a Lune record when Core Theme is on, and as the standalone row otherwise.
- *
- * The theme is looked up on every render because it can be switched while the message stays on
- * screen, and the card is rebuilt when the published renderer changes. A renderer that throws is
- * dropped instead of retried: it must never take the transcript down with it.
- */
-export class QuestionAnswerMessageComponent implements Component {
-    private readonly options: QuestionAnswerMessageOptions;
-    private themed: { renderer: LuneThemeRenderer; component: Component } | undefined;
-    private brokenRenderer: LuneThemeRenderer | undefined;
-
-    constructor(options: QuestionAnswerMessageOptions) {
-        this.options = options;
-    }
-
-    render(width: number): readonly string[] {
-        const renderer = luneThemeRenderer();
-
-        if (renderer && renderer !== this.brokenRenderer) {
-            try {
-                const renderRecord = renderer.renderRecord;
-
-                if (renderRecord) {
-                    return this.themedCard(renderer, renderRecord).render(width);
-                }
-            } catch {
-                this.dropRenderer(renderer);
-            }
-        }
-
-        return this.standalone(width);
-    }
-
-    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-        const renderer = luneThemeRenderer();
-
-        if (!renderer || renderer === this.brokenRenderer) {
-            return undefined;
-        }
-
-        try {
-            const renderRecord = renderer.renderRecord;
-
-            return renderRecord
-                ? this.themedCard(renderer, renderRecord).handleMouse?.(event)
-                : undefined;
-        } catch {
-            this.dropRenderer(renderer);
-
-            return undefined;
-        }
-    }
-
-    invalidate(): void {
-        this.themed?.component.invalidate();
-        this.themed = undefined;
-    }
-
-    private themedCard(
-        renderer: LuneThemeRenderer,
-        renderRecord: NonNullable<LuneThemeRenderer["renderRecord"]>,
-    ): Component {
-        if (this.themed?.renderer !== renderer) {
-            this.themed = {
-                renderer,
-                component: renderRecord(
-                    answerRecord(this.options.details),
-                    { expanded: this.options.expanded, key: this.options.key },
-                    this.options.theme,
-                ),
-            };
-        }
-
-        return this.themed.component;
-    }
-
-    /**
-     * A broken renderer or card is skipped for the rest of the message instead of throwing on
-     * every frame; a renderer installed later is a new object and gets its own try.
-     */
-    private dropRenderer(renderer: LuneThemeRenderer): void {
-        this.brokenRenderer = renderer;
-        this.themed = undefined;
-    }
-
-    /** The module's own row, and the last resort when the theme or the recorded details throw. */
-    private standalone(width: number): readonly string[] {
-        try {
-            return renderQuestionAnswerMessage(this.options.details, this.options.theme).render(
-                width,
-            );
-        } catch {
-            // Reads only the status: a plain line cannot fail on a corrupt theme or record.
-            return [
-                this.options.details?.status === "skipped"
-                    ? "Questions skipped"
-                    : "Questions answered",
-            ];
-        }
-    }
-}
+/** The same message in the transcript, which the Lune theme draws as a record. */
+export const questionAnswerCard: MessageRenderer<AskQuestionAnswerMessageDetails> = (
+    message,
+    { expanded },
+    theme,
+) =>
+    new ThemedCard("renderRecord", () => answerRecord(message.details), {
+        plain: renderQuestionAnswerMessage(message.details, theme),
+        expanded,
+        key: message.details ?? message,
+        theme,
+    });
 
 /** Persisted details as the row and the record need them, with corrupt entries dropped. */
 function readAnswerMessage(details: AskQuestionAnswerMessageDetails | undefined): {

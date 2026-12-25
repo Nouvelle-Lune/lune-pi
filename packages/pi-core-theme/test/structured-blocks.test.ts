@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { config, setConfig } from "../src/config/config.ts";
-import type { LuneToolBlock } from "../src/protocol.ts";
+import type { LuneToolBlock } from "@lune_99/pi-lune-extensions-core/theme";
 import { renderBlocks } from "../src/renderer/blocks.ts";
 import { singleLine } from "../src/renderer/tool/summary.ts";
 

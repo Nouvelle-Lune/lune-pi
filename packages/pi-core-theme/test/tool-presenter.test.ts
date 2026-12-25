@@ -24,15 +24,12 @@ import {
 } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { DEFAULT_CONFIG, config, setConfig } from "../src/config/config.ts";
 import {
-    LUNE_TOOL_PRESENTERS,
-    lookupToolPresenter,
-    registerToolPresenter,
+    registerToolPresenters,
     type LuneTone,
     type LuneToolPresenter,
     type LuneToolPresenterContext,
-    type LuneToolPresenterRegistry,
     type LuneToolSubject,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { presentToolHeading } from "../src/renderer/tool/presentation.ts";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
@@ -48,10 +45,12 @@ type UiHost = {
     requestRender(): void;
 };
 
+const registerToolPresenter = (name: string, presenter: LuneToolPresenter) =>
+    registerToolPresenters({ [name]: presenter });
+
 // Color assertions compare against the same theme instance, so truecolor keeps tones from quantizing together.
 function fixture(t: TestContext) {
     const previousConfig = { ...config, excludeRenderers: [...config.excludeRenderers] };
-    const previousRegistry = Object.getOwnPropertyDescriptor(globalThis, LUNE_TOOL_PRESENTERS);
     const previousColorTerm = process.env.COLORTERM;
     process.env.COLORTERM = "truecolor";
     initTheme("dark");
@@ -146,9 +145,6 @@ function fixture(t: TestContext) {
         setConfig(previousConfig);
         if (previousColorTerm === undefined) delete process.env.COLORTERM;
         else process.env.COLORTERM = previousColorTerm;
-        if (previousRegistry)
-            Object.defineProperty(globalThis, LUNE_TOOL_PRESENTERS, previousRegistry);
-        else delete (globalThis as Record<symbol, unknown>)[LUNE_TOOL_PRESENTERS];
     });
 
     const nativeTools = new Map(
@@ -225,72 +221,6 @@ function click(component: Component, row: number, column: number, width = 120) {
         height,
     } as TuiMouseEvent);
 }
-
-function resetPresenterRegistry(t: TestContext) {
-    const previous = Object.getOwnPropertyDescriptor(globalThis, LUNE_TOOL_PRESENTERS);
-    delete (globalThis as Record<symbol, unknown>)[LUNE_TOOL_PRESENTERS];
-    t.after(() => {
-        if (previous) Object.defineProperty(globalThis, LUNE_TOOL_PRESENTERS, previous);
-        else delete (globalThis as Record<symbol, unknown>)[LUNE_TOOL_PRESENTERS];
-    });
-}
-
-function presenterRegistry() {
-    return (globalThis as Record<symbol, unknown>)[
-        LUNE_TOOL_PRESENTERS
-    ] as LuneToolPresenterRegistry;
-}
-
-test("the presenter registry is created on first registration and looked up by tool name", (t) => {
-    resetPresenterRegistry(t);
-    const presenter: LuneToolPresenter = {
-        version: 1,
-        presentHeading: () => ({ summary: "demo" }),
-    };
-
-    assert.equal(lookupToolPresenter("lune_demo"), undefined);
-    assert.equal(
-        (globalThis as Record<symbol, unknown>)[LUNE_TOOL_PRESENTERS],
-        undefined,
-        "a lookup alone does not create the registry",
-    );
-
-    const release = registerToolPresenter("lune_demo", presenter);
-    t.after(release);
-    const registry = presenterRegistry();
-    assert.equal(registry.version, 1);
-    assert.ok(registry.presenters instanceof Map);
-    assert.equal(lookupToolPresenter("lune_demo"), presenter);
-    assert.equal(lookupToolPresenter("another_tool"), undefined);
-});
-
-test("releasing a replaced presenter keeps the newer owner and ignores a repeated release", (t) => {
-    resetPresenterRegistry(t);
-    const first: LuneToolPresenter = {
-        version: 1,
-        presentHeading: () => ({ summary: "first" }),
-    };
-    const second: LuneToolPresenter = {
-        version: 1,
-        presentHeading: () => ({ summary: "second" }),
-    };
-
-    const releaseFirst = registerToolPresenter("lune_demo", first);
-    const releaseSecond = registerToolPresenter("lune_demo", second);
-    assert.equal(lookupToolPresenter("lune_demo"), second, "the newer presenter replaces the old");
-
-    releaseFirst();
-    assert.equal(
-        lookupToolPresenter("lune_demo"),
-        second,
-        "a stale release does not remove the newer owner",
-    );
-
-    releaseSecond();
-    assert.equal(lookupToolPresenter("lune_demo"), undefined);
-    releaseSecond();
-    assert.equal(lookupToolPresenter("lune_demo"), undefined);
-});
 
 test("a heading passes on the subjects that have an id, with single-line labels and details", () => {
     const subjects = (values: LuneToolSubject[]) =>
@@ -816,11 +746,13 @@ test("the tool group cache invalidates when a presenter is registered, replaced,
         assert.match(registered, /summary-from-a/, "a registration invalidates cached rows");
         assert.doesNotMatch(registered, /alpha\.ts/);
 
+        // The older load counts until it is released.
         const releaseSecond = registerToolPresenter("read", {
             version: 1,
             presentHeading: () => ({ summary: "summary-from-b" }),
         });
         try {
+            releaseFirst();
             const replaced = text();
             assert.match(replaced, /summary-from-b/, "a replacement invalidates cached rows");
             assert.doesNotMatch(replaced, /summary-from-a/);
@@ -834,7 +766,7 @@ test("the tool group cache invalidates when a presenter is registered, replaced,
     } finally {
         releaseFirst();
     }
-    assert.equal(text(), initial, "the stale release leaves the unregistered rows in place");
+    assert.equal(text(), initial, "a repeated release leaves the unregistered rows in place");
 });
 
 test("structured block text is sanitized and every rendered row stays inside the card width", (t) => {

@@ -1,8 +1,8 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { luneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { displayedStatus } from "../notify/notification-box.ts";
-import { luneThemeTokens } from "../render/lune-theme.ts";
 import { displayLines } from "../render/text.ts";
 import type { Run } from "../run/run.ts";
 import { formatDuration, formatTokens, startValueLines, workspaceLines } from "../tools/format.ts";

@@ -51,6 +51,14 @@
         "./testing": {
             "types": "./dist/testing/index.d.ts",
             "default": "./dist/testing/index.js"
+        },
+        "./theme": {
+            "types": "./dist/theme/index.d.ts",
+            "default": "./dist/theme/index.js"
+        },
+        "./theme/host": {
+            "types": "./dist/theme/host.d.ts",
+            "default": "./dist/theme/host.js"
         }
     },
     "files": [

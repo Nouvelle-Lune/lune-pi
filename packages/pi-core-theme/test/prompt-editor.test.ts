@@ -6,7 +6,12 @@ import { after, test, type TestContext } from "node:test";
 import { initTheme, CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import { COMPOSER_LABELS } from "../src/protocol.ts";
+import {
+    composerFrame,
+    publishComposerDock,
+    registerComposerLabel,
+    type ComposerDockHost,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import {
     createPromptEditor,
     installPromptEditor,
@@ -54,25 +59,13 @@ function build<T extends CustomEditor>(
 const TEXT = "hello\nworld";
 // Strip ANSI escapes, including the cursor marker Pi emits.
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
-const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-const DOCK_DECK_SYMBOL = Symbol.for("@lune_99/pi-dock/composer-dock/v1");
 
 function dockFixture(
     t: TestContext,
     attaches: () => boolean,
-    renderFocusRule?: (
-        width: number,
-        theme: unknown,
-        ruleColor?: (text: string) => string,
-    ) => string | undefined,
+    renderFocusRule?: ComposerDockHost["renderFocusRule"],
 ) {
-    const globals = globalThis as Record<symbol, unknown>;
-    const previous = Object.getOwnPropertyDescriptor(globals, DOCK_DECK_SYMBOL);
-    globals[DOCK_DECK_SYMBOL] = { version: 1, attachesToComposer: attaches, renderFocusRule };
-    t.after(() => {
-        delete globals[DOCK_DECK_SYMBOL];
-        if (previous) Object.defineProperty(globals, DOCK_DECK_SYMBOL, previous);
-    });
+    t.after(publishComposerDock({ version: 1, attachesToComposer: attaches, renderFocusRule }));
 }
 
 test("below 24 columns render falls back to plain borders with the themed arrow in column 0", () => {
@@ -216,27 +209,17 @@ function fakeUi(initial?: unknown, uiTheme?: unknown) {
     return { ui: ui as unknown as ExtensionContext["ui"], sets, current: () => current };
 }
 
-test("installPromptEditor installs a factory, publishes composer-frame/v1 with live borderColor, and release cleans up both", (t) => {
+test("installPromptEditor installs a factory, publishes composer-frame/v1 with live borderColor, and release cleans up both", () => {
     initTheme("dark");
     const piTheme = getThemeByName("dark")!;
-    const globals = globalThis as Record<symbol, unknown>;
-    const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_FRAME_SYMBOL);
-    delete globals[COMPOSER_FRAME_SYMBOL];
-    t.after(() => {
-        delete globals[COMPOSER_FRAME_SYMBOL];
-        if (previous) Object.defineProperty(globals, COMPOSER_FRAME_SYMBOL, previous);
-    });
     const fake = fakeUi(undefined, piTheme);
     const release = installPromptEditor(fake.ui, () => true)!;
     const installed = fake.current() as ReturnType<typeof createPromptEditor>;
     assert.equal(typeof installed, "function");
     assert.deepEqual(fake.sets, [installed]);
 
-    const frame = globals[COMPOSER_FRAME_SYMBOL] as {
-        version: number;
-        active: boolean;
-        borderColor: (text: string) => string;
-    };
+    const frame = composerFrame();
+    assert.ok(frame?.borderColor);
     assert.equal(frame.version, 1);
     assert.equal(frame.active, true);
     assert.equal(
@@ -258,7 +241,7 @@ test("installPromptEditor installs a factory, publishes composer-frame/v1 with l
     release();
     assert.deepEqual(fake.sets, [installed, undefined]);
     assert.equal(fake.current(), undefined);
-    assert.equal(COMPOSER_FRAME_SYMBOL in globals, false);
+    assert.equal(composerFrame(), undefined);
 });
 
 test("a release does not remove the factory of a later install", () => {
@@ -666,15 +649,7 @@ function labelFixture(
     render: (width: number) => string | undefined,
     onFrameChange?: () => void,
 ) {
-    const globals = globalThis as Record<symbol, unknown>;
-    const previous = Object.getOwnPropertyDescriptor(globals, COMPOSER_LABELS);
-    const labels = new Map([["test", { render, onFrameChange }]]);
-    globals[COMPOSER_LABELS] = { version: 1, labels };
-    t.after(() => {
-        delete globals[COMPOSER_LABELS];
-        if (previous) Object.defineProperty(globals, COMPOSER_LABELS, previous);
-    });
-    return labels;
+    t.after(registerComposerLabel("test", { render, onFrameChange }));
 }
 
 /** An editor in Pi's dark theme, with the rows as they read. */
@@ -774,15 +749,12 @@ test("no label is drawn while a Dock is attached to the input box", (t) => {
 });
 
 test("installing and releasing the prompt editor tell labels, with the frame saying it draws them", (t) => {
-    const globals = globalThis as Record<symbol, unknown>;
-    t.after(() => delete globals[COMPOSER_FRAME_SYMBOL]);
     const seen: (boolean | undefined)[] = [];
     labelFixture(
         t,
         () => undefined,
         () => {
-            const frame = globals[COMPOSER_FRAME_SYMBOL] as { drawsLabels?: boolean } | undefined;
-            seen.push(frame?.drawsLabels);
+            seen.push(composerFrame()?.drawsLabels);
         },
     );
 
