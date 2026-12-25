@@ -95,3 +95,5 @@ jobs:
               run: npm test
             - name: Check package contents
               run: npm run pack:check
+            - name: Compile against the lowest accepted Core
+              run: npm run core:check

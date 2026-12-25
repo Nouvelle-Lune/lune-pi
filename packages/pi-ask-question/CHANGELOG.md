@@ -21,6 +21,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package named no version before and is tested with this one.
+  Update Pi first, or stay on Ask Question 0.2.0.
 - **Ask leaves the Dock while nothing is pending.** The shared Dock shows the module when a question
   waits, and otherwise only while the Dock has focus.
 - **Withdraw prompt checks every user message.** The `withdraw_user_questions` guidelines now ask

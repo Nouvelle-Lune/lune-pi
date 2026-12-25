@@ -18,6 +18,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package accepted Pi 1.3.0 before and is tested with this version. Update Pi first, or stay on Subagent 0.2.0.
 - **Idle runs are unloaded.** A finished run closes its session after 10 minutes, which frees its memory and MCP connections. The next message opens it again with its whole conversation. **Unload idle runs after** in the Subagents settings changes the time, and 0 turns it off. A run that uses a tool of an extension with a shutdown handler stays loaded.
 - **Reports are marked as subagent output.** Text that a run wrote reaches the main agent inside a random tag, with a note that a subagent wrote it. A report can therefore no longer pass for your message. The cards in the transcript look the same.
 - **The Dock names the agent at work.** With one running run, the Dock shows its title and clock,

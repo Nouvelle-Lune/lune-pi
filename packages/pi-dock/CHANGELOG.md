@@ -10,6 +10,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The dock is tested with this version. Update Pi first, or stay on
+  Dock 0.2.0.
 - **Idle modules step aside.** A module with nothing to tell, such as Ask without a question, stays
   out of the row until something happens or you press Down to focus the dock. Focus starts on a
   module that has something to show.

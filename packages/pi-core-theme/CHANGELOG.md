@@ -100,6 +100,8 @@ All notable changes are documented here using
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The theme changes parts of Pi that differ from version to
+  version, and it is tested with this one. Update Pi first, or stay on Core Theme 0.2.0.
 - **Live presenter execution ids.** Tool presenters receive the current execution id when the host
   has one, so an extension can update a live tool row for that exact call without replacing Core
   Theme's own status, summary or layout.

@@ -8,6 +8,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package accepted any Pi 1 before and is tested with this
+  version. Update Pi first, or stay on Shell Inspector 1.4.0.
 - **The Dock names the shell at work.** With one running shell, the shared Dock shows its label or
   command and its clock, such as `◓ Shell · npm test · 12s`, instead of `1 running`. Several still
   show as a count. The mark turns through the moon's phases, and the item leaves the Dock while

@@ -16,19 +16,16 @@ const MIN_SCREEN_ROWS = 16;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 /** What a container last drew, which Pi keeps private; it tells the rows of each child. */
-type DrawnRows = { readonly children: readonly Component[] } & (
-    | { readonly parts: readonly (readonly string[])[] }
-    | {
-          readonly entries: readonly (
-              | { kind: "lines"; lines: readonly string[] }
-              | { kind: "nested"; childLines: { height: number } }
-          )[];
-      }
-);
+interface DrawnRows {
+    readonly children: readonly Component[];
+    readonly entries: readonly (
+        | { kind: "lines"; lines: readonly string[] }
+        | { kind: "nested"; childLines: { height: number } }
+    )[];
+}
 
-// Pi 1.11 keeps nested containers unjoined. Measuring a pin must not flatten the transcript.
+// Pi keeps nested containers unjoined. Measuring a pin must not flatten the transcript.
 function childHeight(rows: DrawnRows, index: number): number {
-    if ("parts" in rows) return rows.parts[index]!.length;
     const entry = rows.entries[index]!;
     return entry.kind === "lines" ? entry.lines.length : entry.childLines.height;
 }

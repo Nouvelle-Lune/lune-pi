@@ -12,7 +12,7 @@ work. Open `/agents` to read the transcript, send a message or stop the run.
 
 ## Quick start
 
-Requires Node.js **22.19.0 or newer**, Pi **1.3.0 or newer**, and a model configured in Pi.
+Requires Node.js **22.19.0 or newer**, Pi **1.11.0 or newer**, and a model configured in Pi.
 
 ```bash
 pi install npm:@lune_99/pi-subagent

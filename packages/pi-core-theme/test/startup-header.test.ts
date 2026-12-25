@@ -12,6 +12,7 @@ import type { Component, TUI } from "@earendil-works/pi-tui";
 import { installStartupHeader, type HeaderFactory } from "../src/startup-header.ts";
 import { createThemeExtension } from "../src/extension.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { themeRegistrations } from "./harness/pi.ts";
 
 const native = { id: "native" };
 const lune: Component = { render: () => ["lune"], invalidate() {} };
@@ -238,6 +239,7 @@ async function startup(
             return () => listeners.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     await createThemeExtension({ piVersion: VERSION, keyText, interactiveMode: FakeMode })(pi);
     const emit = async (name: string) => {

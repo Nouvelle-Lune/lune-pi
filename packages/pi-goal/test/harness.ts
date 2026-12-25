@@ -72,6 +72,18 @@ globalThis.clearTimeout = ((timer: Parameters<typeof clearTimeout>[0]) => {
 
 export const MINUTE = 60_000;
 
+const clockedTests = new WeakSet<TestContext>();
+
+/**
+ * Starts a test's clock at noon, so that a wakeup hours ahead stays on the same day and is shown
+ * without a date. A session reopened within the test keeps the clock the test has moved.
+ */
+function startClockAtNoon(t: TestContext): void {
+    if (clockedTests.has(t)) return;
+    clockedTests.add(t);
+    clockOffset = new Date(realNow()).setHours(12, 0, 0, 0) - realNow();
+}
+
 export const clock = {
     /** Moves the clock and fires the wakeup timers that are then due. */
     advance(ms: number): void {
@@ -260,6 +272,7 @@ export class Harness {
     }
 
     static async create(t: TestContext, options: HarnessOptions = {}): Promise<Harness> {
+        startClockAtNoon(t);
         let dir = options.dir;
         if (!dir) {
             dir = realpathSync(mkdtempSync(join(tmpdir(), "pi-goal-test-")));

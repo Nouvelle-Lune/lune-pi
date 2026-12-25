@@ -19,6 +19,8 @@ All notable changes are documented here using
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The optional Pi peers now ask for `^1.11.0`, the version that
+  Core is tested with, instead of `^1.0.4`. Update Pi first, or stay on Core 0.2.1.
 - **`@@` searches by keywords.** Type keywords after `@@`, separated by spaces, to find the
   sessions that hold all of them in their title, project, source or message text. Matches are
   ranked with BM25 instead of newest first: a whole word counts more than a longer word that a

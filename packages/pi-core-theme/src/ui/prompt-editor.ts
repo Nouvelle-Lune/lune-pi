@@ -360,8 +360,6 @@ export function installPromptEditor(
     ui: ExtensionContext["ui"],
     collapseImages: CollapseImages,
 ): (() => void) | undefined {
-    if (typeof ui.setEditorComponent !== "function" || typeof ui.getEditorComponent !== "function")
-        return undefined;
     if (ui.getEditorComponent()) return undefined;
     let activeEditor: PromptEditor | undefined;
     const factory: EditorFactory = (tui, theme, keybindings) => {

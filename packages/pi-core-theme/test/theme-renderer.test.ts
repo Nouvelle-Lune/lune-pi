@@ -107,8 +107,6 @@ import { enableBoldStyling } from "./harness/theme.ts";
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 interface FixtureOptions {
-    /** Builds a ui without Pi's working-status methods, as an older Pi has. */
-    withoutWorkingStatus?: boolean;
     columns?: number;
     /** Pi's slash commands, which list the skills it has loaded. */
     commands?: SlashCommandInfo[];
@@ -236,16 +234,12 @@ function fixture(
             notify(message: string) {
                 notices.push(message);
             },
-            ...(options.withoutWorkingStatus
-                ? {}
-                : {
-                      setWorkingMessage(...args: [string?]) {
-                          statusCalls.push({ method: "setWorkingMessage", args });
-                      },
-                      setWorkingIndicator(...args: [{ frames: string[] }?]) {
-                          statusCalls.push({ method: "setWorkingIndicator", args });
-                      },
-                  }),
+            setWorkingMessage(...args: [string?]) {
+                statusCalls.push({ method: "setWorkingMessage", args });
+            },
+            setWorkingIndicator(...args: [{ frames: string[] }?]) {
+                statusCalls.push({ method: "setWorkingIndicator", args });
+            },
             custom(
                 factory: Parameters<ExtensionContext["ui"]["custom"]>[0],
                 options?: Parameters<ExtensionContext["ui"]["custom"]>[1],
@@ -5120,19 +5114,6 @@ test("on mode leaves Pi's working status alone", (t) => {
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
     advanceFrames(t, clock, 5000);
     runtime.emit("agent_end", {});
-    runtime.mounted.dispose();
-    assert.deepEqual(runtime.statusCalls, []);
-});
-
-test("narrative turns run without error when Pi's ui lacks the working status methods", (t) => {
-    const runtime = fixture(t, "narrative", false, { withoutWorkingStatus: true });
-    const clock = turnClock(t);
-    mockFrames(t);
-    startTurn(runtime);
-    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    advanceFrames(t, clock, 5000);
-    runtime.emit("agent_end", {});
-    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
     runtime.mounted.dispose();
     assert.deepEqual(runtime.statusCalls, []);
 });

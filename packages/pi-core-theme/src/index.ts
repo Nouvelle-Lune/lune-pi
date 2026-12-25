@@ -51,10 +51,7 @@ export function registerTheme(
         writeMetadata,
         () => enabledInTui && config.mode !== "off",
     );
-    if (typeof pi.registerMarkdownTransformer === "function")
-        markdownEnhance(pi, () =>
-            enabledInTui ? currentContext?.sessionManager.getCwd() : undefined,
-        );
+    markdownEnhance(pi, () => (enabledInTui ? currentContext?.sessionManager.getCwd() : undefined));
     contextInspector(pi, async (ctx) => (await settings.view(ctx)).get("enabled"));
     const unmount = () => {
         const previous = release;
@@ -158,11 +155,7 @@ export function registerTheme(
             if (!enabled || next.palette === "inherit") restorePalette();
             else if (next.palette !== appliedPalette || context.ui.theme.name !== next.palette)
                 applyPalette(next.palette);
-            const watchPalette =
-                enabled &&
-                next.palette !== "inherit" &&
-                context.hasUI &&
-                typeof context.ui.setWidget === "function";
+            const watchPalette = enabled && next.palette !== "inherit" && context.hasUI;
             if (watchPalette !== paletteMounted) {
                 paletteMounted = watchPalette;
                 context.ui.setWidget(
@@ -191,8 +184,7 @@ export function registerTheme(
                 releaseEditor?.();
                 releaseEditor = undefined;
             }
-            // TUI fixtures and SDK bindings may expose only a header, not a transcript surface.
-            enabledInTui = enabled && context.hasUI && typeof context.ui.setWidget === "function";
+            enabledInTui = enabled && context.hasUI;
             if (enabledInTui) setConfig(next);
             const renderTools = enabledInTui && next.mode !== "off";
             if (!renderTools) {

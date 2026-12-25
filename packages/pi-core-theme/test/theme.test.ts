@@ -13,6 +13,7 @@ import {
 import { createThemeExtension } from "../src/extension.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { themeRegistrations } from "./harness/pi.ts";
 
 const luneTheme = createThemeExtension({ piVersion: VERSION, keyText });
 
@@ -46,6 +47,7 @@ async function runtimeFixture(t: TestContext, mode: ExtensionContext["mode"] = "
             return () => listeners.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const emit = async (name: string, current = ctx) => {
         for (const handler of [...(handlers.get(name) ?? [])])

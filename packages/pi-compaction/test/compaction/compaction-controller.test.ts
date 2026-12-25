@@ -23,6 +23,7 @@ import { ANTI_ELONGATION_INSTRUCTIONS, type CompactionOptions } from "../../src/
 import { SOFT_COMPACTION_ENTRY_TYPE } from "../../src/soft-compaction.ts";
 import { createReviewNotice } from "../../src/ui/review-notice.ts";
 import {
+    emptyProjection,
     assistantText,
     assistantToolCall,
     policy,
@@ -404,10 +405,12 @@ test("mergePriorExtensionFileOps clones sets and merges fromHook compaction read
     assert.deepEqual([...merged.fileOps.edited].sort(), ["prior-edited.ts", "read-then-edited.ts"]);
     assert.deepEqual([...merged.fileOps.written], ["current-written.ts"]);
 
-    // Non-hook compaction entries are ignored; fallback to branchEntries works when projection is absent.
+    // Non-hook entries are ignored, found on the branch when the projection holds no checkpoint.
     const nativeEntry = { ...priorHookEntry, fromHook: false } as unknown as SessionEntry;
-    const noProjectionCtx = { sessionManager: {} } as unknown as ExtensionContext;
-    const unmerged = mergePriorExtensionFileOps(preparation, [nativeEntry], noProjectionCtx);
+    const unprojectedCtx = {
+        sessionManager: { buildSessionProjection: emptyProjection },
+    } as unknown as ExtensionContext;
+    const unmerged = mergePriorExtensionFileOps(preparation, [nativeEntry], unprojectedCtx);
     assert.deepEqual([...unmerged.fileOps.read], ["current-read.ts"]);
     assert.deepEqual([...unmerged.fileOps.edited], ["read-then-edited.ts"]);
 });
@@ -494,7 +497,11 @@ function retryHarness(
     const ctx = {
         hasUI: true,
         ui: { notify: (text: string, type?: string) => notifications.push({ text, type }) },
-        sessionManager: { getSessionId: () => "session-1", getLeafId: () => "leaf-1" },
+        sessionManager: {
+            getSessionId: () => "session-1",
+            getLeafId: () => "leaf-1",
+            buildSessionProjection: emptyProjection,
+        },
         modelRegistry: {
             find: () => summaryModel("summary-A"),
             streamSimple,
@@ -615,7 +622,11 @@ test("controller: exhausting summary retries clears the progress notice and canc
             notify: (text: string, type?: string) => notifications.push({ text, type }),
             setWidget: widgets.setWidget,
         },
-        sessionManager: { getSessionId: () => "session-1", getLeafId: () => "leaf-1" },
+        sessionManager: {
+            getSessionId: () => "session-1",
+            getLeafId: () => "leaf-1",
+            buildSessionProjection: emptyProjection,
+        },
         modelRegistry: {
             find: () => summaryModel("summary-A"),
             streamSimple: () => {
@@ -684,6 +695,7 @@ function softTurnHarness(options: {
             getSessionId: () => "session-1",
             getLeafId: () => "leaf-1",
             getBranch: () => branchEntries,
+            buildSessionProjection: emptyProjection,
         },
         modelRegistry: {
             find: () => summaryModel("summary-A"),
@@ -1233,7 +1245,11 @@ test("controller: compaction failure reports via ui.notify without console outpu
                     options.notify ??
                     ((text: string, type?: string) => notifications.push({ text, type })),
             },
-            sessionManager: { getSessionId: () => "session-1", getLeafId: () => "leaf-1" },
+            sessionManager: {
+                getSessionId: () => "session-1",
+                getLeafId: () => "leaf-1",
+                buildSessionProjection: emptyProjection,
+            },
             modelRegistry: { find: () => undefined },
         } as unknown as ExtensionContext;
 

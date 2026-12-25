@@ -75,6 +75,17 @@ const forget = (files: readonly FakeFile[]) => files.forEach((file) => (file.rea
 const found = (store: SessionStore, sessions: readonly LocalSession[], query: string) =>
     ids(store.search(sessions, query));
 
+/**
+ * Sessions with their dates as time values, for comparing whole sessions: Node 22 treats two
+ * invalid dates as different.
+ */
+const comparable = (sessions: readonly LocalSession[]) =>
+    sessions.map((session) => {
+        const { created, modified } = session;
+        assert.ok(created instanceof Date && modified instanceof Date);
+        return { ...session, created: created.getTime(), modified: modified.getTime() };
+    });
+
 async function storeFixture(t: TestContext) {
     const root = await mkdtemp(path.join(os.tmpdir(), "session-store-"));
     const stores: SessionStore[] = [];
@@ -118,7 +129,7 @@ test("a second store reads nothing for unchanged files and returns equal session
     const restored = (await env.open().scan(files, signal)).sessions;
 
     assert.deepEqual(reads(files), [0, 0]);
-    assert.deepEqual(restored, fresh);
+    assert.deepEqual(comparable(restored), comparable(fresh));
     assert.equal(restored[1]!.name, undefined);
     assert.ok(Number.isNaN(restored[1]!.created.getTime()));
 });
@@ -557,7 +568,7 @@ test("a later session start reuses unchanged files of every source and restores 
     const restored = await env.open().reload();
 
     // The files now read differently; the old texts can only come from the database.
-    assert.deepEqual(restored, fresh);
+    assert.deepEqual(comparable(restored), comparable(fresh));
     assert.deepEqual(requests(restored), [
         "hello agy AAAA",
         "hello claude AAAA",

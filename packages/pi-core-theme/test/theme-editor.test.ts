@@ -16,6 +16,7 @@ import { sessionImages } from "../src/ui/image-placeholders.ts";
 import { PromptEditor } from "../src/ui/prompt-editor.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { fakeEditorSlot, themeRegistrations } from "./harness/pi.ts";
 
 const buildEditor = (factory: unknown) =>
     (factory as (...args: unknown[]) => unknown)(
@@ -26,21 +27,15 @@ const buildEditor = (factory: unknown) =>
 
 type Handler = (event: unknown, context: ExtensionContext) => unknown;
 
-async function fixture(
-    t: TestContext,
-    options: { hasUI?: boolean; editor?: unknown; hooks?: boolean } = {},
-) {
+async function fixture(t: TestContext, options: { hasUI?: boolean; editor?: unknown } = {}) {
     const files = await createSettingsFixture(t);
-    let current = options.editor;
-    const sets: unknown[] = [];
-    const ui: Record<string, unknown> = { setHeader() {}, notify() {} };
-    if (options.hooks !== false) {
-        ui.getEditorComponent = () => current;
-        ui.setEditorComponent = (factory: unknown) => {
-            sets.push(factory);
-            current = factory;
-        };
-    }
+    const slot = fakeEditorSlot(options.editor);
+    const ui = {
+        setHeader() {},
+        notify() {},
+        setWidget() {},
+        ...slot.hooks,
+    };
     const ctx = {
         cwd: files.cwd,
         mode: "tui",
@@ -58,6 +53,7 @@ async function fixture(
             return () => set.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const emit = async (name: string) => {
         for (const handler of [...(handlers.get(name) ?? [])]) await handler({ type: name }, ctx);
@@ -71,12 +67,10 @@ async function fixture(
     return {
         ...files,
         emit,
-        sets,
+        sets: slot.sets,
         section,
-        current: () => current,
-        takeOver: (factory: unknown) => {
-            current = factory;
-        },
+        current: slot.current,
+        takeOver: slot.takeOver,
     };
 }
 
@@ -132,14 +126,6 @@ test("no editor is installed without hasUI", async (t) => {
 test("no editor is installed when the theme is off", async (t) => {
     const runtime = await fixture(t);
     await runtime.emit("session_start");
-    assert.deepEqual(runtime.sets, []);
-});
-
-test("a ui without editor hooks does not break the enabled theme", async (t) => {
-    const runtime = await fixture(t, { hooks: false });
-    await runtime.writeScope("global", { enabled: true, mode: "off" });
-    await runtime.emit("session_start");
-    await runtime.emit("session_shutdown");
     assert.deepEqual(runtime.sets, []);
 });
 

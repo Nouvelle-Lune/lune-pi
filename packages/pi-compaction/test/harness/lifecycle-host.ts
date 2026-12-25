@@ -23,6 +23,7 @@ import {
 import { installCompaction } from "../../src/index.ts";
 import type { CompactionController } from "../../src/compaction-controller.ts";
 import type { ConfigurationProvider } from "../../src/options.ts";
+import { emptyProjection } from "./fixtures.ts";
 
 export interface FauxModelSpec {
     id: string;
@@ -99,7 +100,11 @@ export function createControllerHarness(options: ControllerHarnessOptions): Cont
         hasUI: false,
         ui: { notify: () => undefined },
         signal: undefined,
-        sessionManager: { getSessionId: () => session.sessionId, getLeafId: () => session.leafId },
+        sessionManager: {
+            getSessionId: () => session.sessionId,
+            getLeafId: () => session.leafId,
+            buildSessionProjection: emptyProjection,
+        },
         modelRegistry: {
             find: (provider: string, modelId: string) =>
                 options.registry.models.find(

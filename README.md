@@ -105,7 +105,7 @@ All Lune settings live in one panel. These are the Compaction and Theme tabs.
 
 ## Quick start
 
-You need [Pi](https://pi.dev), Node.js 22.19.0 or newer, and npm 11.
+You need [Pi](https://pi.dev) 1.11.0 or newer, Node.js 22.19.0 or newer, and npm 11.
 
 **1. Build the workspace.**
 
@@ -216,7 +216,8 @@ npm run check
 | `npm run typecheck`    | Build dependencies and typecheck every package               |
 | `npm test`             | Build dependencies and run every package's tests             |
 | `npm run pack:check`   | Inspect all nine npm tarballs without publishing             |
-| `npm run check`        | Run formatting, lint, typechecks, tests and package checks   |
+| `npm run core:check`   | Compile every package against the lowest Core it accepts     |
+| `npm run check`        | Run all of the checks above                                  |
 
 To run a command for one package, give its workspace name or path:
 

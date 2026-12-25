@@ -12,6 +12,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package is tested with this version. Update Pi first, or stay
+  on Recap 0.2.0.
 - **Shorter recaps.** The recap limit drops from 400 to 200 characters, so a full recap fits the
   default three rows at 80 columns.
 

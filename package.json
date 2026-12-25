@@ -26,7 +26,8 @@
         "typecheck": "npm run build && npm run typecheck --workspaces",
         "test": "npm run build && npm test --workspaces",
         "pack:check": "npm pack --workspaces --dry-run --ignore-scripts",
-        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check"
+        "core:check": "node scripts/check-core-range.mjs",
+        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check && npm run core:check"
     },
     "repository": {
         "type": "git",

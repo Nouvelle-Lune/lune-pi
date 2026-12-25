@@ -49,15 +49,11 @@ export function mergePriorExtensionFileOps(
         written: new Set(preparation.fileOps.written),
         edited: new Set(preparation.fileOps.edited),
     };
-    const projected =
-        typeof ctx.sessionManager.buildSessionProjection === "function"
-            ? ctx.sessionManager
-                  .buildSessionProjection()
-                  .entries.find(
-                      (entry) =>
-                          entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
-                  )?.sourceEntry
-            : undefined;
+    const projected = ctx.sessionManager
+        .buildSessionProjection()
+        .entries.find(
+            (entry) => entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+        )?.sourceEntry;
     const entry =
         projected?.type === "compaction"
             ? projected

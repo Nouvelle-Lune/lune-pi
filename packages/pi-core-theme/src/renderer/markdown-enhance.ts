@@ -1,8 +1,4 @@
-import {
-    SettingsManager,
-    type ExtensionAPI,
-    type MarkdownTransformContext,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, MarkdownTransformContext } from "@earendil-works/pi-coding-agent";
 import { render as renderMermaid, sourceBox } from "grok-mermaid";
 import { fileHref, hyperlinksEnabled, webHref } from "../utils/links.ts";
 
@@ -25,42 +21,28 @@ const admonitions: Record<string, string> = {
     CAUTION: "[X]",
 };
 const protectedInline = /(`+).*?\1|!?\[[^\]]*\](?:\([^\n]*?\)|\[[^\]]*\])|https?:\/\/[^\s<>`]+/gi;
-// Pi introduced session-relative file links with its link URL setting.
-const nativeFileLinks = "getShowLinkUrls" in SettingsManager.prototype;
 
-interface FileLinks {
-    cwd: string;
-    native: boolean;
-}
-
-/** Pi renders code spans as plain code, even when the entire span names a file or URL. */
-function linkProtected(segment: string, links: FileLinks | undefined): string {
-    if (!links) return segment;
-    const { cwd } = links;
+/**
+ * Pi renders code spans as plain code, even when the entire span names a file or URL. Links stay
+ * as written: Pi resolves their files itself, and needs the original target for that.
+ */
+function linkProtected(segment: string, cwd: string | undefined): string {
+    if (cwd === undefined) return segment;
     const code = /^(`+)(.*?)\1$/.exec(segment)?.[2]?.trim();
-    if (code !== undefined) {
-        // The whole span must be one URL or name an existing path; command arguments are never scanned.
-        const href =
-            webHref(code) ??
-            (/\/|\.[A-Za-z\d]+(?::[\d:-]+|#.*)?$/.test(code) && fileHref(code, cwd));
-        return href ? `[${segment}](<${href}>)` : segment;
-    }
-    // Older Pi sends relative hrefs directly to the terminal. Native resolution needs the original href.
-    if (links.native || !segment.startsWith("[")) return segment;
-    const link = /^(\[[^\]]*\]\()<?([^\s<>()]+)>?((?:\s[^)]*)?\))$/.exec(segment);
-    // `name:<digits>` is a path location such as `README.md:12`, not a URL scheme.
-    if (!link || /^[a-z][a-z\d+.-]*:(?!\d)/i.test(link[2]!)) return segment;
-    const href = fileHref(link[2]!, cwd);
-    return href ? `${link[1]}<${href}>${link[3]}` : segment;
+    if (code === undefined) return segment;
+    // The whole span must be one URL or name an existing path; command arguments are never scanned.
+    const href =
+        webHref(code) ?? (/\/|\.[A-Za-z\d]+(?::[\d:-]+|#.*)?$/.test(code) && fileHref(code, cwd));
+    return href ? `[${segment}](<${href}>)` : segment;
 }
-function prose(value: string, links: FileLinks | undefined): string {
-    if (!/[`①-⑳]/.test(value) && (!links || links.native || !value.includes("]("))) return value;
+function prose(value: string, cwd: string | undefined): string {
+    if (!/[`①-⑳]/.test(value)) return value;
     const convert = (text: string) =>
         text.replace(/[①-⑳]/g, (character) => `(${character.codePointAt(0)! - 0x2460 + 1})`);
     let start = 0;
     const parts: string[] = [];
     for (const match of value.matchAll(protectedInline)) {
-        parts.push(convert(value.slice(start, match.index)), linkProtected(match[0], links));
+        parts.push(convert(value.slice(start, match.index)), linkProtected(match[0], cwd));
         start = match.index + match[0].length;
     }
     parts.push(convert(value.slice(start)));
@@ -99,10 +81,10 @@ export function clearMarkdownCache() {
 export function transformMarkdown(
     markdown: string,
     context: MarkdownTransformContext,
-    files: FileLinks = { cwd: process.cwd(), native: nativeFileLinks },
+    cwd = process.cwd(),
 ): string {
     if (context.isStreaming || context.messageType === "assistant-thinking") return markdown;
-    const links = hyperlinksEnabled() ? files : undefined;
+    const linkBase = hyperlinksEnabled() ? cwd : undefined;
     const lines = markdown.split("\n");
     const output: string[] = [];
     for (let index = 0; index < lines.length; index++) {
@@ -135,9 +117,9 @@ export function transformMarkdown(
         if (alert) {
             const name = alert[1]!.toUpperCase();
             output.push(
-                `> **${admonitions[name]} ${name}**${alert[2] ? ` ${prose(alert[2], links)}` : ""}`,
+                `> **${admonitions[name]} ${name}**${alert[2] ? ` ${prose(alert[2], linkBase)}` : ""}`,
             );
-        } else output.push(prose(line, links));
+        } else output.push(prose(line, linkBase));
     }
     return output.join("\n");
 }
@@ -145,8 +127,6 @@ export function transformMarkdown(
 export default function markdownEnhance(pi: ExtensionAPI, sessionCwd: () => string | undefined) {
     pi.registerMarkdownTransformer((markdown, context) => {
         const cwd = sessionCwd();
-        return cwd === undefined
-            ? markdown
-            : transformMarkdown(markdown, context, { cwd, native: nativeFileLinks });
+        return cwd === undefined ? markdown : transformMarkdown(markdown, context, cwd);
     });
 }

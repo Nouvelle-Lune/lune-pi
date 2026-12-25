@@ -107,8 +107,7 @@ export function createThemeRendererHost(
         }
         return renderers;
     };
-    if (typeof pi.registerToolRenderer === "function")
-        pi.registerToolRenderer((name, next) => resolve(name, next()));
+    pi.registerToolRenderer((name, next) => resolve(name, next()));
     return {
         mount(current: ExtensionContext) {
             context = current;
@@ -224,11 +223,6 @@ export function createThemeRendererHost(
             let holdsStatus = false;
             const syncStatus = () => {
                 const ui = current.ui;
-                if (
-                    typeof ui.setWorkingMessage !== "function" ||
-                    typeof ui.setWorkingIndicator !== "function"
-                )
-                    return;
                 const line =
                     !disposed && tui
                         ? thinking.status(workingStatusWidth(tui.terminal.columns))
@@ -309,13 +303,12 @@ export function createThemeRendererHost(
                     },
                 };
             });
-            if (typeof current.ui.onTerminalInput === "function")
-                subscriptions.push(
-                    current.ui.onTerminalInput((data) => {
-                        if (/\x1b\[<35;\d+;\d+M/.test(data)) hover.beginMove(repaint);
-                        return undefined;
-                    }),
-                );
+            subscriptions.push(
+                current.ui.onTerminalInput((data) => {
+                    if (/\x1b\[<35;\d+;\d+M/.test(data)) hover.beginMove(repaint);
+                    return undefined;
+                }),
+            );
             subscriptions.push(
                 pi.on("message_update", (event) => {
                     if (event.message.role !== "assistant") return;

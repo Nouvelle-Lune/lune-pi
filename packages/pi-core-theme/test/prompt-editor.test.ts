@@ -307,17 +307,6 @@ test("workingStatusWidth never drops below one column on tiny terminals", () => 
     assert.equal(workingStatusWidth(0), 1);
 });
 
-test("installPromptEditor does nothing when the ui lacks editor hooks", () => {
-    assert.equal(
-        installPromptEditor({} as never, () => true),
-        undefined,
-    );
-    assert.equal(
-        installPromptEditor({ getEditorComponent: () => undefined } as never, () => true),
-        undefined,
-    );
-});
-
 // Paths only collapse when they exist, so the images are real files.
 const root = mkdtempSync(join(tmpdir(), "prompt-editor-"));
 after(() => rmSync(root, { recursive: true, force: true }));

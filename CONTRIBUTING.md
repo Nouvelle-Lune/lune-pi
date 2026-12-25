@@ -77,7 +77,7 @@ The reviewed GitHub ruleset definitions live in `.github/rulesets/dev.json` and 
 
 ## Setup and validation
 
-Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.6.0` across the workspace so shared classes and branded types resolve to one version. Runtime peer ranges remain package-specific.
+Run `npm ci` at the repository root. Commit the root `package-lock.json`; do not create package-level lockfiles. Keep dependency requirements with the package that imports them. Pin Pi SDK development dependencies to `1.11.0` across the workspace so shared classes and branded types resolve to one version. Every package names the same version as its lowest supported Pi, because the tests run on no other one; raise both together and list that as a breaking change.
 
 ```bash
 npm run format:check
@@ -86,9 +86,10 @@ npm run build
 npm run typecheck
 npm test
 npm run pack:check
+npm run core:check
 ```
 
-`npm run check` runs the complete validation sequence, including formatting and linting. CI runs these checks on both supported Node.js versions. Core must be built before consumers resolve its compiled exports; Recap also publishes compiled output. Build products remain untracked and are generated for packing and publication.
+`npm run check` runs the complete validation sequence, including formatting and linting. Its last step, `npm run core:check`, needs the npm registry: it compiles each package against the lowest Core version that the package accepts, if that version is published. In the workspace every package uses the Core beside it, so only this step notices an export that the published Core lacks. CI runs these checks on both supported Node.js versions. Core must be built before consumers resolve its compiled exports; Recap also publishes compiled output. Build products remain untracked and are generated for packing and publication.
 
 Run `npm run format` to apply the repository's Prettier 3.8.3 configuration. It matches the local Zed formatter: four spaces, a 100-column print width, double quotes, semicolons, trailing commas, and LF line endings. Zed's editor-format bridge reads `.prettierrc.json`, so editor saves and CI use the same rules. TypeScript, JavaScript, JSON, YAML, and Markdown are checked; generated assets, npm's lockfile, and immutable package changelogs are excluded in `.prettierignore`.
 
@@ -102,7 +103,7 @@ Errors must remain visible. Do not add silent fallbacks, legacy branches, or aut
 
 Keep existing package names and independent versions. Add user-visible changes to the owning package's `CHANGELOG.md` under `Unreleased`; record shared repository tooling in the root `CHANGELOG.md`. Released sections are immutable.
 
-Publish stable packages from a clean, validated `main` revision after its promotion or hotfix PR has merged. Before publishing a package, run the complete checks, inspect its tarball, and update any internal dependency ranges required by its public API. Publish Core before consumers when they require a new Core version. Publish only the intended workspace:
+Publish stable packages from a clean, validated `main` revision after its promotion or hotfix PR has merged. Before publishing a package, run the complete checks, inspect its tarball, and update any internal dependency ranges required by its public API. A change to Core's exports needs a new Core version, and each package that uses it must require that version. Publish Core before consumers when they require a new Core version. Publish only the intended workspace:
 
 ```bash
 npm publish --workspace=<package-name> --access public

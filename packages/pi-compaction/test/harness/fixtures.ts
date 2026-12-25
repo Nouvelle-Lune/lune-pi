@@ -21,6 +21,9 @@ export const ZERO_USAGE: Usage = Object.freeze({
     cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }),
 });
 
+/** The projection of a session that holds no checkpoint. */
+export const emptyProjection = () => ({ entries: [], messages: [] });
+
 let clock = 1_700_000_000_000;
 
 export function user(text: string): UserMessage {
