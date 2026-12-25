@@ -54,15 +54,14 @@ export interface ControllerHarnessOptions {
     registry: PlainModelRegistry;
     tools?: unknown[];
     sessionId?: string;
-    leafId?: string | null;
 }
 
 export interface ControllerHarness {
     pi: ExtensionAPI;
     controller: CompactionController;
     ctx: ExtensionContext;
-    /** Mutable session identity so tests can change the leaf mid-operation. */
-    session: { sessionId: string; leafId: string | null };
+    /** Mutable, so a test can save an entry, which moves the leaf, during an operation. */
+    session: { leafId: string };
     /** Invoke every handler the controller registered for a lifecycle event. */
     emit: (event: string, ...args: unknown[]) => Promise<void>;
 }
@@ -92,16 +91,13 @@ export function createControllerHarness(options: ControllerHarnessOptions): Cont
         appendEntry: () => undefined,
     } as unknown as ExtensionAPI;
 
-    const session = {
-        sessionId: options.sessionId ?? "session-1",
-        leafId: options.leafId ?? "leaf-1",
-    };
+    const session = { leafId: "leaf-1" };
     const ctx = {
         hasUI: false,
         ui: { notify: () => undefined },
         signal: undefined,
         sessionManager: {
-            getSessionId: () => session.sessionId,
+            getSessionId: () => options.sessionId ?? "session-1",
             getLeafId: () => session.leafId,
             buildSessionProjection: emptyProjection,
         },

@@ -160,8 +160,8 @@ test("controller: a pending summary has no plugin timeout and a late result cann
     );
 });
 
-test("controller: a generation change cancels a pending operation and a late result is not committed", async () => {
-    // A provider response from the previous generation must never revive a retired checkpoint.
+/** Start a compaction and stop while its summary request is in flight. */
+async function startPendingSummary() {
     const gate = enteredGate();
     const { stream, resolve } = hangingStream();
     const harness = createControllerHarness({
@@ -174,73 +174,55 @@ test("controller: a generation change cancels a pending operation and a late res
             },
         },
     });
-    const promise = harness.controller.beforeCompact(
+    const pending = harness.controller.beforeCompact(
         splitEvent(new AbortController().signal),
         harness.ctx,
     );
     await gate.promise;
-    await harness.emit("session_before_switch");
-    // A late provider result must not flip a retired operation back to a committed checkpoint.
-    resolve(summaryResponse("late checkpoint"));
-    const result = await promise;
-    assert.equal(result.cancel, true);
-    const run = harness.controller.getRun();
-    assert.equal(run?.stage, "cancelled");
-    assert.equal(run?.summary, undefined);
-});
+    return { harness, pending, resolve };
+}
 
-test("controller: session_shutdown cancels a pending operation", async () => {
-    // A provider that settles after Pi shuts down must not revive the cancelled run.
-    const gate = enteredGate();
-    const pending = hangingStream();
-    const harness = createControllerHarness({
-        configuration: () => config(),
-        registry: {
-            models: [summaryModel("summary-A")],
-            streamSimple: () => {
-                gate.enter();
-                return pending.stream;
-            },
-        },
-    });
-    const promise = harness.controller.beforeCompact(
-        splitEvent(new AbortController().signal),
-        harness.ctx,
-    );
-    await gate.promise;
-    await harness.emit("session_shutdown");
-    pending.resolve(summaryResponse("late shutdown response"));
-    const result = await promise;
-    assert.equal(result.cancel, true);
-    assert.equal(harness.controller.getRun()?.stage, "cancelled");
-});
+for (const event of [
+    "session_before_tree",
+    "session_before_switch",
+    "session_before_fork",
+    "session_start",
+    "session_shutdown",
+]) {
+    test(`controller: ${event} discards the late result of a pending summary`, async () => {
+        const { harness, pending, resolve } = await startPendingSummary();
 
-test("controller: a leaf change discards a late result instead of committing it", async () => {
-    // A checkpoint is valid only for the exact branch leaf captured when compaction began.
-    const gate = enteredGate();
-    const { stream, resolve } = hangingStream();
-    const harness = createControllerHarness({
-        configuration: () => config(),
-        registry: {
-            models: [summaryModel("summary-A")],
-            streamSimple: () => {
-                gate.enter();
-                return stream;
-            },
-        },
+        await harness.emit(event, {}, harness.ctx);
+        resolve(summaryResponse("late checkpoint"));
+        const result = await pending;
+
+        assert.equal(result.cancel, true);
+        assert.equal(result.compaction, undefined);
+        assert.equal(harness.controller.getRun()?.summary, undefined);
     });
-    const promise = harness.controller.beforeCompact(
-        splitEvent(new AbortController().signal),
-        harness.ctx,
-    );
-    await gate.promise;
+}
+
+test("controller: an entry saved during the summary leaves the compaction running and its result is committed", async () => {
+    const { harness, pending, resolve } = await startPendingSummary();
+
+    // Another extension saved an entry, so the session has a new leaf on the same branch.
     harness.session.leafId = "leaf-2";
-    resolve(summaryResponse("checkpoint for another leaf"));
-    const result = await promise;
-    assert.equal(result.cancel, true);
-    const run = harness.controller.getRun();
-    assert.equal(run?.stage, "cancelled");
-    assert.equal(run?.summary, undefined);
+    resolve(summaryResponse("checkpoint"));
+    const result = await pending;
+
+    assert.ok(result.compaction, "the compaction must not be cancelled");
+    assert.match(result.compaction.summary, /checkpoint/);
+    await harness.emit(
+        "session_compact",
+        {
+            compactionEntry: {
+                summary: result.compaction.summary,
+                details: result.compaction.details,
+            },
+        },
+        harness.ctx,
+    );
+    assert.equal(harness.controller.getRun()?.stage, "complete");
 });
 
 test("controller: configuration is frozen once per operation, including across a split-turn's two requests", async () => {

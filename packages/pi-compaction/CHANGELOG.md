@@ -41,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **`/compact` goes on when an extension saves an entry.** Every entry that was saved while the summary
+  was written ended the compaction with `Compaction cancelled`, for example the one of `/goal pause`.
 - **Summary stream retry restoration.** `createSummaryStream` now forwards provider `error` and
   `aborted` stop reasons cleanly to Pi's `retryAssistantCall`, and `CompactionController` passes
   the configured retry policy and progress callbacks to native `compact()` instead of failing on
