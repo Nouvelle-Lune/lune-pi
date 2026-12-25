@@ -7,11 +7,10 @@
  * confirmation, while cycle choices commit immediately. Selection sources own discovery,
  * not persistence. Save failures and committed observer failures have different UI states.
  */
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { Value } from "typebox/value";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
-    Input,
     SelectList,
     isKeyRelease,
     matchesKey,
@@ -20,13 +19,22 @@ import {
     wrapTextWithAnsi,
     type Component,
     type Focusable,
+    type Input,
     type TUI,
 } from "@earendil-works/pi-tui";
 import { corePanel } from "../core/panel.ts";
 import { isSettingsNotificationError } from "../settings/types.ts";
 import type { SettingsScope } from "../settings/types.ts";
 import { getSettingsPanelRegistry, type SettingsPanelRegistry } from "./host.ts";
-import { SettingsChoiceEditor, fitKeyHints, type KeyHint } from "./choice-editor.ts";
+import {
+    DESCRIPTION_ROWS,
+    LIST_ROWS,
+    SettingsChoiceEditor,
+    createInput,
+    fitKeyHints,
+    renderPrompt,
+    type KeyHint,
+} from "./choice-editor.ts";
 import { MaskedInput } from "./masked-input.ts";
 import {
     settingsEditor,
@@ -36,9 +44,21 @@ import {
     type SettingsPanelField,
     type SettingsSection,
 } from "./section.ts";
+import {
+    settingsWheel,
+    type WheelBody,
+    type WheelMessage,
+    type WheelRow,
+    type WheelView,
+} from "./wheel.ts";
 
 const SECRET_MASK = "••••••••";
 const PROJECT_UNTRUSTED = "Project settings are disabled because this folder is not trusted.";
+const PROJECT_OVERRIDES = "Project overrides global; preview shows global settings.";
+/** Side-by-side preview needs room; below this width it is stacked under the list. */
+const SPLIT_WIDTH = 88;
+const SPLIT_GAP = 3;
+const PREVIEW_ROWS = 8;
 
 function formatValue(value: unknown): string {
     if (typeof value === "string") return value;
@@ -58,6 +78,15 @@ function parseValue(field: SettingsPanelField, text: string): unknown {
     } else value = JSON.parse(text);
     if (!Value.Check(field.schema, value)) throw new TypeError(`Invalid value for ${field.label}`);
     return value;
+}
+
+/** Whether the value at this scope is another one than a reset would leave there. */
+function isChanged(field: SettingsPanelField, scope: SettingsScope): boolean {
+    if (field.menu) return false;
+    const { defaultValue, globalValue, projectValue } = field.inspect();
+    const inherited = scope === "project" ? (globalValue ?? defaultValue) : defaultValue;
+    const value = scope === "project" ? projectValue : globalValue;
+    return value !== undefined && !isDeepStrictEqual(value, inherited);
 }
 
 function message(error: unknown): string {
@@ -89,6 +118,8 @@ class SettingsPanel implements Component, Focusable {
     private menuError = "";
     // List rows that are group headings; navigation steps over them.
     private headings = new Set<string>();
+    // The settings of the list with their parts apart, for the wheel, which has no rows for headings.
+    private rows: (WheelRow & { readonly id: string; readonly name: string })[] = [];
     private visibleFields = 0;
     // Failures of visible() checks; the field stays listed so it cannot vanish silently.
     private visibilityErrors: string[] = [];
@@ -283,6 +314,7 @@ class SettingsPanel implements Component, Focusable {
         });
         this.visibleFields = fields.length;
         this.headings = new Set();
+        this.rows = [];
         const items: { value: string; label: string; description: string }[] = [];
         let group: string | undefined;
         let headingIds = 0;
@@ -300,17 +332,19 @@ class SettingsPanel implements Component, Focusable {
                 });
             }
             group = field.group;
-            const label = this.rowValue(field);
+            const value = this.rowValue(field);
             const globalOnly = !this.projectDisabled && !field.scopes.includes(this.scope);
+            const notes = [globalOnly && "global only", this.disabledReason(field)].filter(
+                (note): note is string => !!note,
+            );
+            this.rows.push(this.wheelRow(field, value, notes));
             items.push({
                 value: field.id,
                 label: field.menu ? `${field.label} →` : field.label,
-                description: [label, globalOnly && "global only", this.disabledReason(field)]
-                    .filter(Boolean)
-                    .join(" · "),
+                description: [value, ...notes].filter(Boolean).join(" · "),
             });
         }
-        this.list = new SelectList(items, 8, {
+        this.list = new SelectList(items, LIST_ROWS, {
             selectedPrefix: (text) => this.theme.fg("accent", text),
             selectedText: (text) => this.theme.bold(this.theme.fg("text", text)),
             description: (text) => this.theme.fg("muted", text),
@@ -334,6 +368,27 @@ class SettingsPanel implements Component, Focusable {
         this.list.onCancel = () => this.back();
         this.updatePreview();
         this.tui.requestRender();
+    }
+
+    private wheelRow(field: SettingsPanelField, value: string, notes: readonly string[]) {
+        const { choices, group, id, label } = field;
+        const current = choices && !field.menu && valueAtScope(field.inspect(), this.scope);
+        const at = choices?.findIndex((choice) => isDeepStrictEqual(choice.value, current)) ?? -1;
+        const swatch = choices?.[at]?.swatch;
+        return {
+            id,
+            name: label,
+            // The wheel paints values itself, and has one line for each.
+            value: stripVTControlCharacters(value).replace(/\s+/g, " ").trim(),
+            notes,
+            blocked: this.scopeError(field) !== undefined,
+            ...(group !== undefined && { group }),
+            ...(field.menu
+                ? { mark: "opens" as const }
+                : isChanged(field, this.scope) && { mark: "set" as const }),
+            ...(swatch && { swatch }),
+            ...(choices && { track: { count: choices.length, at } }),
+        };
     }
 
     // A menu row has no value; its summary stands in, and a failing summary is shown, not thrown.
@@ -437,7 +492,7 @@ class SettingsPanel implements Component, Focusable {
             // Deliberately not seeded: the stored secret must never reach the screen.
             this.input = new MaskedInput((text) => this.theme.fg("dim", text));
         } else {
-            const input = new Input();
+            const input = createInput();
             const value = valueAtScope(field.inspect(), this.scope);
             input.setValue(
                 editor === "text" || editor === "number"
@@ -692,6 +747,83 @@ class SettingsPanel implements Component, Focusable {
         return value !== undefined && this.headings.has(value);
     }
 
+    // ---- What both looks show ----
+
+    /** Why there is no list to show, if there is none. */
+    private get notice(): readonly WheelMessage[] | undefined {
+        const muted = (text: string): WheelMessage[] => [{ text, tone: "muted" }];
+        if (!this.sections.length) return muted("No extensions have registered settings.");
+        if (this.section?.unavailable !== undefined)
+            return [
+                { text: "Settings could not be loaded:", tone: "error" },
+                { text: this.section.unavailable, tone: "error" },
+                { text: "", tone: "muted" },
+                { text: "Fix the problem, then press Ctrl+S to retry.", tone: "muted" },
+            ];
+        if (this.menus.length && !this.fields.length)
+            return muted(this.menus.at(-1)!.menu.emptyMessage ?? "This menu is empty.");
+        if (!this.section?.fields.length)
+            return muted("No settings are available in this section yet.");
+        if (!this.visibleFields) return muted("No settings in this section apply right now.");
+        return undefined;
+    }
+
+    private get warnings(): string[] {
+        const field = this.editing ?? this.field;
+        const overridden =
+            this.scope === "global" && field && !field.menu && field.inspect().source === "project";
+        return [
+            ...(this.projectDisabled ? [PROJECT_UNTRUSTED] : []),
+            ...(overridden ? [PROJECT_OVERRIDES] : []),
+        ];
+    }
+
+    private get errors(): string[] {
+        return [this.error, this.menuError, ...this.visibilityErrors].filter(Boolean);
+    }
+
+    /** Scope and progress; a selector adds its candidate range. */
+    private get facts(): string[] {
+        return (
+            this.choiceEditor?.titleMeta ?? [
+                this.scope,
+                ...(this.busy ? ["Saving / loading…"] : []),
+            ]
+        );
+    }
+
+    private get previewTitle(): string {
+        return this.input || this.choiceEditor ? "PREVIEW · UNSAVED" : "PREVIEW";
+    }
+
+    private isSplit(width: number): boolean {
+        return width >= SPLIT_WIDTH && !this.input && !!(this.editing ?? this.field)?.preview;
+    }
+
+    // A preview comes from its section's extension, so its failure must not take down the panel.
+    private renderPreview(preview: Component, width: number): string[] {
+        try {
+            const lines = preview.render(width).flatMap((line) => line.split(/\r?\n/));
+            return lines.slice(0, PREVIEW_ROWS);
+        } catch (error) {
+            return [this.theme.fg("error", `Preview failed: ${message(error)}`)];
+        }
+    }
+
+    /** Sets the preview beside the body; `divider` is as wide as the gap between them. */
+    private beside(
+        body: readonly string[],
+        preview: readonly string[],
+        width: number,
+        divider: string,
+    ): string[] {
+        return Array.from({ length: Math.max(body.length, preview.length) }, (_, index) => {
+            const left = truncateToWidth(body[index] ?? "", width);
+            const padding = " ".repeat(Math.max(0, width - visibleWidth(left)));
+            return left + padding + divider + (preview[index] ?? "");
+        });
+    }
+
     /**
      * Own the common frame for navigation and nested selectors/previews.
      * Width is terminal-cell based, not string length; bound preview rows and reserve
@@ -700,102 +832,105 @@ class SettingsPanel implements Component, Focusable {
     render(width: number): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
-        const rule = this.theme.fg("borderMuted", "─".repeat(width));
+        // Asked for on every frame, because this very panel can switch the theme and its display.
+        const wheel = settingsWheel(this.theme);
+        const lines = wheel ? wheel.render(this.wheelView, width) : this.renderPlain(width);
+        return lines.map((line) => truncateToWidth(line, width));
+    }
+
+    // ---- The wheel ----
+
+    private get wheelView(): WheelView {
+        const { choiceEditor, customEditor, preview, section } = this;
+        const field = this.editing ?? this.field;
+        const choice = choiceEditor?.getSelectedChoice();
+        const [scope = "", ...facts] = this.facts;
+        const said = (tone: WheelMessage["tone"], texts: readonly string[]) =>
+            texts.map((text): WheelMessage => ({ text, tone }));
+        return {
+            tabs: this.sections.map((candidate) => ({
+                label: candidate.label,
+                active: candidate === section,
+                failed: candidate.unavailable !== undefined,
+            })),
+            // Only an editor that draws itself leaves no place for the name of its setting.
+            path: [
+                ...this.menus.map((menu) => menu.field.label),
+                ...(customEditor && field ? [field.label] : []),
+            ],
+            scope: scope.charAt(0).toUpperCase() + scope.slice(1),
+            facts,
+            nameWidth: Math.max(0, ...this.rows.map(({ name }) => visibleWidth(name))),
+            body: this.wheelBody,
+            messages: [
+                ...said("error", [choiceEditor?.failure ?? "", ...this.errors].filter(Boolean)),
+                ...said("warning", this.warnings),
+            ],
+            about: choice?.description
+                ? { title: choice.label, text: choice.description }
+                : { text: field?.description },
+            ...(preview && { preview: (room: number) => this.renderPreview(preview, room) }),
+            hints: (room) => this.renderHints(room),
+        };
+    }
+
+    private get wheelBody(): WheelBody {
+        const { choiceEditor, customEditor, input, notice, rows } = this;
+        if (notice) return { kind: "notice", lines: notice };
+        if (customEditor) return { kind: "page", render: (room) => this.renderCustomEditor(room) };
+        if (choiceEditor) return { kind: "rows", ...choiceEditor.turning };
+        const id = (this.editing ?? this.field)?.id;
+        return {
+            kind: "rows",
+            rows,
+            selected: Math.max(
+                0,
+                rows.findIndex((row) => row.id === id),
+            ),
+            ...(input && { input: (room: number) => input.render(room).join("") }),
+        };
+    }
+
+    // ---- The plain look ----
+
+    private renderPlain(width: number): string[] {
+        const { theme } = this;
+        const rule = theme.fg("borderMuted", "─".repeat(width));
         const tabs = this.sections
             .map((section, index) =>
                 index === this.activeSection
-                    ? this.theme.bold(this.theme.fg("text", section.label))
-                    : this.theme.fg(
+                    ? theme.bold(theme.fg("text", section.label))
+                    : theme.fg(
                           section.unavailable === undefined ? "muted" : "error",
                           section.label,
                       ),
             )
-            .join(this.theme.fg("dim", " / "));
+            .join(theme.fg("dim", " / "));
         const field = this.editing ?? this.field;
-        const inspection = field && !field.menu ? field.inspect() : undefined;
-        // Side-by-side preview needs room; below this width it is stacked under the list.
-        const split = width >= 88 && !this.input && !!field?.preview;
-        const bodyWidth = split ? Math.floor((width - 3) / 2) : width;
-        let body = [
-            ...(this.input
-                ? this.input.render(bodyWidth)
-                : this.customEditor
-                  ? this.renderCustomEditor(bodyWidth)
-                  : (this.choiceEditor?.renderBody(bodyWidth) ??
-                    this.list?.render(bodyWidth) ??
-                    [])),
-        ];
-        if (!this.sections.length)
-            body = [this.theme.fg("muted", "No extensions have registered settings.")];
-        else if (this.section?.unavailable !== undefined)
-            body = [
-                this.theme.fg("error", "Settings could not be loaded:"),
-                ...wrapTextWithAnsi(this.theme.fg("error", this.section.unavailable), bodyWidth),
-                "",
-                this.theme.fg("muted", "Fix the problem, then press Ctrl+S to retry."),
-            ];
-        else if (this.menus.length && !this.fields.length)
-            body = [
-                this.theme.fg(
-                    "muted",
-                    this.menus.at(-1)!.menu.emptyMessage ?? "This menu is empty.",
-                ),
-            ];
-        else if (!this.section?.fields.length)
-            body = [this.theme.fg("muted", "No settings are available in this section yet.")];
-        else if (!this.visibleFields)
-            body = [this.theme.fg("muted", "No settings in this section apply right now.")];
+        const split = this.isSplit(width);
+        const bodyWidth = split ? Math.floor((width - SPLIT_GAP) / 2) : width;
+        let body = this.plainBody(bodyWidth);
         const description = field?.description
-            ? wrapTextWithAnsi(this.theme.fg("muted", field.description), bodyWidth).slice(0, 3)
+            ? wrapTextWithAnsi(theme.fg("muted", field.description), bodyWidth).slice(
+                  0,
+                  DESCRIPTION_ROWS,
+              )
             : [];
         // Reserve a description row so ordinary selection changes keep the frame stationary.
         body.push("", ...(description.length ? description : [""]));
-        if (this.projectDisabled) body.push(this.theme.fg("warning", PROJECT_UNTRUSTED));
-        if (this.scope === "global" && inspection?.source === "project") {
-            body.push(
-                this.theme.fg(
-                    "warning",
-                    "Project overrides global; preview shows global settings.",
-                ),
-            );
-        }
+        body.push(...this.warnings.map((text) => theme.fg("warning", text)));
         if (this.preview) {
-            const leftWidth = bodyWidth;
-            const rightWidth = split ? width - leftWidth - 3 : width;
-            let lines: string[];
-            try {
-                lines = this.preview.render(rightWidth).flatMap((line) => line.split(/\r?\n/));
-            } catch (error) {
-                lines = [
-                    this.theme.fg(
-                        "error",
-                        `Preview failed: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                ];
-            }
+            const room = split ? width - bodyWidth - SPLIT_GAP : width;
             const preview = [
-                this.theme.fg(
-                    "muted",
-                    this.input || this.choiceEditor ? "PREVIEW · UNSAVED" : "PREVIEW",
-                ),
+                theme.fg("muted", this.previewTitle),
                 "",
-                ...lines.slice(0, 8),
+                ...this.renderPreview(this.preview, room),
             ];
-            if (split) {
-                body = body.map((line) => truncateToWidth(line, leftWidth));
-                body = Array.from({ length: Math.max(body.length, preview.length) }, (_, index) => {
-                    const left = body[index] ?? "";
-                    return (
-                        left +
-                        " ".repeat(Math.max(0, leftWidth - visibleWidth(left))) +
-                        this.theme.fg("borderMuted", " │ ") +
-                        (preview[index] ?? "")
-                    );
-                });
-            } else body.push("", rule, ...preview);
+            if (split) body = this.beside(body, preview, bodyWidth, theme.fg("borderMuted", " │ "));
+            else body.push("", rule, ...preview);
         }
-        const errors = [this.error, this.menuError, ...this.visibilityErrors].filter(Boolean);
-        if (errors.length) body.push("", ...errors.map((text) => this.theme.fg("error", text)));
+        const { errors } = this;
+        if (errors.length) body.push("", ...errors.map((text) => theme.fg("error", text)));
         return [
             rule,
             this.renderHeader(),
@@ -805,7 +940,20 @@ class SettingsPanel implements Component, Focusable {
             rule,
             this.renderHints(width),
             rule,
-        ].map((line) => truncateToWidth(line, width));
+        ];
+    }
+
+    private plainBody(width: number): string[] {
+        const { notice } = this;
+        if (notice)
+            return notice.flatMap(({ text, tone }) =>
+                tone === "error"
+                    ? wrapTextWithAnsi(this.theme.fg(tone, text), width)
+                    : [text && this.theme.fg(tone, text)],
+            );
+        if (this.input) return renderPrompt(this.input, width);
+        if (this.customEditor) return [...this.renderCustomEditor(width)];
+        return this.choiceEditor?.renderBody(width) ?? this.list?.render(width) ?? [];
     }
 
     // Scope and progress are metadata, so only the title carries emphasis.
@@ -814,10 +962,9 @@ class SettingsPanel implements Component, Focusable {
         const title = this.editing
             ? this.editing.label
             : ["Lune settings", ...this.menus.map(({ field }) => field.label)].join(" › ");
-        const meta = [this.scope, ...(this.busy ? ["Saving / loading…"] : [])];
         return [
             this.theme.bold(this.theme.fg("text", title)),
-            ...meta.map((text) => this.theme.fg("muted", text)),
+            ...this.facts.map((text) => this.theme.fg("muted", text)),
         ].join(this.theme.fg("dim", " · "));
     }
 

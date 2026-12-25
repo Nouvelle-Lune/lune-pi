@@ -156,6 +156,13 @@ All notable changes are documented here using
   and message timestamps in place. The theme also skips Markdown transformations until the
   response finishes.
 
+- **Theme settings in groups.** Style, Diff and UI are now headings in `/lune-core-settings`
+  instead of a prefix on every label. In the `narrative` tool display the panel turns like a wheel,
+  with Core 0.3.0.
+- **Pick a palette from a list.** Enter on **Color palette** now opens the list of palettes, with a
+  preview of the highlighted one, instead of switching to the next one right away. Enter in the list
+  saves, and Escape keeps the palette you have.
+
 ### Removed
 
 - **Compact tool display.** **Style · Tool display** no longer offers `compact`, since `narrative`
