@@ -164,6 +164,8 @@ All notable changes are documented here using
 
 ### Fixed
 
+- **Diffs keep emoji and rare characters whole.** An edit that replaced one emoji by a similar one,
+  such as 😀 by 😁, showed `��`.
 - **Long pasted commands no longer crash Pi.** Pasting a text of more than about 255 characters that starts with `/` or `~/`, such as a long slash command, made Pi exit. The paste is now ordinary text.
 - **`/context` counts lune-memory recall as Memory.** The `lune-memory-context` prompt section
   was counted and shown under System prompt. It now appears under Memory, after the project

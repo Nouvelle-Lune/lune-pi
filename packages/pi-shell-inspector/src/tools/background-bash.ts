@@ -61,23 +61,27 @@ export function startBackgroundShell(input: {
         controller: controller,
     });
 
+    // One decoder for the whole process, because a chunk can end in the middle of a character.
+    const decoder = new TextDecoder();
+    const append = (text: string) => {
+        // prevent appending output after the shutdown kills the job
+        if (text && manager.getJob(toolCallId)?.status === "running") {
+            // Retention (bounded tail plus the full-output file) is enforced by appendOutput.
+            manager.appendOutput(toolCallId, text);
+        }
+    };
+
     settleWhenFinished(
         manager,
         toolCallId,
         controller,
-        backgroundOps.exec(command, ctx.cwd, {
-            signal: controller.signal,
-            timeout,
-
-            onData(data) {
-                // prevent appending output after the shutdown kills the job
-                if (manager.getJob(toolCallId)?.status !== "running") {
-                    return;
-                }
-                // Retention (bounded tail plus the full-output file) is enforced by appendOutput.
-                manager.appendOutput(toolCallId, data.toString("utf8"));
-            },
-        }),
+        backgroundOps
+            .exec(command, ctx.cwd, {
+                signal: controller.signal,
+                timeout,
+                onData: (data) => append(decoder.decode(data, { stream: true })),
+            })
+            .finally(() => append(decoder.decode())),
     );
 
     return {

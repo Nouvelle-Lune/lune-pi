@@ -303,40 +303,17 @@ describe("dock status source", () => {
         assert.deepEqual(collect().context, { tokens: null, percent: null, window: 64_000 });
     });
 
-    it("reads the auto-compaction setting once per context instead of once per frame", () => {
+    it("shows a changed auto-compaction setting in the next frame of the same context", () => {
         const { ctx, compaction } = createSource();
         const footerData = new FakeFooterData();
         const source = new DockStatusSource(compaction.read);
-        compaction.enabled = true;
 
-        const frames = [
-            source.collect(ctx, footerData),
-            source.collect(ctx, footerData),
-            source.collect(ctx, footerData),
-        ];
-        compaction.enabled = false;
-        frames.push(source.collect(ctx, footerData));
+        const frames = [true, false, true].map((enabled) => {
+            compaction.enabled = enabled;
+            return source.collect(ctx, footerData).autoCompact;
+        });
 
-        assert.deepEqual(
-            frames.map((status) => status.autoCompact),
-            [true, true, true, true],
-        );
-        assert.deepEqual(compaction.calls, [ctx]);
-    });
-
-    it("re-reads the auto-compaction setting for a new context", () => {
-        const first = createSource();
-        const second = createSource();
-        const compaction = createCompactionReader(false);
-        const source = new DockStatusSource(compaction.read);
-        const footerData = new FakeFooterData();
-        assert.equal(source.collect(first.ctx, footerData).autoCompact, false);
-
-        compaction.enabled = true;
-        const actual = source.collect(second.ctx, footerData).autoCompact;
-
-        assert.equal(actual, true);
-        assert.deepEqual(compaction.calls, [first.ctx, second.ctx]);
+        assert.deepEqual(frames, [true, false, true]);
     });
 });
 

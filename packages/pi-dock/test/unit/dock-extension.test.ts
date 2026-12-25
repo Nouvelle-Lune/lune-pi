@@ -79,7 +79,10 @@ async function loadExtension(t: TestContext, options: StartOptions = {}) {
     Object.assign(ctx, { mode: options.mode ?? "tui" });
     const handlers = new Map<string, Set<Handler>>();
     const commands = new Map<string, CommandHandler>();
+    // Pi's merged settings, which the extension reads and a test edits in place.
+    const piSettings: { compaction?: { enabled?: boolean } } = {};
     const pi = {
+        getSettings: () => structuredClone(piSettings),
         on(name: string, handler: Handler) {
             const group = handlers.get(name) ?? new Set();
             group.add(handler);
@@ -113,6 +116,7 @@ async function loadExtension(t: TestContext, options: StartOptions = {}) {
         ui,
         ctx,
         session,
+        piSettings,
         handlers,
         commands,
         emit,
@@ -392,6 +396,26 @@ describe("dock extension live settings", () => {
         await f.field("showModel").set(false, "global");
 
         assert.strictEqual(f.ui.footer, foreign);
+    });
+});
+
+describe("dock extension auto-compaction", () => {
+    it("labels the context with Pi's current setting, or its default when unset", async (t) => {
+        const f = await loadExtension(t);
+        await f.start();
+        const labelled = () => f.render(140).join("\n").includes("(auto)");
+
+        const unset = labelled();
+        f.piSettings.compaction = { enabled: false };
+        const off = labelled();
+        f.piSettings.compaction = { enabled: true };
+        const on = labelled();
+        f.piSettings.compaction = {};
+        const sectionWithoutSwitch = labelled();
+
+        const actual = { unset, off, on, sectionWithoutSwitch };
+        const expected = { unset: true, off: false, on: true, sectionWithoutSwitch: true };
+        assert.deepEqual(actual, expected);
     });
 });
 

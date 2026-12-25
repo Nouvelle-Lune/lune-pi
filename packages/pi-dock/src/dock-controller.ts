@@ -13,7 +13,7 @@ import {
     type TuiMainScreen,
     type TuiAltScreen,
 } from "@earendil-works/pi-tui";
-import { getDockRegistry, type DockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
+import type { DockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
 import { DOCK_TICK_MS, type LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
 import {
     DockFooter,
@@ -145,10 +145,7 @@ export class DockController {
     private requestModel: ExtensionContext["model"];
     private billing?: { provider: string; id: string; label: "(sub)" | "(payg)" };
 
-    constructor(
-        registry: DockRegistry = getDockRegistry(),
-        statusSource: DockStatusSource = new DockStatusSource(),
-    ) {
+    constructor(registry: DockRegistry, statusSource: DockStatusSource) {
         this.registry = registry;
         this.statusSource = statusSource;
     }

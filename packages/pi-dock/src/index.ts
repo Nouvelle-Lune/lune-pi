@@ -1,16 +1,23 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+    DEFAULT_COMPACTION_SETTINGS,
+    type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import {
     bindSettings,
     registerSettingsPanel,
     scopedExtension,
 } from "@lune_99/pi-lune-extensions-core";
+import { getDockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
 import { openSettingsPanel } from "@lune_99/pi-lune-extensions-core/panel/tui";
 import { DockController } from "./dock-controller.ts";
 import { dockPanel } from "./dock-panel.ts";
 import { dockSettings } from "./dock-settings.ts";
+import { DockStatusSource } from "./dock-status.ts";
 
 export default scopedExtension((pi, resources) => {
-    const dock = new DockController();
+    const autoCompact = () =>
+        pi.getSettings().compaction?.enabled ?? DEFAULT_COMPACTION_SETTINGS.enabled;
+    const dock = new DockController(getDockRegistry(), new DockStatusSource(autoCompact));
     const settings = resources.use(bindSettings(pi, dockSettings));
     resources.use(registerSettingsPanel(dockPanel, settings));
     // Dock teardown runs before the borrowed settings' own shutdown.

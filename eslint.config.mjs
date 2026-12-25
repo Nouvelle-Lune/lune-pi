@@ -4,7 +4,15 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-    globalIgnores(["**/dist/**", "**/coverage/**", "**/.scratch/**", "**/.pi/**", "**/.docs/**"]),
+    globalIgnores([
+        "**/dist/**",
+        "**/coverage/**",
+        "**/.scratch/**",
+        "**/.pi/**",
+        "**/.docs/**",
+        // Agents keep whole checkouts of other branches here.
+        "**/.claude/**",
+    ]),
     {
         files: ["**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts}"],
         extends: [js.configs.recommended],

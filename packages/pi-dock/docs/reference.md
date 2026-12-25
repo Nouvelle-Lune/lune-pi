@@ -71,8 +71,8 @@ reads, tokens, cost, hit rate and `(auto)` in that order, and always keeps conte
 directory is fitted against the full reservation, so it does not move as numbers arrive. The
 session name goes before the project folder, and the branch goes last. Below 40 columns the model
 is hidden so the cells keep the whole row.
-Provider shows only when more than one is available, and `(auto)` reflects the compaction setting
-read when the session starts. Both are dim; blue is kept for the focus pointer and the speed while
+Provider shows only when more than one is available, and `(auto)` while Pi's auto-compaction is on.
+Both are dim; blue is kept for the focus pointer and the speed while
 a response generates. The branch is body text beside the muted directory.
 
 Every cell composes exactly one physical row. Plugins own their complete text, markers and theme

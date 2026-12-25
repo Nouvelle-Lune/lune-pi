@@ -42,6 +42,11 @@
 - **Faster redraws in long sessions.** The dock reuses usage totals and context estimates
   while the session, branch, entry count and selected model stay the same.
 
+### Fixed
+
+- **`(auto)` follows the setting.** The dock looked only once per session whether auto-compaction is on,
+  so the mark stayed wrong after a change in `/settings`.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

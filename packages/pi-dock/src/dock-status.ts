@@ -1,10 +1,8 @@
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import {
-    getAgentDir,
     getLastAssistantUsage,
     SessionManager,
-    SettingsManager,
     type ExtensionContext,
     type MessageEndEvent,
     type MessageStartEvent,
@@ -195,12 +193,6 @@ function summarizeUsage(entries: SessionEntry[]): DockUsage {
     return usage;
 }
 
-function readAutoCompact(ctx: ExtensionContext): boolean {
-    return SettingsManager.create(ctx.cwd, getAgentDir(), {
-        projectTrusted: ctx.isProjectTrusted(),
-    }).getCompactionEnabled();
-}
-
 /** Reads the statistics Pi publishes to extensions; the dock replaces Pi's footer, so it must show them. */
 export class DockStatusSource {
     private stats?: {
@@ -211,8 +203,7 @@ export class DockStatusSource {
         usage: DockUsage;
         contextUsage: ReturnType<ExtensionContext["getContextUsage"]>;
     };
-    private autoCompact: { ctx: ExtensionContext; value: boolean } | undefined;
-    private readonly readAutoCompact: (ctx: ExtensionContext) => boolean;
+    private readonly readAutoCompact: () => boolean;
     private readonly now: () => number;
     private response:
         | {
@@ -295,12 +286,12 @@ export class DockStatusSource {
             : { tokensPerSecond: undefined, generating: false };
     }
 
-    /** `now` must share the clock of Pi's request timestamps, which is `Date.now`. */
-    constructor(
-        readCompaction: (ctx: ExtensionContext) => boolean = readAutoCompact,
-        now: () => number = Date.now,
-    ) {
-        this.readAutoCompact = readCompaction;
+    /**
+     * `readAutoCompact` runs on every frame, because Pi has no event for a changed setting. `now`
+     * must share the clock of Pi's request timestamps, which is `Date.now`.
+     */
+    constructor(readAutoCompact: () => boolean, now: () => number = Date.now) {
+        this.readAutoCompact = readAutoCompact;
         this.now = now;
     }
 
@@ -334,7 +325,7 @@ export class DockStatusSource {
                 percent: contextUsage?.percent ?? null,
                 window: contextUsage?.contextWindow ?? model?.contextWindow ?? 0,
             },
-            autoCompact: this.collectAutoCompact(ctx),
+            autoCompact: this.readAutoCompact(),
             extensionStatuses: statuses,
         };
     }
@@ -369,14 +360,6 @@ export class DockStatusSource {
             contextUsage: ctx.getContextUsage(),
         };
         return this.stats;
-    }
-
-    /** Settings files are read once per session context, not per frame. */
-    private collectAutoCompact(ctx: ExtensionContext): boolean {
-        if (this.autoCompact?.ctx !== ctx) {
-            this.autoCompact = { ctx, value: this.readAutoCompact(ctx) };
-        }
-        return this.autoCompact.value;
     }
 }
 
@@ -483,9 +466,9 @@ function counterSlot(keep: number, label: string, count: (usage: DockUsage) => n
 }
 
 /**
- * Which slots exist depends on the session, never on the numbers: auto-compaction is a setting
- * read once per session, so (auto) only claims its columns when it will be shown. Whether a slot
- * is drawn is a separate question, answered by `hasData`.
+ * Which slots exist depends on the settings, never on the numbers: (auto) claims its columns only
+ * while auto-compaction is on. Whether a slot is drawn is a separate question, answered by
+ * `hasData`.
  *
  * Slots run from the one most likely to stay empty to the ones always drawn, so blank slots gather
  * on the left, where they read as part of the gap after the directory, not as a hole between numbers.

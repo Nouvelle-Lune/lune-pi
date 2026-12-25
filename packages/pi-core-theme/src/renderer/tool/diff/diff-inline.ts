@@ -17,34 +17,31 @@ export interface SplitDiffRow {
     hunkIndex: number | null;
 }
 const MAX_INLINE_DIFF_LINE_LENGTH = 700;
-function tokenizeInlineDiff(input: string): Array<{
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+interface InlineToken {
     value: string;
     start: number;
     end: number;
-}> {
-    if (!input) {
-        return [];
-    }
-    const tokens: Array<{
-        value: string;
-        start: number;
-        end: number;
-    }> = [];
-    const pattern = /(\s+|[A-Za-z0-9_]+|[^A-Za-z0-9_\s])/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(input)) !== null) {
-        const value = match[0] ?? "";
-        if (!value) {
-            continue;
+}
+
+/**
+ * Blanks and words as runs, and every other character on its own. Characters are graphemes: one
+ * emoji can be several code points, and a color code between them would break it.
+ */
+function tokenizeInlineDiff(input: string): InlineToken[] {
+    const tokens: InlineToken[] = [];
+    let previousRun: "blank" | "word" | undefined;
+    for (const { segment, index } of segmenter.segment(input)) {
+        const run = /^\s/.test(segment) ? "blank" : /^\w+$/.test(segment) ? "word" : undefined;
+        const last = tokens.at(-1);
+        if (last && run && run === previousRun) {
+            last.value += segment;
+            last.end += segment.length;
+        } else {
+            tokens.push({ value: segment, start: index, end: index + segment.length });
         }
-        tokens.push({
-            value,
-            start: match.index,
-            end: match.index + value.length,
-        });
-    }
-    if (tokens.length === 0 && input.length > 0) {
-        tokens.push({ value: input, start: 0, end: input.length });
+        previousRun = run;
     }
     return tokens;
 }
@@ -70,11 +67,7 @@ export function mergeSpans(spans: DiffSpan[]): DiffSpan[] {
 }
 function tokensToDiffSpans(
     text: string,
-    tokens: Array<{
-        value: string;
-        start: number;
-        end: number;
-    }>,
+    tokens: InlineToken[],
     changedIndexes: Set<number>,
 ): DiffSpan[] {
     if (tokens.length === 0 || changedIndexes.size === 0) {
