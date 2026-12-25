@@ -16,8 +16,7 @@
     "scripts": {
         "typecheck": "tsc --noEmit",
         "test": "node --experimental-strip-types --test 'test/**/*.test.ts'",
-        "prepublishOnly": "npm run typecheck && npm test",
-        "docs:images": "node --experimental-strip-types tools/make-doc-images.mjs"
+        "prepublishOnly": "npm run typecheck && npm test"
     },
     "engines": {
         "node": ">=22.19.0"

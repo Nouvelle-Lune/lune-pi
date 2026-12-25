@@ -32,8 +32,7 @@
     "scripts": {
         "dev": "pi --no-extensions --extension ../pi-lune-extensions-core/extension.ts --extension ./extension.ts",
         "test": "node --experimental-strip-types --test 'test/**/*.test.ts'",
-        "typecheck": "tsc --noEmit",
-        "docs:images": "node --experimental-strip-types tools/make-doc-images.mjs"
+        "typecheck": "tsc --noEmit"
     },
     "keywords": [
         "pi-package",

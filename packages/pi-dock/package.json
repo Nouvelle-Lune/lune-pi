@@ -22,8 +22,7 @@
     "scripts": {
         "typecheck": "tsc --noEmit",
         "test": "node --experimental-strip-types --test 'test/**/*.test.ts'",
-        "tui:demo": "node --experimental-strip-types test/tui/launch.ts",
-        "docs:images": "node --experimental-strip-types tools/make-doc-images.mjs"
+        "tui:demo": "node --experimental-strip-types test/tui/launch.ts"
     },
     "dependencies": {
         "@lune_99/pi-lune-extensions-core": "^0.3.0"

@@ -34,6 +34,7 @@
 
 ### Removed
 
+- **Package `docs:images` generators.** Remove the obsolete `docs:images` scripts and `tools/` renderers from Core Theme, Dock, Ask Question, Compaction and Recap. README pictures now come from recorded Pi sessions, and the old SVG commands would overwrite them with drawings.
 - **Review workflow.** Remove `review-workflow/` with its scripts, documents and review records. Nothing has used it since the agent guide stopped asking for a review ledger, and Git history keeps it.
 - **Local formatter scripts.** Remove `.scripts/format-ts.sh` from Core and Core Theme and the rule in the agent guide that asked for it. The scripts needed files that exist on one machine only, and `npm run format` does the same.
 - **CI workflow inside Core.** GitHub runs only the workflows of the repository root, so this one had no effect.

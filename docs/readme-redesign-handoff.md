@@ -146,7 +146,7 @@ node .pi/skills/capture-readme-previews/scripts/capture-readme-previews.mjs \
   --suite repository --output .scratch/readme-redesign-repository
 ```
 
-Package-level `docs:images` commands generate SVG/PNG documentation assets with `rsvg-convert`. Treat these as a separate workflow from native screenshots and inspect their output before replacing current images.
+Package README pictures come from recorded Pi sessions like the ones above; the old SVG/PNG `docs:images` generators are removed.
 
 If new captures are needed, record actual supported behavior. Crop, resize, and annotate carefully while keeping the displayed state truthful. Keep new reusable assets in a tracked location and document how they were produced.
 

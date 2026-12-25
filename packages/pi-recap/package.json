@@ -28,8 +28,7 @@
         "test": "node --experimental-strip-types --test 'test/**/*.test.ts'",
         "tui:demo": "node --experimental-strip-types test/tui/launch.ts",
         "tui:smoke": "python3 test/tui/recap-smoke.py",
-        "prepack": "npm run build",
-        "docs:images": "node --experimental-strip-types tools/make-doc-images.mjs"
+        "prepack": "npm run build"
     },
     "engines": {
         "node": ">=22.19.0"
