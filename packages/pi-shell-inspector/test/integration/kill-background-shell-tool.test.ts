@@ -243,7 +243,7 @@ describe("pi-shell-inspector kill_background_shell invocation", () => {
             );
 
             // The window outlasts both the fixture's own one-second deadline (a surviving process
-            // would have written by then) and the notifier's batching delay, and the runner's abort
+            // would have written by then) and the delivery delay, and the runner's abort
             // rejection has been delivered either way.
             await waitPastNotificationWindow();
 

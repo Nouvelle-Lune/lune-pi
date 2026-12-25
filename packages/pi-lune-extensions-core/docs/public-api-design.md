@@ -5,8 +5,8 @@ extension framework.
 
 ## Boundaries and entries
 
-Core contains four reusable domains: Settings, optional Panel, Dock and ResourceScope,
-plus a `/testing` helper for consumers' tests.
+Core contains five reusable domains: Settings, optional Panel, Dock, Delivery and
+ResourceScope, plus a `/testing` helper for consumers' tests.
 Settings has no UI metadata or direct Panel/TUI dependency. Panel borrows Settings views.
 Resources knows neither Pi nor any subsystem. Business state and model requests belong
 to independent plugins.
@@ -40,6 +40,7 @@ internal observer, without another lifecycle owner or public subscription API.
 | Shared namespaces and file queues                      | Core Host                       | Last reference/queue settlement          |
 | Panel section and binding subscription                 | SettingsPanelRegistration       | Dispose/binding retirement               |
 | Editor, choices, preview and interaction subscriptions | Open Panel interaction          | Close/section removal/view retirement    |
+| Delivery listeners and start timer                     | Plugin that created it          | Its `session_shutdown`                   |
 | Business timers, requests and local objects            | Plugin                          | Its native lifecycle and business policy |
 
 `scopedExtension((pi, resources) => ...)` is the preferred wrapper: it creates the

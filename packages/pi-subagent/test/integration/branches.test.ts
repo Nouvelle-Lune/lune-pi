@@ -102,20 +102,20 @@ test("the turn-end notification of a run on another branch waits until its branc
     gate.open();
     await waitForTurns(manager, run, 1);
 
-    assert.equal(manager.hasDeferred(run), true);
+    assert.equal(manager.reportPending(run), true);
     assert.equal(fx.pi.sent.length, 0);
 
     // Still on the other branch: navigation events change nothing.
-    manager.afterTree();
-    assert.equal(manager.hasDeferred(run), true);
+    manager.afterTree(base);
+    assert.equal(manager.reportPending(run), true);
 
     fx.parent.branch(run.spawnEntryId);
-    manager.afterTree();
+    manager.afterTree(base);
 
     const sent = await fx.pi.waitForMessages(1);
 
-    assert.equal(manager.hasDeferred(run), false);
-    assert.deepEqual(sent[0]!.options, { triggerTurn: true, deliverAs: "steer" });
+    assert.equal(manager.reportPending(run), false);
+    assert.deepEqual(sent[0]!.options, { triggerTurn: true });
     assert.match(String(sent[0]!.message.content), new RegExp(run.id));
 });
 
@@ -135,7 +135,7 @@ test("copyReport sends a copied notification of another branch's run without tri
     const copy = fx.pi.sent[1]!;
 
     assert.equal(fx.pi.sent.length, 2);
-    assert.equal(copy.options?.triggerTurn, undefined);
+    assert.deepEqual(copy.options, { triggerTurn: false });
     assert.match(String(copy.message.content), /copied the last turn/);
     assert.match(String(copy.message.content), /the findings/);
     assert.deepEqual(

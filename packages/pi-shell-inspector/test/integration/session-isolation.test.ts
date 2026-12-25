@@ -191,7 +191,7 @@ describe("pi-shell-inspector loads in one process", () => {
             "the main session's notification",
             () => main.host.sendMessageCalls.length === 1,
         );
-        // Let the run's notifier flush as well, had it been subscribed to the job.
+        // Let a delivery of the run go out as well, had it been subscribed to the job.
         await new Promise((resolve) => setTimeout(resolve, 300));
 
         const notification = main.host.sendMessageCalls[0]!;

@@ -29,6 +29,10 @@
 
 ### Fixed
 
+- **Results reach the agent after an interruption.** When a background shell ended while the agent worked, its result was lost if you then pressed Esc or edited queued messages. It now goes to the agent at the end of the current turn. After Esc it appears in the transcript without starting the agent, which reads it with your next message.
+
+- **A result cannot take the place of what you type.** A result that started a run while Pi was still preparing your message made Pi reject that message, and its text was gone. The result now waits.
+
 - **Characters split between two pieces of output.** Chinese, Japanese and Korean text and emoji could show as `�` in the output of a background shell, in the saved file and in what the agent reads. The output is now decoded as one stream.
 
 - **`/tree` keeps the shells of the branch it moves to.** Each background shell now records the assistant message that started it. After `/tree`, the shells that started on the new branch keep running and stay listed, and only the others are stopped. Nothing stops before the move is done, so cancelling the summary no longer kills every shell. Completion notices wait until the move ends and are dropped for stopped shells, so a shell that ends during the summary cannot start a turn on the branch being left.

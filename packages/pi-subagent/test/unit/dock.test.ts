@@ -336,8 +336,8 @@ test("a running run on another branch shows with the running marker and counts, 
     assert.equal(text("base"), "◐ Agents");
     assert.equal(text("detail"), "◐ Agents · 1 running · 1 on another branch");
 
-    // The idle run without a deferred turn adds nothing.
-    assert.equal(manager.hasDeferred(manager.otherBranchRuns()[1]!), false);
+    // The idle run without a waiting report adds nothing.
+    assert.equal(manager.reportPending(manager.otherBranchRuns()[1]!), false);
 });
 
 // A failed, a running and a done run: the full line has every rank-driven part below.
@@ -783,4 +783,24 @@ test("the item is idle without runs, running while one runs and neither otherwis
     dock.refresh();
 
     assert.equal(snapshot().state, "running");
+});
+
+test("a run of another branch leaves the Dock once its waiting report was delivered", (t) => {
+    const { dock, manager, text, sessionManager } = fixture(t, { a: {} }, { now: FIRST_PHASE });
+    const own = sessionManager.getLeafId()!;
+
+    sessionManager.resetLeaf();
+    manager.onTurnEnd(manager.otherBranchRuns()[0]!, turn());
+    t.mock.timers.tick(10_000);
+    dock.refresh();
+
+    assert.match(text("detail"), / · 1 on another branch$/);
+
+    sessionManager.branch(own);
+    manager.afterTree(null);
+    t.mock.timers.tick(10_000);
+    sessionManager.resetLeaf();
+    dock.refresh();
+
+    assert.equal(text("detail"), "○ Agents");
 });

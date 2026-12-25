@@ -37,6 +37,15 @@
   body-text option and answer labels (reserving `accent` for the `›` cursor), and body-text/muted
   ranked footer key hints.
 
+### Fixed
+
+- **Your answer reaches the agent after an interruption.** An answer that you gave while the agent
+  worked was lost when you then pressed Esc or edited queued messages. It now goes to the agent at the
+  end of its current turn. After Esc it appears in the transcript without starting the agent, which
+  reads it with your next message.
+- **An answer cannot take the place of what you type.** An answer that started a run while Pi was still
+  preparing your message made Pi reject that message, and its text was gone. The answer now waits.
+
 ## [0.2.0] - 2026-11-28
 
 > The scoped `@lune_99/pi-ask-question@0.1.0` release on 2026-10-16 already shipped the Lune Dock integration, Dock protocol, Draft 3 snapshot and simplified Dock entries below. The `0.1.0` section after this one describes the earlier unscoped `pi-ask-question@0.1.0` release.

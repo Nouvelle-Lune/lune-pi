@@ -9,6 +9,8 @@ Shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions
 - **Settings Panel** — an optional terminal screen (`/lune-core-settings`) where users edit
   those options.
 - **Dock** — a one-line status area that several extensions can share.
+- **Message delivery** — tells the agent what happened outside its run, such as the end of a
+  background job, exactly once and also after an interruption.
 - **Resource cleanup** — `scopedExtension` and `ResourceScope` undo whatever your extension
   set up when Pi shuts the session down.
 
@@ -314,9 +316,8 @@ The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
 `defineSettingsPanel`, `registerSettingsPanel`, `ResourceScope`, `scopedExtension` and
 `createDockContribution`, plus their central types. Importing the root or `/panel` does not
 load terminal renderers or the Pi SDK. TypeBox is the required runtime peer; Pi packages are
-optional peers needed by the capabilities you use (supported ranges: pi-ai `^1.0.4`,
-pi-coding-agent `^1.0.4`, pi-tui `^1.0.0`, typebox `^1.3.27`). The default file backend loads
-Pi's path API when settings are first acquired.
+optional peers needed by the capabilities you use. Core supports Pi **1.11.0 or newer**. The
+default file backend loads Pi's path API when settings are first acquired.
 
 | Entry        | Purpose                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------- |
@@ -324,6 +325,7 @@ Pi's path API when settings are first acquired.
 | `/panel`     | Panel definitions, registrations, choice/preview types and `modelChoices`               |
 | `/panel/tui` | `openSettingsPanel` and its terminal renderer                                           |
 | `/dock`      | `createDockContribution`, Dock snapshot types and `LUNE_DOCK_PROTOCOL_VERSION`          |
+| `/delivery`  | `MessageDelivery` for messages to the agent, and `StartGate` for starting runs          |
 | `/resources` | `ResourceScope`, `scopedExtension` and the disposable contract                          |
 | `/testing`   | `createSettingsSandbox` for tests; never import it from production code                 |
 
@@ -333,6 +335,7 @@ Guides:
 - [Settings and persistence](docs/settings.md)
 - [Panels, choices and previews](docs/panel.md)
 - [Dock contributions and hosts](docs/dock.md)
+- [Message delivery](docs/delivery.md)
 - [Custom backend and explicit acquisition](docs/custom-backend.md)
 - [Host compatibility, ownership and migration](docs/public-api-design.md)
 - [Changelog](CHANGELOG.md)
@@ -363,6 +366,7 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/settings/`                             | Definitions, session binding, leased views, per-namespace file storage and migrations    |
 | `src/panel/`                                | Panel declarations, binding projection, choices and terminal rendering                   |
 | `src/dock/`                                 | Dock contributions, UI-scoped registry and protocol checks                               |
+| `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |

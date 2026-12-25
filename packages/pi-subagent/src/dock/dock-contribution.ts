@@ -123,7 +123,7 @@ export class SubagentDockContribution {
             here: here.filter((run) => !archive.has(run.id)),
             elsewhere: elsewhere.filter(
                 (run) =>
-                    !archive.has(run.id) && (run.state === "running" || manager.hasDeferred(run)),
+                    !archive.has(run.id) && (run.state === "running" || manager.reportPending(run)),
             ),
         };
     }

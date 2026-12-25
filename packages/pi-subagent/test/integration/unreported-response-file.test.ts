@@ -16,7 +16,7 @@ import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
-import type { RunNotificationDetails } from "../../src/notify/notifier.ts";
+import type { RunNotificationDetails } from "../../src/notify/run-notification.ts";
 import type { RunManager } from "../../src/run/run-manager.ts";
 import { createSubagentTools } from "../../src/tools/subagent-tools.ts";
 import { createFixture, reportResponse, textResponse, waitForTurns } from "../harness/fixture.ts";

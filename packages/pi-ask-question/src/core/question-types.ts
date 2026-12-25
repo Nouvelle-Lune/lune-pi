@@ -84,7 +84,7 @@ export interface AskQuestionStateSnapshot {
     /**
      * Settled requests whose answer message is not confirmed in the session yet.
      *
-     * `pi.sendMessage()` only attempts delivery, so these stay durable until the active
+     * An answer can wait for the agent when Pi closes, so these stay durable until the active
      * branch really contains their message; a request is never moved back to `requests`.
      */
     outbox: AskQuestionRequest[];

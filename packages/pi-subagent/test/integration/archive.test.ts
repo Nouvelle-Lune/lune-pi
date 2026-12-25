@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { RUN_NOTIFICATION_TYPE } from "../../src/notify/notifier.ts";
 import { ARCHIVE_ENTRY_TYPE } from "../../src/run/types.ts";
 import {
     createFixture,
@@ -17,13 +16,6 @@ const archiveData = (fx: Fixture) =>
         .flatMap((entry) =>
             entry.type === "custom" && entry.customType === ARCHIVE_ENTRY_TYPE ? [entry.data] : [],
         );
-
-/** The parent session holds the notice of the run's last ended turn, as after its delivery. */
-function deliver(fx: Fixture, runId: string, endedAt: string): void {
-    fx.parent.appendCustomMessageEntry(RUN_NOTIFICATION_TYPE, "notice", true, {
-        runs: [{ runId, endedAt }],
-    });
-}
 
 for (const from of ["main-agent", "user"] as const) {
     test(`a message from the ${from} restores an archived run and starts its new turn`, async (t) => {
@@ -66,7 +58,7 @@ test("a message to a run that is not archived writes no archive entry", async (t
     assert.deepEqual(archiveData(fx), []);
 });
 
-test("reportPending is true while the ended turn's notice is queued or sent, and false once the session holds it", async (t) => {
+test("reportPending is true while the ended turn's notice waits, and false once it was handed to Pi", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const { run, gate } = await startGated(fx, manager, { task: "work" });
@@ -76,14 +68,10 @@ test("reportPending is true while the ended turn's notice is queued or sent, and
     gate.open();
     await waitForTurns(manager, run, 1);
 
-    // Queued for the quiet delay, or already sent: both wait for the session.
+    // Waiting for the quiet delay.
     assert.equal(manager.reportPending(run), true);
 
     await fx.pi.waitForMessages(1);
-
-    assert.equal(manager.reportPending(run), true, "sent but not yet in the session");
-
-    deliver(fx, run.id, run.lastTurn!.endedAt);
 
     assert.equal(manager.reportPending(run), false);
 });
@@ -98,14 +86,12 @@ test("reportPending is true while the notice waits for another branch and false 
     gate.open();
     await waitForTurns(manager, run, 1);
 
-    assert.equal(manager.hasDeferred(run), true);
     assert.equal(manager.reportPending(run), true);
 
+    const left = fx.parent.getLeafId();
     fx.parent.branch(run.spawnEntryId);
-    manager.afterTree();
+    manager.afterTree(left);
     await fx.pi.waitForMessages(1);
-    deliver(fx, run.id, run.lastTurn!.endedAt);
 
-    assert.equal(manager.hasDeferred(run), false);
     assert.equal(manager.reportPending(run), false);
 });

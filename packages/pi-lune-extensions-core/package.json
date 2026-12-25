@@ -16,6 +16,10 @@
             "types": "./dist/settings/backend.d.ts",
             "default": "./dist/settings/backend.js"
         },
+        "./delivery": {
+            "types": "./dist/delivery/index.d.ts",
+            "default": "./dist/delivery/index.js"
+        },
         "./dock": {
             "types": "./dist/dock/index.d.ts",
             "default": "./dist/dock/index.js"

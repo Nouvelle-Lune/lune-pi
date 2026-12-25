@@ -16,6 +16,11 @@ All notable changes are documented here using
 - **Dock items tell their state.** `LuneDockSnapshot` has an optional `state`: a host may leave an
   `idle` item out, and redraws a `running` one every `DOCK_TICK_MS`. `dockMoon()` gives running
   items one shared mark that turns with each redraw.
+- **Messages to the agent that do not get lost.** The new `/delivery` entry has `MessageDelivery`,
+  which hands an extension's message to Pi only when Pi can store it in the session. With
+  `pi.sendMessage()` alone, a message to a working agent is gone when you press Esc or edit queued
+  messages. `StartGate` finds the moment to start a run without losing what you just typed. See
+  [the guide](docs/delivery.md).
 
 ### Changed
 

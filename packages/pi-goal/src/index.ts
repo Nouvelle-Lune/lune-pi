@@ -21,7 +21,7 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
     resources.use(registerSettingsPanel(goalPanel, settings));
 
     const host = new GoalHost(pi);
-    resources.defer(() => host.detach());
+    resources.defer(() => host.dispose());
     const item = new GoalDockItem(host);
     resources.defer(() => item.dispose());
 
@@ -44,6 +44,7 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
         pi.on("agent_start", () => host.agentStart()),
         pi.on("message_end", (event) => host.messageEnd(event)),
         pi.on("tool_result", (event) => host.toolResult(event)),
+        pi.on("turn_start", () => host.turnStart()),
         pi.on("turn_end", () => host.turnEnd()),
         pi.on("context", (event) => host.context(event)),
         pi.on("agent_before_settle", (event) => host.beforeSettle(event)),

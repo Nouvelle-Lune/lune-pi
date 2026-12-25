@@ -25,7 +25,7 @@ import type {
     EarlierReportNote,
     RunNotificationDetails,
     RunNotificationRun,
-} from "./notifier.ts";
+} from "./run-notification.ts";
 
 /** Lines of a report a collapsed box shows; the rest stay behind the expand hint. */
 const PREVIEW_LINES = 5;

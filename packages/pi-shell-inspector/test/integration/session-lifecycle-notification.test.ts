@@ -7,11 +7,6 @@
  * with a completion notification for them - while an explicit user kill through the inspector
  * still notifies (covered by `test/integration/inspector-kill.test.ts`).
  *
- * `/tree` also holds notifications back from `session_before_tree` until the move is over, because
- * a notification starts a turn when pi is idle and that turn would run on the branch pi is leaving.
- * The hold ends at `session_tree` (after the prune, which drops the notices of the jobs it killed),
- * at an abort of the `session_before_tree` signal, or at `agent_start` when no `session_tree` comes.
- *
  * These tests drive the real extension and pi's own session events through `test/harness.ts`.
  */
 import assert from "node:assert/strict";
@@ -31,7 +26,6 @@ import {
     removeTempWorkDir,
     startBackgroundBashCommand,
     waitFor,
-    waitForJobSettled,
     type ExtensionSession,
     type SendMessageCall,
 } from "../harness.ts";
@@ -50,7 +44,7 @@ function turnTriggers(host: FakePiHost): readonly SendMessageCall[] {
 }
 
 describe("pi-shell-inspector lifecycle notifications", () => {
-    /** Pause long enough for a flush that is not held to have happened (debounce is 300ms). */
+    /** Pause long enough for a waiting notice to have been sent (the quiet time is 300ms). */
     const settleDelay = () => new Promise((resolve) => setTimeout(resolve, 450));
 
     /** An open session on `sessionLog` with an assistant message as its leaf. */
@@ -130,41 +124,6 @@ describe("pi-shell-inspector lifecycle notifications", () => {
         }
     });
 
-    it("sends no notification for a job that settles between session_before_tree and session_tree until session_tree, then sends it once", async () => {
-        const { session, workDir, log } = await openTreeSession("tree-hold");
-
-        try {
-            const anchor = appendAssistantMessage(log);
-            await startBackgroundBashCommand(session.tool, {
-                command: "sleep 0.3; printf held",
-                ctx: session.ctx,
-                toolCallId: "call-held",
-            });
-            await session.host.emit("session_before_tree", session.ctx, {
-                preparation: { targetId: anchor, oldLeafId: log.leafId },
-                signal: new AbortController().signal,
-            });
-            await waitForJobSettled(session.manager, "call-held");
-            await settleDelay();
-            assert.deepEqual(session.host.sendMessageCalls, [], "held until session_tree");
-
-            log.setLeaf(anchor);
-            await session.host.emit("session_tree", session.ctx, {
-                newLeafId: anchor,
-                oldLeafId: log.leafId,
-            });
-            await waitFor("the released notice", () => session.host.sendMessageCalls.length >= 1);
-            await settleDelay();
-
-            const sent: readonly SendMessageCall[] = [...session.host.sendMessageCalls];
-            assert.equal(sent.length, 1, "the kept job's notice is sent once");
-            assert.match(JSON.stringify(sent[0]!.message.details), /call-held/);
-        } finally {
-            await session.host.emit("session_shutdown", session.ctx);
-            removeTempWorkDir(workDir);
-        }
-    });
-
     it("drops the notice of a job that the prune killed and still sends the notice of a kept job", async () => {
         const { session, workDir, log } = await openTreeSession("tree-prune-notice");
 
@@ -193,61 +152,6 @@ describe("pi-shell-inspector lifecycle notifications", () => {
             assert.equal(ids.length, 1, "only one notice may come out");
             assert.match(ids[0]!, /call-kept/);
             assert.doesNotMatch(ids[0]!, /call-pruned/);
-        } finally {
-            await session.host.emit("session_shutdown", session.ctx);
-            removeTempWorkDir(workDir);
-        }
-    });
-
-    it("delivers a held notice after a cancelled navigation, once the signal aborts", async () => {
-        const { session, workDir, log } = await openTreeSession("tree-cancel");
-
-        try {
-            const anchor = appendAssistantMessage(log);
-            await startBackgroundBashCommand(session.tool, {
-                command: "sleep 0.3; printf cancelled",
-                ctx: session.ctx,
-                toolCallId: "call-cancel",
-            });
-            const controller = new AbortController();
-            await session.host.emit("session_before_tree", session.ctx, {
-                preparation: { targetId: anchor, oldLeafId: log.leafId },
-                signal: controller.signal,
-            });
-            await waitForJobSettled(session.manager, "call-cancel");
-            await settleDelay();
-            assert.deepEqual(session.host.sendMessageCalls, [], "held while the move may continue");
-
-            controller.abort();
-            await waitFor("the released notice", () => session.host.sendMessageCalls.length === 1);
-
-            assert.equal(session.manager.getJob("call-cancel")?.status, "completed");
-        } finally {
-            await session.host.emit("session_shutdown", session.ctx);
-            removeTempWorkDir(workDir);
-        }
-    });
-
-    it("releases held notices at agent_start when no session_tree ever comes", async () => {
-        const { session, workDir, log } = await openTreeSession("tree-agent-start");
-
-        try {
-            const anchor = appendAssistantMessage(log);
-            await startBackgroundBashCommand(session.tool, {
-                command: "sleep 0.3; printf failed-move",
-                ctx: session.ctx,
-                toolCallId: "call-agent-start",
-            });
-            await session.host.emit("session_before_tree", session.ctx, {
-                preparation: { targetId: anchor, oldLeafId: log.leafId },
-                signal: new AbortController().signal,
-            });
-            await waitForJobSettled(session.manager, "call-agent-start");
-            await settleDelay();
-            assert.deepEqual(session.host.sendMessageCalls, [], "held without a release");
-
-            await session.host.emit("agent_start", session.ctx);
-            await waitFor("the released notice", () => session.host.sendMessageCalls.length === 1);
         } finally {
             await session.host.emit("session_shutdown", session.ctx);
             removeTempWorkDir(workDir);

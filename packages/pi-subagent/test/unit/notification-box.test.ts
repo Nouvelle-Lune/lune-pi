@@ -10,7 +10,7 @@ import {
     reportColor,
     stateColor,
 } from "../../src/notify/notification-box.ts";
-import { buildRunNotification, type RunNotice } from "../../src/notify/notifier.ts";
+import { buildRunNotification, type RunNotice } from "../../src/notify/run-notification.ts";
 import { activityStatus, type LuneActivity } from "../../src/render/lune-theme.ts";
 import { fakeTheme, turn } from "./support.ts";
 
