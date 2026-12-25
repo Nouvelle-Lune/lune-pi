@@ -11,6 +11,8 @@ export interface FakeExec {
     readonly signal: AbortSignal | undefined;
     /** Print `text` the way the process would. */
     print(text: string): void;
+    /** Print raw bytes, which may end in the middle of a character. */
+    write(data: Buffer): void;
     /** End the process with `exitCode`. */
     exit(exitCode: number | null): void;
     /** End the process with an error. */
@@ -44,6 +46,7 @@ export function createFakeBashOperations(): FakeBashOperations {
                 options,
                 signal: options.signal,
                 print: (text) => options.onData(Buffer.from(text, "utf8")),
+                write: (data) => options.onData(data),
                 exit: (exitCode) => settle.resolve({ exitCode }),
                 fail: (error) => settle.reject(error),
             });

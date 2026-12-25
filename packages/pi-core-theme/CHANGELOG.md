@@ -80,26 +80,29 @@ All notable changes are documented here using
   commands (`!`). The model still gets the paths. Turn **UI · Image placeholders**
   (`imagePlaceholders`) off to see the paths; placeholders already in the input box still send
   theirs.
-- **Structured tool presenters.** Extensions can register headings and structured bodies through
-  `LUNE_TOOL_PRESENTERS`. An expanded tool card shows its body once as partial and final results
-  arrive.
+- **Structured tool presenters.** Extensions can register headings and structured bodies with
+  `registerToolPresenters` from the `/theme` entry of Lune Core. An expanded tool card shows its body
+  once as partial and final results arrive.
 - **Extensions can speak on the spine.** In the `narrative` tool display, another extension can
   open or close a turn, or speak up in between, with a name of its own beside `YOU` and `SKILL`.
-  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part through
-  `renderVoice` of `LUNE_THEME_RENDERER`, and a tool call through `voice` in its presenter's
-  heading. With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
-- **Record cards and theme tokens.** `LUNE_THEME_RENDERER` adds `renderRecord` for collapsible
-  records and `tokens` for sharing stage colors, ink, borders and surfaces with extension UI.
-- **Floating composer banners.** `COMPOSER_FRAME_SYMBOL` adds `renderAboveBanner` for notices
-  above the input box. The raised strip lines up with the editor and shows right-aligned status
+  Lune Goal uses it for rows such as `├─ GOAL ✧ waiting until 14:32`. A message takes part as
+  a `ThemedCard` with `renderVoice`, and a tool call through `voice` in its presenter's heading.
+  With `told`, a presenter can also name its calls, such as `Set 1 wakeup`.
+- **Record cards and theme tokens.** Extensions can show collapsible records as a `ThemedCard` with
+  `renderRecord`, and use the theme's stage colors, ink, borders and surfaces in their own panels with
+  `luneThemeTokens`.
+- **Floating composer banners.** A `ComposerBanner` of another extension stands above the input box
+  as part of its frame. The raised strip lines up with the editor and shows right-aligned status
   when space allows.
 - **Labels on the input box.** Another extension can keep a short label at the right end of the
   input box's bottom edge, so its state needs no row of its own. Lune Goal shows
-  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered under
-  `COMPOSER_LABELS`.
+  `GOAL ✧ waiting until 14:32` there while no Dock is on. The label is registered with
+  `registerComposerLabel`.
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The theme changes parts of Pi that differ from version to
+  version, and it is tested with this one. Update Pi first, or stay on Core Theme 0.2.0.
 - **Live presenter execution ids.** Tool presenters receive the current execution id when the host
   has one, so an extension can update a live tool row for that exact call without replacing Core
   Theme's own status, summary or layout.
@@ -159,9 +162,17 @@ All notable changes are documented here using
   sums up each round of tool calls better. A saved `compact` becomes `narrative` on the next
   start. This upgrades every saved Theme settings file, and Core Theme 0.2.0 rejects upgraded
   files: to go back to it, remove `lune-settings/pi-core-theme.json` first.
+- **Unused parts of the diff view.** Its code for formats and options that neither Pi nor a Lune
+  package uses is gone, which leaves about a third. Diffs look the same, except that `⋮` marks
+  left-out lines on terminals under 18 columns. The undocumented environment variable `DIFF_THEME`
+  has no effect anymore.
 
 ### Fixed
 
+- **Split diffs of long replacements show the new text.** When most of a long file was overwritten, the
+  new side of its diff could show line numbers without their text.
+- **Diffs keep emoji and rare characters whole.** An edit that replaced one emoji by a similar one,
+  such as 😀 by 😁, showed `��`.
 - **Long pasted commands no longer crash Pi.** Pasting a text of more than about 255 characters that starts with `/` or `~/`, such as a long slash command, made Pi exit. The paste is now ordinary text.
 - **`/context` counts lune-memory recall as Memory.** The `lune-memory-context` prompt section
   was counted and shown under System prompt. It now appears under Memory, after the project

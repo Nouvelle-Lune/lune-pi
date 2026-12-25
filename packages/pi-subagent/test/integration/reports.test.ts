@@ -147,45 +147,6 @@ test("a turn with one report has no earlier reports", async (t) => {
     assert.equal(run.lastTurn?.earlierReports, undefined);
 });
 
-test("the manager passes the main agent's settle on to confirm its notices", async (t) => {
-    const fx = await createFixture(t);
-    const manager = fx.createManager();
-
-    fx.state.idle = false;
-    fx.faux.setResponses([reportResponse("done", "Finished.")]);
-
-    const run = await manager.start({ task: "work" }, fx.ctx);
-
-    await waitForTurns(manager, run, 1);
-    await fx.pi.waitForMessages(1);
-
-    // The session never received the notice, so the second settle sends it again.
-    manager.mainAgentSettled(false);
-    manager.mainAgentSettled(false);
-
-    const sent = await fx.pi.waitForMessages(2);
-
-    assert.deepEqual(sent[1]!.options, { triggerTurn: true, deliverAs: "steer" });
-});
-
-test("an aborted settle of the interactive main agent sends a queued notice for the next turn", async (t) => {
-    const fx = await createFixture(t);
-    const manager = fx.createManager();
-
-    fx.state.idle = false;
-    fx.faux.setResponses([reportResponse("done", "Finished.")]);
-
-    const run = await manager.start({ task: "work" }, fx.ctx);
-
-    await waitForTurns(manager, run, 1);
-    await fx.pi.waitForMessages(1);
-    manager.mainAgentSettled(true);
-
-    const sent = await fx.pi.waitForMessages(2);
-
-    assert.deepEqual(sent[1]!.options, { deliverAs: "nextTurn" });
-});
-
 /**
  * Pi drops a `length` reply that ended below the model's output limit from the session to recover:
  * it retries only if compaction succeeds, and in a short session compaction declines, so nothing

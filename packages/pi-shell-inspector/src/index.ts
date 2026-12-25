@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { readGlobalSettings } from "@lune_99/pi-lune-extensions-core/settings";
+import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 
 import {
     defaultShellInspectorSettings,
@@ -12,14 +13,13 @@ import { ShellDockContribution } from "./shell/shell-dock-contribution.ts";
 
 import { ShellManager } from "./shell/shell-manager.ts";
 
-import { registerShellToolPresenters } from "./shell/lune-theme-presenters.ts";
+import { shellToolPresenters } from "./shell/lune-theme-presenters.ts";
 
 import { BashTool, BackgroundShellTool, KillBackgroundShellTool } from "./tools/bash-tool.ts";
 import {
     BACKGROUND_SHELL_NOTIFICATION_TYPE,
     registerBackgroundShellNotifications,
     type BackgroundShellNotificationDetails,
-    type BackgroundShellNotifier,
 } from "./shell/shell-notification.ts";
 import { renderBackgroundShellNotificationBox } from "./shell/shell-notification-box.ts";
 
@@ -50,10 +50,7 @@ export function installShellInspector(
     });
     const dock = new ShellDockContribution(shellManager, runs);
 
-    // Registered for the whole load: the theme consults presenters by tool name whenever it draws a
-    // row, and it may itself load later or be toggled off at runtime. The release below drops them
-    // with this load so a disabled or reloaded extension never leaves stale presenters behind.
-    const releasePresenters = registerShellToolPresenters(runs);
+    const releasePresenters = registerToolPresenters(shellToolPresenters(runs));
 
     // Registered once per load: the transcript looks the renderer up by custom type when it draws
     // the message, so a session-scoped registration would only re-register the same function.
@@ -65,7 +62,7 @@ export function installShellInspector(
     let unsubscribeShellManager: (() => void) | undefined;
     let unsubscribeRuns: (() => void) | undefined;
 
-    let notifier: BackgroundShellNotifier | undefined;
+    let stopNotifications: (() => void) | undefined;
 
     pi.on("session_start", (_event, ctx) => {
         // Release the old context before manager resets can notify its subscribers.
@@ -84,11 +81,12 @@ export function installShellInspector(
         });
         unsubscribeRuns = runs.subscribe(() => dock.onForegroundRunsChanged());
 
-        notifier?.dispose();
-        notifier = registerBackgroundShellNotifications(pi, shellManager, ctx);
+        stopNotifications?.();
+        stopNotifications = registerBackgroundShellNotifications(pi, shellManager, ctx);
     });
 
     pi.on("session_shutdown", () => {
+        releasePresenters();
         // Unsubscribe before clearing: clearAllJobs() emits, and a live
         // listener would re-render the dock after it was removed.
         unsubscribeShellManager?.();
@@ -96,18 +94,15 @@ export function installShellInspector(
         unsubscribeRuns?.();
         unsubscribeRuns = undefined;
         dock.detach();
-        notifier?.dispose();
-        notifier = undefined;
+        stopNotifications?.();
+        stopNotifications = undefined;
         shellManager.clearAllJobs(pi);
         runs.clear();
-        releasePresenters();
     });
 
     // `/tree` keeps the jobs that started on the branch it moves to and stops the others. Nothing
     // stops before the move is done: the user can still cancel it while the summary runs.
-    pi.on("session_before_tree", (event) => {
-        notifier?.hold();
-        event.signal.addEventListener("abort", () => notifier?.release(), { once: true });
+    pi.on("session_before_tree", () => {
         // The leaf has not moved yet, so this record lands on the branch Pi is leaving.
         shellManager.persistSnapshot(pi);
     });
@@ -117,14 +112,7 @@ export function installShellInspector(
             new Set(ctx.sessionManager.getBranch().map((entry) => entry.id)),
         );
         shellManager.restoreShellManager(ctx);
-        // After the prune, so the notices of the jobs it killed are dropped, not sent.
-        notifier?.release();
         dock.render();
-    });
-
-    // A handler that cancels `/tree`, or a failed summary, ends the move without `session_tree`.
-    pi.on("agent_start", () => {
-        notifier?.release();
     });
 
     // A bash call a codemode script makes answers the script, which waits for its output, so it

@@ -29,7 +29,8 @@ Text starts one column after its bar, with the label attached to its number; a g
 only the padding behind it. A slot with no data yet stays blank: a fresh session shows only context
 use and `(auto)`, and the others fill their own columns once Pi reports tokens, cache or cost.
 Slots that often stay blank, such as cache writes for providers that do not report them, sit on
-the left, so their blank columns join the gap after the directory.
+the left, so their blank columns join the gap after the directory. Tokens, cache and cost are totals of
+the whole session on every branch, as in Pi's footer, and include the runs of Lune Subagent.
 
 The model and speed are flush right. The divider before them continues one of the info row's bars,
 with any spare padding between the divider and model, never after the speed. It takes the rightmost
@@ -71,8 +72,8 @@ reads, tokens, cost, hit rate and `(auto)` in that order, and always keeps conte
 directory is fitted against the full reservation, so it does not move as numbers arrive. The
 session name goes before the project folder, and the branch goes last. Below 40 columns the model
 is hidden so the cells keep the whole row.
-Provider shows only when more than one is available, and `(auto)` reflects the compaction setting
-read when the session starts. Both are dim; blue is kept for the focus pointer and the speed while
+Provider shows only when more than one is available, and `(auto)` while Pi's auto-compaction is on.
+Both are dim; blue is kept for the focus pointer and the speed while
 a response generates. The branch is body text beside the muted directory.
 
 Every cell composes exactly one physical row. Plugins own their complete text, markers and theme
@@ -93,13 +94,13 @@ folder and branch icons are Nerd Font glyphs.
 
 Choose a style in `/dock`; the panel previews it, focused, before you commit.
 
-| Style             | Rows                                              | Notes                                               |
-| ----------------- | ------------------------------------------------- | --------------------------------------------------- |
-| `ruled` (default) | Rule, dock + model, rule, directory + usage, rule | Key hints ride the rule under the cells             |
-| `boxed`           | The same rows in a rounded box                    | Key hints ride the box's middle rule                |
-| `compact`         | Dock + model, directory + usage                   | No frame; key hints replace the model while focused |
-| `minimal`         | Cells + model + context use                       | One row, plus extension statuses when present       |
-| `classic`         | Cells only                                        | Leaves Pi's own footer in place                     |
+| Style             | Rows                                             | Notes                                               |
+| ----------------- | ------------------------------------------------ | --------------------------------------------------- |
+| `boxed` (default) | Dock + model, directory + usage in a rounded box | Key hints ride the box's middle rule                |
+| `ruled`           | The same rows between three rules                | Key hints ride the rule under the cells             |
+| `compact`         | Dock + model, directory + usage                  | No frame; key hints replace the model while focused |
+| `minimal`         | Cells + model + context use                      | One row, plus extension statuses when present       |
+| `classic`         | Cells only                                       | Leaves Pi's own footer in place                     |
 
 ```text
 ╭──────────────────────────────────────────────────────────╮
@@ -140,7 +141,7 @@ independent status bar; plugin panels and commands stay usable.
 | Setting                                   | Values                                                    | Default            |
 | ----------------------------------------- | --------------------------------------------------------- | ------------------ |
 | `enabled`                                 | on / off                                                  | on                 |
-| `style`                                   | `ruled`, `boxed`, `compact`, `minimal`, `classic`         | `ruled`            |
+| `style`                                   | `ruled`, `boxed`, `compact`, `minimal`, `classic`         | `boxed`            |
 | `displayMode`                             | `base`, `detail`, `full`                                  | `detail`           |
 | `showModel`, `showWorkspace`, `showUsage` | on / off                                                  | on                 |
 | `hidden`                                  | plugin ids left out of the dock                           | none               |
@@ -183,18 +184,24 @@ gets focus. A session shutdown, reload or tree jump invalidates pending focus re
 
 ## Plugin presentations
 
-Shell Inspector supplies base identity, a detail summary of running/completed/failed jobs, and
-a full summary with the latest command and elapsed time. A single running job
-shows its name and clock instead of the count. Unseen failures remain red; running
-work turns a moon in the warning color and completed history uses green. Opening and closing the inspector
-acknowledges failures present at open, while later failures remain unseen. Only-failed history
-stays red. This is plugin-owned, ephemeral view state.
+Every extension supplies its base identity, a detail summary, and a full summary that adds the least
+urgent part.
 
-Ask Question supplies base identity, pending request count in detail (requests, rather than
-individual questions), and the next request's subject in full. Enter opens the existing
-`/question` panel, including draft persistence on Esc. Both plugins remain registered when idle.
-They then show only their status marker and name at every display level, and only while the dock
-has focus. Dock settings decide which modules the dock may show at all.
+- **Shell Inspector** counts its running, completed and failed jobs. A single running job shows its
+  name and clock instead of the count. Full adds the latest command.
+- **Subagent** counts its runs by status in the same way. Full adds the run that changed last.
+- **Goal** shows how the goal stands: the time since you set it, the time it waits for, or that it
+  needs you. A wakeup without a goal shows its time. Full adds the number of automatic runs.
+- **Ask Question** counts the pending requests, rather than individual questions, and says when the
+  agent waits for an answer. Full adds the next request's subject. Enter opens the existing
+  `/question` panel, including draft persistence on Esc.
+
+Work turns a moon in the warning color, and completed history is green. A failed job, or a failed or
+blocked run, turns the marker red for ten seconds or until you open the panel; after that, history
+with failures is grey. This is plugin-owned, ephemeral view state.
+
+Every extension stays registered when it has nothing to tell, and the dock leaves its module out until
+the dock has focus. Dock settings decide which modules the dock may show at all.
 
 The Dock protocol in Core (`@lune_99/pi-lune-extensions-core/dock`, protocol version 1) exposes `LuneDockSnapshot` and
 `LuneDockProvider`: `getSnapshot()`, `subscribe(listener)` and `activate()`. Every supplied
@@ -210,12 +217,12 @@ selection remains a future Dock implementation choice.
 
 ## Lifecycle and failures
 
-The shared registry lives behind `Symbol.for("nouvelle-lune.lune-protocol.v1")` and is scoped by the
-stable `ctx.ui` object for a Pi runner. Multiple installed protocol copies share that registry;
-separate UI contexts do not share contributions. The contributor adapter owns registration and host-presence handling. Plugins call
+The shared registry is part of the Core Host, `Symbol.for("@lune_99/pi-lune-extensions-core/host")`, and
+is scoped by the stable `ctx.ui` object for a Pi runner. All installed copies of Core share it; separate
+UI contexts do not share contributions. The contributor adapter owns registration and host-presence handling. Plugins call
 `attach(ctx)` after restoring business state, `detach({ retired: true })` before replacing a
 session, `refresh()` on state changes, and `detach()` at shutdown. Host infrastructure uses
-the separate `/host` library entry point. Duplicate contribution IDs or active hosts throw.
+Core's separate `/dock/host` entry. Duplicate contribution IDs or active hosts throw.
 
 The host announces presence only after its widget and input listener are installed.
 Contributors then clear their own keyed widget; normal detachment restores standalone display.

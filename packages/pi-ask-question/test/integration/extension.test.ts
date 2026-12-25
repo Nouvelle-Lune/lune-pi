@@ -26,6 +26,7 @@ import type { QuestionManager } from "../../src/core/questionManager.ts";
 import { ASK_QUESTION_ANSWER_MESSAGE } from "../../src/core/question-delivery.ts";
 import {
     createFakeContext,
+    flushDelivery,
     loadAskQuestion,
     type AskQuestionHost,
     createFakeTheme,
@@ -82,6 +83,7 @@ async function startSession(branch: FakeBranchEntry[] = []): Promise<Session> {
     const ctx = createFakeContext({ ui, branch });
 
     await host.fire("session_start", ctx);
+    await flushDelivery();
 
     const session = { host, ui, branch };
     liveSessions.push(session);
@@ -90,10 +92,11 @@ async function startSession(branch: FakeBranchEntry[] = []): Promise<Session> {
 }
 
 /** Answer the currently open panel with its focused option. */
-function answerFocusedOption(ui: FakeUi): void {
+async function answerFocusedOption(ui: FakeUi): Promise<void> {
     assert.ok(ui.panel, "expected an open question panel");
 
     ui.panel.handleInput?.(ENTER);
+    await flushDelivery();
 }
 
 /** Create a request through the tool; the panel it opens stays open until it is driven. */
@@ -195,6 +198,7 @@ async function switchBranch(session: Session, next: FakeBranchEntry[]): Promise<
     );
     session.host.activateBranch(next);
     await session.host.fire("session_tree", createFakeContext({ ui: session.ui, branch: next }));
+    await flushDelivery();
 }
 
 /** Answers the plugin still keeps durably for `requestId`, if any. */
@@ -409,19 +413,19 @@ describe("pi-ask-question extension", () => {
     });
 
     describe("answer delivery", () => {
-        it("attempts delivery of the answers as a follow-up message that steers the model", async () => {
+        it("sends the answers to an idle agent as a message that starts a run", async () => {
             const { host, ui } = await startSession();
             const tool = requireTool(host, "ask_user_questions");
             const ctx = createFakeContext({ ui, branch: host.branch });
 
             await tool.execute("call-1", { questions: QUESTIONS }, undefined, undefined, ctx);
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.equal(host.sendMessageCalls.length, 1);
 
             const call = host.sendMessageCalls[0]!;
             assert.equal(call.message.customType, ASK_QUESTION_ANSWER_MESSAGE);
-            assert.deepEqual(call.options, { triggerTurn: true, deliverAs: "steer" });
+            assert.deepEqual(call.options, { triggerTurn: true });
             assert.match(String(call.message.content), /The user answered these questions\./);
             assert.match(String(call.message.content), /Which database\?/);
             assert.equal(
@@ -431,9 +435,22 @@ describe("pi-ask-question extension", () => {
             );
             assert.match(String(call.message.content), /answer: selected: 1\. Postgres/);
 
-            const details = call.message.details as { status: string; answers: unknown[] };
-            assert.equal(details.status, "answered");
-            assert.deepEqual(details.answers, [{ selectedIndexes: [0] }]);
+            // Another product reads this shape.
+            const actual = call.message.details;
+            const expected = {
+                requestId: (actual as { requestId: string }).requestId,
+                status: "answered",
+                questions: [
+                    {
+                        header: "Storage",
+                        question: "Which database?",
+                        options: [{ label: "Postgres" }, { label: "SQLite" }],
+                    },
+                ],
+                answers: [{ selectedIndexes: [0] }],
+            };
+            assert.match(expected.requestId, /\S/);
+            assert.deepEqual(actual, expected);
         });
 
         it("keeps the panel-only previews out of the delivered answer", async () => {
@@ -460,7 +477,7 @@ describe("pi-ask-question extension", () => {
                 undefined,
                 ctx,
             );
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             const call = host.sendMessageCalls[0]!;
             assert.equal(
@@ -490,13 +507,14 @@ describe("pi-ask-question extension", () => {
             ]);
         });
 
-        it("attempts delivery of a skip as a follow-up message", async () => {
+        it("sends a skip to the agent as a message", async () => {
             const { host, ui } = await startSession();
             const tool = requireTool(host, "ask_user_questions");
             const ctx = createFakeContext({ ui, branch: host.branch });
 
             await tool.execute("call-1", { questions: QUESTIONS }, undefined, undefined, ctx);
             ui.panel!.handleInput?.("S");
+            await flushDelivery();
 
             assert.equal(host.sendMessageCalls.length, 1);
             assert.match(
@@ -505,7 +523,7 @@ describe("pi-ask-question extension", () => {
             );
         });
 
-        it("attempts delivery of a settled answer exactly once", async () => {
+        it("sends a settled answer exactly once", async () => {
             const { host, ui } = await startSession();
 
             await ask(host, ui, QUESTIONS, "call-1");
@@ -513,35 +531,12 @@ describe("pi-ask-question extension", () => {
             // A second settle attempt (a key landing while the panel closes) must not deliver again.
             ui.panel!.handleInput?.(ENTER);
             ui.panel!.handleInput?.("S");
+            await flushDelivery();
 
             assert.equal(host.sendMessageCalls.length, 1);
             assert.equal(
                 (host.sendMessageCalls[0]!.message.details as { status: string }).status,
                 "answered",
-            );
-        });
-
-        it("attempts to deliver a settled answer, and reports a delivery that throws", async () => {
-            const { host, ui } = await startSession();
-
-            await ask(host, ui, QUESTIONS, "call-1");
-
-            // pi rejects the call (for example while it is switching sessions): the answer must
-            // still be settled, and the user must learn it never arrived. That the answer also
-            // stays durable until a confirmed delivery is covered by `durable answer delivery`.
-            host.api.sendMessage = () => {
-                throw new Error("session not owned");
-            };
-
-            ui.panel!.handleInput?.(ENTER);
-            await ui.panelClosed;
-
-            assert.equal(questionManager.getPendingRequests().length, 0);
-            assert.ok(
-                ui.notifyCalls.some(
-                    (call) => call.type === "error" && /could not be delivered/.test(call.message),
-                ),
-                `expected a delivery error notice, got ${JSON.stringify(ui.notifyCalls)}`,
             );
         });
 
@@ -551,7 +546,7 @@ describe("pi-ask-question extension", () => {
             const ctx = createFakeContext({ ui, branch: host.branch });
 
             await tool.execute("call-1", { questions: QUESTIONS }, undefined, undefined, ctx);
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.equal(questionManager.getPendingRequests().length, 0);
             assert.equal(questionManager.nextPendingRequest(), undefined);
@@ -604,7 +599,7 @@ describe("pi-ask-question extension", () => {
                 sendMessage(message, options);
             };
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.deepEqual(
                 durableAtAttempt,
@@ -628,7 +623,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(host, ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.equal(
                 deliveryAttempts(host, requestId).length,
@@ -648,7 +643,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(host, ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.deepEqual(
                 durableAnswers(host.branch, requestId),
@@ -661,6 +656,7 @@ describe("pi-ask-question extension", () => {
 
             // The branch now carries the message; re-reading it must mark the answer delivered.
             await host.fire("session_tree", createFakeContext({ ui, branch: host.branch }));
+            await flushDelivery();
 
             assert.equal(
                 durableAnswers(host.branch, requestId),
@@ -684,10 +680,11 @@ describe("pi-ask-question extension", () => {
 
             await ask(host, ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             commitAnswer(host, requestId);
 
             await host.fire("agent_settled", createFakeContext({ ui, branch: host.branch }));
+            await flushDelivery();
 
             assert.equal(
                 durableAnswers(host.branch, requestId),
@@ -706,10 +703,11 @@ describe("pi-ask-question extension", () => {
 
             await ask(host, ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
-            // An abort can clear pi's queue; a send here would restart the run the user stopped.
+            // Pi has the message; sending it again would put the answer in the session twice.
             await host.fire("agent_settled", createFakeContext({ ui, branch: host.branch }));
+            await flushDelivery();
 
             assert.deepEqual(
                 durableAnswers(host.branch, requestId),
@@ -729,7 +727,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(first.host, first.ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(first.ui);
+            await answerFocusedOption(first.ui);
 
             const second = await restart(first);
 
@@ -766,7 +764,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(first.host, first.ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(first.ui);
+            await answerFocusedOption(first.ui);
 
             assert.equal(
                 deliveryAttempts(first.host, requestId).length,
@@ -807,6 +805,7 @@ describe("pi-ask-question extension", () => {
             await ask(first.host, first.ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
             first.ui.panel!.handleInput?.("S");
+            await flushDelivery();
 
             assert.equal(
                 deliveryAttempts(first.host, requestId).length,
@@ -838,7 +837,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(first.host, first.ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(first.ui);
+            await answerFocusedOption(first.ui);
 
             assert.deepEqual(
                 durableAnswers(branch, requestId),
@@ -867,6 +866,7 @@ describe("pi-ask-question extension", () => {
 
             // Reconciliation is idempotent: a second pass must not produce another message either.
             await second.host.fire("session_tree", createFakeContext({ ui: second.ui, branch }));
+            await flushDelivery();
 
             assert.equal(deliveryAttempts(second.host, requestId).length, 0);
             assert.equal(
@@ -883,13 +883,13 @@ describe("pi-ask-question extension", () => {
             await ask(first.host, first.ui, QUESTIONS, "call-1");
             await ask(first.host, first.ui, SECOND, "call-2");
 
-            answerFocusedOption(first.ui);
+            await answerFocusedOption(first.ui);
             const firstId = attemptedRequestId(first.host.sendMessageCalls[0]!)!;
             assert.ok(
                 await waitUntil(() => first.ui.customCalls.length === 2),
                 "the second request surfaces to be answered",
             );
-            answerFocusedOption(first.ui);
+            await answerFocusedOption(first.ui);
             const secondId = attemptedRequestId(first.host.sendMessageCalls[1]!)!;
             assert.notEqual(firstId, secondId);
 
@@ -920,39 +920,12 @@ describe("pi-ask-question extension", () => {
             );
         });
 
-        it("keeps an answer durable when the delivery attempt throws", async () => {
-            const { host, ui } = await startSession();
-
-            await ask(host, ui, QUESTIONS, "call-1");
-            const requestId = questionManager.getPendingRequests()[0]!.id;
-
-            host.api.sendMessage = () => {
-                throw new Error("session not owned");
-            };
-
-            answerFocusedOption(ui);
-            await ui.panelClosed;
-
-            assert.equal(questionManager.getPendingRequests().length, 0, "the answer is settled");
-            assert.deepEqual(
-                durableAnswers(host.branch, requestId),
-                [{ selectedIndexes: [0] }],
-                "and stays durable so a retry can still deliver it",
-            );
-            assert.ok(
-                ui.notifyCalls.some(
-                    (call) => call.type === "error" && /could not be delivered/.test(call.message),
-                ),
-                `expected a delivery error notice, got ${JSON.stringify(ui.notifyCalls)}`,
-            );
-        });
-
         it("keeps an answered-but-undelivered request out of the panel and the dock", async () => {
             const { host, ui } = await startSession();
 
             await ask(host, ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
 
             assert.deepEqual(
                 durableAnswers(host.branch, requestId),
@@ -989,7 +962,7 @@ describe("pi-ask-question extension", () => {
 
             await ask(session.host, session.ui, QUESTIONS, "call-1");
             const requestId = questionManager.getPendingRequests()[0]!.id;
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
 
             assert.deepEqual(
                 durableAnswers(branchA, requestId),
@@ -1057,7 +1030,7 @@ describe("pi-ask-question extension", () => {
             assert.equal(questionManager.getPendingRequests().length, 2);
             assert.equal(ui.customCalls.length, 1, "one panel at a time");
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             assert.ok(
                 await waitUntil(() => ui.customCalls.length === 2),
                 "the queued request surfaces without /question",
@@ -1082,7 +1055,7 @@ describe("pi-ask-question extension", () => {
             // The dock names the question the panel would show next, which is the queued one.
             assert.match(String(dockRow(ui)), /2 pending questions · Which port\?/);
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             assert.ok(
                 await waitUntil(() => ui.customCalls.length === 2),
                 "the queued call surfaces",
@@ -1098,21 +1071,21 @@ describe("pi-ask-question extension", () => {
             await ask(host, ui, SECOND, "call-2");
             await ask(host, ui, THIRD, "call-3");
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             assert.ok(
                 await waitUntil(() => ui.customCalls.length === 2),
                 "the second request surfaces",
             );
             assert.match(panelText(ui), /Which port\?/);
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             assert.ok(
                 await waitUntil(() => ui.customCalls.length === 3),
                 "the third request surfaces",
             );
             assert.match(panelText(ui), /Which host\?/);
 
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             await drain();
 
             assert.equal(questionManager.getPendingRequests().length, 0);
@@ -1210,7 +1183,7 @@ describe("pi-ask-question extension", () => {
             assert.match(panelText(ui, 140), /first preview/);
 
             await ask(host, ui, withPreview("second preview"), "call-2");
-            answerFocusedOption(ui);
+            await answerFocusedOption(ui);
             assert.ok(
                 await waitUntil(() => ui.customCalls.length === 2),
                 "the second request surfaces",

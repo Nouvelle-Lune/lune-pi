@@ -1,8 +1,8 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { luneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { displayedStatus } from "../notify/notification-box.ts";
-import { luneThemeTokens } from "../render/lune-theme.ts";
 import { displayLines } from "../render/text.ts";
 import type { Run } from "../run/run.ts";
 import { formatDuration, formatTokens, startValueLines, workspaceLines } from "../tools/format.ts";
@@ -70,7 +70,7 @@ export function detailRows(run: Run, theme: Theme, width: number): string[] {
             `${formatTokens(run.usage.cacheWrite)}`,
     );
     line(`Total ${formatTokens(run.usage.total)} tokens · $${run.usage.cost.toFixed(3)}`);
-    line("Not included in the main session's totals.", "muted");
+    line("The main session's totals include each turn once it has ended.", "muted");
 
     const turn = run.lastTurn;
 

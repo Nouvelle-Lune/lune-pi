@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { RunNotificationDetails } from "../../src/notify/notifier.ts";
+import type { RunNotificationDetails } from "../../src/notify/run-notification.ts";
 import { USER_MESSAGE_MARKER, userMessageHeading } from "../../src/run/guide.ts";
 import { formatRunList, formatRunStatus } from "../../src/tools/format.ts";
 import {

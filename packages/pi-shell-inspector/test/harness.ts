@@ -590,6 +590,8 @@ export interface FakeContextOptions {
      * `/resume`), and a different log to model another session file (`/new`, `/resume` elsewhere).
      */
     sessionLog?: FakeSessionLog;
+    /** Value of `ctx.isIdle()`; the agent is idle by default. */
+    isIdle?: () => boolean;
 }
 
 /**
@@ -608,6 +610,7 @@ export function createFakeContext(cwd: string, options: FakeContextOptions = {})
         hasUI: options.hasUI ?? true,
         ui,
         sessionManager: sessionContext(options.sessionLog),
+        isIdle: options.isIdle ?? (() => true),
     } as unknown as ExtensionContext;
 }
 
@@ -622,6 +625,10 @@ export type PiEventName =
     | "session_before_tree"
     | "session_tree"
     | "agent_start"
+    | "before_agent_start"
+    | "turn_end"
+    | "agent_settled"
+    | "input"
     | "session_shutdown"
     | "tool_execution_start"
     | "tool_execution_end";
@@ -651,12 +658,15 @@ export interface FakePiHost {
     readonly sendMessageCalls: readonly SendMessageCall[];
     /** `pi.appendEntry` calls, in call order. */
     readonly appendEntryCalls: readonly AppendEntryCall[];
-    /** Fire one extension event with the given context, awaiting every handler. */
+    /**
+     * Fire one extension event with the given context, awaiting every handler. Resolves to the last
+     * result a handler returned, as `turn_end` uses it.
+     */
     emit(
         event: PiEventName,
         ctx: ExtensionContext,
         payload?: Record<string, unknown>,
-    ): Promise<void>;
+    ): Promise<unknown>;
     /** Currently registered handlers for an event, in registration order. */
     handlers(event: PiEventName): readonly PiEventHandler[];
 }
@@ -796,11 +806,35 @@ export function registerExtension(
         appendEntryCalls,
         handlers: (event) => handlersByEvent.get(event) ?? [],
         async emit(event, ctx, payload) {
+            let result: unknown;
             for (const handler of handlersByEvent.get(event) ?? []) {
-                await handler({ type: event, ...payload }, ctx);
+                result = (await handler({ type: event, ...payload }, ctx)) ?? result;
             }
+            return result;
         },
     };
+}
+
+/** What a `turn_end` handler asks of the run: the entries to store and whether to go on. */
+export interface TurnBoundary {
+    entries: Array<{
+        type: string;
+        customType?: string;
+        content?: unknown;
+        display?: boolean;
+        details?: unknown;
+    }>;
+    continue?: boolean;
+}
+
+/** Fire pi's `turn_end` of a turn that completed, after `entries` of earlier handlers. */
+export async function endTurn(
+    host: FakePiHost,
+    ctx: ExtensionContext,
+    entries: TurnBoundary["entries"] = [],
+): Promise<TurnBoundary | undefined> {
+    const result = await host.emit("turn_end", ctx, { outcome: "completed", entries });
+    return result as TurnBoundary | undefined;
 }
 
 /** The tool definition the extension registered under `name`, for a load-time cwd of `cwd`. */
@@ -1033,12 +1067,12 @@ export function startBackgroundBashCommand(
 /**
  * How long a test waits to prove that no settled-shell notice is coming.
  *
- * The notifier batches terminal events behind a 300 ms debounce capped at a 1 s maximum delay, so a
+ * The delivery waits for 300 ms of quiet after the last ended shell, at most 1 s after the first, so a
  * notice that is going to be sent has been sent once this window has passed.
  */
 export const NOTIFICATION_QUIET_WINDOW_MS = 1_500;
 
-/** Wait past the notifier's batching window; use it before asserting that nothing was sent. */
+/** Wait past that window; use it before asserting that nothing was sent. */
 export function waitPastNotificationWindow(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, NOTIFICATION_QUIET_WINDOW_MS));
 }

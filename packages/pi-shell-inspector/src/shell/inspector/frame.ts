@@ -1,10 +1,10 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { luneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { cell, pad } from "./cells.ts";
 import type { PaneGeometry } from "./geometry.ts";
 import type { Notice } from "./footer-notice.ts";
-import { luneThemeTokens } from "./lune-tokens.ts";
 
 const BACK_TO_BOTTOM_LABEL = "[ ↓ Back to bottom · End ]";
 const BACK_TO_BOTTOM_LABEL_WIDTH = visibleWidth(BACK_TO_BOTTOM_LABEL);

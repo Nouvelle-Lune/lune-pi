@@ -24,9 +24,10 @@
         "format:check": "prettier --check .",
         "lint": "eslint . --max-warnings=0",
         "typecheck": "npm run build && npm run typecheck --workspaces",
-        "test": "npm run build && npm test --workspaces",
+        "test": "npm run build && node --experimental-strip-types --test 'packages/*/test/**/*.test.ts'",
         "pack:check": "npm pack --workspaces --dry-run --ignore-scripts",
-        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check"
+        "core:check": "node scripts/check-core-range.mjs",
+        "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run pack:check && npm run core:check"
     },
     "repository": {
         "type": "git",
@@ -35,7 +36,6 @@
     "license": "MIT",
     "devDependencies": {
         "@eslint/js": "10.0.1",
-        "@xterm/headless": "6.0.0",
         "eslint": "10.13.0",
         "globals": "17.13.0",
         "prettier": "3.8.3",

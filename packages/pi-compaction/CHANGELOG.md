@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package is tested with this version. Update Pi first, or stay
+  on Compaction 0.2.0.
 - **Aligned pre-summarization Jev with Pi's 2,000-character serialization cap.** Reduced
   `MAX_TOOL_RESULT_CHARS` and `CHUNK_CHARS` from 8,000/4,000 to `2,000` so Jev classifies each
   eligible result in a single request instead of scoring trailing characters that Pi's
@@ -39,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **`/compact` goes on when an extension saves an entry.** Every entry that was saved while the summary
+  was written ended the compaction with `Compaction cancelled`, for example the one of `/goal pause`.
 - **Summary stream retry restoration.** `createSummaryStream` now forwards provider `error` and
   `aborted` stop reasons cleanly to Pi's `retryAssistantCall`, and `CompactionController` passes
   the configured retry policy and progress callbacks to native `compact()` instead of failing on

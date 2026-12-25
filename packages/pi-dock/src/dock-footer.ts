@@ -1,6 +1,11 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
+import {
+    composerFrame,
+    luneThemeTokens,
+    type ComposerFrameHost,
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { DockView, type VisibleDockItem } from "./dock-renderer.ts";
 import {
     CELL_SEPARATOR,
@@ -46,54 +51,6 @@ export function replacesFooter(style: DockStyle): boolean {
 const MIN_MODEL_ROW_WIDTH = 40;
 /** A box narrower than this has no room for its border and a cell, so it degrades to compact. */
 const MIN_BOX_WIDTH = 24;
-
-/**
- * Read from Core Theme's editor, declared here rather than imported: the two packages share only
- * this global handle, so either can load first and either can be toggled at runtime.
- */
-const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
-
-interface ComposerFrameHost {
-    readonly version: 1;
-    readonly active: boolean;
-    borderColor?(text: string): string;
-}
-
-/** Active composer frame handle published by Core Theme, when loaded and enabled. */
-function composerFrame(): ComposerFrameHost | undefined {
-    const frame = (globalThis as Record<symbol, unknown>)[COMPOSER_FRAME_SYMBOL] as
-        | ComposerFrameHost
-        | undefined;
-    return frame?.version === 1 && frame.active ? frame : undefined;
-}
-
-/**
- * Palette token handle, declared on both sides like the composer frame. Read on every frame: the
- * theme can be reloaded or disabled while the footer stays mounted.
- */
-const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-
-interface LuneThemeTokens {
-    paintRow(line: string, layer: "surfaceRaised" | "surfaceActive"): string;
-}
-
-interface LuneThemeRenderer {
-    readonly version: 1;
-    tokens?(theme: Theme): LuneThemeTokens;
-}
-
-function luneThemeTokens(theme: Theme): LuneThemeTokens | undefined {
-    const renderer = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
-        | LuneThemeRenderer
-        | undefined;
-    if (renderer?.version !== 1) return undefined;
-    try {
-        return renderer.tokens?.(theme);
-    } catch {
-        // A malformed theme must not take the footer down with it.
-        return undefined;
-    }
-}
 
 /**
  * Reapplies the tray background across inner ANSI resets so the telemetry strip stays unbroken.

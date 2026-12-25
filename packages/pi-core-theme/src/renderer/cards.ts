@@ -7,25 +7,24 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision, getToolDisplayConfig } from "../config/config.ts";
-import {
-    lookupToolPresenter,
-    type LuneToolExpandedPresentation,
-    type LuneToolHeadingPresentation,
-    type LuneToolPresenterContext,
-} from "../protocol.ts";
+import type {
+    LuneToolExpandedPresentation,
+    LuneToolHeadingPresentation,
+    LuneToolPresenterContext,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
 import type { OutputContent } from "../ui/output-panel.ts";
 import { fullOutputPath, fullResultText, resultText, outputPreview } from "./tool/output.ts";
 import {
-    diffHiddenRow,
+    countWrittenLines,
     fullToolOutput,
     renderRichToolResult,
-    countWriteDiffStats,
-    normalizeCollapsedHintLine,
     richDiffStats,
     richDiffSummary,
+    type DiffBody,
     type WriteExecutionMetadataStore,
 } from "./tool/diff/index.ts";
 import { toolHref, toolSummary, singleLine } from "./tool/summary.ts";
@@ -221,11 +220,11 @@ class ToolCard implements Component {
             this.calls().length > 0
         );
     }
-    private body: Component | undefined;
+    private body: DiffBody | undefined;
     private bodyKey: unknown[] | undefined;
     private rendered: { key: unknown[]; lines: string[]; frame?: number } | undefined;
     private callsCache: { key: unknown[]; calls: NestedCall[] } | undefined;
-    private readonly nestedDiffs = new Map<string, { key: unknown[]; body?: Component }>();
+    private readonly nestedDiffs = new Map<string, { key: unknown[]; body?: DiffBody }>();
     private inputCache: { key: unknown[]; lines: string[] } | undefined;
     private get hovered() {
         return this.hover.has(this);
@@ -401,19 +400,19 @@ class ToolCard implements Component {
                         isError: call.status === "failed",
                     },
                     this.metadata,
-                    getToolDisplayConfig,
+                    getToolDisplayConfig(),
                 );
                 diff = { key, body };
                 this.nestedDiffs.set(id, diff);
             }
             if (diff?.body) {
                 const body = [...diff.body.render(Math.max(1, width - NESTED_INDENT.length))];
-                const hidden = diffHiddenRow(diff.body, body);
-                if (hidden >= 0)
-                    body[hidden] = this.hiddenLine(
+                const { hint } = diff.body;
+                if (hint)
+                    body[hint.row] = this.hiddenLine(
                         `diff:${id}`,
                         Math.max(1, width - NESTED_INDENT.length),
-                        offset + lines.length + hidden,
+                        offset + lines.length + hint.row,
                         HIDDEN_DIFF,
                         () =>
                             fullToolOutput(
@@ -697,7 +696,7 @@ class ToolCard implements Component {
                 theme,
                 context,
                 this.metadata,
-                getToolDisplayConfig,
+                getToolDisplayConfig(),
             );
             this.bodyKey = bodyKey;
         }
@@ -724,12 +723,12 @@ class ToolCard implements Component {
         if (rich) {
             // The diff owns its cached array; attach the browsing action to a copy.
             const body = [...rich.render(inner)];
-            const hidden = diffHiddenRow(rich, body);
-            if (hidden >= 0)
-                body[hidden] = this.hiddenLine(
+            const { hint } = rich;
+            if (hint)
+                body[hint.row] = this.hiddenLine(
                     "diff",
                     inner,
-                    lines.length + hidden,
+                    lines.length + hint.row,
                     HIDDEN_DIFF,
                     () =>
                         fullToolOutput(
@@ -960,9 +959,9 @@ class ToolCard implements Component {
         const result = state(this.context).result ?? this.result;
         const stats = richDiffStats(this.name, args, result?.details);
         if (this.name === "write" && (stats?.created ?? !stats)) {
-            const content = typeof args.content === "string" ? args.content : undefined;
             const written =
-                stats?.added ?? countWriteDiffStats(content, undefined, false)?.added ?? 0;
+                stats?.added ??
+                (typeof args.content === "string" ? countWrittenLines(args.content) : 0);
             return writeCount(
                 theme,
                 written,
@@ -983,7 +982,7 @@ class ToolCard implements Component {
     private changeRows(
         width: number,
         open: boolean,
-        rich: Component | undefined,
+        rich: DiffBody | undefined,
         follows = false,
         several = false,
     ): string[] {
@@ -1013,15 +1012,14 @@ class ToolCard implements Component {
               : [];
         if (!open || context.isError || context.isPartial || !rich) return lines;
         const body = [...rich.render(bodyWidth)];
-        const hidden = diffHiddenRow(rich, body);
+        const { hint } = rich;
         // The preview's own count, such as `… 31 more diff lines`, becomes `[+] 31 more diff lines`.
-        const hint = normalizeCollapsedHintLine(body[hidden])?.replace(/^…\s*/, "");
-        if (hidden >= 0)
-            body[hidden] = this.hiddenLine(
+        if (hint)
+            body[hint.row] = this.hiddenLine(
                 "diff",
                 bodyWidth,
-                lines.length + hidden,
-                hint ? `${OPEN_MARK} ${hint}` : HIDDEN_DIFF,
+                lines.length + hint.row,
+                hint.text ? `${OPEN_MARK} ${hint.text}` : HIDDEN_DIFF,
                 () =>
                     fullToolOutput(
                         this.name,

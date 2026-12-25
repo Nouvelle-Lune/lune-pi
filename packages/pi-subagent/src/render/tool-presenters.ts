@@ -1,17 +1,16 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import type {
+    LuneActivityStatus,
+    LuneTone,
+    LuneToolBlock,
+    LuneToolFieldItem,
+    LuneToolMetaItem,
+    LuneToolPresenter,
+    LuneToolPresenterContext,
+    LuneToolSubject,
+} from "@lune_99/pi-lune-extensions-core/theme";
 
-import {
-    activityStatus,
-    registerToolPresenter,
-    type LuneActivityStatus,
-    type LuneToolBlock,
-    type LuneToolFieldItem,
-    type LuneToolMetaItem,
-    type LuneToolPresenter,
-    type LuneToolPresenterContext,
-    type LuneToolSubject,
-    type LuneTone,
-} from "./lune-theme.ts";
+import { activityStatus } from "./lune-theme.ts";
 
 /** The longest one-line preview of a task, a message or a result. */
 const PREVIEW_CHARS = 60;
@@ -41,65 +40,6 @@ function cleanSingleLine(value: unknown): string {
         .replace(CONTROL_CHARACTERS, "")
         .replace(/\s+/g, " ")
         .trim();
-}
-
-/**
- * The registry holds one presenter per tool name, and several loads can share this module while
- * their sessions run side by side. Registering per load would let the first session to end take the
- * presenters away from the ones still running, so the set is registered once and released by the
- * last load that used it.
- */
-let presenterLease: { release: () => void; loads: number } | undefined;
-
-function registerAllPresenters(): () => void {
-    const releases = [
-        registerToolPresenter("subagent_start", startPresenter),
-        registerToolPresenter("subagent_send", sendPresenter),
-        registerToolPresenter("subagent_status", statusPresenter),
-        registerToolPresenter("subagent_stop", stopPresenter),
-        registerToolPresenter("subagent_archive", archivePresenter),
-    ];
-
-    return () => {
-        for (const release of releases) {
-            release();
-        }
-    };
-}
-
-/**
- * Retain the subagent presenters for one load and return its release. The release is idempotent and
- * must run when its load ends: a presenter that outlives every load would keep drawing rows for an
- * extension that is gone.
- */
-export function acquireSubagentToolPresenters(): () => void {
-    presenterLease ??= { release: registerAllPresenters(), loads: 0 };
-    presenterLease.loads += 1;
-
-    const owner = presenterLease;
-    let released = false;
-
-    return () => {
-        if (released) {
-            return;
-        }
-
-        released = true;
-
-        // A lease released and registered again belongs to newer loads; this one owns nothing.
-        if (presenterLease !== owner) {
-            return;
-        }
-
-        owner.loads -= 1;
-
-        if (owner.loads > 0) {
-            return;
-        }
-
-        presenterLease = undefined;
-        owner.release();
-    };
 }
 
 const startPresenter: LuneToolPresenter = {
@@ -426,6 +366,14 @@ const archivePresenter: LuneToolPresenter = {
 
         return blocks.length === 0 ? undefined : { blocks };
     },
+};
+
+export const subagentToolPresenters = {
+    subagent_start: startPresenter,
+    subagent_send: sendPresenter,
+    subagent_status: statusPresenter,
+    subagent_stop: stopPresenter,
+    subagent_archive: archivePresenter,
 };
 
 function detailsOf(context: LuneToolPresenterContext, kind: string): DetailsRecord | undefined {

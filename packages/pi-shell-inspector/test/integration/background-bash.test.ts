@@ -13,7 +13,8 @@
  * `test/integration/extension-lifecycle.test.ts`.
  */
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
@@ -683,5 +684,37 @@ describe("pi-shell-inspector background bash", () => {
             callsAfterTeardown,
             "a refused chunk must not notify",
         );
+    });
+
+    it("joins a character split between two chunks of a command's output", async () => {
+        // The gate holds back the rest of the character until the first chunk has arrived.
+        const { jobId } = await startBackgroundBashCommand(session.tool, {
+            command:
+                "printf 'a\\344\\275'; while [ ! -e gate ]; do sleep 0.01; done; printf '\\240b\\n'",
+            ctx: session.ctx,
+            toolCallId: "call-split",
+        });
+        const content = () => session.manager.getJob(jobId)!.output.content;
+        await waitFor("the first chunk", () => content() !== "");
+
+        writeFileSync(join(workDir, "gate"), "");
+        await waitForJobSettled(session.manager, jobId);
+
+        assert.equal(content(), "a你b\n");
+        const screen = await readJobScreen(session.manager, jobId);
+        assert.equal(screen[0]!.trimEnd(), "a你b");
+    });
+
+    it("ends output cut inside a character with one replacement by the time the job settles", async () => {
+        const { jobId } = await startBackgroundBashCommand(session.tool, {
+            command: "printf 'a\\344\\275'",
+            ctx: session.ctx,
+            toolCallId: "call-cut",
+        });
+
+        const settled = await waitForJobSettled(session.manager, jobId);
+
+        assert.equal(settled.status, "completed");
+        assert.equal(settled.output.content, "a\uFFFD");
     });
 });

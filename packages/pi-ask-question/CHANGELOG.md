@@ -21,6 +21,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package named no version before and is tested with this one.
+  Update Pi first, or stay on Ask Question 0.2.0.
 - **Ask leaves the Dock while nothing is pending.** The shared Dock shows the module when a question
   waits, and otherwise only while the Dock has focus.
 - **Withdraw prompt checks every user message.** The `withdraw_user_questions` guidelines now ask
@@ -34,6 +36,15 @@
   `╭─╮` / `╰─╯` corners with `borderMuted` internal rules, neutral `userMessageBg` active tabs,
   body-text option and answer labels (reserving `accent` for the `›` cursor), and body-text/muted
   ranked footer key hints.
+
+### Fixed
+
+- **Your answer reaches the agent after an interruption.** An answer that you gave while the agent
+  worked was lost when you then pressed Esc or edited queued messages. It now goes to the agent at the
+  end of its current turn. After Esc it appears in the transcript without starting the agent, which
+  reads it with your next message.
+- **An answer cannot take the place of what you type.** An answer that started a run while Pi was still
+  preparing your message made Pi reject that message, and its text was gone. The answer now waits.
 
 ## [0.2.0] - 2026-11-28
 

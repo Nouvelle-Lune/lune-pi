@@ -316,20 +316,12 @@ export function createSessionContext(options: { ui?: unknown; cwd?: string } = {
 
 export interface CompactionReader {
     enabled: boolean;
-    readonly calls: ExtensionContext[];
-    read(ctx: ExtensionContext): boolean;
+    read(): boolean;
 }
 
-/** Stands in for Pi's settings files, which a test must never read. */
+/** Stands in for Pi's auto-compaction setting, which a test changes between frames. */
 export function createCompactionReader(enabled = false): CompactionReader {
-    const reader: CompactionReader = {
-        enabled,
-        calls: [],
-        read: (ctx) => {
-            reader.calls.push(ctx);
-            return reader.enabled;
-        },
-    };
+    const reader: CompactionReader = { enabled, read: () => reader.enabled };
     return reader;
 }
 

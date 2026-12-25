@@ -252,6 +252,37 @@ describe("ForegroundRuns", () => {
             assert.ok(screen.join("\n").includes("after move"));
         });
 
+        it("joins a character split across the move into the job's output and screen", async () => {
+            const fixture = createFixture();
+            const run = startRun(fixture, "a");
+            const bytes = Buffer.from("a你b\n");
+            run.exec.write(bytes.subarray(0, 2));
+
+            fixture.runs.move("a");
+            await run.done;
+            run.exec.write(bytes.subarray(2));
+
+            assert.equal(fixture.manager.getJob("a")!.output.content, "a你b\n");
+            const screen = await readJobScreen(fixture.manager, "a");
+            assert.equal(screen[0]!.trimEnd(), "a你b");
+        });
+
+        it("ends output cut inside a character with one replacement, before the job settles", async () => {
+            const fixture = createFixture();
+            const run = startRun(fixture, "a");
+            fixture.runs.move("a");
+            await run.done;
+            run.exec.write(Buffer.from("a你").subarray(0, 3));
+            assert.equal(fixture.manager.getJob("a")!.output.content, "a");
+
+            run.exec.exit(0);
+            await flushPromises();
+
+            const job = fixture.manager.getJob("a")!;
+            assert.equal(job.status, "completed");
+            assert.equal(job.output.content, "a\uFFFD");
+        });
+
         it("does not move the same run twice", () => {
             const fixture = createFixture();
             startRun(fixture, "a");

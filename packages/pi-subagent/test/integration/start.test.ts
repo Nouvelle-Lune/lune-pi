@@ -33,7 +33,7 @@ function spawnEntries(parent: { getEntries(): readonly { type: string }[] }) {
         ) as unknown as Array<{ id: string; data: Record<string, unknown> }>;
 }
 
-test("start returns at once with the run running; its report goes to the main agent as one steer message", async (t) => {
+test("start returns at once with the run running; its report goes to the main agent as one message that starts a run", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const { run, gate } = await startGated(fx, manager, { task: "Review the diff" });
@@ -48,7 +48,7 @@ test("start returns at once with the run running; its report goes to the main ag
 
     assert.equal(run.state, "idle");
     assert.equal(sent.length, 1);
-    assert.deepEqual(sent[0]!.options, { triggerTurn: true, deliverAs: "steer" });
+    assert.deepEqual(sent[0]!.options, { triggerTurn: true });
     const content = String(sent[0]!.message.content);
     assert.match(content, new RegExp(run.id));
     assert.match(content, /Report: done/);

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
-import type { RunNotificationDetails } from "../../src/notify/notifier.ts";
+import type { RunNotificationDetails } from "../../src/notify/run-notification.ts";
 import type { RunManager } from "../../src/run/run-manager.ts";
 import type { Run } from "../../src/run/run.ts";
 import { RUN_ENTRY_TYPE } from "../../src/run/types.ts";
@@ -482,6 +482,7 @@ exit $status
 
         // Turn two's four Git calls now wait; turn three's run at once.
         await until(() => logged("held") === 4, "turn two's Git calls");
+        assert.equal(manager.reportPending(run), true, "pending while Git is read");
         rmSync(hold);
         fx.faux.setResponses([reportResponse("done", "third")]);
         await manager.send(run, "three", "main-agent");
@@ -490,7 +491,7 @@ exit $status
         const third = run.lastTurn!.endedAt;
 
         await until(() => logged("done") >= 4, "turn three's Git calls");
-        // Room for a notice that wrongly overtakes to reach the notifier before turn two's.
+        // Room for a notice that wrongly overtakes to be handed over before turn two's.
         await new Promise((resolve) => setTimeout(resolve, 100));
         writeFileSync(release, "");
 

@@ -9,6 +9,10 @@ Shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions
 - **Settings Panel** — an optional terminal screen (`/lune-core-settings`) where users edit
   those options.
 - **Dock** — a one-line status area that several extensions can share.
+- **Message delivery** — tells the agent what happened outside its run, such as the end of a
+  background job, exactly once and also after an interruption.
+- **Theme** — makes your messages, tool rows and panels look like
+  [Pi Core Theme](https://www.npmjs.com/package/@lune_99/pi-core-theme) while the user has it on.
 - **Resource cleanup** — `scopedExtension` and `ResourceScope` undo whatever your extension
   set up when Pi shuts the session down.
 
@@ -314,9 +318,8 @@ The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
 `defineSettingsPanel`, `registerSettingsPanel`, `ResourceScope`, `scopedExtension` and
 `createDockContribution`, plus their central types. Importing the root or `/panel` does not
 load terminal renderers or the Pi SDK. TypeBox is the required runtime peer; Pi packages are
-optional peers needed by the capabilities you use (supported ranges: pi-ai `^1.0.4`,
-pi-coding-agent `^1.0.4`, pi-tui `^1.0.0`, typebox `^1.3.27`). The default file backend loads
-Pi's path API when settings are first acquired.
+optional peers needed by the capabilities you use. Core supports Pi **1.11.0 or newer**. The
+default file backend loads Pi's path API when settings are first acquired.
 
 | Entry        | Purpose                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------- |
@@ -324,6 +327,8 @@ Pi's path API when settings are first acquired.
 | `/panel`     | Panel definitions, registrations, choice/preview types and `modelChoices`               |
 | `/panel/tui` | `openSettingsPanel` and its terminal renderer                                           |
 | `/dock`      | `createDockContribution`, Dock snapshot types and `LUNE_DOCK_PROTOCOL_VERSION`          |
+| `/delivery`  | `MessageDelivery` for messages to the agent, and `StartGate` for starting runs          |
+| `/theme`     | `ThemedCard`, tool presenters and colors for looking like Pi Core Theme                 |
 | `/resources` | `ResourceScope`, `scopedExtension` and the disposable contract                          |
 | `/testing`   | `createSettingsSandbox` for tests; never import it from production code                 |
 
@@ -333,12 +338,15 @@ Guides:
 - [Settings and persistence](docs/settings.md)
 - [Panels, choices and previews](docs/panel.md)
 - [Dock contributions and hosts](docs/dock.md)
+- [Message delivery](docs/delivery.md)
+- [The look of the Lune theme](docs/theme.md)
 - [Custom backend and explicit acquisition](docs/custom-backend.md)
 - [Host compatibility, ownership and migration](docs/public-api-design.md)
 - [Changelog](CHANGELOG.md)
 
 Advanced entries: `/settings/advanced` (manual acquisition), `/settings/backend`
-(custom storage), `/panel/host` and `/dock/host` (custom hosts). Internal files are not public import paths.
+(custom storage), `/panel/host` and `/dock/host` (custom hosts), and `/theme/host` (a theme of your
+own). Internal files are not public import paths.
 
 ## Development
 
@@ -363,13 +371,14 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/settings/`                             | Definitions, session binding, leased views, per-namespace file storage and migrations    |
 | `src/panel/`                                | Panel declarations, binding projection, choices and terminal rendering                   |
 | `src/dock/`                                 | Dock contributions, UI-scoped registry and protocol checks                               |
+| `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
+| `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |
 | `extension.ts`, `src/extension.ts`          | Native Pi entry, the shared settings command and Core's Settings/Panel ownership         |
 | `test/harness/`                             | Isolated Settings fixtures and temporary storage                                         |
-| `.github/workflows/ci.yml`                  | CI: `npm ci`, typecheck, tests and a package dry run                                     |
 | `test/tui/`                                 | The offline interactive demo and its mock provider                                       |
 
 Keep business workflows in their own extensions. Use intentional package exports rather
@@ -379,18 +388,12 @@ Before changing ownership or shared protocols, review the
 
 ### Format and validate
 
-After changing TypeScript or TSX, run the required formatter, then the checks:
+Run `npm run format` and `npm run lint` at the repository root, then the checks of this package here:
 
 ```sh
-bash .scripts/format-ts.sh
 npm run typecheck
 npm test
 ```
-
-The formatter currently uses `/opt/homebrew/bin/node` and
-`$HOME/.config/editor-format/format.mjs`. These are local tooling prerequisites, not npm
-package dependencies. If either is missing, report the formatter check as blocked; do not
-silently skip it or alter the script to make validation pass.
 
 `npm test` performs a fresh build through `pretest`. `npm run typecheck` checks both source
 and tests; `npm run build` produces JavaScript and declarations in `dist`. The build clears

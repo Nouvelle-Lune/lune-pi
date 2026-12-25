@@ -4,11 +4,11 @@ import {
     registerSettingsPanel,
     scopedExtension,
 } from "@lune_99/pi-lune-extensions-core";
+import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { registerCommands } from "./commands.ts";
 import { GoalDockItem } from "./dock-item.ts";
 import { GOAL_TOOL, GoalHost, WAKEUP_TOOL } from "./host.ts";
-import { registerToolPresenter } from "./lune-theme.ts";
 import { goalPanel } from "./panel.ts";
 import { registerMessageRenderers } from "./render.ts";
 import { goalSettings } from "./settings.ts";
@@ -21,7 +21,7 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
     resources.use(registerSettingsPanel(goalPanel, settings));
 
     const host = new GoalHost(pi);
-    resources.defer(() => host.detach());
+    resources.defer(() => host.dispose());
     const item = new GoalDockItem(host);
     resources.defer(() => item.dispose());
 
@@ -30,8 +30,9 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
     pi.registerTool(wakeupTool(host));
     registerCommands(pi, host);
     registerMessageRenderers(pi);
-    resources.defer(registerToolPresenter(GOAL_TOOL, goalPresenter));
-    resources.defer(registerToolPresenter(WAKEUP_TOOL, wakeupPresenter));
+    resources.defer(
+        registerToolPresenters({ [GOAL_TOOL]: goalPresenter, [WAKEUP_TOOL]: wakeupPresenter }),
+    );
 
     const listeners = [
         pi.on("session_start", async (event, ctx) => {
@@ -44,6 +45,7 @@ export default scopedExtension((pi: ExtensionAPI, resources) => {
         pi.on("agent_start", () => host.agentStart()),
         pi.on("message_end", (event) => host.messageEnd(event)),
         pi.on("tool_result", (event) => host.toolResult(event)),
+        pi.on("turn_start", () => host.turnStart()),
         pi.on("turn_end", () => host.turnEnd()),
         pi.on("context", (event) => host.context(event)),
         pi.on("agent_before_settle", (event) => host.beforeSettle(event)),

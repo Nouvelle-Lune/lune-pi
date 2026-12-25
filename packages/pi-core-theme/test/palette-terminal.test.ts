@@ -13,6 +13,7 @@ import { setTerminalColors } from "../src/terminal-background.ts";
 import { installSessionHandoff } from "../src/session-handoff.ts";
 import { palettes } from "../src/palettes/index.ts";
 import { createSettingsFixture } from "./harness/settings.ts";
+import { fakeEditorSlot, themeRegistrations } from "./harness/pi.ts";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
@@ -41,6 +42,7 @@ async function fixture(t: TestContext) {
         },
         setHeader() {},
         notify() {},
+        ...fakeEditorSlot().hooks,
         setWidget(key: string, factory?: WidgetFactory) {
             // Pi calls widget factories synchronously with its TUI.
             if (factory) {
@@ -66,6 +68,7 @@ async function fixture(t: TestContext) {
             return () => set.delete(handler);
         },
         registerCommand() {},
+        ...themeRegistrations(),
     } as unknown as ExtensionAPI;
     const emit = async (name: string) => {
         for (const handler of [...(handlers.get(name) ?? [])]) await handler({ type: name }, ctx);

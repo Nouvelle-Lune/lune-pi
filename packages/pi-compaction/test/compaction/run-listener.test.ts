@@ -116,7 +116,6 @@ interface Harness {
     ctx: ExtensionContext;
     updates: (CompactionRunUpdate | undefined)[];
     notifications: { text: string; type?: string }[];
-    session: { leafId: string };
     emit: (event: string, ...args: unknown[]) => Promise<void>;
 }
 
@@ -135,7 +134,6 @@ function createHarness(options: {
         },
         getAllTools: () => [],
     } as unknown as ExtensionAPI;
-    const session = { leafId: "leaf-1" };
     const notifications: { text: string; type?: string }[] = [];
     const entries = [...HISTORY, user("current request"), assistantText("retained")].map(
         (message, index) => ({
@@ -152,7 +150,7 @@ function createHarness(options: {
         },
         sessionManager: {
             getSessionId: () => "session-1",
-            getLeafId: () => session.leafId,
+            getLeafId: () => "leaf-1",
             buildSessionProjection: () => ({
                 entries,
                 messages: entries.flatMap((entry) => entry.messages),
@@ -186,7 +184,6 @@ function createHarness(options: {
         ctx,
         updates,
         notifications,
-        session,
         emit: async (event, ...args) => {
             for (const handler of handlers.get(event) ?? [])
                 await (handler as (...values: unknown[]) => unknown)(...args);

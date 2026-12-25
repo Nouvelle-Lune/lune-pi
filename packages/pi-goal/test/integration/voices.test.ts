@@ -2,6 +2,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
+import type { LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
+import {
+    lookupToolPresenter,
+    publishThemeRenderer,
+} from "@lune_99/pi-lune-extensions-core/theme/host";
+
 import {
     blocked,
     clock,
@@ -18,25 +24,10 @@ import {
     wakeup,
 } from "../harness.ts";
 
-const RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-const PRESENTERS = Symbol.for("@lune_99/pi-core-theme/tool-presenter/v1");
-const hosts = globalThis as Record<symbol, unknown>;
-
-interface Voice {
-    name: string;
-    mark: string;
-    place?: "opens" | "closes";
-    status?: string;
-    text?: string;
-    about?: string;
-    heading?: string;
-    items?: string[];
-    change?: { from: string; to: string };
-}
 interface Heading {
     summary?: string;
     told?: { verb: string; one: string };
-    voice?: Voice;
+    voice?: LuneVoice;
 }
 interface Surface {
     render(width: number): string[];
@@ -49,25 +40,21 @@ const VOICED = "<voice>";
 
 /** Stands in for Core Theme: while `narrative`, it publishes a renderer that draws voices. */
 function standInTheme(t: TestContext) {
-    const spoken: Voice[] = [];
+    const spoken: LuneVoice[] = [];
     const state = { narrative: true };
-    const renderVoice = (voice: Voice): Surface => {
+    const renderVoice = (voice: LuneVoice): Surface => {
         spoken.push(voice);
         return { render: () => [VOICED], invalidate() {} };
     };
-    Object.defineProperty(hosts, RENDERER, {
-        configurable: true,
-        value: {
-            version: 1,
-            get renderVoice() {
-                return state.narrative ? renderVoice : undefined;
-            },
+    const remove = publishThemeRenderer({
+        version: 1,
+        renderActivity: () => ({ render: () => [], invalidate() {} }),
+        get renderVoice() {
+            return state.narrative ? renderVoice : undefined;
         },
     });
-    t.after(() => {
-        delete hosts[RENDERER];
-    });
-    return { spoken, state };
+    t.after(remove);
+    return { spoken, state, remove };
 }
 
 /** A message of the package's as Pi would mount it. */
@@ -86,7 +73,7 @@ function mount(h: Harness, message: { customType: string; details?: unknown; con
 const drawn = (surface: Surface) => surface.render(80).join("\n");
 
 /** Each stored note's event and the voice it speaks with. */
-function noteVoices(h: Harness, spoken: Voice[]) {
+function noteVoices(h: Harness, spoken: LuneVoice[]) {
     return h.messages("pi-goal:note").map((entry) => {
         const before = spoken.length;
         drawn(mount(h, entry));
@@ -99,12 +86,9 @@ const placed = (notes: ReturnType<typeof noteVoices>) =>
     notes.map(({ kind, voice }) => [kind, voice.name, voice.place]);
 
 function presenter(name: "goal" | "wakeup") {
-    const registry = hosts[PRESENTERS] as {
-        presenters: Map<string, { presentHeading(context: object): Heading | undefined }>;
-    };
-    const found = registry.presenters.get(name);
+    const found = lookupToolPresenter(name);
     assert.ok(found, `a presenter for ${name}`);
-    return found;
+    return found as unknown as { presentHeading(context: object): Heading | undefined };
 }
 /** The arguments, result and failure of each call of one tool, in order. */
 function callsOf(h: Harness, name: string) {
@@ -213,7 +197,7 @@ test("a blocked or failed goal raises no pop-up, and the failure's note closes w
 });
 
 test("goal calls head nothing without the theme, so other displays keep their own", async (t) => {
-    const { state } = standInTheme(t);
+    const { remove, state } = standInTheme(t);
     const h = await Harness.create(t);
     h.script(setWakeup("GOAL-CHECK"));
     await h.prompt("/goal OBJ-ALPHA");
@@ -225,7 +209,7 @@ test("goal calls head nothing without the theme, so other displays keep their ow
     assert.ok([...headings(h, "goal"), ...headings(h, "wakeup")].every(Boolean));
     state.narrative = false;
     assert.deepEqual([...headings(h, "goal"), ...headings(h, "wakeup")], [undefined, undefined]);
-    delete hosts[RENDERER];
+    remove();
     assert.deepEqual([...headings(h, "goal"), ...headings(h, "wakeup")], [undefined, undefined]);
 });
 
@@ -325,7 +309,7 @@ test("a revision by the agent's call is told once in narrative and again in the 
 });
 
 test("the display is chosen on every render, not once", async (t) => {
-    const { state } = standInTheme(t);
+    const { remove, state } = standInTheme(t);
     state.narrative = false;
     const h = await Harness.create(t);
     h.script(blocked());
@@ -340,7 +324,7 @@ test("the display is chosen on every render, not once", async (t) => {
     assert.equal(drawn(surface), VOICED);
     state.narrative = false;
     assert.equal(drawn(surface), plain);
-    delete hosts[RENDERER];
+    remove();
     assert.equal(drawn(surface), plain);
 });
 
@@ -365,7 +349,6 @@ test("shutting down releases both presenters", async (t) => {
 
     await h.close();
 
-    const { presenters } = hosts[PRESENTERS] as { presenters: Map<string, unknown> };
-    assert.equal(presenters.has("goal"), false);
-    assert.equal(presenters.has("wakeup"), false);
+    assert.equal(lookupToolPresenter("goal"), undefined);
+    assert.equal(lookupToolPresenter("wakeup"), undefined);
 });

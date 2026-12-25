@@ -10,6 +10,7 @@ import {
     Container,
     ScrollView,
     Spacer,
+    stripTerminalSequences,
     truncateToWidth,
     visibleWidth,
     type Component,
@@ -17,13 +18,13 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
-import {
-    lookupToolPresenter,
-    type LuneActivity,
-    type LuneToolHeadingPresentation,
-    type LuneToolPresenter,
-    type LuneVoice,
-} from "../protocol.ts";
+import type {
+    LuneActivity,
+    LuneToolHeadingPresentation,
+    LuneToolPresenter,
+    LuneVoice,
+} from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
@@ -73,7 +74,6 @@ import {
     type LedgerCall,
     type LedgerRow,
 } from "./ledger.ts";
-import { stripTerminalSequencesPreservingLayout } from "../utils/ansi-text.ts";
 import {
     BRANCH_FADE,
     carryLead,
@@ -758,7 +758,7 @@ export function installTranscriptGroups(
                     // Pi leads each tool with a spacer row; the branch belongs on its heading.
                     const anchor = Math.max(
                         0,
-                        rows.findIndex((row) => stripTerminalSequencesPreservingLayout(row).trim()),
+                        rows.findIndex((row) => stripTerminalSequences(row).trim()),
                     );
                     lines.push(
                         ...rows.map((row, rowIndex) =>

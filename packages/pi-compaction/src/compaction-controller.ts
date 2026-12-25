@@ -49,15 +49,11 @@ export function mergePriorExtensionFileOps(
         written: new Set(preparation.fileOps.written),
         edited: new Set(preparation.fileOps.edited),
     };
-    const projected =
-        typeof ctx.sessionManager.buildSessionProjection === "function"
-            ? ctx.sessionManager
-                  .buildSessionProjection()
-                  .entries.find(
-                      (entry) =>
-                          entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
-                  )?.sourceEntry
-            : undefined;
+    const projected = ctx.sessionManager
+        .buildSessionProjection()
+        .entries.find(
+            (entry) => entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+        )?.sourceEntry;
     const entry =
         projected?.type === "compaction"
             ? projected
@@ -445,24 +441,18 @@ export class CompactionController {
         this.run = run;
         let progressShown = false;
         const signal = AbortSignal.any([event.signal, cancel.signal]);
-        const assertActive = (): void => {
-            signal.throwIfAborted();
-            if (
-                generation !== this.generation ||
-                ctx.sessionManager.getSessionId() !== run.sessionId ||
-                ctx.sessionManager.getLeafId() !== run.leafId
-            ) {
-                cancel.abort(
-                    new DOMException("Compaction session changed before commit", "AbortError"),
-                );
-                signal.throwIfAborted();
-            }
-        };
+        // Extensions may save entries meanwhile, so a new leaf does not mean another branch.
         const isStillActive = (): boolean =>
             !signal.aborted &&
             generation === this.generation &&
-            ctx.sessionManager.getSessionId() === run.sessionId &&
-            ctx.sessionManager.getLeafId() === run.leafId;
+            ctx.sessionManager.getSessionId() === run.sessionId;
+        const assertActive = (): void => {
+            if (!isStillActive())
+                cancel.abort(
+                    new DOMException("Compaction session changed before commit", "AbortError"),
+                );
+            signal.throwIfAborted();
+        };
         try {
             assertActive();
             // Freeze resolved configuration before any request so a split turn cannot mix settings.

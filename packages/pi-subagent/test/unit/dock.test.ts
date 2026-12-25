@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { DOCK_TICK_MS } from "@lune_99/pi-lune-extensions-core/dock";
 import { getDockRegistry } from "@lune_99/pi-lune-extensions-core/dock/host";
 
 import {
@@ -19,7 +20,6 @@ import {
     tempAgentDir,
     turn,
     type RunFileSpec,
-    type WidgetFactory,
 } from "./support.ts";
 
 const WIDTH = 200;
@@ -40,7 +40,10 @@ function fixture(
 ) {
     // A controlled clock keeps the fixed turn times of the specs inside or outside the alert window.
     if (options.now !== undefined) {
-        t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse(options.now) });
+        t.mock.timers.enable({
+            apis: ["setTimeout", "setInterval", "Date"],
+            now: Date.parse(options.now),
+        });
     }
 
     const agentDir = tempAgentDir(t);
@@ -333,8 +336,8 @@ test("a running run on another branch shows with the running marker and counts, 
     assert.equal(text("base"), "◐ Agents");
     assert.equal(text("detail"), "◐ Agents · 1 running · 1 on another branch");
 
-    // The idle run without a deferred turn adds nothing.
-    assert.equal(manager.hasDeferred(manager.otherBranchRuns()[1]!), false);
+    // The idle run without a waiting report adds nothing.
+    assert.equal(manager.reportPending(manager.otherBranchRuns()[1]!), false);
 });
 
 // A failed, a running and a done run: the full line has every rank-driven part below.
@@ -401,7 +404,7 @@ test("the standalone row is a component factory with a space margin that fits it
     assert.deepEqual(widget.options, { placement: "belowEditor" });
     assert.equal(typeof widget.content, "function");
 
-    const component = (widget.content as WidgetFactory)();
+    const component = widget.component!;
     const full = " ✕ Agents · 1 running · 1 failed · 1 done · latest: y done";
 
     assert.deepEqual(component.render(200), [`${full} · /agents to open`]);
@@ -420,6 +423,41 @@ test("the standalone row is hidden without runs", (t) => {
     const { ui } = fixture(t, {}, { mode: "print" });
 
     assert.equal(ui.widgets.at(-1)!.content, undefined);
+});
+
+test("the standalone row redraws every tick only while a run is running", (t) => {
+    const { dock, run, ui } = fixture(t, { a: {}, b: {} }, { mode: "print", now: FIRST_PHASE });
+    const redrawsIn = (ticks: number) => {
+        const before = ui.renderRequests;
+        t.mock.timers.tick(DOCK_TICK_MS * ticks);
+
+        return ui.renderRequests - before;
+    };
+
+    assert.equal(redrawsIn(3), 0, "no run has started");
+
+    run("a").state = "running";
+    dock.refresh();
+    assert.equal(redrawsIn(3), 3);
+
+    // A replaced row must not keep ticking beside the new one.
+    dock.refresh();
+    assert.equal(redrawsIn(3), 3);
+
+    run("a").state = "idle";
+    dock.refresh();
+    assert.equal(redrawsIn(3), 0, "every run is settled");
+});
+
+test("the standalone row stops redrawing when Pi disposes it", (t) => {
+    const { dock, run, ui } = fixture(t, { a: {} }, { mode: "print", now: FIRST_PHASE });
+    run("a").state = "running";
+    dock.refresh();
+
+    ui.widgets.at(-1)!.component!.dispose!();
+    t.mock.timers.tick(DOCK_TICK_MS * 3);
+
+    assert.equal(ui.renderRequests, 0);
 });
 
 const FAILED_TURN = { state: "failed", error: "boom" } as const;
@@ -745,4 +783,24 @@ test("the item is idle without runs, running while one runs and neither otherwis
     dock.refresh();
 
     assert.equal(snapshot().state, "running");
+});
+
+test("a run of another branch leaves the Dock once its waiting report was delivered", (t) => {
+    const { dock, manager, text, sessionManager } = fixture(t, { a: {} }, { now: FIRST_PHASE });
+    const own = sessionManager.getLeafId()!;
+
+    sessionManager.resetLeaf();
+    manager.onTurnEnd(manager.otherBranchRuns()[0]!, turn());
+    t.mock.timers.tick(10_000);
+    dock.refresh();
+
+    assert.match(text("detail"), / · 1 on another branch$/);
+
+    sessionManager.branch(own);
+    manager.afterTree(null);
+    t.mock.timers.tick(10_000);
+    sessionManager.resetLeaf();
+    dock.refresh();
+
+    assert.equal(text("detail"), "○ Agents");
 });

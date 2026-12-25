@@ -1,4 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { MessageDelivery } from "@lune_99/pi-lune-extensions-core/delivery";
+
 import type { ShellManager } from "./shell-manager.ts";
 
 /** Custom message type of a settled-shell batch; the transcript box is registered for it. */
@@ -92,243 +94,46 @@ export function buildBackgroundShellNotification(batch: readonly BackgroundShell
     return { content: sections.join(SECTION_SEPARATOR), details: { jobs } };
 }
 
-class MessageSendBuffer<T> {
-    private buffer: Array<{ item: T; retryCount: number }> = [];
-    private delayTimer: ReturnType<typeof setTimeout> | null = null;
-    private maxDelayTimer: ReturnType<typeof setTimeout> | null = null;
-
-    private flushing = false;
-    private disposed = false;
-    private held = false;
-
-    private readonly MAX_BUFFER_SIZE = 10;
-    private readonly MAX_DELAY_MS = 1000;
-
-    private readonly MAX_RETRIES = 2;
-    private readonly delayMs: number;
-    private readonly onFlush: (batch: T[]) => void | Promise<void>;
-    private readonly onFailure: (error: unknown, retrying: T[], dropped: T[]) => void;
-
-    constructor(
-        delayMs: number,
-        onFlush: (batch: T[]) => void | Promise<void>,
-        onFailure: (error: unknown, retrying: T[], dropped: T[]) => void,
-    ) {
-        this.delayMs = delayMs;
-        this.onFlush = onFlush;
-        this.onFailure = onFailure;
-    }
-
-    push(item: T): void {
-        if (this.disposed) {
-            return;
-        }
-
-        const wasEmpty = this.buffer.length === 0;
-
-        this.buffer.push({ item, retryCount: 0 });
-
-        if (this.held) {
-            return;
-        }
-
-        if (wasEmpty) {
-            this.scheduleMaxDelayFlush();
-        }
-
-        if (this.buffer.length >= this.MAX_BUFFER_SIZE) {
-            void this.flush();
-            return;
-        }
-        this.scheduleDelayFlush();
-    }
-
-    private scheduleMaxDelayFlush(): void {
-        if (this.maxDelayTimer !== null) {
-            return;
-        }
-
-        this.maxDelayTimer = setTimeout(() => {
-            this.maxDelayTimer = null;
-            void this.flush();
-        }, this.MAX_DELAY_MS);
-    }
-
-    private scheduleDelayFlush(): void {
-        if (this.delayTimer !== null) {
-            clearTimeout(this.delayTimer);
-        }
-
-        this.delayTimer = setTimeout(() => {
-            this.delayTimer = null;
-
-            void this.flush();
-        }, this.delayMs);
-    }
-
-    private clearTimers(): void {
-        if (this.delayTimer !== null) {
-            clearTimeout(this.delayTimer);
-
-            this.delayTimer = null;
-        }
-
-        if (this.maxDelayTimer !== null) {
-            clearTimeout(this.maxDelayTimer);
-
-            this.maxDelayTimer = null;
-        }
-    }
-
-    /** Keep new items in the buffer and send nothing until `release()`. */
-    hold(): void {
-        this.held = true;
-        this.clearTimers();
-    }
-
-    /** Send again, first dropping the held items that `keep` rejects. */
-    release(keep: (item: T) => boolean): void {
-        if (!this.held) {
-            return;
-        }
-
-        this.held = false;
-        this.buffer = this.buffer.filter(({ item }) => keep(item));
-
-        if (!this.disposed && this.buffer.length > 0) {
-            this.scheduleDelayFlush();
-            this.scheduleMaxDelayFlush();
-        }
-    }
-
-    async flush(): Promise<void> {
-        if (this.held || this.flushing || this.buffer.length === 0) {
-            return;
-        }
-
-        this.clearTimers();
-
-        this.flushing = true;
-        const batch = this.buffer.splice(0);
-
-        try {
-            await this.onFlush(batch.map(({ item }) => item));
-        } catch (error) {
-            const retrying = batch.filter(
-                ({ retryCount }) => !this.disposed && retryCount < this.MAX_RETRIES,
-            );
-            const dropped = batch.filter(
-                ({ retryCount }) => this.disposed || retryCount >= this.MAX_RETRIES,
-            );
-            for (const entry of retrying) {
-                entry.retryCount += 1;
-            }
-            // Keep older failures ahead of arrivals during this flush, without immediate retries.
-            this.buffer = retrying.concat(this.buffer);
-            try {
-                this.onFailure(
-                    error,
-                    retrying.map(({ item }) => item),
-                    dropped.map(({ item }) => item),
-                );
-            } catch {
-                // A broken diagnostic sink must not turn a contained delivery error into a rejection.
-            }
-        } finally {
-            this.flushing = false;
-
-            if (!this.disposed && !this.held && this.buffer.length > 0) {
-                this.scheduleDelayFlush();
-                this.scheduleMaxDelayFlush();
-            }
-        }
-    }
-
-    dispose(): void {
-        this.disposed = true;
-        this.clearTimers();
-        this.buffer = [];
-    }
-}
-
-/** Delivery of settled-shell notifications for one session. */
-export interface BackgroundShellNotifier {
-    /**
-     * Keep notifications back until `release()`.
-     *
-     * A notification starts a turn when Pi is idle, and a turn that starts while `/tree` moves the
-     * leaf would run on the branch Pi is leaving.
-     */
-    hold(): void;
-
-    /** Send the held notifications of the jobs the manager still tracks; drop the others. */
-    release(): void;
-
-    /** Stop listening and drop every unsent notification. */
-    dispose(): void;
-}
-
+/**
+ * Tell the agent about every shell that ends, except the ones it stopped itself. Returns a function
+ * that stops it and drops what still waits.
+ */
 export function registerBackgroundShellNotifications(
     pi: ExtensionAPI,
     manager: ShellManager,
-    ctx?: ExtensionContext,
-): BackgroundShellNotifier {
-    // Resolve the UI before the runtime can invalidate context getters during reload.
-    const ui = ctx?.hasUI ? ctx.ui : undefined;
-    const reportFailure = (
-        error: unknown,
-        retrying: BackgroundShellNotification[],
-        dropped: BackgroundShellNotification[],
-    ): void => {
-        const reason = error instanceof Error ? error.message : String(error);
-        const messages: string[] = [];
-        if (retrying.length > 0) {
-            messages.push(
-                `Failed to send background shell notification(s) [${retrying.map((item) => item.jobId).join(", ")}]: ${reason}. Requeued; at most 2 retries per notification.`,
-            );
-        }
-        if (dropped.length > 0) {
-            messages.push(
-                `Permanently failed background shell notification(s) [${dropped.map((item) => item.jobId).join(", ")}]: ${reason}. Dropped; retry limit reached or buffer disposed.`,
-            );
-        }
-        for (const message of messages) {
-            if (ui) {
-                try {
-                    ui.notify(message, "error");
-                    continue;
-                } catch {
-                    // Reload can also invalidate the UI sink; headless runs have no sink at all.
-                }
+    ctx: ExtensionContext,
+): () => void {
+    const waiting: (BackgroundShellNotification & { anchorEntryId: string | undefined })[] = [];
+
+    const delivery = new MessageDelivery(pi, ctx, {
+        take: () => {
+            const branch = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
+            // `/tree` stops the shells of the branch it leaves, and the agent on the new branch
+            // never knew them.
+            const batch = waiting
+                .splice(0)
+                .filter(
+                    ({ anchorEntryId }) => anchorEntryId === undefined || branch.has(anchorEntryId),
+                );
+
+            if (batch.length === 0) {
+                return [];
             }
-            console.error(message);
-        }
-    };
-    const messageBuffer = new MessageSendBuffer<BackgroundShellNotification>(
-        300,
-        (batch) => {
+
             const { content, details } = buildBackgroundShellNotification(batch);
 
-            return pi.sendMessage(
+            return [
                 {
                     customType: BACKGROUND_SHELL_NOTIFICATION_TYPE,
-
                     content,
-
-                    // The box is the only way a settled shell reaches the transcript; the model reads the
-                    // same message either way, because display never affects what is sent to it.
+                    // The box is the only way a settled shell reaches the transcript; the model reads
+                    // the same message either way, because display never affects what is sent to it.
                     display: true,
-
                     details,
                 },
-                {
-                    triggerTurn: true,
-                    deliverAs: "steer",
-                },
-            );
+            ];
         },
-        reportFailure,
-    );
+    });
 
     const unsubscribe = manager.subscribe((event) => {
         if (
@@ -351,27 +156,23 @@ export function registerBackgroundShellNotifications(
             return;
         }
 
-        const output = manager.getJobOutput(event.id);
-
-        messageBuffer.push({
+        waiting.push({
             jobId: job.id,
             jobCommand: job.command,
             jobStatus: job.status,
             jobExitCode: job.exitCode,
             jobError: job.error,
-            jobOutput: output,
+            jobOutput: manager.getJobOutput(event.id),
             jobFullOutputPath: job.output.fullOutputPath,
             jobDurationMs:
                 job.finishedAt === undefined ? undefined : job.finishedAt - job.startedAt,
+            anchorEntryId: job.anchorEntryId,
         });
+        delivery.request();
     });
 
-    return {
-        hold: () => messageBuffer.hold(),
-        release: () => messageBuffer.release((item) => manager.getJob(item.jobId) !== undefined),
-        dispose: () => {
-            unsubscribe();
-            messageBuffer.dispose();
-        },
+    return () => {
+        unsubscribe();
+        delivery.dispose();
     };
 }

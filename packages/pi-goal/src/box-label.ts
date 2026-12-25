@@ -1,8 +1,8 @@
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { IndependentDock } from "@lune_99/pi-lune-extensions-core/dock";
+import { composerFrame, type ComposerLabel } from "@lune_99/pi-lune-extensions-core/theme";
 
 import type { GoalHost } from "./host.ts";
-import { composerDrawsLabels, type ComposerLabel } from "./lune-theme.ts";
 import { FAILED_MARK, NEED_MARK, OPEN_MARK } from "./marks.ts";
 import { fitRanked, type RankedPart } from "./ranked-line.ts";
 import { describeState, standingOf, statusLine, type Standing } from "./status.ts";
@@ -52,7 +52,7 @@ export class GoalLabel implements IndependentDock {
     render(): void {
         this.shown = true;
         const { goal, wakeup } = this.host;
-        const labelled = composerDrawsLabels();
+        const labelled = composerFrame()?.drawsLabels === true;
         const status = labelled ? undefined : statusLine(goal, wakeup, Date.now());
         // Pi redraws on every status change, also an empty one, and the label needs that.
         if (labelled || status !== this.status) this.setStatus(status);

@@ -1,5 +1,7 @@
 /** What the goal and its wakeups say in a narrative transcript. */
-import { voiceRenderer, type LuneToolPresenter, type LuneVoice } from "./lune-theme.ts";
+import type { LuneToolPresenter, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
+
+import { tellsVoices } from "./lune-theme.ts";
 import { FAILED_MARK, MET_MARK, NEED_MARK, OPEN_MARK } from "./marks.ts";
 import type { NoteEvent } from "./note.ts";
 import type { ObjectiveDetails } from "./objective.ts";
@@ -157,7 +159,7 @@ export const goalPresenter: LuneToolPresenter = {
     version: 1,
     presentHeading({ args, isError, result }) {
         // Other displays keep their own heading, with the action and the reason of a refusal.
-        if (!voiceRenderer()) return undefined;
+        if (!tellsVoices()) return undefined;
         const details = result?.details as ToolDetails | undefined;
         return {
             told: { verb: "Updated", live: "Updating", one: "goal" },
@@ -177,7 +179,7 @@ const WAKEUP_STEPS = {
 export const wakeupPresenter: LuneToolPresenter = {
     version: 1,
     presentHeading({ args, isError, result }) {
-        if (!voiceRenderer()) return undefined;
+        if (!tellsVoices()) return undefined;
         const step = WAKEUP_STEPS[args["action"] as keyof typeof WAKEUP_STEPS];
         if (!step) return undefined;
         const { wakeup, waiting } = (result?.details ?? {}) as Partial<ToolDetails>;

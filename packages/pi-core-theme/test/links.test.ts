@@ -296,7 +296,7 @@ test("transformMarkdown links complete inline code paths with spaces and parenth
     assert.equal(actual, expected);
 });
 
-test("native file links keep every authored target, including fragments and line ranges", (t) => {
+test("authored file links keep every target, including fragments and line ranges", (t) => {
     hyperlinks(t, true);
     const { dir } = workspace(t);
     const source = [
@@ -305,12 +305,13 @@ test("native file links keep every authored target, including fragments and line
         "[`src/a.ts`][source-ref] and https://example.com/①",
         "[source-ref]: src/a.ts#L2",
         "[web](https://example.com/a#intro) [mail](mailto:me@example.com)",
+        `[absolute](${join(dir, "README.md")}#top)`,
     ].join("\n");
     for (const messageType of ["user", "assistant"] as const) {
         const actual = transformMarkdown(
             source,
             { messageType, isStreaming: false, availableWidth: 100 },
-            { cwd: dir, native: true },
+            dir,
         );
         assert.equal(actual, source);
     }
@@ -324,7 +325,7 @@ test("inline code resolves literal @ and Unicode spaces against the session dire
     const actual = transformMarkdown(
         `Open \`${file}\` or [source](src/a.ts:1).`,
         { messageType: "user", isStreaming: false, availableWidth: 100 },
-        { cwd: dir, native: true },
+        dir,
     );
     assert.equal(actual, `Open [\`${file}\`](<${url(file)}>) or [source](src/a.ts:1).`);
 });
@@ -337,32 +338,13 @@ test("transformMarkdown preserves an explicit Markdown link to a missing path", 
     assert.equal(markdown(text), text);
 });
 
-function legacyMarkdown(text: string, cwd: string) {
-    return transformMarkdown(
-        text,
-        { messageType: "assistant", isStreaming: false, availableWidth: 80 },
-        { cwd, native: false },
-    );
-}
-
-test("older Pi and tool headings support explicit extensionless file targets", (t) => {
+test("inline code and tool headings link explicit extensionless file targets", (t) => {
     hyperlinks(t, true);
     const { dir, url } = workspace(t);
     inDirectory(t, dir);
     writeFileSync(join(dir, "Makefile"), "all:\n");
-    assert.equal(legacyMarkdown("[build](Makefile:12)", dir), `[build](<${url("Makefile")}>)`);
     assert.equal(markdown("Edit `./Makefile:3`"), `Edit [\`./Makefile:3\`](<${url("Makefile")}>)`);
     assert.equal(toolHref("read", { path: "Makefile:12" }, dir), url("Makefile"));
-});
-
-test("older Pi still gets absolute file targets for local Markdown links", (t) => {
-    hyperlinks(t, true);
-    const { dir, url } = workspace(t);
-    assert.equal(legacyMarkdown("[rel](src/a.ts:42)", dir), `[rel](<${url("src/a.ts")}>)`);
-    assert.equal(
-        legacyMarkdown(`[abs](${join(dir, "README.md")}#top)`, dir),
-        `[abs](<${url("README.md")}>)`,
-    );
 });
 
 test("transformMarkdown leaves images, web links, code blocks and non-paths unchanged", (t) => {

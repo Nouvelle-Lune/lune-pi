@@ -12,6 +12,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package is tested with this version. Update Pi first, or stay
+  on Recap 0.2.0.
 - **Shorter recaps.** The recap limit drops from 400 to 200 characters, so a full recap fits the
   default three rows at 80 columns.
 
@@ -21,6 +23,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 - **Recap as the composer banner.** With Lune Core Theme's composer frame active, the recap renders
   as its raised `☾ RECAP` strip above the editor instead of a standalone text row. Without the theme,
   or when the banner itself fails, the recap keeps its existing single-line form.
+
+### Fixed
+
+- **Recap loads when installed from npm.** Version 0.2.0 used a module that Pi does not provide to
+  installed extensions, so Pi ended at startup with
+  `Cannot find module '@earendil-works/pi-ai/api/simple-options'`.
 
 ## [0.2.0] - 2026-11-28
 

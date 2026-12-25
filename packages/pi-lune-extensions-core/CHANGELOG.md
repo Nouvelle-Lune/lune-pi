@@ -16,9 +16,21 @@ All notable changes are documented here using
 - **Dock items tell their state.** `LuneDockSnapshot` has an optional `state`: a host may leave an
   `idle` item out, and redraws a `running` one every `DOCK_TICK_MS`. `dockMoon()` gives running
   items one shared mark that turns with each redraw.
+- **Messages to the agent that do not get lost.** The new `/delivery` entry has `MessageDelivery`,
+  which hands an extension's message to Pi only when Pi can store it in the session. With
+  `pi.sendMessage()` alone, a message to a working agent is gone when you press Esc or edit queued
+  messages. `StartGate` finds the moment to start a run without losing what you just typed. See
+  [the guide](docs/delivery.md).
+- **The look of the Lune theme for other extensions.** With the new `/theme` entry, an extension's
+  messages, notices, tool rows and input-box labels follow Lune Core Theme while you have it on, and
+  keep their own look otherwise, also when the theme fails to draw them. A theme uses `/theme/host`. The
+  global names behind it are the ones that Core Theme and the other packages used before, so older
+  versions of them still take part. See [the guide](docs/theme.md).
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The optional Pi peers now ask for `^1.11.0`, the version that
+  Core is tested with, instead of `^1.0.4`. Update Pi first, or stay on Core 0.2.1.
 - **`@@` searches by keywords.** Type keywords after `@@`, separated by spaces, to find the
   sessions that hold all of them in their title, project, source or message text. Matches are
   ranked with BM25 instead of newest first: a whole word counts more than a longer word that a

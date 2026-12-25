@@ -8,6 +8,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The package accepted any Pi 1 before and is tested with this
+  version. Update Pi first, or stay on Shell Inspector 1.4.0.
 - **The Dock names the shell at work.** With one running shell, the shared Dock shows its label or
   command and its clock, such as `◓ Shell · npm test · 12s`, instead of `1 running`. Several still
   show as a count. The mark turns through the moon's phases, and the item leaves the Dock while
@@ -26,6 +28,14 @@
   label, such as `● Ran 1 shell   npm test   exit 0 · 1m 1s`.
 
 ### Fixed
+
+- **Results reach the agent after an interruption.** When a background shell ended while the agent worked, its result was lost if you then pressed Esc or edited queued messages. It now goes to the agent at the end of the current turn. After Esc it appears in the transcript without starting the agent, which reads it with your next message.
+
+- **A result cannot take the place of what you type.** A result that started a run while Pi was still preparing your message made Pi reject that message, and its text was gone. The result now waits.
+
+- **Characters split between two pieces of output.** Chinese, Japanese and Korean text and emoji could show as `�` in the output of a background shell, in the saved file and in what the agent reads. The output is now decoded as one stream.
+
+- **A theme that fails to draw a result cannot end Pi.** The result keeps its plain look instead.
 
 - **`/tree` keeps the shells of the branch it moves to.** Each background shell now records the assistant message that started it. After `/tree`, the shells that started on the new branch keep running and stay listed, and only the others are stopped. Nothing stops before the move is done, so cancelling the summary no longer kills every shell. Completion notices wait until the move ends and are dropped for stopped shells, so a shell that ends during the summary cannot start a turn on the branch being left.
 

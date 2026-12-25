@@ -9,7 +9,7 @@ import type {
     LuneToolPresenterContext,
     LuneToolSubject,
     LuneVoice,
-} from "../../protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import {
     meta,
     normalizeTone,

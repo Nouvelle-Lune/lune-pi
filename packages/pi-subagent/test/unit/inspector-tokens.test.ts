@@ -3,11 +3,12 @@ import { afterEach, test, type TestContext } from "node:test";
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import type { LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
+import { publishThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme/host";
 
 import { detailRows } from "../../src/inspector/details.ts";
 import { SubagentInspector } from "../../src/inspector/inspector.ts";
 import { BODY_TOP, paneGeometry } from "../../src/inspector/layout.ts";
-import { luneThemeTokens, type LuneThemeTokens } from "../../src/render/lune-theme.ts";
 import {
     assistantMessage,
     fakeCtx,
@@ -18,9 +19,6 @@ import {
     userMessage,
 } from "./support.ts";
 
-const RENDERER_KEY = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
-const globals = globalThis as Record<symbol, unknown>;
-
 /** Zero-width ANSI codes, so a tagged line keeps the columns it had. */
 const STAGE = "\x1b[36m";
 const INK = "\x1b[37m";
@@ -28,9 +26,14 @@ const ACTIVE = "\x1b[48;5;236m";
 const RESET_FG = "\x1b[39m";
 const RESET_BG = "\x1b[49m";
 
-afterEach(() => {
-    delete globals[RENDERER_KEY];
-});
+const releases: (() => void)[] = [];
+
+/** Takes the theme away again, as turning it off does. */
+function withdraw(): void {
+    for (const release of releases.splice(0)) release();
+}
+
+afterEach(withdraw);
 
 function tokens(): LuneThemeTokens {
     return {
@@ -44,39 +47,15 @@ function tokens(): LuneThemeTokens {
     };
 }
 
-function publish(crate: ((theme: Theme) => LuneThemeTokens) | undefined): void {
-    globals[RENDERER_KEY] = {
-        version: 1,
-        renderActivity: () => ({ render: () => [], invalidate() {} }),
-        ...(crate === undefined ? {} : { tokens: crate }),
-    };
+function publish(crate: (theme: Theme) => LuneThemeTokens): void {
+    releases.push(
+        publishThemeRenderer({
+            version: 1,
+            renderActivity: () => ({ render: () => [], invalidate() {} }),
+            tokens: crate,
+        }),
+    );
 }
-
-test("luneThemeTokens answers only while a renderer publishes its tokens", () => {
-    const theme = fakeTheme();
-
-    assert.equal(luneThemeTokens(theme), undefined);
-
-    publish(undefined);
-
-    assert.equal(luneThemeTokens(theme), undefined);
-
-    const crate = tokens();
-
-    publish((published) => {
-        assert.equal(published, theme);
-
-        return crate;
-    });
-
-    assert.equal(luneThemeTokens(theme), crate);
-
-    publish(() => {
-        throw new Error("a broken palette");
-    });
-
-    assert.equal(luneThemeTokens(theme), undefined);
-});
 
 const WIDTH = 140;
 const ROWS = 24;
@@ -181,7 +160,7 @@ test("the tokens are looked up per frame, so switching the theme needs no reopen
 
     assert.ok(inspector.render(WIDTH).join("\n").includes(`${STAGE}Subagents${RESET_FG}`));
 
-    delete globals[RENDERER_KEY];
+    withdraw();
 
     assert.ok(!inspector.render(WIDTH).join("\n").includes(`${STAGE}Subagents${RESET_FG}`));
 });

@@ -20,6 +20,7 @@ import type {
     SessionStartEvent,
     ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
+import { StartGate } from "@lune_99/pi-lune-extensions-core/delivery";
 
 import { decideAtSettle } from "./decision.ts";
 import {
@@ -36,7 +37,7 @@ import {
     type GoalStop,
 } from "./goal.ts";
 import { LoopGuard, type LoopCounts } from "./loop-guard.ts";
-import { voiceRenderer } from "./lune-theme.ts";
+import { tellsVoices } from "./lune-theme.ts";
 import { NOTE_MESSAGE, type NoteDetails } from "./note.ts";
 import {
     ensureObjective,
@@ -60,7 +61,6 @@ import {
 } from "./prompts.ts";
 import { GOAL_ENTRY, LOOP_ENTRY, WAKEUP_ENTRY } from "./session-entries.ts";
 import type { GoalSettingsView } from "./settings.ts";
-import { StartGate } from "./start-gate.ts";
 import { describePause, isFailure } from "./status.ts";
 import { formatClock, minutesToMs } from "./time.ts";
 import type { CallRecord } from "./tools/tool-view.ts";
@@ -77,12 +77,6 @@ import {
 
 export const GOAL_TOOL = "goal";
 export const WAKEUP_TOOL = "wakeup";
-
-/**
- * How long a typed message may take to become a run before the gate opens again. Pi rejects the
- * message when another run starts while it is still being prepared.
- */
-const TYPED_MESSAGE_HOLD_MS = 3_000;
 
 /** How long Pi may take to begin a run that this package asked for from an idle session. */
 const LAUNCH_LIMIT_MS = 5_000;
@@ -152,14 +146,13 @@ export class GoalHost {
     private abortUndecided = false;
     /** `/compact` interrupted a run of the goal, which goes on after the compaction. */
     private interruptedByCompaction = false;
-    private typedMessageUntil = 0;
     private holds: (() => void)[] = [];
     private readonly watchers = new Set<() => void>();
 
     constructor(pi: ExtensionAPI) {
         this.pi = pi;
         this.guard = new LoopGuard((counts) => pi.appendEntry<LoopCounts>(LOOP_ENTRY, counts));
-        this.gate = new StartGate({
+        this.gate = new StartGate(pi, {
             wanted: () =>
                 this.restart !== undefined ||
                 this.launchDeadline !== undefined ||
@@ -217,7 +210,12 @@ export class GoalHost {
         this.changed();
     }
 
-    detach(): void {
+    dispose(): void {
+        this.detach();
+        this.gate.dispose();
+    }
+
+    private detach(): void {
         this.gate.close();
         this.timer.clear();
         this.typed.clear();
@@ -227,7 +225,6 @@ export class GoalHost {
         this.lastError = undefined;
         this.seenObjective = undefined;
         this.storingObjective = undefined;
-        this.typedMessageUntil = 0;
         this.currentGoal = undefined;
         this.pendingWakeup = undefined;
         this.lastClosedWakeup = undefined;
@@ -435,7 +432,6 @@ export class GoalHost {
         if (!this.session || event.source === "extension") return;
         this.typed.record(event.text);
         this.guard.reset();
-        this.typedMessageUntil = Date.now() + TYPED_MESSAGE_HOLD_MS;
     }
 
     beforeAgentStart(): void {
@@ -445,7 +441,6 @@ export class GoalHost {
         this.runActive = true;
         this.restart = undefined;
         this.interruptedByCompaction = false;
-        this.typedMessageUntil = 0;
         this.declaration = undefined;
         this.lastError = undefined;
         this.guard.startRound();
@@ -455,6 +450,10 @@ export class GoalHost {
 
     agentStart(): void {
         this.launchDeadline = undefined;
+    }
+
+    turnStart(): void {
+        if (this.declaration && this.toldSinceLastReply()) this.declaration = undefined;
     }
 
     turnEnd(): void {
@@ -708,6 +707,23 @@ export class GoalHost {
         this.interruptedByCompaction = false;
     }
 
+    /**
+     * Whether another extension told the agent something after its last message. Pi sends no
+     * `message_end` for what an extension adds at the end of a turn.
+     */
+    private toldSinceLastReply(): boolean {
+        const branch = this.requireSession().ctx.sessionManager.getBranch();
+        const lastReply = branch.findLastIndex(
+            (entry) => entry.type === "message" && entry.message.role === "assistant",
+        );
+        return branch
+            .slice(lastReply + 1)
+            .some(
+                (entry) =>
+                    entry.type === "custom_message" && entry.customType !== OBJECTIVE_MESSAGE,
+            );
+    }
+
     private reachedLimit(): string | undefined {
         const { stalledRoundLimit, automaticRunLimit } = this.requireSession().settings.snapshot();
         const { stalledRounds, automaticRuns } = this.guard.counts;
@@ -765,8 +781,7 @@ export class GoalHost {
     private readyToStart(): boolean {
         const { ctx } = this.requireSession();
         if (this.abortUndecided || this.interruptedByCompaction || !ctx.isIdle()) return false;
-        const now = Date.now();
-        return now >= this.typedMessageUntil && now >= (this.launchDeadline ?? 0);
+        return Date.now() >= (this.launchDeadline ?? 0);
     }
 
     private startFromIdle(): void {
@@ -861,7 +876,7 @@ export class GoalHost {
 
     /** Tells why the goal stopped, unless the transcript already does so where it stopped. */
     private alert(text: string, level: "warning" | "error"): void {
-        if (!voiceRenderer()) this.tell(text, level);
+        if (!tellsVoices()) this.tell(text, level);
     }
 
     private changed(): void {

@@ -29,6 +29,8 @@ import {
     readRunEntries,
     transcriptMessages,
     usageFromEntries,
+    usageSinceLastTurn,
+    type ModelUsage,
     type UnfinishedTurn,
 } from "./run-file.ts";
 import { errorDiagnostic, type Diagnostic, type LiveSession } from "./run-session.ts";
@@ -87,6 +89,8 @@ export interface RunHost {
     idleUnloadMs(): number | undefined;
     onChange(run: Run, change: RunChange): void;
     onTurnEnd(run: Run, record: TurnRecord): void;
+    /** What a turn used, for the totals of the parent session. */
+    recordUsage(run: Run, used: readonly ModelUsage[]): void;
 }
 
 export interface RunIdentity {
@@ -159,8 +163,6 @@ export class Run implements RunEventTarget {
     readonly runningTools = new Map<string, RunningTool>();
     /** A retry or compaction in progress. */
     activity: string | undefined;
-    /** Bumped on every change, so views can cache what they derive from the run. */
-    revision = 0;
     /** The unchanged worktree was removed; the next turn recreates it at the base commit. */
     worktreeRemoved = false;
 
@@ -984,14 +986,7 @@ export class Run implements RunEventTarget {
         }
 
         if (session) {
-            try {
-                session.sessionManager.appendCustomEntry(TURN_ENTRY_TYPE, record);
-            } catch (appendError) {
-                this.addDiagnostic(
-                    errorDiagnostic("Recording the turn in the run file failed", appendError),
-                );
-            }
-
+            this.recordTurn(session, record);
             this.usage = usageFromEntries(session.sessionManager.getEntries());
         }
 
@@ -1010,6 +1005,27 @@ export class Run implements RunEventTarget {
 
         if (notify) {
             this.host.onTurnEnd(this, record);
+        }
+    }
+
+    /** Writes the turn's end to the run file, and what the turn used to the parent session. */
+    private recordTurn({ sessionManager, model }: AgentSession, record: TurnRecord): void {
+        const used = model ? usageSinceLastTurn(sessionManager.getEntries(), model) : [];
+
+        try {
+            sessionManager.appendCustomEntry(TURN_ENTRY_TYPE, record);
+        } catch (error) {
+            // Without this entry, the next turn counts the usage as its own.
+            this.addDiagnostic(errorDiagnostic("Recording the turn in the run file failed", error));
+            return;
+        }
+
+        try {
+            this.host.recordUsage(this, used);
+        } catch (error) {
+            this.addDiagnostic(
+                errorDiagnostic("Adding the turn's usage to the main session failed", error),
+            );
         }
     }
 
@@ -1097,7 +1113,6 @@ export class Run implements RunEventTarget {
     }
 
     private changed(change: RunChange): void {
-        this.revision += 1;
         this.host.onChange(this, change);
     }
 }

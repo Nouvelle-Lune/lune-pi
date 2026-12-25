@@ -116,7 +116,6 @@ type JobSnapshot = Omit<ShellJob, "terminal" | "controller">;
 
 interface ShellSnapshot {
     jobs: JobSnapshot[];
-    stats: JobsStatusStat;
 }
 
 /** A snapshot entry; `persistSnapshot()` is its only writer and always sets `data`. */
@@ -198,7 +197,7 @@ export class ShellManager {
 
     /**
      *
-     * @param pi The extension API instance, used to persist the current state of all jobs and their statistics to the pi session log.
+     * @param pi The extension API instance, used to persist the current state of all jobs to the pi session log.
      */
     clearAllJobs(pi?: ExtensionAPI): void {
         // Session teardown must not leave processes running behind the cleared job list.
@@ -234,7 +233,6 @@ export class ShellManager {
     persistSnapshot(pi: ExtensionAPI): void {
         const snapshot: ShellSnapshot = {
             jobs: this.getAllJobsList().map((job) => this.getJobSnapshot(job)),
-            stats: this.getAllJobsStatusStat(),
         };
         pi.appendEntry(SNAPSHOT_ENTRY_TYPE, snapshot);
     }

@@ -1,6 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { LuneToolSubject, LuneVoice } from "../protocol.ts";
+import type { LuneToolSubject, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import {
     FAILED_NODE,
     inkText,

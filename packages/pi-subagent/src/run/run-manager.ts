@@ -10,6 +10,8 @@ import type {
     SessionBeforeTreeResult,
     Theme,
 } from "@earendil-works/pi-coding-agent";
+import { MessageDelivery, type DeliveredMessage } from "@lune_99/pi-lune-extensions-core/delivery";
+
 import {
     chooseAutoModel,
     DEFAULT_AUTO_MODEL_SETTINGS,
@@ -27,17 +29,15 @@ import {
 } from "../models.ts";
 import {
     RUN_NOTIFICATION_TYPE,
-    RunNotifier,
     buildRunNotification,
-    deliveredTurns,
     type RunNotice,
     type WorktreeNote,
-} from "../notify/notifier.ts";
+} from "../notify/run-notification.ts";
 import { runSessionFile, runWorktreePath } from "../paths.ts";
 import { displayLine } from "../render/text.ts";
 import { assertNotMarked } from "./guide.ts";
 import { REPORT_TOOL_NAME } from "./report-tool.ts";
-import { createRunFile } from "./run-file.ts";
+import { createRunFile, type ModelUsage } from "./run-file.ts";
 import {
     Run,
     type RunChange,
@@ -163,13 +163,16 @@ export class RunManager implements RunHost {
     private readonly requestLimit: (ctx: ExtensionContext) => Promise<number | undefined>;
     private readonly unloadAfterMs: () => number | undefined;
     private readonly runs = new Map<string, Run>();
-    /** Ended turns of runs on another branch; sent when their branch is active again. */
-    private readonly deferred = new Map<string, RunNotice[]>();
+    /**
+     * Ended turns the main agent has yet to hear about, oldest first. Those of runs on another
+     * branch stay here until that branch is active again.
+     */
+    private waiting: RunNotice[] = [];
     /** Notices of worktree runs that wait for Git to read the changes, by run ID. */
     private readonly describing = new Map<string, Promise<void>>();
     /** Aborted at the shutdown, so no Git command outlives the session. */
     private readonly lifetime = new AbortController();
-    private readonly notifier: RunNotifier;
+    private readonly delivery: MessageDelivery;
     private readonly listeners = new Set<ManagerListener>();
     private readonly reservedIds = new Set<string>();
     private inlineCount = 0;
@@ -208,25 +211,9 @@ export class RunManager implements RunHost {
         this.requestLimit = options.requestLimit ?? (async () => undefined);
         this.unloadAfterMs = options.unloadAfterMs ?? (() => undefined);
         this.sessionId = options.ctx.sessionManager.getSessionId();
-        this.notifier = new RunNotifier(
-            options.pi,
-            options.ctx.hasUI ? options.ctx.ui : undefined,
-            {
-                deliverable: (notice) => {
-                    const run = this.runs.get(notice.runId);
-
-                    return run !== undefined && this.isOnBranch(run);
-                },
-                hold: (notice) => this.defer(notice),
-            },
-            {
-                busy: () => !this.ctx.isIdle(),
-                aborting: () => this.ctx.signal?.aborted === true,
-                abortClearsQueues: () => this.ctx.mode === "tui",
-                // The whole file: a notice that reached another branch must not be sent again.
-                deliveredTurns: () => deliveredTurns(this.ctx.sessionManager.getEntries()),
-            },
-        );
+        this.delivery = new MessageDelivery(options.pi, options.ctx, {
+            take: () => this.takeNotices(),
+        });
     }
 
     // RunHost
@@ -277,13 +264,33 @@ export class RunManager implements RunHost {
         }
     }
 
-    private notify(run: Run, notice: RunNotice): void {
-        // The notifier checks the branch again when the batch goes out.
-        if (this.isOnBranch(run)) {
-            this.notifier.push(notice);
-        } else {
-            this.defer(notice);
+    recordUsage(run: Run, used: readonly ModelUsage[]): void {
+        for (const { provider, model, usage } of used) {
+            this.pi.appendUsage({ kind: "subagent", provider, model, usage, note: run.title });
         }
+    }
+
+    private notify(run: Run, notice: RunNotice): void {
+        this.waiting.push(notice);
+        // The Dock lists a run of another branch for as long as its notice waits.
+        this.emit("state", run);
+        this.delivery.request();
+    }
+
+    /** Everything the main agent on the active branch has yet to hear, as one message. */
+    private takeNotices(): DeliveredMessage[] {
+        const { ids } = this.readBranch();
+        const batch = this.waiting.filter(({ runId }) => this.startedIn(runId, ids));
+
+        if (batch.length === 0) {
+            return [];
+        }
+
+        this.waiting = this.waiting.filter((notice) => !batch.includes(notice));
+
+        const { content, details } = buildRunNotification(batch);
+
+        return [{ customType: RUN_NOTIFICATION_TYPE, content, display: true, details }];
     }
 
     /** Tell the main agent what the turn left in the worktree. A run's notices stay in turn order. */
@@ -398,23 +405,11 @@ export class RunManager implements RunHost {
         return this.readBranch().archive.get(run.id);
     }
 
-    /**
-     * Whether the notice of the run's last ended turn still waits: for Git, in the queue, sent but
-     * not yet in the session, or for its branch. A turn that owes no notice never waits.
-     */
+    /** Whether an ended turn of this run still waits to reach the main agent. */
     reportPending(run: Run): boolean {
-        const endedAt = run.lastTurn?.endedAt;
-
         return (
-            this.describing.has(run.id) ||
-            this.hasDeferred(run) ||
-            (endedAt !== undefined && this.notifier.holds(run.id, endedAt))
+            this.describing.has(run.id) || this.waiting.some((notice) => notice.runId === run.id)
         );
-    }
-
-    /** Whether an ended turn of this run waits for its branch to become active. */
-    hasDeferred(run: Run): boolean {
-        return this.deferred.has(run.id);
     }
 
     /** The run with this ID on the active branch; the tools never reach runs on other branches. */
@@ -754,7 +749,7 @@ export class RunManager implements RunHost {
 
     /**
      * Copy the last turn of a run on another branch to the active branch as a custom message. It
-     * does not trigger a turn: while the main agent works, Pi holds it until the turn ends.
+     * does not start the main agent; while that works, Pi stores the copy when its turn ends.
      */
     copyReport(run: Run): void {
         if (this.isOnBranch(run)) {
@@ -777,19 +772,22 @@ export class RunManager implements RunHost {
             },
         ]);
 
-        this.pi.sendMessage({ customType: RUN_NOTIFICATION_TYPE, content, display: true, details });
+        // Without the option Pi would queue the copy, and an interruption empties that queue.
+        this.pi.sendMessage(
+            { customType: RUN_NOTIFICATION_TYPE, content, display: true, details },
+            { triggerTurn: false },
+        );
     }
 
     /**
      * Leaving a branch with running runs asks once whether to stop them. Without a UI they keep
-     * running. A navigation that goes ahead holds every notification until it ends.
+     * running.
      */
     async beforeTree(
         event: SessionBeforeTreeEvent,
         ctx: ExtensionContext,
     ): Promise<SessionBeforeTreeResult | undefined> {
         const running = this.runsLeaving(event.preparation, ctx);
-        let stopping = false;
 
         if (running.length > 0 && ctx.hasUI) {
             const keep = "Keep them running";
@@ -805,47 +803,33 @@ export class RunManager implements RunHost {
                 return { cancel: true };
             }
 
-            stopping = choice === stop;
-        }
-
-        this.holdNotifications(event.signal);
-
-        if (stopping) {
-            await Promise.all(running.map((run) => run.stop("branch")));
+            if (choice === stop) {
+                await Promise.all(running.map((run) => run.stop("branch")));
+            }
         }
 
         return undefined;
     }
 
-    /** After navigation: send what waited for the branch that is now active. */
-    afterTree(): void {
-        for (const [runId, notices] of this.deferred) {
-            const run = this.runs.get(runId);
+    /** After navigation: tell the main agent what waited for the branch that is now active. */
+    afterTree(oldLeafId: string | null): void {
+        const { ids } = this.readBranch();
+        const left = new Set(
+            oldLeafId === null
+                ? []
+                : this.ctx.sessionManager.getBranch(oldLeafId).map((entry) => entry.id),
+        );
+        // The notices of a run that is on both branches are on their way already, and after an
+        // interruption they must not start the main agent.
+        const returned = this.waiting.some(
+            ({ runId }) => this.startedIn(runId, ids) && !this.startedIn(runId, left),
+        );
 
-            if (run && this.isOnBranch(run)) {
-                for (const notice of notices) {
-                    this.notifier.push(notice);
-                }
-
-                this.deferred.delete(runId);
-            }
+        if (returned) {
+            this.delivery.request();
         }
 
-        this.notifier.resume();
         this.emit("state", undefined);
-    }
-
-    /**
-     * Called when the main agent starts a turn. A navigation that another extension cancelled, or
-     * that failed, ends without `session_tree`, and its held notices must not wait forever.
-     */
-    resumeNotifications(): void {
-        this.notifier.resume();
-    }
-
-    /** Called when a run of the main agent settles, to confirm the notices sent to it. */
-    mainAgentSettled(aborted: boolean): void {
-        this.notifier.settled(aborted);
     }
 
     /**
@@ -855,8 +839,8 @@ export class RunManager implements RunHost {
     async shutdown(): Promise<void> {
         this.shuttingDown = true;
         this.lifetime.abort();
-        this.notifier.dispose();
-        this.deferred.clear();
+        this.delivery.dispose();
+        this.waiting = [];
 
         await Promise.all(
             [...this.runs.values()].map(async (run) => {
@@ -934,20 +918,11 @@ export class RunManager implements RunHost {
         }
     }
 
-    /** Keep an ended turn of a run on another branch until that branch is active again. */
-    private defer(notice: RunNotice): void {
-        this.deferred.set(notice.runId, [...(this.deferred.get(notice.runId) ?? []), notice]);
-        this.emit("state", this.runs.get(notice.runId));
-    }
+    /** Whether the run started in one of these entries, the IDs of a branch. */
+    private startedIn(runId: string, entryIds: ReadonlySet<string>): boolean {
+        const run = this.runs.get(runId);
 
-    /**
-     * Notices wait while the session tree changes: sent then, one could land on the branch being
-     * left, or start a turn of the main agent during the navigation. Pi emits `session_tree` only
-     * after a completed navigation, so an aborted one releases them through its signal.
-     */
-    private holdNotifications(signal: AbortSignal): void {
-        this.notifier.pause();
-        signal.addEventListener("abort", () => this.notifier.resume(), { once: true });
+        return run !== undefined && entryIds.has(run.spawnEntryId);
     }
 
     /** Running runs whose spawn entry is on the part of the branch that the navigation leaves. */

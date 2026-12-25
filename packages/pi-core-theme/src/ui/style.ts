@@ -8,7 +8,7 @@ import {
     type Color,
 } from "@earendil-works/pi-tui";
 import { palettes } from "../palettes/index.ts";
-import type { LuneStage, LuneTone } from "../protocol.ts";
+import type { LuneStage, LuneSurface, LuneTone } from "@lune_99/pi-lune-extensions-core/theme";
 import { animationFrame, type CallStatus } from "../renderer/tool/activity.ts";
 
 // Every Lune surface shares this vocabulary so cards, call trees and thinking read as one system.
@@ -77,17 +77,15 @@ const STAGE_FALLBACK: Readonly<Record<Stage, ThemeColor>> = {
     run: "bashMode",
     agent: "syntaxType",
 };
-/** Raised layers by elevation: open cards sit on `raised`, hover and selected items on `active`. */
-export type Surface = "surfaceRaised" | "surfaceActive";
-const SURFACES: readonly Surface[] = ["surfaceRaised", "surfaceActive"];
+const SURFACES: readonly LuneSurface[] = ["surfaceRaised", "surfaceActive"];
 // Palettes without elevation vars use Pi's nearest backgrounds, which they already tune.
-const SURFACE_FALLBACK: Readonly<Record<Surface, ThemeBg>> = {
+const SURFACE_FALLBACK: Readonly<Record<LuneSurface, ThemeBg>> = {
     surfaceRaised: "userMessageBg",
     surfaceActive: "selectedBg",
 };
 const CHROME_VARS = ["ink", "controlBorder", "phase5"] as const;
 type ChromeVar = (typeof CHROME_VARS)[number];
-type PaletteVar = Stage | Surface | ChromeVar;
+type PaletteVar = Stage | LuneSurface | ChromeVar;
 const paletteVars = new Map<string, Partial<Record<PaletteVar, Color>>>(
     Object.entries(palettes).map(([name, { definition }]) => {
         const vars: Readonly<Record<string, string>> = definition.vars;
@@ -136,7 +134,7 @@ export function controlBorderColor(theme: Theme): Color {
     return paletteVar(theme, "controlBorder") ?? theme.colors.border;
 }
 
-export function surface(theme: Theme, layer: Surface): Color | ThemeBg {
+export function surface(theme: Theme, layer: LuneSurface): Color | ThemeBg {
     return paletteVar(theme, layer) ?? SURFACE_FALLBACK[layer];
 }
 
@@ -183,9 +181,6 @@ const TOOL_STAGES = new Map<string, Stage>([
     ["subagent_archive", "agent"],
     ["ask_user_questions", "agent"],
     ["withdraw_user_questions", "agent"],
-    ["goal_complete", "agent"],
-    ["goal_blocked", "agent"],
-    ["goal_wait", "agent"],
 ]);
 
 /** Built-in and Lune tools by base name, so namespaced calls such as `fs.read` keep their stage. */

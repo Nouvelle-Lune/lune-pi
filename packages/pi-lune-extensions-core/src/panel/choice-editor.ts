@@ -292,12 +292,6 @@ export class SettingsChoiceEditor implements Component, Focusable {
             ...(this.busy ? ["Saving / loading…"] : []),
         ];
     }
-    get title(): string {
-        return [this.field.label, ...this.titleMeta].join(" · ");
-    }
-    get help(): string {
-        return `↑↓ select · Type to search${this.source.multiple ? " · Space toggle" : ""} · Enter save · Ctrl+S save/reload · Esc back${this.source.scopes?.length ? " · Tab scope" : ""}${this.source.refresh ? " · Ctrl+R refresh" : ""}`;
-    }
     renderTitle(): string {
         return [
             this.theme.bold(this.theme.fg("text", this.field.label)),

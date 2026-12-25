@@ -156,11 +156,6 @@ describe("ShellManager persistence", () => {
                 "pi session shutdown",
                 "the persisted job must carry the teardown reason",
             );
-            assert.deepEqual(
-                snapshot.stats,
-                { runningCount: 0, completedCount: 1, failedCount: 1, killedCount: 2 },
-                "the killed running job and the already-killed job both count as killed",
-            );
         });
 
         it("leaves settled jobs exactly as they were", () => {
@@ -215,16 +210,6 @@ describe("ShellManager persistence", () => {
                 "the snapshot must use the shell-view entry type",
             );
             const snapshot = calls[0]!.data as ShellStatusSnapshot;
-            assert.deepEqual(
-                snapshot.stats,
-                {
-                    runningCount: 0,
-                    completedCount: 1,
-                    failedCount: 0,
-                    killedCount: 0,
-                },
-                "the snapshot must carry the counters as they were written",
-            );
             assert.equal(
                 "inspectorJobId" in snapshot,
                 false,
@@ -493,7 +478,6 @@ describe("ShellManager persistence", () => {
                         },
                     },
                 ],
-                stats: { runningCount: 0, completedCount: 0, failedCount: 1, killedCount: 0 },
             };
             const log = newSessionLog();
             appendRawShellStatus(log, snapshot);
@@ -562,9 +546,12 @@ describe("ShellManager persistence", () => {
             startRunningJob(writer, { id: "job-a" });
             startRunningJob(writer, { id: "job-b" });
             writer.settleJob("job-b", completed(0));
-            const written = recordSnapshot(writer, log).data;
-            written.stats.completedCount = 41;
-            written.stats.killedCount = 2;
+            const written = recordSnapshot(writer, newSessionLog()).data;
+            // Session files may hold records that carry their own counters.
+            appendRawShellStatus(log, {
+                ...written,
+                stats: { runningCount: 0, completedCount: 41, failedCount: 0, killedCount: 2 },
+            });
 
             const manager = new ShellManager();
             manager.restoreShellManager(contextFor(log));

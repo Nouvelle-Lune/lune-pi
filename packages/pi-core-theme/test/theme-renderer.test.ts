@@ -91,11 +91,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import {
-    LUNE_THEME_RENDERER,
-    registerToolPresenter,
-    type LuneThemeRenderer,
+    luneThemeRenderer,
+    registerToolPresenters,
     type LuneVoice,
-} from "../src/protocol.ts";
+} from "@lune_99/pi-lune-extensions-core/theme";
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
@@ -107,8 +106,6 @@ import { enableBoldStyling } from "./harness/theme.ts";
 type Resolver = Parameters<ExtensionAPI["registerToolRenderer"]>[0];
 type Result = Parameters<NonNullable<ToolRenderers["renderResult"]>>[0];
 interface FixtureOptions {
-    /** Builds a ui without Pi's working-status methods, as an older Pi has. */
-    withoutWorkingStatus?: boolean;
     columns?: number;
     /** Pi's slash commands, which list the skills it has loaded. */
     commands?: SlashCommandInfo[];
@@ -236,16 +233,12 @@ function fixture(
             notify(message: string) {
                 notices.push(message);
             },
-            ...(options.withoutWorkingStatus
-                ? {}
-                : {
-                      setWorkingMessage(...args: [string?]) {
-                          statusCalls.push({ method: "setWorkingMessage", args });
-                      },
-                      setWorkingIndicator(...args: [{ frames: string[] }?]) {
-                          statusCalls.push({ method: "setWorkingIndicator", args });
-                      },
-                  }),
+            setWorkingMessage(...args: [string?]) {
+                statusCalls.push({ method: "setWorkingMessage", args });
+            },
+            setWorkingIndicator(...args: [{ frames: string[] }?]) {
+                statusCalls.push({ method: "setWorkingIndicator", args });
+            },
             custom(
                 factory: Parameters<ExtensionContext["ui"]["custom"]>[0],
                 options?: Parameters<ExtensionContext["ui"]["custom"]>[1],
@@ -2450,9 +2443,7 @@ test("mouse-disabled tool cards never fall through to Pi's whole-card expansion 
 test("a mounted host publishes the activity renderer, which renders the host's expand key, and dispose retires it", (t) => {
     const runtime = fixture(t);
 
-    const published = (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as
-        | LuneThemeRenderer
-        | undefined;
+    const published = luneThemeRenderer();
     setConfig({ ...config, previewLines: 0 });
     const activity = published?.renderActivity(
         { title: "Agents", entries: [{ name: "run", status: "done", output: "a\nb" }] },
@@ -2465,7 +2456,7 @@ test("a mounted host publishes the activity renderer, which renders the host's e
 
     assert.equal(published?.version, 1);
     assert.deepEqual(rendered.slice(-1), ["       [+] 2 lines · ctrl+o to expand"]);
-    assert.equal(LUNE_THEME_RENDERER in globalThis, false);
+    assert.equal(luneThemeRenderer(), undefined);
 });
 
 type Expandable = Component & { setExpanded(expanded: boolean): void };
@@ -2577,9 +2568,7 @@ test("opening another card collapses a group that inherited its open card", (t) 
 function activityFixture(t: TestContext) {
     const runtime = fixture(t);
     setConfig({ ...config, previewLines: 3 });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activity = {
         title: "Agents",
         entries: [
@@ -2774,9 +2763,7 @@ function expandedActivity(
 ) {
     const runtime = fixture(t);
     setConfig({ ...config, previewLines: 3, expandedOutputMaxLines: maxLines });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activity = {
         title: "Agents",
         entries: entries.map((entry) => ({ ...entry, status: "done" as const })),
@@ -2915,9 +2902,7 @@ test("hovering the earlier-lines row of a collapsed keyed card lights the headin
 test("an expanded card without a key shows all output and no full-output row", (t) => {
     const runtime = fixture(t);
     setConfig({ ...config, expandedOutputMaxLines: 3 });
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const card = published.renderActivity(
         {
             title: "Agents",
@@ -3019,9 +3004,7 @@ test("an unreadable spilled log reports the failure and closes the full-output b
 test("a keyless card with a spilled log shows no full-output row", async (t) => {
     const runtime = fixture(t);
     const fullOutputPath = await spilledLog(t, "spilled log");
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
 
     const card = published.renderActivity(
         {
@@ -3173,6 +3156,8 @@ test("write diff stats refresh when a reused details object or its arguments cha
     const otherContent = summary("a\nc\n", details);
     details.luneThemeWrite.previousContent = "a\nb\n";
     const otherPrevious = summary("a\nc\n", details);
+    // A file that did not exist has no previous content.
+    Reflect.deleteProperty(details.luneThemeWrite, "previousContent");
     details.luneThemeWrite.fileExistedBeforeWrite = false;
     const created = summary("a\nc\n", details);
 
@@ -3464,7 +3449,25 @@ test("active thinking follows the current theme accent while streaming and when 
     assert.ok(settled.includes(expectedHeading));
 });
 
-test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hunks, and hoverText disclosure", (t) => {
+/** The foreground color codes that a terminal applies to the characters of a part of a row. */
+function foregrounds(row: string, part: RegExp) {
+    const colors: string[] = [];
+    let current = "default";
+    let text = "";
+    for (const [token, parameters] of row.matchAll(/\x1b\[([\d;]*)m|[^\x1b]/gu)) {
+        if (parameters === undefined) {
+            text += token;
+            colors.push(current);
+        } else if (parameters.startsWith("38;")) current = parameters;
+        else if (parameters === "" || parameters === "0" || parameters === "39")
+            current = "default";
+    }
+    const match = part.exec(text);
+    assert.ok(match, `${part} is in the row`);
+    return new Set(colors.slice(match.index, match.index + match[0].length));
+}
+
+test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, and hoverText disclosure", (t) => {
     const runtime = fixture(t);
     setConfig({ ...config, diffViewMode: "split", expandedPreviewMaxLines: 8 });
     const before = Array.from({ length: 40 }, (_, index) => `const line_${index} = "old";`).join(
@@ -3486,14 +3489,13 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
     const rendered = card.render(120);
     const plainRows = rendered.map(stripVTControlCharacters);
     assert.ok(plainRows.some((row) => row.includes("OLD") && row.includes("NEW")));
-    assert.ok(
-        rendered.some((row) => row.includes(runtime.theme.fg("borderMuted", "─┬─"))),
+    const hairline = /[─┬]*─┬─[─┬]*/;
+    const topRow = rendered[plainRows.findIndex((row) => hairline.test(row))]!;
+    assert.deepEqual(
+        foregrounds(topRow, hairline),
+        foregrounds(runtime.theme.fg("borderMuted", "─"), /─/),
         "split top hairline uses borderMuted",
     );
-    const hunkRow = rendered.find((row) => stripVTControlCharacters(row).includes("@@"));
-    if (hunkRow) {
-        assert.ok(hunkRow.includes(runtime.theme.fg("muted", "@@")), "@@ hunk header uses muted");
-    }
     const diffHintRow = plainRows.findIndex((row) =>
         row.includes("[+] more diff · open full diff"),
     );
@@ -3517,6 +3519,79 @@ test("split diffs use borderMuted hairlines, uppercase OLD/NEW headers, muted hu
         "hovered diff disclosure uses hoverText on surfaceActive",
     );
 });
+
+for (const { name, opened, diffWordWrap } of [
+    { name: "an opened", opened: true, diffWordWrap: true },
+    { name: "a collapsed", opened: false, diffWordWrap: true },
+    { name: "an opened unwrapped", opened: true, diffWordWrap: false },
+    { name: "a collapsed unwrapped", opened: false, diffWordWrap: false },
+]) {
+    test(`${name} side-by-side card shows the new line beside every old line of a long replacement`, (t) => {
+        const runtime = fixture(t);
+        setConfig({
+            ...config,
+            diffWordWrap,
+            editDiffCollapsedLines: DEFAULT_CONFIG.editDiffCollapsedLines,
+        });
+        // Far longer than either preview.
+        const numbers = Array.from({ length: 100 }, (_, index) => index + 101);
+        const diff = [
+            ...numbers.map((number) => `-${number} old_${number}`),
+            ...numbers.map((number) => `+${number} new_${number}`),
+        ].join("\n");
+        const card = runtime.add(
+            "edit",
+            { path: "notes.txt" },
+            { content: [{ type: "text", text: "updated" }], details: { diff } },
+        );
+        if (opened) clickDisclosure(card);
+        const rows = lines(card, 160);
+
+        const shown = rows.flatMap((row) => /old_(\d+)/.exec(row)?.[1] ?? []);
+        const beside = rows.flatMap((row) => /old_(\d+)\b.*\bnew_\1\b/.exec(row)?.[1] ?? []);
+        assert.ok(shown.length > 10, "The preview shows replaced lines");
+        assert.deepEqual(beside, shown);
+    });
+}
+
+test("an edit result with a diff in another format than Pi's still shows the text of its lines", (t) => {
+    const runtime = fixture(t);
+    setConfig({ ...config, editDiffCollapsedLines: DEFAULT_CONFIG.editDiffCollapsedLines });
+    const diffLines = ["@@ -1 +1 @@", "-const limit = 1;", "+const limit = 2;"];
+    const card = runtime.add(
+        "edit",
+        { path: "file.ts" },
+        {
+            content: [{ type: "text", text: "updated" }],
+            details: { diff: diffLines.join("\n") },
+        },
+    );
+    for (const width of [80, 160]) {
+        const rendered = lines(card, width).join("\n");
+        for (const line of diffLines) assert.ok(rendered.includes(line), `${width}: ${line}`);
+    }
+});
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`an edit card in ${mode} display claims no line counts for a diff in another format than Pi's`, (t) => {
+        const runtime = fixture(t, mode);
+        const diff = "@@ -1 +1 @@\n-const limit = 1;\n+const limit = 2;";
+        const card = runtime.add(
+            "edit",
+            { path: "file.ts" },
+            { content: [{ type: "text", text: "updated" }], details: { diff } },
+        );
+        const counts = /\+\d+ -\d+|\b(added|removed) \d+ lines?\b/i;
+
+        const collapsed = output(card);
+        clickDisclosure(card);
+        const opened = output(card);
+
+        assert.ok(opened.includes("+const limit = 2;"), "The card opened to its diff");
+        assert.doesNotMatch(collapsed, counts);
+        assert.doesNotMatch(opened, counts);
+    });
+}
 
 /** One character of a mark at an explicit rise from the accent to full moonlight. */
 const raisedChar = (theme: Theme, char: string, rise: number) =>
@@ -3879,9 +3954,7 @@ test("collapsed cards, groups, thinking, and activities leave 1 column on the ri
         getMarkdownTheme(),
     );
     runtime.chat.addChild(assistant);
-    const published = (globalThis as Record<symbol, unknown>)[
-        LUNE_THEME_RENDERER
-    ] as LuneThemeRenderer;
+    const published = luneThemeRenderer()!;
     const activityCard = published.renderActivity(
         {
             title: "Agents",
@@ -5124,19 +5197,6 @@ test("on mode leaves Pi's working status alone", (t) => {
     assert.deepEqual(runtime.statusCalls, []);
 });
 
-test("narrative turns run without error when Pi's ui lacks the working status methods", (t) => {
-    const runtime = fixture(t, "narrative", false, { withoutWorkingStatus: true });
-    const clock = turnClock(t);
-    mockFrames(t);
-    startTurn(runtime);
-    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    advanceFrames(t, clock, 5000);
-    runtime.emit("agent_end", {});
-    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
-    runtime.mounted.dispose();
-    assert.deepEqual(runtime.statusCalls, []);
-});
-
 test("narrative headings stay Thought when the session never started an agent turn", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
@@ -5376,8 +5436,7 @@ const editCallBlock = (id: string, path: string): TurnBlock => ({
     name: "edit",
     arguments: { path },
 });
-const published = () =>
-    (globalThis as Record<symbol, unknown>)[LUNE_THEME_RENDERER] as LuneThemeRenderer;
+const published = () => luneThemeRenderer()!;
 const TOLD = { verb: "Finished", one: "shell" } as const;
 /** A custom message whose renderer draws the activity as Core Theme's own card, as a Lune notice does. */
 const addNotice = (
@@ -6625,13 +6684,15 @@ const WATCH_STEP = { verb: "Set", live: "Setting", one: "watch", many: "watches"
 /** A tool whose finished call speaks with the voice its result carries. */
 const watchTool = (t: TestContext) =>
     t.after(
-        registerToolPresenter("lune_watch", {
-            version: 1,
-            presentHeading: ({ args, result }) => ({
-                told: WATCH_STEP,
-                summary: String(args.label),
-                voice: (result?.details as { voice?: LuneVoice } | undefined)?.voice,
-            }),
+        registerToolPresenters({
+            lune_watch: {
+                version: 1,
+                presentHeading: ({ args, result }) => ({
+                    told: WATCH_STEP,
+                    summary: String(args.label),
+                    voice: (result?.details as { voice?: LuneVoice } | undefined)?.voice,
+                }),
+            },
         }),
     );
 const watchResult = (voice?: LuneVoice) => ({

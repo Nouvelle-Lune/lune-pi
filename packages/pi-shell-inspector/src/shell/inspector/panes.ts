@@ -1,5 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { luneThemeTokens, type LuneThemeTokens } from "@lune_99/pi-lune-extensions-core/theme";
 
 import type { ShellJob } from "../shell-manager.ts";
 import { cell, fill } from "./cells.ts";
@@ -13,7 +14,6 @@ import {
     type InspectorRow,
     type ThemeColor,
 } from "./job-format.ts";
-import { luneThemeTokens, type LuneThemeTokens } from "./lune-tokens.ts";
 import type { WrappedOutput } from "./output-rows.ts";
 import type { OutputViewport } from "./output-viewport.ts";
 import { paintScrollbar, scrollThumb } from "./scrollbar.ts";

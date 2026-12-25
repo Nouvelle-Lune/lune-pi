@@ -647,7 +647,6 @@ describe("shell dock", () => {
                 },
                 "the clear must be a setWidget(undefined) for the dock key",
             );
-            assert.equal(dock.isSelected(), false, "clearing the dock must drop the selection");
         });
 
         it("does nothing without an interactive UI", () => {

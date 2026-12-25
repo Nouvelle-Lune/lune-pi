@@ -1,17 +1,24 @@
 /**
- * Presenter contract of the Lune Core Theme for this extension's tools.
+ * How the Lune theme shows this extension's tools.
  *
- * Core Theme is another package and is not installed here, so the test drives the published registry
- * exactly as the theme does: register, look a presenter up by tool name, then call its hooks with a
- * context built the way Pi builds it. A foreground `bash` call is pi's own row and must never be
- * presented, because replacing it would replace the standard `$ <command>` look.
+ * The presenters are pure, so these tests call their hooks by tool name with a context built the way
+ * Pi builds it; loading the extension is what registers them for the theme. A foreground `bash` call
+ * is pi's own row and must never be presented, because replacing it would replace the standard
+ * `$ <command>` look.
  */
 import assert from "node:assert/strict";
-import { describe, it, type TestContext } from "node:test";
+import { describe, it } from "node:test";
 
-import { registerShellToolPresenters } from "../../src/shell/lune-theme-presenters.ts";
+import type { LuneToolPresenterContext } from "@lune_99/pi-lune-extensions-core/theme";
+import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 
-const LUNE_TOOL_PRESENTERS = Symbol.for("@lune_99/pi-core-theme/tool-presenter/v1");
+import { shellToolPresenters } from "../../src/shell/lune-theme-presenters.ts";
+import {
+    createFakeContext,
+    createTempWorkDir,
+    registerExtension,
+    removeTempWorkDir,
+} from "../harness.ts";
 
 interface PresenterContext {
     readonly args: Record<string, unknown>;
@@ -24,52 +31,32 @@ interface PresenterContext {
     readonly isError?: boolean;
 }
 
-interface TestPresenter {
-    presentHeading?(context: unknown): unknown;
-    presentExpanded?(context: unknown): unknown;
-}
-
-interface TestRegistry {
-    readonly version: number;
-    readonly presenters: Map<string, TestPresenter>;
-}
-
-/** Register the extension's presenters and expose them as the theme's registry lookup does. */
-function install(t: TestContext) {
-    const hosts = globalThis as Record<symbol, unknown>;
-    const previous = hosts[LUNE_TOOL_PRESENTERS];
-    const release = registerShellToolPresenters();
-    const registry = hosts[LUNE_TOOL_PRESENTERS] as TestRegistry;
-
-    t.after(() => {
-        release();
-        if (previous === undefined) delete hosts[LUNE_TOOL_PRESENTERS];
-        else hosts[LUNE_TOOL_PRESENTERS] = previous;
-    });
-
+/** The presenters of a session without a long-running foreground call. */
+function present() {
+    const presenters = shellToolPresenters({ moveKey: "ctrl+b", isLongRunning: () => false });
     const call = (
-        tool: string,
+        tool: keyof typeof presenters,
         hook: "presentHeading" | "presentExpanded",
         context: PresenterContext,
     ) =>
-        registry.presenters.get(tool)![hook]!({
+        presenters[tool][hook]!({
             toolName: tool,
             isPartial: false,
             isError: false,
             ...context,
-        });
+        } as LuneToolPresenterContext);
 
     return {
-        registry,
-        heading: (tool: string, context: PresenterContext) => call(tool, "presentHeading", context),
-        expanded: (tool: string, context: PresenterContext) =>
+        heading: (tool: keyof typeof presenters, context: PresenterContext) =>
+            call(tool, "presentHeading", context),
+        expanded: (tool: keyof typeof presenters, context: PresenterContext) =>
             call(tool, "presentExpanded", context),
     };
 }
 
 describe("bash presenter", () => {
-    it("leaves every foreground call to pi's built-in row", (t) => {
-        const presenters = install(t);
+    it("leaves every foreground call to pi's built-in row", () => {
+        const presenters = present();
         const foreground: PresenterContext = { args: { command: "npm test" } };
 
         assert.equal(presenters.heading("bash", foreground), undefined);
@@ -84,8 +71,8 @@ describe("bash presenter", () => {
         );
     });
 
-    it("presents a background call with its label, runtime hint and job id", (t) => {
-        const presenters = install(t);
+    it("presents a background call with its label, runtime hint and job id", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: {
                 command: "npm run build\n  --workspace=core",
@@ -121,8 +108,8 @@ describe("bash presenter", () => {
         });
     });
 
-    it("presents a background call that has no label yet, and one still streaming", (t) => {
-        const presenters = install(t);
+    it("presents a background call that has no label yet, and one still streaming", () => {
+        const presenters = present();
         const started: PresenterContext = {
             args: { command: "sleep 30", mode: "background" },
             result: { content: [], details: { shellJobId: "call-sleep", background: true } },
@@ -173,8 +160,8 @@ describe("background_shell presenter", () => {
         { id: "call-b", command: "echo done", status: "completed" },
     ];
 
-    it("summarizes the whole job list by status", (t) => {
-        const presenters = install(t);
+    it("summarizes the whole job list by status", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: {},
             result: {
@@ -201,8 +188,8 @@ describe("background_shell presenter", () => {
         );
     });
 
-    it("names the first requested jobs and counts the rest", (t) => {
-        const presenters = install(t);
+    it("names the first requested jobs and counts the rest", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobs: [{ jobID: "call-a" }, { jobID: "call-b" }, { jobID: "call-ghost" }] },
             result: {
@@ -227,8 +214,8 @@ describe("background_shell presenter", () => {
         });
     });
 
-    it("falls back to the requested ids while the call is still running", (t) => {
-        const presenters = install(t);
+    it("falls back to the requested ids while the call is still running", () => {
+        const presenters = present();
 
         assert.deepEqual(
             presenters.heading("background_shell", {
@@ -249,8 +236,8 @@ describe("background_shell presenter", () => {
         );
     });
 
-    it("lists jobs as fields and lifts requested screen output into its own section", (t) => {
-        const presenters = install(t);
+    it("lists jobs as fields and lifts requested screen output into its own section", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobs: [{ jobID: "call-a", includeOutput: true }, { jobID: "call-b" }] },
             result: {
@@ -289,8 +276,8 @@ describe("background_shell presenter", () => {
         });
     });
 
-    it("has nothing to expand before the call reports its jobs", (t) => {
-        const presenters = install(t);
+    it("has nothing to expand before the call reports its jobs", () => {
+        const presenters = present();
 
         assert.equal(
             presenters.expanded("background_shell", { args: {}, isPartial: true }),
@@ -300,8 +287,8 @@ describe("background_shell presenter", () => {
 });
 
 describe("kill_background_shell presenter", () => {
-    it("presents a killed shell as a run row with its final state", (t) => {
-        const presenters = install(t);
+    it("presents a killed shell as a run row with its final state", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobID: "call-k" },
             result: {
@@ -340,8 +327,8 @@ describe("kill_background_shell presenter", () => {
         });
     });
 
-    it("shows a settled shell as not running and keeps its command", (t) => {
-        const presenters = install(t);
+    it("shows a settled shell as not running and keeps its command", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobID: "call-c" },
             result: {
@@ -380,8 +367,8 @@ describe("kill_background_shell presenter", () => {
         });
     });
 
-    it("names an unknown id without inventing a command", (t) => {
-        const presenters = install(t);
+    it("names an unknown id without inventing a command", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobID: "call-ghost" },
             result: {
@@ -411,56 +398,25 @@ describe("kill_background_shell presenter", () => {
 });
 
 describe("presenter registration", () => {
-    function withRegistry(run: (registry: TestRegistry, release: () => void) => void): void {
-        const hosts = globalThis as Record<symbol, unknown>;
-        const previous = hosts[LUNE_TOOL_PRESENTERS];
-        delete hosts[LUNE_TOOL_PRESENTERS];
-        try {
-            const release = registerShellToolPresenters();
-            run(hosts[LUNE_TOOL_PRESENTERS] as TestRegistry, release);
-        } finally {
-            if (previous === undefined) delete hosts[LUNE_TOOL_PRESENTERS];
-            else hosts[LUNE_TOOL_PRESENTERS] = previous;
-        }
-    }
+    const TOOLS = ["bash", "background_shell", "kill_background_shell"];
 
-    it("registers the three tools for the load and releases them on teardown", () => {
-        withRegistry((registry, release) => {
-            assert.deepEqual(
-                [...registry.presenters.keys()],
-                ["bash", "background_shell", "kill_background_shell"],
-            );
-
-            release();
-            assert.equal(registry.presenters.size, 0);
-        });
-    });
-
-    it("keeps the presenters while another load still runs, and releases them once", () => {
-        const hosts = globalThis as Record<symbol, unknown>;
-        const previous = hosts[LUNE_TOOL_PRESENTERS];
-        delete hosts[LUNE_TOOL_PRESENTERS];
+    it("lets the theme find a presenter for each tool from load until the session ends", async () => {
+        const workDir = createTempWorkDir("presenters");
 
         try {
-            const first = registerShellToolPresenters();
-            const second = registerShellToolPresenters();
-            const registry = hosts[LUNE_TOOL_PRESENTERS] as TestRegistry;
+            const host = registerExtension(workDir);
 
-            // Sessions of one process load the extension side by side; the first to end must not
-            // take the rows away from the one still running.
-            first();
-            first();
-            assert.equal(
-                registry.presenters.has("bash"),
-                true,
-                "a release must not withdraw presenters another load still holds",
-            );
+            for (const name of TOOLS) {
+                assert.equal(lookupToolPresenter(name)?.version, 1, name);
+            }
 
-            second();
-            assert.equal(registry.presenters.size, 0, "the last release withdraws the presenters");
+            await host.emit("session_shutdown", createFakeContext(workDir));
+
+            for (const name of TOOLS) {
+                assert.equal(lookupToolPresenter(name), undefined, name);
+            }
         } finally {
-            if (previous === undefined) delete hosts[LUNE_TOOL_PRESENTERS];
-            else hosts[LUNE_TOOL_PRESENTERS] = previous;
+            removeTempWorkDir(workDir);
         }
     });
 });
@@ -476,8 +432,8 @@ describe("presenter hardening", () => {
         readonly text?: string;
     }
 
-    it("strips terminal sequences and line breaks from every single-line slot", (t) => {
-        const presenters = install(t);
+    it("strips terminal sequences and line breaks from every single-line slot", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobs: [{ jobID: "call-a" }] },
             result: {
@@ -519,8 +475,8 @@ describe("presenter hardening", () => {
         );
     });
 
-    it("strips a hostile job id used as the row identity", (t) => {
-        const presenters = install(t);
+    it("strips a hostile job id used as the row identity", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { jobs: [{ jobID: "call\x1b[31ma\nb" }] },
             result: {
@@ -547,8 +503,8 @@ describe("presenter hardening", () => {
         });
     });
 
-    it("keeps a failed background call on the theme's own error summary", (t) => {
-        const presenters = install(t);
+    it("keeps a failed background call on the theme's own error summary", () => {
+        const presenters = present();
         const context: PresenterContext = {
             args: { command: "npm run build", mode: "background", label: "build" },
             isError: true,
@@ -581,8 +537,8 @@ describe("presenter hardening", () => {
         });
     });
 
-    it("survives malformed persisted details without throwing", (t) => {
-        const presenters = install(t);
+    it("survives malformed persisted details without throwing", () => {
+        const presenters = present();
         const inspectArgs: PresenterContext = { args: { jobs: [{ jobID: "call-a" }] } };
 
         // A job list of the wrong type, and entries that are not jobs at all.
@@ -683,8 +639,8 @@ describe("bash presenter for a call the user moved to the background", () => {
         },
     });
 
-    it("presents it as a background call whose heading detail differs from a plain background call", (t) => {
-        const presenters = install(t);
+    it("presents it as a background call whose heading detail differs from a plain background call", () => {
+        const presenters = present();
         const plain = presenters.heading("bash", {
             args: { command: "npm run dev", mode: "background" },
             result: { content: [], details: { shellJobId: "call-moved", background: true } },
@@ -700,8 +656,8 @@ describe("bash presenter for a call the user moved to the background", () => {
         assert.notEqual(actual.detail, plain.detail);
     });
 
-    it("adds the output section and the full output when the call printed something", (t) => {
-        const presenters = install(t);
+    it("adds the output section and the full output when the call printed something", () => {
+        const presenters = present();
         const output = "compiled 12 files";
 
         const actual = presenters.expanded("bash", moved({ output })) as {
@@ -717,8 +673,8 @@ describe("bash presenter for a call the user moved to the background", () => {
         );
     });
 
-    it("adds neither when nothing was printed", (t) => {
-        const presenters = install(t);
+    it("adds neither when nothing was printed", () => {
+        const presenters = present();
         const withoutOutput = presenters.expanded("bash", moved({})) as {
             blocks: unknown[];
             fullOutput?: unknown;
@@ -733,8 +689,8 @@ describe("bash presenter for a call the user moved to the background", () => {
         assert.equal(blank.blocks.length, withoutOutput.blocks.length);
     });
 
-    it("keeps the theme's own error summary when the call failed", (t) => {
-        const presenters = install(t);
+    it("keeps the theme's own error summary when the call failed", () => {
+        const presenters = present();
 
         const actual = presenters.heading("bash", { ...moved({}), isError: true }) as {
             detail?: string;

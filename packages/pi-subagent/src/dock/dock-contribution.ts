@@ -2,6 +2,7 @@ import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-cod
 import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import {
     createDockContribution,
+    DOCK_TICK_MS,
     dockMoon,
     type DockHandle,
     type IndependentDock,
@@ -122,7 +123,7 @@ export class SubagentDockContribution {
             here: here.filter((run) => !archive.has(run.id)),
             elsewhere: elsewhere.filter(
                 (run) =>
-                    !archive.has(run.id) && (run.state === "running" || manager.hasDeferred(run)),
+                    !archive.has(run.id) && (run.state === "running" || manager.reportPending(run)),
             ),
         };
     }
@@ -150,7 +151,7 @@ export class SubagentDockContribution {
     }
 
     /** The standalone row: the full line and how to open the inspector; undefined hides it. */
-    private row(theme: Theme): Component | undefined {
+    private row(theme: Theme): StandaloneRow | undefined {
         const { here, elsewhere } = this.runs();
         const runs = [...here, ...elsewhere];
 
@@ -158,11 +159,14 @@ export class SubagentDockContribution {
             return undefined;
         }
 
-        return this.line(runs, theme, () => [
-            ...this.summary(runs, elsewhere.length, theme),
-            ...this.latest(runs, theme),
-            { text: theme.fg("dim", "/agents to open"), rank: HINT_RANK },
-        ]);
+        return {
+            line: this.line(runs, theme, () => [
+                ...this.summary(runs, elsewhere.length, theme),
+                ...this.latest(runs, theme),
+                { text: theme.fg("dim", "/agents to open"), rank: HINT_RANK },
+            ]),
+            running: runs.some((run) => run.state === "running"),
+        };
     }
 
     /** `◐ Agents · 2 running · 1 done` with every part that fits, down to the marker alone. */
@@ -334,12 +338,18 @@ function lastActivity(run: Run): number {
     return Number.isNaN(time) ? -Infinity : time;
 }
 
+interface StandaloneRow {
+    line: Component;
+    /** Its moon and clock move on without an event. */
+    running: boolean;
+}
+
 /** The row below the editor while no shared Dock is attached. */
 class StandaloneDock implements IndependentDock {
     private ctx: ExtensionContext | undefined;
-    private readonly row: (theme: Theme) => Component | undefined;
+    private readonly row: (theme: Theme) => StandaloneRow | undefined;
 
-    constructor(row: (theme: Theme) => Component | undefined) {
+    constructor(row: (theme: Theme) => StandaloneRow | undefined) {
         this.row = row;
     }
 
@@ -359,11 +369,19 @@ class StandaloneDock implements IndependentDock {
             WIDGET_ID,
             row === undefined
                 ? undefined
-                : () => ({
-                      render: (width) =>
-                          row.render(Math.max(0, width - 2)).map((line) => ` ${line}`),
-                      invalidate() {},
-                  }),
+                : (tui) => {
+                      const ticker = row.running
+                          ? setInterval(() => tui.requestRender(), DOCK_TICK_MS).unref()
+                          : undefined;
+
+                      return {
+                          render: (width) =>
+                              row.line.render(Math.max(0, width - 2)).map((line) => ` ${line}`),
+                          invalidate() {},
+                          // Pi calls it when the row is replaced or removed.
+                          dispose: () => clearInterval(ticker),
+                      };
+                  },
             { placement: "belowEditor" },
         );
     }

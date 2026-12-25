@@ -11,6 +11,8 @@
  * the call's id, and rejects the built-in tool's execution with `MovedToBackground`. The tool call
  * then answers at once, and the job is settled and reported like any background shell.
  */
+import { TextDecoder } from "node:util";
+
 import { createLocalBashOperations, type BashOperations } from "@earendil-works/pi-coding-agent";
 
 import { settleWhenFinished } from "../tools/background-bash.ts";
@@ -61,6 +63,8 @@ interface Run {
     readonly startedAt: number;
     readonly controller: AbortController;
     readonly output: JobOutput;
+    /** One for the whole process, because a chunk can end in the middle of a character. */
+    readonly decoder: TextDecoder;
     longRunning: boolean;
     hintTimer: ReturnType<typeof setTimeout> | undefined;
     unlinkSignal: () => void;
@@ -132,6 +136,7 @@ export class ForegroundRuns {
             startedAt: Date.now(),
             controller,
             output: emptyJobOutput(),
+            decoder: new TextDecoder(),
             longRunning: false,
             hintTimer: undefined,
             unlinkSignal: linkAbort(input.signal, controller),
@@ -237,11 +242,13 @@ export class ForegroundRuns {
         options: Parameters<BashOperations["exec"]>[2],
     ): RunExecution {
         const forward = options.onData;
-        const execution = this.operations.exec(command, cwd, {
-            ...options,
-            signal: run.controller.signal,
-            onData: (data) => this.receive(run, data, forward),
-        });
+        const execution = this.operations
+            .exec(command, cwd, {
+                ...options,
+                signal: run.controller.signal,
+                onData: (data) => this.receive(run, data, forward),
+            })
+            .finally(() => this.appendToJob(run, run.decoder.decode()));
 
         return new Promise((resolve, reject) => {
             run.execution = execution;
@@ -267,15 +274,23 @@ export class ForegroundRuns {
     }
 
     private receive(run: Run, data: Buffer, forward: (data: Buffer) => void): void {
+        const text = run.decoder.decode(data, { stream: true });
+
         if (this.runs.get(run.id) === run) {
-            appendRetainedOutput(run.output, data.toString("utf8"));
+            appendRetainedOutput(run.output, text);
             forward(data);
             return;
         }
 
-        // Moved: the job is the reader now, and stops reading once it is no longer running.
-        if (this.manager.getJob(run.id)?.status === "running") {
-            this.manager.appendOutput(run.id, data.toString("utf8"));
+        this.appendToJob(run, text);
+    }
+
+    /** After a move the job is the reader, and it stops reading once it is no longer running. */
+    private appendToJob(run: Run, text: string): void {
+        const moved = this.runs.get(run.id) !== run;
+
+        if (text && moved && this.manager.getJob(run.id)?.status === "running") {
+            this.manager.appendOutput(run.id, text);
         }
     }
 

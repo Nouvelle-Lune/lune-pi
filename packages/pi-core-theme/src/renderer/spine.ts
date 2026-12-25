@@ -16,7 +16,7 @@ import {
     type Component,
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type { LuneActivity, LuneVoice } from "../protocol.ts";
+import type { LuneActivity, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import { narrative, stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 

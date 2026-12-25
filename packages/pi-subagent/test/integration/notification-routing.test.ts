@@ -1,173 +1,189 @@
+/**
+ * Which ended turns the manager hands to the delivery, for which branch, and once.
+ *
+ * The timing itself, including interruptions, is Core's `MessageDelivery` and is tested there.
+ */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
-import type { SessionBeforeTreeEvent } from "@earendil-works/pi-coding-agent";
-
-import type { RunManager } from "../../src/run/run-manager.ts";
-import type { Run } from "../../src/run/run.ts";
+import { RUN_NOTIFICATION_TYPE } from "../../src/notify/run-notification.ts";
 import {
     createFixture,
     startGated,
     treeEvent,
     waitForTurns,
     type Fixture,
+    type SentMessage,
 } from "../harness/fixture.ts";
-import { within } from "../harness/wait.ts";
 
 /**
- * The notifier's 300 ms quiet delay is driven by mocked timers, enabled once the run waits at the
- * model so the run itself keeps real timers. A negative assertion then needs no sleeping.
+ * The delivery's waits are driven by mocked timers, enabled once the runs wait at the model so the
+ * runs themselves keep real timers. A negative assertion then needs no sleeping.
  */
-function mockNotifierTimers(t: TestContext): (ms: number) => void {
+function mockDeliveryTimers(t: TestContext): () => void {
     t.mock.timers.enable({ apis: ["setTimeout"] });
 
-    return (ms) => t.mock.timers.tick(ms);
+    return () => t.mock.timers.tick(10_000);
 }
 
 function baseEntry(fx: Fixture): string {
     return fx.parent.appendMessage({ role: "user", content: "hello", timestamp: 1 });
 }
 
-/** Resolves once a turn notice of `run` waits for its branch. */
-function waitForDeferred(manager: RunManager, run: Run): Promise<void> {
-    return within(
-        new Promise<void>((resolve) => {
-            if (manager.hasDeferred(run)) {
-                resolve();
-                return;
-            }
+function runIds(message: { details?: unknown }): string[] {
+    return (message.details as { runs: Array<{ runId: string }> }).runs.map((run) => run.runId);
+}
 
-            const unsubscribe = manager.subscribe(() => {
-                if (manager.hasDeferred(run)) {
-                    unsubscribe();
-                    resolve();
-                }
-            });
-        }),
-        `a deferred notice of run ${run.id}`,
+const sentRunIds = (sent: readonly SentMessage[]) => sent.map((entry) => runIds(entry.message));
+
+/** Moves the parent to `entry`, as a completed `/tree` navigation does. */
+function moveTo(fx: Fixture, entry: string): string | null {
+    const left = fx.parent.getLeafId();
+    fx.parent.branch(entry);
+
+    return left;
+}
+
+test("reports of turns that end close together are one message, oldest first", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const first = await startGated(fx, manager, { task: "one" });
+    const second = await startGated(fx, manager, { task: "two" });
+    const letTimePass = mockDeliveryTimers(t);
+
+    second.gate.open();
+    await waitForTurns(manager, second.run, 1);
+    first.gate.open();
+    await waitForTurns(manager, first.run, 1);
+    letTimePass();
+
+    assert.deepEqual(sentRunIds(fx.pi.sent), [[second.run.id, first.run.id]]);
+    const { message, options } = fx.pi.sent[0]!;
+    assert.deepEqual(
+        [message.customType, message.display, options],
+        [RUN_NOTIFICATION_TYPE, true, { triggerTurn: true }],
     );
-}
+});
 
-/** A navigation that leaves nothing behind: the common ancestor is the current leaf. */
-function stayingEvent(fx: Fixture, signal?: AbortSignal): SessionBeforeTreeEvent {
-    const event = treeEvent({
-        oldLeafId: fx.parent.getLeafId(),
-        commonAncestorId: fx.parent.getLeafId(),
-    });
+test("a report that ends while the main agent works is stored at the end of its turn, once", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const { run, gate } = await startGated(fx, manager, { task: "work" });
+    const letTimePass = mockDeliveryTimers(t);
 
-    return signal ? ({ ...event, signal } as SessionBeforeTreeEvent) : event;
-}
+    fx.state.idle = false;
+    gate.open();
+    await waitForTurns(manager, run, 1);
 
-test("a notice whose branch became inactive before the batch went out is deferred, then sent when the branch is active again", async (t) => {
+    const boundary = fx.pi.endTurn();
+
+    assert.equal(boundary?.continue, true);
+    assert.deepEqual(
+        boundary?.entries.map((entry) => [entry.type, entry.customType, runIds(entry)]),
+        [["custom_message", RUN_NOTIFICATION_TYPE, [run.id]]],
+    );
+    assert.equal(manager.reportPending(run), false);
+    assert.equal(fx.pi.endTurn(), undefined);
+
+    fx.state.idle = true;
+    letTimePass();
+
+    assert.deepEqual(sentRunIds(fx.pi.sent), []);
+});
+
+test("a report of a run on another branch waits as pending and is delivered once on return", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const base = baseEntry(fx);
     const { run, gate } = await startGated(fx, manager, { task: "work" });
-    const tick = mockNotifierTimers(t);
+    const letTimePass = mockDeliveryTimers(t);
 
     gate.open();
     await waitForTurns(manager, run, 1);
+    // The branch changes before the report goes out.
+    moveTo(fx, base);
+    letTimePass();
 
-    // The turn ended on the active branch, so the notice is buffered, not deferred.
-    assert.equal(manager.hasDeferred(run), false);
+    assert.deepEqual(sentRunIds(fx.pi.sent), []);
+    assert.equal(manager.reportPending(run), true);
 
-    fx.parent.branch(base);
-    tick(300);
+    manager.afterTree(moveTo(fx, run.spawnEntryId));
+    letTimePass();
 
-    assert.equal(fx.pi.sent.length, 0);
-    assert.equal(manager.hasDeferred(run), true);
+    assert.deepEqual(sentRunIds(fx.pi.sent), [[run.id]]);
+    assert.equal(manager.reportPending(run), false);
 
-    fx.parent.branch(run.spawnEntryId);
-    manager.afterTree();
-    tick(300);
+    manager.afterTree(moveTo(fx, base));
+    manager.afterTree(moveTo(fx, run.spawnEntryId));
+    letTimePass();
 
     assert.equal(fx.pi.sent.length, 1);
-    assert.equal(manager.hasDeferred(run), false);
-    assert.match(String(fx.pi.sent[0]!.message.content), new RegExp(run.id));
 });
 
-for (const [release, act] of [
-    ["afterTree", (_fx, manager) => manager.afterTree()],
-    ["resumeNotifications", (_fx, manager) => manager.resumeNotifications()],
-    ["an abort of the event's signal", (_fx, _manager, abort) => abort.abort()],
-] as Array<[string, (fx: Fixture, manager: RunManager, abort: AbortController) => void]>) {
-    test(`after beforeTree, a turn end on the current branch sends nothing until ${release}`, async (t) => {
-        const fx = await createFixture(t);
-        const manager = fx.createManager();
-        const { run, gate } = await startGated(fx, manager, { task: "work" });
-        const abort = new AbortController();
-        const tick = mockNotifierTimers(t);
+test("after /tree a waiting report of a run on both branches does not ask for a new run", async (t) => {
+    const fx = await createFixture(t);
+    const manager = fx.createManager();
+    const { run, gate } = await startGated(fx, manager, { task: "work" });
+    const letTimePass = mockDeliveryTimers(t);
 
-        const result = await manager.beforeTree(stayingEvent(fx, abort.signal), fx.ctx);
+    fx.state.idle = false;
+    gate.open();
+    await waitForTurns(manager, run, 1);
+    // The user interrupts the main agent: the report is to be stored, not to start a run.
+    fx.pi.emit("agent_settled", { aborted: true });
+    const left = fx.parent.getLeafId();
+    baseEntry(fx);
+    manager.afterTree(left);
+    fx.state.idle = true;
+    letTimePass();
 
-        assert.equal(result, undefined);
+    assert.deepEqual(sentRunIds(fx.pi.sent), [[run.id]]);
+    assert.deepEqual(fx.pi.sent[0]!.options, { triggerTurn: false });
+});
 
-        gate.open();
-        await waitForTurns(manager, run, 1);
-        tick(5000);
-
-        assert.equal(fx.pi.sent.length, 0);
-        // The notice is held in the notifier, not deferred: its branch is still active.
-        assert.equal(manager.hasDeferred(run), false);
-
-        act(fx, manager, abort);
-        tick(300);
-
-        assert.equal(fx.pi.sent.length, 1);
-        assert.match(String(fx.pi.sent[0]!.message.content), new RegExp(run.id));
-    });
-}
-
-test("Stop them: the interrupted turns are deferred while another branch is active and sent when theirs returns", async (t) => {
+test("Stop them: the interrupted turns wait while another branch is active and are sent on return", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const base = baseEntry(fx);
     const first = await startGated(fx, manager, { task: "one" });
     const second = await startGated(fx, manager, { task: "two" });
-    const tick = mockNotifierTimers(t);
+    const letTimePass = mockDeliveryTimers(t);
 
     fx.state.selectAnswer = "Stop them";
-
+    // The main agent is not idle while the tree moves.
+    fx.state.idle = false;
     await manager.beforeTree(
         treeEvent({ oldLeafId: fx.parent.getLeafId(), commonAncestorId: base }),
         fx.ctx,
     );
-    tick(5000);
 
     assert.equal(first.run.state, "interrupted");
     assert.equal(second.run.state, "interrupted");
-    assert.equal(fx.pi.sent.length, 0);
 
-    fx.parent.branch(base);
-    manager.afterTree();
-    tick(300);
+    manager.afterTree(moveTo(fx, base));
+    fx.state.idle = true;
+    letTimePass();
 
-    assert.equal(fx.pi.sent.length, 0);
-    assert.equal(manager.hasDeferred(first.run), true);
-    assert.equal(manager.hasDeferred(second.run), true);
-
-    fx.parent.branch(second.run.spawnEntryId);
-    manager.afterTree();
-    tick(300);
+    assert.deepEqual(sentRunIds(fx.pi.sent), []);
+    assert.equal(manager.reportPending(first.run), true);
+    assert.equal(manager.reportPending(second.run), true);
 
     // The second run started after the first, so its branch contains both spawn entries.
+    manager.afterTree(moveTo(fx, second.run.spawnEntryId));
+    letTimePass();
+
     assert.equal(fx.pi.sent.length, 1);
-
+    assert.deepEqual(sentRunIds(fx.pi.sent)[0]!.sort(), [first.run.id, second.run.id].sort());
     const content = String(fx.pi.sent[0]!.message.content);
-
-    assert.match(content, new RegExp(first.run.id));
-    assert.match(content, new RegExp(second.run.id));
     assert.equal(content.match(/stopped when the user left its branch/g)?.length, 2);
-    assert.equal(manager.hasDeferred(first.run), false);
-    assert.equal(manager.hasDeferred(second.run), false);
 });
 
-test("a cancelled dialog does not hold notifications", async (t) => {
+test("a cancelled dialog leaves the run running, and its report is sent when it ends", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
     const base = baseEntry(fx);
     const { run, gate } = await startGated(fx, manager, { task: "work" });
-    const tick = mockNotifierTimers(t);
+    const letTimePass = mockDeliveryTimers(t);
 
     fx.state.selectAnswer = undefined;
 
@@ -181,25 +197,26 @@ test("a cancelled dialog does not hold notifications", async (t) => {
 
     gate.open();
     await waitForTurns(manager, run, 1);
-    tick(300);
+    letTimePass();
 
-    assert.equal(fx.pi.sent.length, 1);
+    assert.deepEqual(sentRunIds(fx.pi.sent), [[run.id]]);
 });
 
-test("a deferred notice waits for the run's own branch even when the notifier is released", async (t) => {
+test("shutdown drops the waiting reports and removes the listeners", async (t) => {
     const fx = await createFixture(t);
     const manager = fx.createManager();
-    const base = baseEntry(fx);
     const { run, gate } = await startGated(fx, manager, { task: "work" });
-    const tick = mockNotifierTimers(t);
+    const letTimePass = mockDeliveryTimers(t);
 
-    fx.parent.branch(base);
     gate.open();
     await waitForTurns(manager, run, 1);
-    await waitForDeferred(manager, run);
-    manager.resumeNotifications();
-    tick(5000);
+    assert.equal(manager.reportPending(run), true, "guard: the report waits");
 
-    assert.equal(fx.pi.sent.length, 0);
-    assert.equal(manager.hasDeferred(run), true);
+    await manager.shutdown();
+
+    assert.equal(fx.pi.endTurn(), undefined);
+    letTimePass();
+    assert.deepEqual(sentRunIds(fx.pi.sent), []);
+    assert.equal(fx.pi.handlerCount("turn_end"), 0);
+    assert.equal(fx.pi.handlerCount("before_agent_start"), 0);
 });

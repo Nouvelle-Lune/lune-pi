@@ -215,7 +215,7 @@ A message that reaches a run while it reports, for example a steer message from 
 
 Pi gives a report message to the main agent as a user message. Everything the run wrote in it therefore sits inside a tag, such as `<subagent-output-6c780356>`, and the message starts by saying that a subagent wrote that text. The tag is random and new for each message, so a report cannot close it and pass off the rest as your words. `subagent_status` with a `runId` and `subagent_stop` mark a report in the same way. The cards in the transcript show the text without the tags.
 
-Each report message is confirmed in the main session. A message that is still missing after a run of the main agent ended is sent again. When you interrupt the main agent in Pi's interactive mode, Pi clears the queued messages, so a report message that waited in the queue goes with your next message instead, and a notification says so. After two retries without success, an error notification says that `subagent_status` still returns the results.
+A report reaches a working main agent at the end of its current turn, and starts an idle one. When you interrupt the main agent, a report that was waiting appears in the transcript without starting it again; the agent reads it with your next message.
 
 The run state describes the session, not the task: `running`, `idle`, `failed` (the last turn ended with an error after Pi's retries) or `interrupted` (stopped, or the main session shut down). For a `running` run, `subagent_status` also shows how many tools the turn has called and which are running, with their main argument and time. An `idle` run can be `blocked`.
 
@@ -249,7 +249,7 @@ For a run with `model: auto`, the model row ends with the tier and its share, fo
 
 A message you write reaches the run marked as coming from you. The main agent cannot use that mark: a task or message of its own that starts with it is refused. A running run gets it as a steer message; otherwise it starts a new turn. The main agent does not get your message when you send it. It gets your messages, in order, with that turn's report, so it can read the report as an answer to you. A message longer than 20,000 characters is cut in the middle there; the run itself gets all of it. Until the turn ends, `subagent_status` shows the messages of the turn in progress.
 
-The details view shows the start values and where each came from, the workspace, the token usage and the run's diagnostics. A run's tokens are not added to the main session's totals.
+The details view shows the start values and where each came from, the workspace, the token usage and the run's diagnostics. When a turn ends, its tokens and cost are added to the main session's totals, so Pi's footer, `/session` and the Dock include them. Turns that ended with an earlier version of this package are not added afterwards.
 
 The transcript is a compact log. Each tool call takes one row with its status and time, and an edit also shows the lines it added and removed, for example `● edit src/a.ts · +12 −3 · 0.2s`. A failed call adds the first lines of its error, and a running call the last lines of its output. A finished thought takes one row, for example `Thinking · 42 lines`. Assistant text, your messages, the main agent's messages and reports show in full. A report call shows `writing` while its arguments stream and until the run records it, and `not sent` when it was stopped first. Until then its status and summary are dimmed. A recorded report still reaches the main agent only when the turn ends.
 

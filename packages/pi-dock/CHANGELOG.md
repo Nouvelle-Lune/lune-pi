@@ -10,6 +10,8 @@
 
 ### Changed
 
+- **BREAKING:** **Pi 1.11.0 or newer.** The dock is tested with this version. Update Pi first, or stay on
+  Dock 0.2.0.
 - **Idle modules step aside.** A module with nothing to tell, such as Ask without a question, stays
   out of the row until something happens or you press Down to focus the dock. Focus starts on a
   module that has something to show.
@@ -39,6 +41,11 @@
   Pi's `userMessageBg` otherwise. The focus pill and the status markers are unchanged.
 - **Faster redraws in long sessions.** The dock reuses usage totals and context estimates
   while the session, branch, entry count and selected model stay the same.
+
+### Fixed
+
+- **`(auto)` follows the setting.** The dock looked only once per session whether auto-compaction is on,
+  so the mark stayed wrong after a change in `/settings`.
 
 ## [0.2.0] - 2026-11-28
 

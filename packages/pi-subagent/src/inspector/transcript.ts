@@ -2,9 +2,9 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import type { LuneActivityStatus } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { reportColor } from "../notify/notification-box.ts";
-import type { LuneActivityStatus } from "../render/lune-theme.ts";
 import { argsSummary, clipSummary, displayLine, displayLines } from "../render/text.ts";
 import { isUserMessage, stripUserMarker } from "../run/guide.ts";
 import { REPORT_TOOL_NAME } from "../run/report-tool.ts";

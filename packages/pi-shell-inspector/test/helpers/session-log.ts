@@ -23,12 +23,6 @@ export const SHELL_STATUS_ENTRY = "pi-shell-inspector-view-status";
 /** Snapshot payload of one `pi-shell-inspector-view-status` entry. */
 export interface ShellStatusSnapshot {
     jobs: Array<Record<string, unknown> & { id: string; output: Record<string, unknown> }>;
-    stats: {
-        runningCount: number;
-        completedCount: number;
-        failedCount: number;
-        killedCount: number;
-    };
 }
 
 /** Minimal `ExtensionAPI` whose `appendEntry` records calls instead of writing a session file. */

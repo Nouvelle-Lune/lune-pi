@@ -18,6 +18,8 @@ import {
 import type { QuestionManager } from "../../src/core/questionManager.ts";
 import {
     createFakeContext,
+    endTurn,
+    flushDelivery,
     loadAskQuestion,
     type AskQuestionHost,
     createFakeTheme,
@@ -149,9 +151,10 @@ async function startBlock(
     return { result, requestId: created.id, updates };
 }
 
-function answerFocusedOption(ui: FakeUi): void {
+async function answerFocusedOption(ui: FakeUi): Promise<void> {
     assert.ok(ui.panel, "expected an open question panel");
     ui.panel.handleInput?.(ENTER);
+    await flushDelivery();
 }
 
 async function waitUntil(predicate: () => boolean): Promise<boolean> {
@@ -203,6 +206,7 @@ describe("withdraw and block", () => {
             const requestId = await ask(session);
 
             const result = await withdraw(session, requestId, "answered by the test run");
+            await flushDelivery();
 
             assert.equal(result.isError, undefined);
             assert.equal(
@@ -283,7 +287,7 @@ describe("withdraw and block", () => {
         it("reports too late for an answered request still in the outbox", async () => {
             const session = await startSession();
             const requestId = await ask(session);
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
 
             const result = await withdraw(session, requestId);
 
@@ -302,6 +306,7 @@ describe("withdraw and block", () => {
             const session = await startSession();
             const requestId = await ask(session);
             session.ui.panel!.handleInput?.("S");
+            await flushDelivery();
 
             const result = await withdraw(session, requestId);
 
@@ -316,7 +321,7 @@ describe("withdraw and block", () => {
         it("reports too late when the answer message is already on the branch", async () => {
             const session = await startSession();
             const requestId = await ask(session);
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
             session.host.commitSendMessage(0);
             await session.host.fire("agent_settled", contextOf(session));
             assert.equal(
@@ -396,7 +401,7 @@ describe("withdraw and block", () => {
             assert.equal(questionManager.isWaiting(call.requestId), true);
             assert.equal(questionManager.nextPendingRequest()?.id, call.requestId);
 
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
             await call.result;
         });
 
@@ -404,8 +409,9 @@ describe("withdraw and block", () => {
             const session = await startSession();
             const call = await startBlock(session);
 
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
             const result = await call.result;
+            assert.equal(await endTurn(session.host, contextOf(session)), undefined);
 
             assert.equal(result.isError, undefined);
             assert.equal(
@@ -439,6 +445,8 @@ describe("withdraw and block", () => {
             const call = await startBlock(session);
 
             session.ui.panel!.handleInput?.("S");
+
+            await flushDelivery();
             const result = await call.result;
 
             assert.equal((result.details as { status: string }).status, "skipped");
@@ -463,7 +471,7 @@ describe("withdraw and block", () => {
             assert.ok(questionManager.getPendingRequest(call.requestId));
             assert.equal(questionManager.isWaiting(call.requestId), false);
 
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
 
             assert.equal(session.host.sendMessageCalls.length, 1);
             assert.equal(questionManager.getUndeliveredRequests().length, 1);
@@ -504,7 +512,7 @@ describe("withdraw and block", () => {
             assert.ok(questionManager.getPendingRequest(call.requestId));
             assert.equal(questionManager.isWaiting(call.requestId), true);
 
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
             const answered = await call.result;
 
             assert.equal((answered.details as { status: string }).status, "answered");
@@ -526,7 +534,7 @@ describe("withdraw and block", () => {
 
             void next.host.commands.get("question")!.handler("", contextOf(next));
             assert.ok(await waitUntil(() => next.ui.panel !== undefined));
-            answerFocusedOption(next.ui);
+            await answerFocusedOption(next.ui);
 
             assert.equal(next.host.sendMessageCalls.length, 1);
             assert.equal(session.host.sendMessageCalls.length, 0);
@@ -560,7 +568,7 @@ describe("withdraw and block", () => {
                 /Which database\?/,
             );
 
-            answerFocusedOption(session.ui);
+            await answerFocusedOption(session.ui);
             await call.result;
             assert.ok(questionManager.getPendingRequest(other));
         });
@@ -653,7 +661,7 @@ describe("withdraw and block", () => {
             assert.equal(settled, false, "the run's lifecycle must not settle the main call");
             assert.equal(main.host.manager.isWaiting(call.requestId), true);
 
-            answerFocusedOption(main.ui);
+            await answerFocusedOption(main.ui);
             const result = await call.result;
 
             assert.equal((result.details as { status: string }).status, "answered");
