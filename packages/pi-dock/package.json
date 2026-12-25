@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-dock",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "A compact keyboard-operated dock for Lune Pi extensions",
     "type": "module",
     "files": [

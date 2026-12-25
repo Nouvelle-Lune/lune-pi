@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-subagent",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Subagent runs for pi: delegated tasks in separate sessions, a Dock entry and an /agents inspector",
     "type": "module",
     "files": [

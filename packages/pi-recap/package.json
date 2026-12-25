@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-recap",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Independent session recap for Pi using Lune Core settings and panel infrastructure",
     "type": "module",
     "exports": {

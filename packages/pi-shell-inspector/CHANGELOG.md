@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
 ### Added
 
 - **Move a foreground command to the background.** Press `Cmd+B` (`super+b`) while a foreground `bash` call runs and it becomes a background shell. The process keeps running, the call answers at once with the output printed so far, and the shell's completion reaches the agent like any background shell. After a few seconds the move hint appears in the active Lune tool row and the dock, and `/shell` lists the running foreground commands at the top so `b` moves one. A `bash` call that a codemode script makes is never moved. The key and the delay are set in `~/.pi/agent/lune-settings/pi-shell-inspector.json` (`moveToBackgroundKey`, `moveHintDelaySeconds`). `Cmd+B` needs a terminal that sends it with the Kitty keyboard protocol.
@@ -234,7 +236,8 @@
   output retention with full-output spill files, terminal-screen rendering of streamed output, and
   persistence/restore of shell state across session lifecycle events.
 
-[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v1.4.0...HEAD
+[Unreleased]: https://github.com/Nouvelle-Lune/lune-pi/compare/pi-shell-inspector/v2.0.0...HEAD
+[2.0.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v2.0.0
 [1.4.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.4.0
 [1.3.0]: https://github.com/Nouvelle-Lune/lune-pi/releases/tag/pi-shell-inspector/v1.3.0
 [0.1.0]: https://www.npmjs.com/package/@lune_99/pi-shell-inspector/v/0.1.0

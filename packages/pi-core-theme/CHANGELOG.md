@@ -5,6 +5,8 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Narrative tool display.** **Style · Tool display** has a new `narrative` choice. The work

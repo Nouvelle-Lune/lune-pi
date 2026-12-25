@@ -1,6 +1,6 @@
 {
     "name": "@lune_99/pi-shell-inspector",
-    "version": "1.4.0",
+    "version": "2.0.0",
     "description": "Shell dock and /shell inspector for pi's background bash jobs",
     "type": "module",
     "files": [

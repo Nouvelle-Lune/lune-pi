@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - **Radius billing beside the session cost.** The dock shows `(sub)` for membership credits
