@@ -24,6 +24,12 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
   as its raised `☾ RECAP` strip above the editor instead of a standalone text row. Without the theme,
   or when the banner itself fails, the recap keeps its existing single-line form.
 
+### Fixed
+
+- **Recap loads when installed from npm.** Version 0.2.0 used a module that Pi does not provide to
+  installed extensions, so Pi ended at startup with
+  `Cannot find module '@earendil-works/pi-ai/api/simple-options'`.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

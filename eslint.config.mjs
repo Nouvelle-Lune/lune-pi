@@ -33,4 +33,22 @@ export default defineConfig(
             ],
         },
     },
+    {
+        // The code that users install. Pi hands an extension its own modules by name, and only these.
+        // Any other is found here, where Pi is a development dependency, but not on a user's machine.
+        files: ["packages/*/src/**/*.ts", "packages/*/extension.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            regex: "^@earendil-works/[^/]+/(?!(compat|models|oauth|providers/all)$)",
+                            message: "Pi does not provide this module to installed extensions.",
+                        },
+                    ],
+                },
+            ],
+        },
+    },
 );
