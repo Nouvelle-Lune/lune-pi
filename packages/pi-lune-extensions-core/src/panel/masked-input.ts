@@ -4,6 +4,7 @@
  * It starts empty and is never seeded with the stored value, so a secret cannot be
  * revealed or partially edited. Cursor movement is intentionally absent: with the
  * text hidden, editing anywhere but the end could not be verified by the user.
+ * The panel draws the prompt before it, as for the inputs that show their text.
  */
 import {
     CURSOR_MARKER,
@@ -15,7 +16,6 @@ import {
     type Focusable,
 } from "@earendil-works/pi-tui";
 
-const PROMPT = "> ";
 const MASK = "•";
 const PLACEHOLDER = "Type a new value";
 const PASTE_START = "\x1b[200~";
@@ -83,19 +83,18 @@ export class MaskedInput implements Component, Focusable {
     }
 
     render(width: number): string[] {
-        const available = width - visibleWidth(PROMPT);
-        if (available <= 0) return [truncateToWidth(PROMPT, width, "")];
+        if (width <= 0) return [""];
         const marker = this.focused ? CURSOR_MARKER : "";
         const cursor = `${marker}\x1b[7m \x1b[27m`;
         let text: string;
         if (this.value) {
             const count = [...segmenter.segment(this.value)].length;
             // The last column is reserved for the cursor.
-            text = MASK.repeat(Math.min(count, available - 1)) + cursor;
+            text = MASK.repeat(Math.min(count, width - 1)) + cursor;
         } else {
-            text = cursor + this.dim(truncateToWidth(PLACEHOLDER, available - 1, ""));
+            text = cursor + this.dim(truncateToWidth(PLACEHOLDER, width - 1, ""));
         }
-        return [PROMPT + text + " ".repeat(Math.max(0, available - visibleWidth(text)))];
+        return [text + " ".repeat(Math.max(0, width - visibleWidth(text)))];
     }
 
     invalidate(): void {}

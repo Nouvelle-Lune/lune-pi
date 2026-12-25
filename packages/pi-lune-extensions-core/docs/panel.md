@@ -169,6 +169,42 @@ stable when an entry changes. Switching sections closes every menu. A menu row h
 Ctrl+R on it reports that the settings inside it are reset there, and `set` and `reset` of a
 `createSettingsMenuField` row reject.
 
+## The wheel
+
+While Lune Core Theme uses its `narrative` tool display, the panel is a wheel. The selected setting
+keeps its place, and the others turn past it. Nothing has to be declared for that, and the plain look
+stays in every other case:
+
+```text
+       Recap   Subagents   Theme   Core   Dock                                  Global
+
+                      Core theme •  on
+                    Tool display    narrative
+
+   Style           Color palette • [Lune Core Night] ■■■■■    Lune palettes tint the
+   3 of 21                          · ● · · · · · · · · ·     crescent, transcript and
+              Palette background    off                       code.
+                   Summary width •  120
+
+   ↑↓ select  Enter change  Ctrl+G scope  Esc close
+```
+
+- Names end before an axis and values start after it. On the axis, `•` marks a value that is not the
+  one a reset (Ctrl+R) would leave at this scope, and `→` a row that opens a menu.
+- The selected value is a filled chip, grey while the setting cannot be changed. The reason, an error
+  or a warning stands right below it. Otherwise that row has a dot for each of the field's static
+  `choices`.
+- The `group` and the place of the selected setting stand at the left. Below 88 columns they move
+  under the section's name and the scope.
+- A choice list turns in place of the values, while the name of its setting stays. `•` then marks the
+  choice in use, or the chosen ones of a `multiple` source. `badge`, `swatch` and the reason of a
+  `disabled` choice stand beside its label.
+- From 88 columns on, the preview and the description stand beside the wheel, and a preview gets about
+  a third of the width. Below that they stand under the wheel. While choosing, the description is the
+  one of the highlighted choice, if it has one.
+- Menus on the way to a page are named under their section. A custom editor gets the width of the
+  panel without its margins.
+
 ## Opening and keyboard controls
 
 Import `openSettingsPanel` from `/panel/tui`, not `/panel`.
@@ -209,6 +245,8 @@ or view retirement aborts the prior task. Late choices cannot update old UI.
 
 `refresh({ context, values, scope, signal })` is optional and asynchronous.
 `multiple`, `rowLayout`, `emptyMessage`, `scopes` and `defaultScope` customize the editor.
+A choice can carry a `badge` that says where it comes from, and a `swatch` of Pi colors for
+[the wheel](#the-wheel).
 Multiple selections preserve stored values absent from the current candidate list.
 
 ## Model helper

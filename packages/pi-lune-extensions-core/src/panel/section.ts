@@ -9,7 +9,7 @@
 import { Value } from "typebox/value";
 import { Type, type Static, type TObject, type TSchema } from "typebox";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import type { Color, Component } from "@earendil-works/pi-tui";
 import type {
     SettingInspection,
     SettingsView,
@@ -28,6 +28,8 @@ export interface SettingsChoice<T = unknown> {
     description?: string;
     /** Shown beside the label; identifies where a long identity comes from. */
     badge?: string;
+    /** Colors shown beside the label, for a choice that is best told by them. */
+    swatch?: readonly Color[];
     /** Extra search terms that must not widen the visible label. */
     searchText?: string;
     /** Explains why an entry cannot be selected; choosing it reports this text. */

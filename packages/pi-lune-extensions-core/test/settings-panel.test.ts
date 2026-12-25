@@ -9,20 +9,14 @@ import {
     type ExtensionContext,
     type Theme,
 } from "@earendil-works/pi-coding-agent";
-import {
-    stripTerminalSequences,
-    truncateToWidth,
-    visibleWidth,
-    type Component,
-    type TUI,
-} from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import luneCore from "../src/extension.ts";
+import { fixture, keys, schema, PanelUi } from "./harness/settings-panel.ts";
 import { coreSettings, MENTION_CACHE_MAX_MB } from "../src/core/settings.ts";
 import { INDEX_BUDGET_MB } from "../src/mention/budget.ts";
 import { isolateExternalSessions } from "./harness/session-fixtures.ts";
 import { defineSettings, assertSettingsSchema } from "../src/settings/index.ts";
 import { acquireSettings } from "../src/settings/advanced.ts";
-import { createSettingsSandbox } from "../src/testing/index.ts";
 import type { SettingsBackend } from "../src/settings/backend.ts";
 import {
     defineSettingsPanel,
@@ -38,155 +32,6 @@ import {
     createSettingsSection,
     createDefinedSettingsSection,
 } from "../src/panel/host.ts";
-
-const keys = {
-    enter: "\r",
-    escape: "\x1b",
-    down: "\x1b[B",
-    tab: "\t",
-    scope: "\x07",
-    reset: "\x12",
-    saveReload: "\x13",
-    removedReload: "\x0c",
-    backspace: "\x7f",
-    end: "\x1b[F",
-    left: "\x1b[D",
-    right: "\x1b[C",
-};
-const theme = {
-    fg: (_color: string, text: string) => text,
-    bold: (text: string) => text,
-} as unknown as Theme;
-
-class PanelUi {
-    panel: (Component & { dispose?: () => void; focused?: boolean }) | undefined;
-    renders = 0;
-    private readonly renderWaiters = new Set<() => void>();
-    readonly tui = {
-        requestRender: () => {
-            this.renders++;
-            for (const check of [...this.renderWaiters]) check();
-        },
-    } as unknown as TUI;
-
-    private readonly activeTheme: Theme;
-
-    constructor(activeTheme: Theme = theme) {
-        this.activeTheme = activeTheme;
-    }
-
-    async custom(
-        factory: (tui: TUI, theme: Theme, keybindings: unknown, done: () => void) => Component,
-    ): Promise<void> {
-        await new Promise<void>((resolve) => {
-            this.panel = factory(this.tui, this.activeTheme, {}, resolve);
-            this.panel.focused = true;
-        });
-    }
-
-    text(width = 100): string {
-        return this.panel!.render(width).map(stripTerminalSequences).join("\n");
-    }
-
-    waitFor(condition: () => boolean): Promise<void> {
-        if (condition()) return Promise.resolve();
-        return new Promise<void>((resolve) => {
-            const check = () => {
-                if (!condition()) return;
-                this.renderWaiters.delete(check);
-                resolve();
-            };
-            this.renderWaiters.add(check);
-        });
-    }
-
-    press(key: string): void {
-        this.panel!.handleInput!(key);
-    }
-    async save(key = keys.enter): Promise<void> {
-        this.press(key);
-        await this.waitFor(() => !this.text().includes("Saving / loading"));
-    }
-}
-
-function schema() {
-    return Type.Object({
-        enabled: Type.Boolean({ default: true }),
-        density: Type.Union([Type.Literal("base"), Type.Literal("full")], {
-            default: "base",
-        }),
-        count: Type.Integer({ default: 1, minimum: 0 }),
-        caption: Type.Union([Type.String(), Type.Null()], { default: "default" }),
-    });
-}
-
-async function fixture(t: TestContext, options: { projectTrusted?: boolean } = {}) {
-    const projectTrusted = options.projectTrusted ?? true;
-    const sandbox = await createSettingsSandbox({ prefix: "lune-panel-" });
-    const root = path.dirname(sandbox.agentDir);
-    const ui = new PanelUi();
-    const ctx = {
-        mode: "tui",
-        hasUI: true,
-        cwd: sandbox.cwd,
-        ui,
-        isProjectTrusted: () => projectTrusted,
-    } as unknown as ExtensionContext;
-    const definition = defineSettings({ id: "sample", schema: schema() });
-    const settingsPath = (scope: "global" | "project") => sandbox.settingsFile(definition, scope);
-    const lease = await sandbox.acquire(definition, { projectTrusted });
-    const manager = lease.settings;
-    let previewsCreated = 0;
-    let previewsDisposed = 0;
-    const section = createSettingsSection(manager, {
-        label: "Sample",
-        fields: {
-            count: {
-                label: "Count",
-                description: "Number of visible sample items.",
-                presentation: true,
-                preview: ({ value, values, scope }) => {
-                    previewsCreated++;
-                    return {
-                        render: (width) => [
-                            truncateToWidth(
-                                `Sample ${value} / ${values.density} / ${scope}`,
-                                width,
-                            ),
-                        ],
-                        invalidate() {},
-                        dispose() {
-                            previewsDisposed++;
-                        },
-                    };
-                },
-            },
-            caption: {
-                preview: ({ value }) => ({
-                    render: () => [JSON.stringify(value)],
-                    invalidate() {},
-                }),
-            },
-        },
-    });
-    const releases: Array<() => void | Promise<void>> = [registerSettingsSection(ui, section)];
-    t.after(async () => {
-        ui.panel?.dispose?.();
-        for (const release of releases) await release();
-        await sandbox.dispose();
-    });
-    return {
-        manager,
-        ctx,
-        ui,
-        section,
-        releases,
-        root,
-        sandbox,
-        settingsPath,
-        previews: () => ({ created: previewsCreated, disposed: previewsDisposed }),
-    };
-}
 
 /** Runs Core's own Pi entry against a recording host and returns its handlers and commands. */
 async function startCore(
