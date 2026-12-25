@@ -2,13 +2,13 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-subagent.svg)](https://www.npmjs.com/package/@lune_99/pi-subagent) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-subagent.svg)](https://www.npmjs.com/package/@lune_99/pi-subagent) [![license](https://img.shields.io/npm/l/@lune_99/pi-subagent.svg)](LICENSE)
 
-![Two delegated agents and their reports in Pi](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-overview.png)
+![A turn that started two agents: the main agent updates the README meanwhile, the first report has arrived, and the Dock shows the agent that is still running](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-overview.png)
 
-**Background agents for [Pi](https://pi.dev), with live transcripts, reusable roles and optional Git worktrees.**
+**The one who sends help: background agents for [Pi](https://pi.dev) that report back.**
 
-Hand a review, investigation or implementation task to a subagent while the main agent continues.
-Each run gets a fresh Pi session, reports back when its turn ends and keeps its context for follow-up
-work. Open `/agents` to read the transcript, send a message or stop the run.
+Subagent hands a review, an investigation or an implementation to another agent while the main agent
+continues. Each run gets a fresh Pi session, reports back when its turn ends and keeps its context for
+follow-up work. Open `/agents` to look over its shoulder, send it a message or stop it.
 
 ## Quick start
 
@@ -51,7 +51,7 @@ directly.
 
 ## Follow the work
 
-![The agents inspector with a run list, live transcript and model details](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-inspector.png)
+![The agents inspector: the run list on the left, and on the right the transcript, model and report of a finished reviewer](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-inspector.png)
 
 The inspector puts runs on the left and the selected transcript on the right. Running runs move to
 the top of the list, and the selection stays on its run when the order changes. Tool calls and
@@ -118,7 +118,7 @@ and instructions. You review the complete definition and destination before it w
 
 ## Models and settings
 
-![Subagent model tiers and the high-risk model floor in Lune settings](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-auto-tiers.png)
+![The Auto tiers menu in the Lune settings: a model for each tier, the high-risk floor and its threshold](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/packages/pi-subagent/docs/subagent-auto-tiers.png)
 
 Install Core's Pi entry to use the settings command:
 
@@ -196,7 +196,7 @@ npm run typecheck --workspace=@lune_99/pi-subagent
 npm run check
 ```
 
-The [preview notes](docs/previews.md) describe how the native screenshots were captured.
+The [preview notes](docs/previews.md) describe how the pictures were made.
 
 ## License
 

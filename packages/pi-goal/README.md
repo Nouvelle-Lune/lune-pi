@@ -1,17 +1,19 @@
 # Lune Goal
 
-**Give the [Pi](https://pi.dev) agent a goal, and it works until the goal is met, it needs you, or it is waiting for something.**
+![A goal in the transcript: the agent has to wait for data, sets a wakeup, goes on a minute later and reports two lines of evidence when the goal is met](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/goal-rail.png)
+
+**The patient one: give the [Pi](https://pi.dev) agent a goal, and it works until the goal is met, it needs you, or it is waiting for something.**
 
 Without a goal, the agent stops whenever it ends its turn. With one, every stop needs a reason. If the agent stops without giving one, Pi asks it to go on.
 
-Lune Goal also adds **wakeups**: the agent can stop now and receive a message from itself later. Waiting uses no model calls.
+Lune Goal also knows how to rest. With a **wakeup**, the agent can stop now and receive a message from itself later. Waiting uses no model calls.
 
 ## Quick start
 
-Install the package from a checkout of this repository:
+Install from npm:
 
 ```bash
-pi install ./packages/pi-goal
+pi install npm:@lune_99/pi-goal
 ```
 
 Then set a goal in Pi:
@@ -80,6 +82,8 @@ With [Lune Core Theme](../pi-core-theme/README.md) and its `narrative` tool disp
 
 With [Lune Dock](../pi-dock/README.md), the goal is an item beside Agents and Shell:
 
+![The Dock while the goal waits: Goal, until 21:33](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/goal-dock.png)
+
 ```text
  ◐ Agents · 2 running │ ◐ Goal · 12m                      while the agent works
  ✧ Goal · until 14:32                                     while it waits
@@ -87,6 +91,10 @@ With [Lune Dock](../pi-dock/README.md), the goal is an item beside Agents and Sh
 ```
 
 Press `↓` in an empty prompt, select **Goal** and press `Enter` to open the panel. It shows the whole goal, every run so far and the next one, and for each run why it started and how it ended. A goal that was met leaves the Dock, but you still reach it there, with its evidence.
+
+![The Goal panel while the goal waits: the next run at 21:33, the first run, and the keys to go on, pause, edit, cancel the wakeup or end the goal](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/goal-panel.png)
+
+![The Goal panel after the goal was met: the second run with its evidence, and what started it](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/goal-panel-met.png)
 
 | Key                | In the panel                                                 |
 | ------------------ | ------------------------------------------------------------ |

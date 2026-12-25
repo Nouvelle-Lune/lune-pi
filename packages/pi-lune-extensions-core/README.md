@@ -2,7 +2,11 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-lune-extensions-core.svg)](https://www.npmjs.com/package/@lune_99/pi-lune-extensions-core) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-lune-extensions-core.svg)](https://www.npmjs.com/package/@lune_99/pi-lune-extensions-core) [![license](https://img.shields.io/npm/l/@lune_99/pi-lune-extensions-core.svg)](LICENSE)
 
-Shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions:
+**The one behind the scenes: it keeps the settings drawer, passes the messages on, and finds your earlier sessions.**
+
+![Typing @ in the editor offers sessions of Pi, Claude Code and Codex beside the files of the project](https://raw.githubusercontent.com/Nouvelle-Lune/lune-pi/main/docs/previews/mentions.png)
+
+You rarely notice Core, and that is its job. For users it adds the `/lune-core-settings` panel and `@` session mentions. For authors it is a set of shared building blocks for [Pi](https://github.com/earendil-works/pi) extensions:
 
 - **Settings** — typed options stored as JSON files, with defaults, a global and a
   per-project level, and upgrades when your options change shape.

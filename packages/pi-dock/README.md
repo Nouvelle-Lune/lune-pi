@@ -2,11 +2,11 @@
 
 [![npm version](https://img.shields.io/npm/v/@lune_99/pi-dock.svg)](https://www.npmjs.com/package/@lune_99/pi-dock) [![npm downloads](https://img.shields.io/npm/dw/@lune_99/pi-dock.svg)](https://www.npmjs.com/package/@lune_99/pi-dock) [![license](https://img.shields.io/npm/l/@lune_99/pi-dock.svg)](LICENSE)
 
-![Lune Dock preview](docs/dock-overview.png)
+![The Dock in focus under the editor: Ask, Shell and Agents are at work or waiting, Goal is idle, and the model, directory and usage stand beside them](docs/dock-overview.png)
 
-**A keyboard-operated dock for [Pi](https://pi.dev), with Lune tools and session statistics in one place.**
+**The lamp on the table: one calm line under the [Pi](https://pi.dev) editor that tells you what is going on.**
 
-Lune Dock brings running shells, subagents, your goal, pending questions and session usage below the editor. Select a module and press Enter to open its panel, then return to the dock when you close it. Your model, working directory and context use stay alongside the tools.
+Dock keeps running shells, subagents, your goal, pending questions and the session's numbers in one place. A small moon turns while something works, and an item with nothing to tell steps aside. Press Down in an empty editor, choose an item and press Enter to open its panel; close it, and you are back at the Dock.
 
 ## Quick start
 
@@ -36,7 +36,27 @@ Dock starts enabled with the `boxed` style (unifying seamlessly with Lune Core T
 
 ## Dock styles
 
-![Lune Dock styles](docs/dock-styles.png)
+The same moment in all five styles:
+
+`boxed`
+
+![The Dock in the boxed style](docs/dock-boxed.png)
+
+`ruled`
+
+![The Dock in the ruled style](docs/dock-ruled.png)
+
+`compact`
+
+![The Dock in the compact style](docs/dock-compact.png)
+
+`minimal`
+
+![The Dock in the minimal style](docs/dock-minimal.png)
+
+`classic`
+
+![The Dock in the classic style](docs/dock-classic.png)
 
 | Style             |                                                                     |
 | ----------------- | ------------------------------------------------------------------- |
@@ -77,7 +97,6 @@ npm install
 npm test
 npm run typecheck
 npm run tui:demo
-npm run docs:images # regenerate docs/*.svg + docs/*.png (needs rsvg-convert)
 ```
 
 ## License
