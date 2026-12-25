@@ -5,11 +5,6 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
-### Fixed
-
-- **Stopping Pi during a session scan no longer risks a crash if a file disappears.** The scan
-  waits for each file to close and reports file errors through the session list while Pi is running.
-
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -80,6 +75,8 @@ All notable changes are documented here using
 - **Malformed session files no longer break shutdown on Node.js 24.** Reading a Pi session now
   closes its file before returning, so stopping Pi right after discarding one no longer raises an
   uncaught abort error.
+- **Stopping Pi during a session scan no longer risks a crash if a file disappears.** The scan
+  waits for each file to close and reports file errors through the session list while Pi is running.
 - **`@@` finds what was said before a compaction.** Claude Code, Codex and Antigravity sessions
   were searchable only from their last compaction on; now the whole conversation is. The reference
   copy that a mention sends still holds the compacted conversation.
