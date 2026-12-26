@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { stageText, THINKING_MARK } from "../ui/style.ts";
+import { config } from "../config/config.ts";
+import { paintRow, stageText, THINKING_MARK } from "../ui/style.ts";
 import { formatSeconds } from "./narrative.ts";
 import { SPINE_GUTTER } from "./spine.ts";
 import type { ThinkingAnimation } from "./thinking-animation.ts";
@@ -12,6 +13,7 @@ const LABEL_WIDTH = 20;
 const COLUMNS_FROM = 64;
 const GAP = "  ";
 const ELLIPSIS = "…";
+const BOX_PAD = " ";
 
 /** One step of a narrative turn, as its row on the spine tells it. */
 export interface SpineRow {
@@ -47,6 +49,21 @@ export function spineRow(
     const gap = width - visibleWidth(left) - visibleWidth(right);
     if (gap < visibleWidth(GAP)) return truncateToWidth(`${left}${GAP}${right}`, width, ELLIPSIS);
     return `${left}${" ".repeat(gap)}${right}`;
+}
+
+/** What a row on the spine opens: a raised box beside `gutter`, whose lines `write` fits its room. */
+export function spineBox(
+    theme: Theme,
+    width: number,
+    write: (room: number) => readonly string[],
+    gutter: string,
+): string[] {
+    const room = Math.max(1, width - SPINE_GUTTER - 2 * BOX_PAD.length);
+    return write(room).map((line) => {
+        const body = `${BOX_PAD}${truncateToWidth(line, room, ELLIPSIS, true)}${BOX_PAD}`;
+        const box = paintRow(theme, body, config.expandedCardBackground);
+        return truncateToWidth(`${gutter}${box}`, width, "");
+    });
 }
 
 /** A thought's row, such as ` ✻ Thought for 12.4s  Find the timing`; `node` replaces its own mark. */

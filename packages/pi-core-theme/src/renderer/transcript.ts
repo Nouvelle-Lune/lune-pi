@@ -32,7 +32,7 @@ import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host
 import { framedRow, NATIVE_RENDERERS, type LuneRenderers } from "./cards.ts";
 import { CallList } from "../ui/call-list.ts";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
-import type { HoverState } from "../ui/hover.ts";
+import { patchMethod, type HoverState } from "../ui/hover.ts";
 import type { ExpansionState } from "../ui/expansion.ts";
 import {
     animationFrame,
@@ -81,6 +81,7 @@ import {
 import {
     BRANCH_FADE,
     carryLead,
+    isCompaction,
     SPINE_CLOSES,
     SPINE_GUTTER,
     SPINE_JOINS,
@@ -140,6 +141,8 @@ interface ToolInternals extends Component {
 }
 const tool = (value: Component) => value as unknown as ToolInternals;
 const isTool = (value: Component) => value instanceof ToolExecutionComponent;
+/** An entry of an extension, by the name of the class it is drawn in, which Pi does not export. */
+const isEntry = (value: Component) => value.constructor.name === "CustomEntryComponent";
 const owned = (value: Component) =>
     isTool(value) &&
     !!tool(value).toolDefinition &&
@@ -659,7 +662,7 @@ export function installTranscriptGroups(
                 : undefined;
             const notices = narrated ? this.notices.map(hear) : [];
             const above =
-                narrated && this.belowVoice()
+                narrated && this.belowHead()
                     ? truncateToWidth(spineRail(palette, spine.gapFade(this)), width, "")
                     : undefined;
             const foot = narrated ? this.foot(width) : undefined;
@@ -1116,14 +1119,17 @@ export function installTranscriptGroups(
             });
             return lines.map((line) => truncateToWidth(line, width, ""));
         }
-        /** Whether a voice stands right above the round, which owes it a rail row as a message does. */
-        private belowVoice() {
+        /**
+         * Whether a voice or a compaction stands right above the round, which owes it a rail row as
+         * a message does.
+         */
+        private belowHead() {
             const { asked } = spine.role(this);
-            return !!asked && !!noticeVoice(asked);
+            return !!asked && (!!noticeVoice(asked) || isCompaction(asked));
         }
-        /** Whether the row above the round is a gap: its own below a voice, or the one prose leaves. */
+        /** Whether the row above the round is a gap: its own below a head, or the one prose leaves. */
         private belowGap() {
-            if (this.belowVoice()) return true;
+            if (this.belowHead()) return true;
             const place = siblingsOf(this);
             const above = place?.siblings[place.at - 1];
             if (!(above instanceof AssistantMessageComponent)) return false;
@@ -1359,8 +1365,8 @@ export function installTranscriptGroups(
             lines.length > 1 &&
             lines[0] === "";
         const { asked } = spine.role(this);
-        const belowVoice = !!asked && !!spine.voiceOf(asked);
-        if (bridges && narrative() && !belowVoice) {
+        const belowHead = !!asked && (!!spine.voiceOf(asked) || isCompaction(asked));
+        if (bridges && narrative() && !belowHead) {
             lifted.add(this);
             return lines.slice(1);
         }
@@ -1521,6 +1527,53 @@ export function installTranscriptGroups(
         return seatNotice(this, width);
     };
     noticePrototype.render = seatedNoticeRender;
+    /** What stands right above a component, past Pi's blank rows. */
+    const above = (component: Component) => {
+        const place = siblingsOf(component);
+        let at = (place?.at ?? 0) - 1;
+        while (place?.siblings[at] instanceof Spacer) at--;
+        return place?.siblings[at];
+    };
+    /** A compaction and the record beside it are one event, so no gap parts them. */
+    const joinsAbove = (component: Component) => {
+        const next = above(component);
+        return !!next && (isCompaction(component) ? seats.has(next) : isCompaction(next));
+    };
+    const joinedGap = (component: Component) =>
+        new SpineGap(
+            () => context.ui.theme,
+            () => (active && joinsAbove(component) ? "closed" : "blank"),
+        );
+    /** Draws an entry of an extension, whose record takes its place on the spine as a row. */
+    const seatEntry = (
+        entry: Container,
+        width: number,
+        draw: Container["render"],
+    ): readonly string[] => {
+        const [gap] = entry.children;
+        if (gap instanceof Spacer && !(gap instanceof SpineGap))
+            entry.children[0] = joinedGap(entry);
+        const slot: SpineSlot = { lead: "", continued: false, entry: true, seated: false };
+        const lines = withSpineSlot(slot, () => draw.call(entry, width));
+        if (slot.seated) seats.add(entry);
+        else seats.delete(entry);
+        return lines;
+    };
+    let restoreEntries: (() => void) | undefined;
+    /** The first entry in the transcript leads to the prototype they all share. */
+    const seatEntries = (component: Component) => {
+        if (!isEntry(component)) return;
+        restoreEntries ??= patchMethod<Container["render"]>(
+            Object.getPrototypeOf(component) as object,
+            "render",
+            (original) =>
+                function (this: Container, width) {
+                    return active && narrative()
+                        ? seatEntry(this, width, original)
+                        : original.call(this, width);
+                },
+        );
+    };
     /** Whether a component draws its place on the spine, or leaves the gutter blank for the line. */
     const seated = (component: Component) =>
         component instanceof AssistantMessageComponent ||
@@ -1528,6 +1581,7 @@ export function installTranscriptGroups(
         component instanceof SpineConnector ||
         component instanceof UserMessageComponent ||
         component instanceof SkillInvocationMessageComponent ||
+        isCompaction(component) ||
         isToolGroup(component) ||
         owned(component) ||
         seats.has(component) ||
@@ -1543,7 +1597,9 @@ export function installTranscriptGroups(
         },
         seated,
         starts: (component) => {
-            if (component instanceof Spacer || spine.joins(component)) return false;
+            // An entry is no step of a turn, so the line only ever runs past one.
+            if (component instanceof Spacer || isEntry(component) || spine.joins(component))
+                return false;
             const { continued, asked } = spine.role(component);
             return !continued && !asked;
         },
@@ -1557,6 +1613,13 @@ export function installTranscriptGroups(
             parent instanceof ScrollView
         )
             return;
+        // Swapped in before the turns are followed, so the line runs through the new gap.
+        parent.children.forEach((child, index) => {
+            seatEntries(child);
+            const gap = parent.children[index - 1];
+            if (isCompaction(child) && gap instanceof Spacer && !(gap instanceof SpineGap))
+                parent.children[index - 1] = joinedGap(child);
+        });
         spine.sync(parent, isToolGroup, groupable, narrative() ? turnEnds(parent) : undefined);
         synced.set(parent, parent.children.length);
         parent.children.forEach((child, index) => {
@@ -1954,6 +2017,7 @@ export function installTranscriptGroups(
                 toolPrototype.render = originalToolRender;
             if (toolPrototype.handleMouse === liftedToolMouse)
                 toolPrototype.handleMouse = originalToolMouse;
+            restoreEntries?.();
             if (noticePrototype.render === seatedNoticeRender) {
                 if (ownNoticeRender) noticePrototype.render = ownNoticeRender;
                 else delete (noticePrototype as { render?: unknown }).render;

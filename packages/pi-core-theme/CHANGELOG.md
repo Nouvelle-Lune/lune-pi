@@ -24,6 +24,11 @@ All notable changes are documented here using
 - **Summary width shows its real default.** `toolLabelClip` is 80 instead of a 0 that meant 80.
   Stored settings are upgraded on first load, after which Pi sessions still running an older version
   of the theme cannot read them until they restart.
+- **Compactions stay on the timeline.** In the `narrative` display a compaction is now one row of the
+  turn, `◇ Compacted 241k tokens`, and the turn's spine runs on through it to one closing row with
+  the totals of all its work. Before, Pi's `[compaction]` box cut the turn in two. `[+] more` opens
+  the summary. Records that extensions leave in the transcript, such as `Tool review` and
+  `Soft compact`, sit on the spine as rows too.
 
 ### Removed
 
