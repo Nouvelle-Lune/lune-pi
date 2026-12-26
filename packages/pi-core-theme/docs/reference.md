@@ -76,7 +76,9 @@ release removes the legacy `on` display and its two settings.
   Failed changes and those without a recorded diff have none to open. A settled thought shows only its `Thought for 12.4s` heading. The row
   that closes a turn shows a colored cell for each call and the turn's totals, such as
   `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`; a narrow terminal keeps
-  only the totals. Pi's tool-output toggle still opens every card.
+  only the totals. Pi's tool-output toggle still opens every card. A compaction is a row of the turn
+  it falls in, `◇ Compacted 241k tokens`, and `[+] more` opens its summary; a branch summary keeps
+  Pi's box and ends the turn.
 - **Diffs:** automatic/split/unified layouts, inline changes, syntax highlighting,
   indicators and wrapping.
 - **Transcript:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
@@ -237,7 +239,9 @@ described in Core's
 
 - **Cards.** A message can be a call tree or a row that opens. The heading's `[+] more` and any
   hidden-output row open it, and a click on an open card closes it. Its output is capped like a tool
-  card's, with a row that opens the full-output browser.
+  card's, with a row that opens the full-output browser. In the `narrative` tool display a card that
+  an extension keeps as an entry of the session is a row on the spine, such as
+  `● Tool review   −14 calls`.
 - **Voices.** In the `narrative` tool display a message or a finished call can speak on the spine, as
   `├─ NAME ✧ what it says`. One that heads the work below it stays at the top of the screen in
   fullscreen, like a message of yours. One that ends the work above it closes the turn with its totals.

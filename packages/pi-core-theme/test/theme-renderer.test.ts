@@ -19,6 +19,7 @@ import {
     createPowerShellToolDefinition,
     BashExecutionComponent,
     BranchSummaryMessageComponent,
+    CompactionSummaryMessageComponent,
     type ExtensionAPI,
     type ExtensionContext,
     type ExtensionToolContext,
@@ -46,6 +47,7 @@ import {
     getThemeByName,
     setThemeInstance,
 } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
     THINKING_FPS,
@@ -3917,13 +3919,12 @@ test("Lunar Spine connects thinking, tools, and prose across turns and resets on
     assert.match(finalPlain[1]!, /^ {3}final answer/);
 
     // 3. A Summary boundary resets the turn so the following tool opens with ` ╭ ` and `""` spacer.
-    class BranchSummaryComponent implements Component {
-        invalidate() {}
-        render() {
-            return ["summary"];
-        }
-    }
-    runtime.chat.addChild(new BranchSummaryComponent());
+    runtime.chat.addChild(
+        new BranchSummaryMessageComponent(
+            { role: "branchSummary", summary: "left", fromId: "a", timestamp: 1 },
+            getMarkdownTheme(),
+        ),
+    );
     const freshTool = runtime.add("bash", { command: "echo fresh" });
     const freshOut = freshTool.render(80);
     const freshPlain = freshOut.map(stripVTControlCharacters);
@@ -7977,4 +7978,288 @@ test('an excluded tool\'s card is unchanged in the "on" display', (t) => {
     assert.deepEqual(actual, expected);
     addReply(runtime);
     assert.deepEqual(card.render(120), expected);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Compactions and extension records as rows of the narrative rail
+// ---------------------------------------------------------------------------------------------
+const COMPACTED_ROW = /^ ◇ Compacted 241k tokens\b/;
+const RECORD_ROW = /^ ● Tool review\b/;
+const RAIL_ONLY = /^ │ *$/;
+/** A compaction as Pi mounts it, below its own blank row. */
+const addCompaction = (runtime: TurnFixture) => {
+    runtime.chat.addChild(new Spacer(1));
+    return add(
+        runtime,
+        new CompactionSummaryMessageComponent(
+            {
+                role: "compactionSummary",
+                summary: "## Goal\n\nKeep one timeline.",
+                tokensBefore: 241_405,
+                timestamp: 1,
+            },
+            getMarkdownTheme(),
+        ),
+    );
+};
+const toolReview = (overrides: Partial<LuneRecord> = {}): LuneRecord => ({
+    title: "Tool review",
+    stage: "thinking",
+    status: "done",
+    summary: "−14 calls",
+    detail: "jev-latest",
+    blocks: [{ kind: "text", text: "Reviewed the old calls" }],
+    ...overrides,
+});
+/** An extension's entry whose renderer draws `record` through Core's public record renderer. */
+const addRecordEntry = (runtime: TurnFixture, record = toolReview()) =>
+    add(
+        runtime,
+        new CustomEntryComponent(
+            { type: "custom", customType: "review", data: record } as never,
+            (_entry, options) =>
+                published().renderRecord!(
+                    record,
+                    { expanded: options.expanded, key: record },
+                    runtime.theme,
+                ),
+        ),
+    );
+/** Where the only row that matches stands. */
+const onlyRow = (rows: readonly string[], pattern: RegExp) => {
+    const found = rows.flatMap((row, index) => (pattern.test(row) ? [index] : []));
+    assert.equal(found.length, 1, `${pattern}\n${rows.join("\n")}`);
+    return found[0]!;
+};
+
+test("narrative keeps a turn whole through a compaction, which is a row on its rail", (t) => {
+    const { runtime, work } = openTurn(t);
+    addCompaction(runtime);
+    work("b");
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    assertOneBox(rows, ["Compacted 241k tokens"]);
+    const at = onlyRow(rows, COMPACTED_ROW);
+    assert.match(rows[at - 1]!, RAIL_ONLY, rows.join("\n"));
+    assert.match(rows[at + 1]!, RAIL_ONLY, rows.join("\n"));
+    assert.equal(rows.filter((row) => row.includes("Ran 1 command")).length, 2, rows.join("\n"));
+    assert.ok(footRows(rows)[0]!.endsWith(" 2 calls"), rows.join("\n"));
+});
+
+test("a compaction between turns stands alone with its record and starts no turn", (t) => {
+    const { runtime, work } = openTurn(t);
+    addReply(runtime);
+    addRecordEntry(runtime);
+    addCompaction(runtime);
+    sendMessage(runtime, "go on");
+    work("b");
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    const at = onlyRow(rows, COMPACTED_ROW);
+    assert.match(rows[at - 1]!, RECORD_ROW, rows.join("\n"));
+    assert.equal(rows[at - 2], "", rows.join("\n"));
+    assert.equal(rows[at + 1], "", rows.join("\n"));
+    const feet = footRows(rows);
+    assert.equal(feet.length, 2, rows.join("\n"));
+    for (const foot of feet) assert.ok(foot.endsWith(" 1 call"), foot);
+});
+
+test("a compaction that opens a reopened session starts the rail of the work after it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addCompaction(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    const at = onlyRow(rows, COMPACTED_ROW);
+    assert.match(rows[at + 1]!, RAIL_ONLY, rows.join("\n"));
+    assert.equal(footRows(rows).length, 1, rows.join("\n"));
+});
+
+for (const order of ["above", "below"] as const) {
+    test(`an entry's record ${order} a compaction is a row of the rail that closes up with it`, (t) => {
+        const { runtime, work } = openTurn(t);
+        if (order === "above") addRecordEntry(runtime);
+        addCompaction(runtime);
+        if (order === "below") addRecordEntry(runtime);
+        work("b");
+        addReply(runtime);
+
+        const rows = trimmedLines(runtime.chat);
+        assertOneBox(rows, ["Tool review", "Compacted"]);
+        const record = onlyRow(rows, RECORD_ROW);
+        const compaction = onlyRow(rows, COMPACTED_ROW);
+        assert.equal(record - compaction, order === "above" ? -1 : 1, rows.join("\n"));
+    });
+}
+
+test("an entry record shows its detail only where the whole summary leaves room for it", (t) => {
+    const { runtime, work } = openTurn(t);
+    addRecordEntry(runtime);
+    work("b");
+    addReply(runtime);
+
+    const wide = lines(runtime.chat, 120);
+    const narrow = lines(runtime.chat, 42);
+    assert.match(wide[onlyRow(wide, RECORD_ROW)]!, /−14 calls.*jev-latest/);
+    const row = narrow[onlyRow(narrow, RECORD_ROW)]!;
+    assert.ok(row.includes("−14 calls") && !row.includes("jev-latest"), row);
+});
+
+test("an entry that draws no Lune record keeps Pi's own look beside the rail", (t) => {
+    const { runtime, work } = openTurn(t);
+    add(
+        runtime,
+        new CustomEntryComponent(
+            { type: "custom", customType: "other" } as never,
+            () => new Text("Foreign entry", 1, 0),
+        ),
+    );
+    addCompaction(runtime);
+    work("b");
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    assertOneBox(rows, ["Foreign entry"]);
+    assert.match(rows[onlyRow(rows, /Foreign entry/)]!, /^ │ +Foreign entry$/);
+    // Only a record belongs to the compaction, so the gap between these two stays.
+    assert.match(rows[onlyRow(rows, COMPACTED_ROW) - 1]!, RAIL_ONLY, rows.join("\n"));
+});
+
+test("a compaction row opens at its hint, closes anywhere and follows Pi's toggle", (t) => {
+    const { runtime, work } = openTurn(t);
+    const compaction = addCompaction(runtime);
+    work("b");
+    lines(runtime.chat);
+    const closed = lines(compaction);
+    assert.equal(closed.length, 1, closed.join("\n"));
+
+    assert.equal(click(compaction, 0, 5), undefined);
+    assert.deepEqual(lines(compaction), closed);
+
+    click(compaction, 0, closed[0]!.indexOf(SHOW_MORE));
+    const opened = lines(compaction);
+    assert.ok(opened[0]!.includes(SHOW_LESS), opened.join("\n"));
+    const body = onlyRow(opened, /Keep one timeline/);
+    // The turn goes on, so its rail runs on beside the summary.
+    for (const row of opened.slice(1)) assert.match(row, /^ │ /);
+
+    click(compaction, body, 10);
+    assert.deepEqual(lines(compaction), closed);
+
+    compaction.setExpanded(true);
+    assert.deepEqual(lines(compaction), opened);
+    compaction.setExpanded(false);
+    assert.deepEqual(lines(compaction), closed);
+
+    setConfig({ ...config, fullscreenMouse: false });
+    const column = closed[0]!.indexOf(SHOW_MORE);
+    assert.equal(click(compaction, 0, column), undefined);
+    assert.doesNotMatch(output(compaction), /Keep one timeline/);
+});
+
+for (const place of ["below its gap", "closed up under a compaction"] as const) {
+    test(`an entry record ${place} opens, offers its full output and closes by click`, async (t) => {
+        const { runtime, work } = openTurn(t);
+        setConfig({ ...config, previewLines: 3 });
+        if (place === "closed up under a compaction") addCompaction(runtime);
+        const text = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n");
+        const entry = addRecordEntry(
+            runtime,
+            toolReview({
+                blocks: [{ kind: "text", text, maxLines: 3 }],
+                fullOutput: { title: "Review output", text },
+            }),
+        );
+        work("b");
+        lines(runtime.chat);
+        const closed = lines(entry);
+        const at = onlyRow(closed, RECORD_ROW);
+
+        click(entry, at, closed[at]!.indexOf(SHOW_MORE));
+        const opened = lines(entry);
+        assert.ok(opened[at]!.includes(SHOW_LESS), opened.join("\n"));
+
+        const panel = runtime.nextOutput();
+        click(entry, onlyRow(opened, /open full output/), 6);
+        assert.match(output(await panel), /Review output/);
+
+        click(entry, onlyRow(opened, /line 1\b/), 6);
+        assert.deepEqual(lines(entry), closed);
+    });
+}
+
+test('"on" leaves a compaction as Pi\'s box, which ends the turn', (t) => {
+    const runtime = fixture(t, "on");
+    const clock = turnClock(t);
+    addUser(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const compaction = addCompaction(runtime);
+    addStep(runtime, clock, { thought: "next", command: "b", elapsed: 1000 });
+
+    const rows = trimmedLines(runtime.chat);
+    assert.ok(!rows.join("\n").includes("◇"), rows.join("\n"));
+    const box = trimmedLines(compaction);
+    assert.match(box.join("\n"), /\[compaction\]/);
+    for (const row of box) assert.doesNotMatch(row, ON_LINE);
+    const after = rows.slice(onlyRow(rows, /\[compaction\]/));
+    assert.match(after.find((row) => /Think|Thought/.test(row))!, /^ ◐ /, rows.join("\n"));
+});
+
+const PATCHED = ["render", "handleMouse", "invalidate"] as const;
+const patchedPrototypes: object[] = [
+    CompactionSummaryMessageComponent.prototype,
+    CustomEntryComponent.prototype,
+];
+/** What each prototype defines itself, as loaded and before any host mounted. */
+const unpatched = patchedPrototypes.map((prototype) =>
+    PATCHED.map((name) => Object.getOwnPropertyDescriptor(prototype, name)),
+);
+
+test("disposing gives compactions and entries their own drawing back", (t) => {
+    // Tests that mount two hosts dispose them in mount order, which can strand a patch.
+    patchedPrototypes.forEach((prototype, at) =>
+        PATCHED.forEach((name, index) => {
+            const descriptor = unpatched[at]![index];
+            if (descriptor) Object.defineProperty(prototype, name, descriptor);
+            else delete (prototype as Record<string, unknown>)[name];
+        }),
+    );
+    const { runtime, work } = openTurn(t);
+    const entry = addRecordEntry(runtime);
+    const compaction = addCompaction(runtime);
+    work("b");
+    lines(runtime.chat);
+
+    runtime.mounted.dispose();
+
+    const actual = patchedPrototypes.map((prototype) =>
+        PATCHED.map((name) => Object.getOwnPropertyDescriptor(prototype, name)),
+    );
+    assert.deepEqual(actual, unpatched);
+    assert.match(output(compaction), /\[compaction\]/);
+    assert.equal(lines(entry)[0], "");
+});
+
+test("compaction and record rows fit narrow widths and draw the same twice", (t) => {
+    const { runtime, work } = openTurn(t);
+    const entry = addRecordEntry(runtime, toolReview({ summary: "−14 calls · −6 fragments" }));
+    const compaction = addCompaction(runtime);
+    work("b");
+    lines(runtime.chat);
+
+    for (const expanded of [false, true]) {
+        entry.setExpanded(expanded);
+        compaction.setExpanded(expanded);
+        for (const width of [120, 40, 24, 12, 6])
+            for (const component of [entry, compaction]) {
+                const first = component.render(width);
+                for (const row of first)
+                    assert.ok(visibleWidth(row) <= width, `${width}: ${JSON.stringify(row)}`);
+                assert.deepEqual(component.render(width), first);
+            }
+    }
 });

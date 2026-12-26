@@ -1,5 +1,7 @@
 import {
     AssistantMessageComponent,
+    BranchSummaryMessageComponent,
+    CompactionSummaryMessageComponent,
     CustomMessageComponent,
     SkillInvocationMessageComponent,
     ToolExecutionComponent,
@@ -103,9 +105,9 @@ export class SpineConnector implements Component {
 export type SpineGapKind = "blank" | "rail" | "closed";
 
 /**
- * Pi's gap above a user message. The rail of a turn that the message joins runs on through it,
- * brightening toward the message, and it closes above words that go on from the skill they were
- * sent with.
+ * Pi's gap above a user message, a compaction or an entry. The rail of a turn that a message joins
+ * runs on through it, brightening toward the message. It closes above words that go on from the
+ * skill they were sent with, and between a compaction and the record that belongs to it.
  */
 export class SpineGap extends Spacer {
     private readonly getTheme: () => Theme;
@@ -257,6 +259,8 @@ export interface SpineSlot {
     readonly ask?: (activity: LuneActivity, open: boolean) => void;
     /** Asked the same way, a voice answers here, as it is never one of a round's rows. */
     readonly hear?: (voice: LuneVoice) => void;
+    /** True for an entry of an extension, whose record tells itself as a row of the spine. */
+    readonly entry?: boolean;
     /** Asked while a record draws, so a subject it reports on settles the calls that named it. */
     readonly report?: (record: LuneRecord) => void;
     /** Where the notice stands if it is a voice. */
@@ -354,8 +358,17 @@ function shapeOf(component: AssistantMessageComponent) {
     return { thinks, says, draws, open: message ? !closesTurn(message) : calls };
 }
 
-/** Where a compaction or a branch took the place of the transcript above it. */
-const isSummary = (component: Component) => !!component.constructor?.name?.includes("Summary");
+/** Whether a component is a compaction that a narrative transcript tells as a row of the turn. */
+export const isCompaction = (component: Component) =>
+    narrative() && component instanceof CompactionSummaryMessageComponent;
+
+/**
+ * Where a summary took the place of the transcript above it, so no turn goes on past it. The agent
+ * works on through a compaction, and a narrative turn goes on with it.
+ */
+const cutsOff = (component: Component) =>
+    component instanceof BranchSummaryMessageComponent ||
+    (component instanceof CompactionSummaryMessageComponent && !narrative());
 
 /** Tracks opening vs continuation spine roles across a transcript container's children. */
 export class SpineTracker {
@@ -514,7 +527,7 @@ export class SpineTracker {
                 this.version++;
             } else if (!(child instanceof Spacer) && !(child instanceof CustomMessageComponent)) {
                 lead = undefined;
-                if (isSummary(child)) open = false;
+                if (cutsOff(child)) open = false;
             }
             const notice = child instanceof CustomMessageComponent;
             if (ends(child) || (notice && this.voiceOf(child)?.place === "closes")) {
@@ -535,7 +548,7 @@ export class SpineTracker {
             const child = children[index]!;
             ways[index] = way;
             if (this.opensWork(child)) way = this.joins(child) ? "work" : undefined;
-            else if (isSummary(child)) way = undefined;
+            else if (cutsOff(child)) way = undefined;
             else if (this.voiceOf(child)?.place === "closes") way = "voice";
             else if (isTool(child)) way = "work";
             else if (child instanceof AssistantMessageComponent && shapeOf(child).draws)
@@ -547,9 +560,9 @@ export class SpineTracker {
     /**
      * Finds what each component is to the turn it stands in. A turn runs from the message or voice
      * that opens it to the next one: whatever the agent does in between goes on with it, in any
-     * order, and whatever else stands there is run past. Only a summary or a closing voice ends it
-     * earlier. Each row that goes on is linked to the one before it, and the line passes everything
-     * between the two.
+     * order, a compaction included, and whatever else stands there is run past. Only a branch
+     * summary or a closing voice ends it earlier. Each row that goes on is linked to the one before
+     * it, and the line passes everything between the two.
      */
     sync(
         parent: Container,
@@ -634,7 +647,8 @@ export class SpineTracker {
                 if (ends(child)) end();
                 continue;
             }
-            if (child instanceof CustomMessageComponent) {
+            const compacted = isCompaction(child);
+            if (compacted || child instanceof CustomMessageComponent) {
                 const voice = this.voiceOf(child);
                 // A voice that tells why the work stopped still belongs to the turn that did.
                 if (voice?.place === "closes") {
@@ -648,7 +662,7 @@ export class SpineTracker {
                 const way = below[index];
                 const inside = waiting || (!!way && last !== undefined);
                 // A card that is no row of the turn only stands beside its line.
-                if (!voice && !this.tells(child)) {
+                if (!compacted && !voice && !this.tells(child)) {
                     assign(child, inside && inTurn);
                     continue;
                 }
@@ -661,10 +675,10 @@ export class SpineTracker {
                 if (inside || starts) link(index);
                 if (starts) goesOn.set(child, "work");
                 if (resumes) open = true;
-                asked = starts || (inside && (voice || !inTurn)) ? child : undefined;
+                asked = starts || (inside && (compacted || voice || !inTurn)) ? child : undefined;
                 continue;
             }
-            if (isSummary(child)) end();
+            if (cutsOff(child)) end();
         }
         if (waits()) for (const child of children.slice(last! + 1)) passes.set(child, "waiting");
         for (const child of children) {

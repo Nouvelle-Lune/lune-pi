@@ -29,6 +29,7 @@ import { installUserMessages } from "./user-message.ts";
 import { installPinnedMessage } from "./pinned-message.ts";
 import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
+import { installCompactionMessages } from "./compaction-message.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
 import { VoiceCard } from "./voice.ts";
@@ -195,6 +196,12 @@ export function createThemeRendererHost(
                 () => turnStart,
             );
             const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
+            const compactions = installCompactionMessages({
+                context: current,
+                hover,
+                expansion,
+                spine,
+            });
             const pinnedMessage = installPinnedMessage(() => tui, {
                 heads: userMessages.heads,
                 renderPinned: (message, width) =>
@@ -418,6 +425,7 @@ export function createThemeRendererHost(
                     expansion.collapse();
                     pinnedMessage.dispose();
                     userMessages.dispose();
+                    compactions.dispose();
                     thinking.dispose();
                     groups.dispose();
                     context = undefined;
