@@ -8263,3 +8263,307 @@ test("compaction and record rows fit narrow widths and draw the same twice", (t)
             }
     }
 });
+
+// ---------------------------------------------------------------------------------------------
+// Turns the user stopped
+// ---------------------------------------------------------------------------------------------
+type Clock = ReturnType<typeof turnClock>;
+const ABORTED_ROW = " Operation aborted";
+const workedStep = (runtime: TurnFixture, clock: Clock) =>
+    void addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+const failedBash = (runtime: TurnFixture, command: string) =>
+    fail(runtime.add("bash", { command }, undefined, false));
+const failedEdit = (runtime: TurnFixture) =>
+    fail(runtime.add("edit", { path: "src/a.ts" }, editResult(1, 0), false));
+const addStopped = (runtime: TurnFixture, content: TurnBlock[]) =>
+    addAssistant(runtime, turnMessage(content, "aborted"));
+
+/** Ways to stop in the middle of a call, by what draws the turn's last row. */
+const STOPPED_IN_CALL: {
+    name: string;
+    build: (runtime: TurnFixture, clock: Clock) => void;
+    last: RegExp;
+    foot: string;
+}[] = [
+    {
+        name: "a round below the text of the stopped message",
+        build: (runtime) => {
+            addStopped(runtime, [{ type: "text", text: "Looking." }, callBlock("bash")]);
+            failedBash(runtime, "b");
+        },
+        last: /Ran 1 command {2}b/,
+        foot: " ╰─━──── 1 call · 1 failed",
+    },
+    {
+        name: "a round below the thought that heads the turn",
+        build: (runtime) => {
+            addStopped(runtime, [{ type: "thinking", thinking: "plan" }, callBlock("bash")]);
+            failedBash(runtime, "b");
+        },
+        last: /Ran 1 command {2}b/,
+        foot: " ╰─━──── 1 call · 1 failed",
+    },
+    {
+        name: "a round that ran on through a wordless stopped message",
+        build: (runtime, clock) => {
+            workedStep(runtime, clock);
+            addStopped(runtime, [callBlock("bash")]);
+            failedBash(runtime, "b");
+        },
+        last: /Ran 2 commands {2}a, b/,
+        foot: " ╰─━━──── 2 calls · 1 failed",
+    },
+    {
+        name: "an edit card",
+        build: (runtime, clock) => {
+            workedStep(runtime, clock);
+            addStopped(runtime, [editCallBlock("cut-edit", "src/a.ts")]);
+            failedEdit(runtime);
+        },
+        last: /⎿ {2}boom/,
+        foot: " ╰─━━──── 2 calls · 1 failed",
+    },
+    {
+        name: "a round and an edit card of parallel calls",
+        build: (runtime) => {
+            addStopped(runtime, [
+                { type: "text", text: "Looking." },
+                callBlock("bash"),
+                editCallBlock("cut-edit", "src/a.ts"),
+            ]);
+            failedBash(runtime, "b");
+            failedEdit(runtime);
+        },
+        last: /⎿ {2}boom/,
+        foot: " ╰─━━──── 2 calls · 2 failed",
+    },
+];
+
+test("a turn stopped in a call closes once, right below its last row", async (t) => {
+    for (const { name, build, last, foot } of STOPPED_IN_CALL)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            build(runtime, clock);
+            const rows = spineRows(runtime);
+            const at = assertEndsAtFoot(rows);
+            assert.equal(rows[at], foot, rows.join("\n"));
+            assert.match(rows[at - 1]!, last, rows.join("\n"));
+            assert.ok(!rows.includes(ABORTED_ROW), rows.join("\n"));
+            // The row belongs to the component's drawing, so drawing again must not stack it.
+            assert.deepEqual(spineRows(runtime), rows);
+        });
+});
+
+test("a turn stopped outside a call closes right above Pi's notice", async (t) => {
+    const cases: { name: string; content: TurnBlock[]; worked: boolean; foot: string }[] = [
+        { name: "empty message after work", content: [], worked: true, foot: " ╰─━──── 1 call" },
+        {
+            name: "a thought after work",
+            content: [{ type: "thinking", thinking: "hmm" }],
+            worked: true,
+            foot: " ╰─━──── 1 call",
+        },
+        {
+            name: "a thought with no work",
+            content: [{ type: "thinking", thinking: "hmm" }],
+            worked: false,
+            foot: " ╰─",
+        },
+    ];
+    for (const { name, content, worked, foot } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            if (worked) workedStep(runtime, clock);
+            addStopped(runtime, content);
+            const rows = spineRows(runtime);
+            assert.deepEqual(footRows(rows), [foot], rows.join("\n"));
+            assert.deepEqual(rows.slice(-2), [foot, ABORTED_ROW], rows.join("\n"));
+            assert.notEqual(rows.at(-3), "", "the closing row takes the gap's place");
+        });
+});
+
+test("a stopped turn that the agent goes on with closes once, over all its calls", async (t) => {
+    const stops = [
+        ...STOPPED_IN_CALL,
+        {
+            name: "a stop outside a call",
+            build: (runtime: TurnFixture, clock: Clock) => {
+                workedStep(runtime, clock);
+                addStopped(runtime, []);
+            },
+        },
+    ];
+    for (const { name, build } of stops)
+        for (const ending of ["a reply", "another stop"] as const)
+            await t.test(`${name}, then ${ending}`, (t) => {
+                const runtime = fixture(t, "narrative");
+                const clock = turnClock(t);
+                addUser(runtime);
+                build(runtime, clock);
+                // Rendered between the steps, as on screen, so stale rows and totals would show.
+                const stopped = footRows(spineRows(runtime));
+                assert.equal(stopped.length, 1);
+                const calls = Number(/(\d+) calls?/.exec(stopped[0]!)![1]);
+
+                addNotice(runtime);
+                addCalling(runtime, ["bash"]);
+                runtime.add("bash", { command: "c" }, undefined, false);
+                const open = spineRows(runtime);
+                assert.deepEqual(footRows(open), [], open.join("\n"));
+
+                if (ending === "a reply") addReply(runtime);
+                else {
+                    addStopped(runtime, [callBlock("bash")]);
+                    failedBash(runtime, "d");
+                }
+                const rows = spineRows(runtime);
+                const feet = footRows(rows);
+                assert.equal(feet.length, 1, rows.join("\n"));
+                const expected = calls + (ending === "a reply" ? 1 : 2);
+                assert.match(feet[0]!, new RegExp(` ${expected} calls\\b`), rows.join("\n"));
+                if (ending === "a reply")
+                    assert.deepEqual(rows.slice(-2), [feet[0], "  Fine."], rows.join("\n"));
+                else assert.equal(assertEndsAtFoot(rows), rows.indexOf(feet[0]!));
+            });
+});
+
+test("a message sent after a stop opens a new turn below the stopped one's closing row", async (t) => {
+    const cases = [
+        { name: "stopped in a call", content: () => [callBlock("bash")], calls: 2 },
+        { name: "stopped outside a call", content: () => [], calls: 1 },
+    ];
+    for (const { name, content, calls } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            workedStep(runtime, clock);
+            addStopped(runtime, content());
+            if (calls === 2) failedBash(runtime, "b");
+            const above = spineRows(runtime);
+            sendMessage(runtime, "next question");
+            workedStep(runtime, clock);
+            const rows = spineRows(runtime);
+            assert.deepEqual(rows.slice(0, above.length), above, rows.join("\n"));
+            assert.match(rows[rowOf(rows, "next question")]!, /^ ╭─ YOU ❯ next question/);
+            const feet = footRows(rows);
+            assert.equal(feet.length, 1, rows.join("\n"));
+            assert.match(feet[0]!, new RegExp(` ${calls} calls?\\b`));
+        });
+});
+
+test("a closing voice below a turn stopped in a call draws its only closing row", async (t) => {
+    for (const { name, build, foot } of STOPPED_IN_CALL)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            build(runtime, clock);
+            spineRows(runtime);
+            addVoice(runtime, { ...WATCH, place: "closes", status: "paused" });
+            const rows = spineRows(runtime);
+            const at = assertEndsAtFoot(rows);
+            assert.ok(at > rowOf(rows, "WATCH"), rows.join("\n"));
+            assert.equal(rows[at], foot, rows.join("\n"));
+        });
+});
+
+for (const content of ["a call alone", "a thought and a call"] as const) {
+    test(`a live turn gets its closing row when the user stops ${content}`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        startTurn(runtime);
+        addUser(runtime);
+        workedStep(runtime, clock);
+        const blocks = [callBlock("bash")];
+        if (content === "a thought and a call")
+            blocks.unshift({ type: "thinking", thinking: "look" });
+        const message = turnMessage(blocks);
+        const assistant = addAssistant(runtime, message);
+        assistant.updateContent(message, true);
+        const card = runtime.add("bash", { command: "b" }, undefined, false, true);
+        assert.deepEqual(footRows(spineRows(runtime)), [], "the call is still pending");
+
+        message.stopReason = "aborted";
+        assistant.updateContent(message, false);
+        fail(card);
+        const rows = spineRows(runtime);
+        const at = assertEndsAtFoot(rows);
+        assert.match(rows[at]!, / 2 calls · 1 failed\b/, rows.join("\n"));
+        runtime.emit("agent_end", {});
+        assert.equal(assertEndsAtFoot(spineRows(runtime)), at);
+    });
+}
+
+test("a stop leaves answered text, a turn with nothing done and a failure as they were", async (t) => {
+    const cases: {
+        name: string;
+        worked: boolean;
+        content: TurnBlock[];
+        stopReason: string;
+        tail: string[];
+        feet: number;
+    }[] = [
+        {
+            name: "text answered before the stop",
+            worked: true,
+            content: [{ type: "text", text: "Partial" }],
+            stopReason: "aborted",
+            tail: [" ╰─━──── 1 call", "  Partial", "", ABORTED_ROW],
+            feet: 1,
+        },
+        {
+            name: "no work and no thought",
+            worked: false,
+            content: [],
+            stopReason: "aborted",
+            tail: ["", ABORTED_ROW],
+            feet: 0,
+        },
+        {
+            name: "a failed message after work",
+            worked: true,
+            content: [],
+            stopReason: "error",
+            tail: ["", " Error: provider fell over"],
+            feet: 0,
+        },
+    ];
+    for (const { name, worked, content, stopReason, tail, feet } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            if (worked) workedStep(runtime, clock);
+            const message = turnMessage(content, stopReason);
+            if (stopReason === "error") message.errorMessage = "provider fell over";
+            addAssistant(runtime, message);
+            const rows = spineRows(runtime);
+            assert.deepEqual(rows.slice(-tail.length), tail, rows.join("\n"));
+            assert.equal(footRows(rows).length, feet, rows.join("\n"));
+        });
+});
+
+test('a stopped turn tells no totals in the "on" display and tells them again back in narrative', async (t) => {
+    for (const inCall of [true, false])
+        await t.test(inCall ? "stopped in a call" : "stopped outside a call", async (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            addUser(runtime);
+            workedStep(runtime, clock);
+            addStopped(runtime, inCall ? [callBlock("bash")] : []);
+            if (inCall) failedBash(runtime, "b");
+            const narrative = spineRows(runtime);
+            assert.equal(footRows(narrative).length, 1, narrative.join("\n"));
+
+            await switchMode(runtime, runtime.mounted, "on");
+            assert.doesNotMatch(spineRows(runtime).join("\n"), /\d+ calls?\b/);
+
+            await switchMode(runtime, runtime.mounted, "narrative");
+            assert.deepEqual(footRows(spineRows(runtime)), footRows(narrative));
+        });
+});

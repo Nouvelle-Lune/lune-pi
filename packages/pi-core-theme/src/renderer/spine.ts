@@ -355,7 +355,10 @@ function shapeOf(component: AssistantMessageComponent) {
     const says = has("text", (block) => block.type === "text" && !!block.text.trim());
     const calls = !!hasToolCalls || has("toolCall", () => true);
     const draws = thinks || says || calls;
-    return { thinks, says, draws, open: message ? !closesTurn(message) : calls };
+    // Pi notes nothing below a call the user stopped it in, so the turn ends without a word.
+    const stopped = calls && message?.stopReason === "aborted";
+    const open = message ? !stopped && !closesTurn(message) : calls;
+    return { thinks, says, draws, stopped, open };
 }
 
 /** Whether a component is a compaction that a narrative transcript tells as a row of the turn. */
@@ -382,6 +385,7 @@ export class SpineTracker {
     private readonly runningOn = new WeakMap<Component, SpineWay>();
     private readonly passed = new WeakMap<Component, SpinePass>();
     private readonly followed = new WeakMap<Component, string>();
+    private readonly stops = new WeakSet<Component>();
     private version = 0;
     /** The voice a notice speaks with, or a round last did, in a transcript that tells voices. */
     voiceOf: (component: Component) => LuneVoice | undefined = () => undefined;
@@ -443,6 +447,11 @@ export class SpineTracker {
     /** Whether a voice right below a message says why its work stopped. */
     voicedBelow(message: Component): boolean {
         return this.runningOn.get(message) === "voice";
+    }
+
+    /** Whether a component is the last row of a turn the user stopped in the middle of a call. */
+    stopsAt(component: Component): boolean {
+        return this.stops.has(component);
     }
 
     /** How the line of a turn goes by a component, if it does. */
@@ -583,6 +592,10 @@ export class SpineTracker {
         let asked: Component | undefined;
         // The messages since the last row that ended the turn, until another row shows they did not.
         let closers: Component[] = [];
+        // Whether the user stopped the last message in the middle of a call.
+        let stopped = false;
+        // The rows of calls stopped so, of which the last one ends its turn.
+        const cuts = new Set<Component>();
         // Where the last row of the turn stands.
         let last: number | undefined;
         const goesOn = new Map<Component, SpineWay>();
@@ -607,7 +620,7 @@ export class SpineTracker {
             last = index;
         };
         const end = () => {
-            inTurn = open = false;
+            inTurn = open = stopped = false;
             asked = last = undefined;
             closers = [];
         };
@@ -630,6 +643,8 @@ export class SpineTracker {
                     inTurn = true;
                 }
                 open = shape.open;
+                stopped = shape.stopped;
+                if (stopped) cuts.add(child);
                 // With no row above it, there is no line for a message that draws none to go on.
                 if (!open && last !== undefined) closers.push(child);
                 // A message that says nothing draws nothing, so what follows comes right under
@@ -642,7 +657,12 @@ export class SpineTracker {
                 assign(child, inTurn);
                 link(index);
                 passes.set(child, "row");
-                inTurn = open = true;
+                inTurn = true;
+                open = !stopped;
+                if (stopped) {
+                    cuts.add(child);
+                    closers.push(child);
+                }
                 asked = this.voiceOf(child) ? child : undefined;
                 if (ends(child)) end();
                 continue;
@@ -684,11 +704,19 @@ export class SpineTracker {
         for (const child of children) {
             const way = goesOn.get(child);
             const pass = passes.get(child);
-            if (this.runningOn.get(child) === way && this.passed.get(child) === pass) continue;
+            const stops = cuts.has(child) && !way;
+            if (
+                this.runningOn.get(child) === way &&
+                this.passed.get(child) === pass &&
+                this.stops.has(child) === stops
+            )
+                continue;
             if (way) this.runningOn.set(child, way);
             else this.runningOn.delete(child);
             if (pass) this.passed.set(child, pass);
             else this.passed.delete(child);
+            if (stops) this.stops.add(child);
+            else this.stops.delete(child);
             changed = true;
         }
         if (changed) this.version++;

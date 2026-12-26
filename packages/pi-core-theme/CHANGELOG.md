@@ -30,6 +30,13 @@ All notable changes are documented here using
   the summary. Records that extensions leave in the transcript, such as `Tool review` and
   `Soft compact`, sit on the spine as rows too.
 
+### Fixed
+
+- **Stopped turns show their totals.** In the `narrative` display a turn you stop now ends in the
+  same closing row as a finished one, such as `36 calls · 2 files changed · 3m 28s`. It stands above
+  `Operation aborted`, or below the last row when the stop cut off a call. Before, the row was left
+  out.
+
 ### Removed
 
 - **Activity refresh.** `animationIntervalMs` is gone, and running rows refresh every 300 ms as they
