@@ -83,7 +83,7 @@ Turning **Core theme** off restores Pi's native header, tool rendering, precedin
 
 ![The Theme tab of the Lune settings, with a small preview of the header](docs/theme-settings.png)
 
-The Theme tab groups options under **Style**, **Diff** and **UI**. Choose a narrative row per kind of action, the legacy individual cards or native tools; adjust preview sizes and diff layouts; and select the palette you want.
+The Theme tab lists what you choose by eye: under **Look** the palette and the header, under **Transcript** how tools are displayed. Turn on **Auto-expand diffs** to see the diff under every edit and write without opening it. The **Diffs** and **Cards** pages hold the lengths and layouts, and settings that do nothing in the display you chose are hidden.
 
 `Ctrl+G` switches global/project scope and `Ctrl+R` removes the selected override. The startup header reads global settings; the rest of the theme also follows trusted-project overrides.
 

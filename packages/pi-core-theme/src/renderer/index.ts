@@ -44,7 +44,7 @@ import {
     stageText,
     surface,
 } from "../ui/style.ts";
-import { animationInterval, ToolActivity } from "./tool/activity.ts";
+import { ACTIVITY_FRAME_MS, ToolActivity } from "./tool/activity.ts";
 import { cleanVoice } from "./tool/presentation.ts";
 import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
@@ -209,6 +209,7 @@ export function createThemeRendererHost(
                 isTurnStart: groups.isTurnStart,
                 continuesEdit: groups.continuesEdit,
                 changeFiles: groups.changeFiles,
+                closedByHand: groups.closedByHand,
                 spineRevision: groups.spineRevision,
             };
             const policyKey = () =>
@@ -251,7 +252,7 @@ export function createThemeRendererHost(
                     : thinking.active || thinking.narrating
                       ? THINKING_FRAME_MS
                       : executing.size
-                        ? animationInterval()
+                        ? ACTIVITY_FRAME_MS
                         : 0;
                 const changed = timerInterval !== interval;
                 if (changed) {

@@ -58,7 +58,12 @@ export function createThemeExtension({ interactiveMode, ...host }: ThemeHost) {
                     factory: (_tui, theme) => createLuneHeader(theme, header),
                 }),
             );
-            resources.use(registerSettingsPanel(createThemePanel(header), settings));
+            resources.use(
+                registerSettingsPanel(
+                    createThemePanel(header, () => pi.getAllTools()),
+                    settings,
+                ),
+            );
             resources.use(
                 registerTheme(pi, settings, header, { startupHeader, handoff, interactiveMode }),
             );

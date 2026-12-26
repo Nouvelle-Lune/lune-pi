@@ -108,7 +108,7 @@ test("brand pixels use Pi Theme styling in truecolor and 256-color modes", () =>
 test("Theme preview describes off and renders on without acquiring a live header", () => {
     // Preview is a passive candidate component; the committed runtime alone owns setHeader.
     // Fields form a heterogeneous list, so the enabled field's callback is narrowed explicitly.
-    const preview = createThemePanel(headerOptions).fields[0]!.preview as (input: {
+    const preview = createThemePanel(headerOptions, () => []).fields[0]!.preview as (input: {
         value: boolean;
         values: Static<typeof themeSettings.schema>;
         scope: "global";

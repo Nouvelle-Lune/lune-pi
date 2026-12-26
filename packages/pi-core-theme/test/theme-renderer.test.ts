@@ -4379,7 +4379,7 @@ test("a narrative parallel call is told as ledger rows for its planned calls", (
     assert.match(rows[1]!, /● Searched 1 pattern {2,}needle$/);
 });
 
-// A narrative change card opens to a bounded preview of this many diff lines.
+// The open length these tests give a narrative change, to bound the diff lines it shows.
 const PREVIEW = 4;
 const changeDiff = (added: number, removed: number) =>
     [
@@ -4405,7 +4405,8 @@ test("a narrative edit heads with Update(path) and hangs its change summary unde
 
 test("a narrative edit opens to a numbered diff preview and a click closes it", (t) => {
     const runtime = fixture(t, "narrative");
-    setConfig({ ...config, editDiffCollapsedLines: PREVIEW });
+    // The closed-card limit is set lower to show that it no longer bounds an open change.
+    setConfig({ ...config, expandedPreviewMaxLines: PREVIEW, editDiffCollapsedLines: 2 });
     const card = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1));
     clickLabel(card, SHOW_MORE);
     const rows = lines(card);
@@ -4457,7 +4458,7 @@ const narrativeWrite = (lineCount: number) => ({
     },
 });
 
-test("a narrative write with a counts-only preview opens to the lines it wrote", (t) => {
+test("a narrative write opens to the lines it wrote", (t) => {
     const runtime = fixture(t, "narrative");
     assert.equal(config.writeDiffCollapsedLines, 0, "Counts only is the default");
     const { content, result } = narrativeWrite(5);
@@ -4486,7 +4487,7 @@ test("an expanded ledger write card still opens with its created header", (t) =>
     assert.ok(header >= 0 && first > header, rows.join("\n"));
 });
 
-test("a narrative edit with a counts-only preview opens to its diff rows", (t) => {
+test("a narrative edit opens to its diff rows though closed edit cards show only counts", (t) => {
     const runtime = fixture(t, "narrative");
     assert.equal(config.editDiffCollapsedLines, 0);
     const card = runtime.add("edit", { path: "src/a.ts" }, editResult(3, 1));
@@ -4497,26 +4498,182 @@ test("a narrative edit with a counts-only preview opens to its diff rows", (t) =
     assert.match(output(card), /gone 1/);
 });
 
-test("a narrative write with a nonzero preview opens to the bounded preview", (t) => {
+test("an open narrative write is bounded by the open length, not the closed-card limit", (t) => {
     const runtime = fixture(t, "narrative");
-    setConfig({ ...config, writeDiffCollapsedLines: 2 });
-    const { content, result } = narrativeWrite(8);
-    const card = runtime.add("write", { path: "src/b.ts", content }, result);
-    clickLabel(card, SHOW_MORE);
-    const written = lines(card).filter((row) => /\b\d+ │ wrote \d+/.test(row));
-    assert.equal(written.length, 2, "Only the collapsed preview rows, not the expanded diff");
-    assert.match(output(card), /\[\+\] \d+ more diff lines/);
-});
-
-test("a narrative write past the expanded limit opens with a more-diff-lines row", (t) => {
-    const runtime = fixture(t, "narrative");
-    setConfig({ ...config, expandedPreviewMaxLines: 3 });
+    setConfig({ ...config, expandedPreviewMaxLines: 3, writeDiffCollapsedLines: 2 });
     const { content, result } = narrativeWrite(10);
     const card = runtime.add("write", { path: "src/b.ts", content }, result);
     clickLabel(card, SHOW_MORE);
     const written = lines(card).filter((row) => /\b\d+ │ wrote \d+/.test(row));
-    assert.ok(written.length > 0 && written.length < 10, `${written.length} rows`);
+    assert.equal(written.length, 3, output(card));
     assert.match(output(card), /\[\+\] \d+ more diff lines/);
+});
+
+const ADDED_ROW = /\b1 │ added 1\b/;
+const WRITTEN_ROW = /\b1 │ wrote 1\b/;
+function autoExpandFixture(t: TestContext) {
+    const runtime = fixture(t, "narrative");
+    setConfig({ ...config, autoExpandDiffs: true });
+    return runtime;
+}
+const assertOpen = (card: Component, row = ADDED_ROW) => {
+    assert.match(output(card), row);
+    assert.match(output(card), LESS);
+    assert.doesNotMatch(output(card), MORE);
+};
+const assertClosed = (card: Component, row = ADDED_ROW) => {
+    assert.doesNotMatch(output(card), row);
+    assert.match(output(card), MORE);
+    assert.doesNotMatch(output(card), LESS);
+};
+
+test("auto-expand shows the diff of a settled edit and write without a click, to the open length", (t) => {
+    const runtime = autoExpandFixture(t);
+    setConfig({ ...config, expandedPreviewMaxLines: PREVIEW });
+    const edit = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
+    const { content, result } = narrativeWrite(12);
+    const write = runtime.add("write", { path: "src/b.ts", content }, result);
+    assertOpen(edit);
+    assertOpen(write, WRITTEN_ROW);
+    assert.equal(lines(edit).filter((row) => /│ added \d+/.test(row)).length, PREVIEW);
+    assert.equal(lines(write).filter((row) => /│ wrote \d+/.test(row)).length, PREVIEW);
+});
+
+for (const { run, path } of [
+    { run: "changes of one file under one heading", path: "src/a.ts" },
+    { run: "a run over several files", path: "src/b.ts" },
+]) {
+    test(`auto-expand: in ${run}, each hint closes and reopens only its own change`, (t) => {
+        const runtime = autoExpandFixture(t);
+        const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+        const second = runtime.add("edit", { path }, editResult(5, 0), false);
+        assertOpen(first);
+        assertOpen(second);
+
+        clickLabel(second, SHOW_LESS);
+        assertClosed(second);
+        assert.ok(output(second).includes(`${CHANGE_ROW}Added 5 lines`), output(second));
+        assertOpen(first);
+
+        clickLabel(second, SHOW_MORE);
+        assertOpen(second);
+
+        clickLabel(first, SHOW_LESS);
+        assertClosed(first);
+        assertOpen(second);
+    });
+}
+
+test("auto-expand: clicks on other cards and changes leave each other as they were", (t) => {
+    const runtime = autoExpandFixture(t);
+    const edit = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1));
+    // Codemode rounds are ledger rows that offer a hint of their own.
+    const addRound = () => {
+        const calls = ["a.ts", "b.ts"].map((path) => ({
+            id: path,
+            name: "read",
+            args: { path },
+            status: "done",
+        }));
+        const result = { content: [{ type: "text" as const, text: "ok" }], details: { calls } };
+        return runtime.target(runtime.add("codemode", { code: "text(1);" }, result));
+    };
+    const first = addRound();
+    const second = addRound();
+    assert.notEqual(first, second, "The two calls are told apart");
+
+    clickLabel(first, SHOW_MORE);
+    assert.match(output(first), LESS);
+    assertOpen(edit);
+    clickLabel(edit, SHOW_LESS);
+    assert.match(output(first), LESS, "Closing a change keeps the clicked card open");
+    clickLabel(edit, SHOW_MORE);
+
+    clickLabel(second, SHOW_MORE);
+    assert.doesNotMatch(output(first), LESS);
+    assertOpen(edit);
+});
+
+test("auto-expand: Pi's toggle opens every change, and collapsing keeps only the clicked-closed one closed", (t) => {
+    const runtime = autoExpandFixture(t);
+    const closed = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const open = runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false);
+    clickLabel(closed, SHOW_LESS);
+
+    hostExpand(runtime, true);
+    assertOpen(closed);
+    assertOpen(open);
+
+    hostExpand(runtime, false);
+    assertClosed(closed);
+    assertOpen(open);
+});
+
+test("auto-expand: a change closed by a click stays closed after Pi rebuilds the transcript", (t) => {
+    const runtime = autoExpandFixture(t);
+    const addBoth = () => ({
+        closed: runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false),
+        open: runtime.add("edit", { path: "src/b.ts" }, editResult(5, 0), false),
+    });
+    clickLabel(addBoth().closed, SHOW_LESS);
+
+    runtime.rebuildChat();
+    const rebuilt = addBoth();
+
+    assertClosed(rebuilt.closed);
+    assertOpen(rebuilt.open);
+});
+
+const failed = { content: [{ type: "text" as const, text: "failed" }], isError: true };
+for (const { change, add } of [
+    {
+        change: "an edit that is still running",
+        add: (runtime: TurnFixture) =>
+            runtime.add("edit", { path: "a.ts" }, editResult(2, 1), false, true),
+    },
+    {
+        change: "a failed edit",
+        add: (runtime: TurnFixture) => {
+            const card = runtime.add("edit", { path: "a.ts" }, editResult(2, 1), false);
+            card.updateResult({ ...failed, details: editResult(2, 1).details });
+            return card;
+        },
+    },
+    {
+        change: "a write without a recorded previous state",
+        add: (runtime: TurnFixture) => addWrite(runtime, "a.ts"),
+    },
+    {
+        change: "an edit without a diff",
+        add: (runtime: TurnFixture) => runtime.add("edit", { path: "a.ts" }, OK, false),
+    },
+    {
+        change: "an edit with no added or removed line",
+        add: (runtime: TurnFixture) =>
+            runtime.add(
+                "edit",
+                { path: "a.ts" },
+                { ...OK, details: { diff: " 1 same\n 2 same too", firstChangedLine: 1 } },
+                false,
+            ),
+    },
+]) {
+    test(`auto-expand does not open ${change}`, (t) => {
+        const runtime = autoExpandFixture(t);
+        const card = add(runtime);
+        assert.doesNotMatch(output(card), LESS);
+        assert.doesNotMatch(output(card), /\d+ │ /);
+        // A running call offers no hint until it settles.
+        if (change !== "an edit that is still running") assert.match(output(card), MORE);
+    });
+}
+
+test("auto-expand has no effect on the legacy cards", (t) => {
+    const runtime = fixture(t, "on");
+    setConfig({ ...config, autoExpandDiffs: true });
+    const card = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1));
+    assert.doesNotMatch(output(card), ADDED_ROW);
+    assert.match(output(card), MORE);
 });
 
 function thinkingFixture(t: TestContext, mode: "on" | "narrative", elapsed: number) {
@@ -5987,7 +6144,7 @@ test("disposing the host restores the notice render and the tool mouse handler i
 
 test("a narrative edit card continuing a turn drops its leading blank row and still takes clicks", (t) => {
     const runtime = fixture(t, "narrative");
-    setConfig({ ...config, editDiffCollapsedLines: PREVIEW });
+    setConfig({ ...config, expandedPreviewMaxLines: PREVIEW });
     const clock = turnClock(t);
     addEditTurn(runtime, clock, "src/a.ts");
     const card = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
@@ -6083,7 +6240,7 @@ test("each row of a multi-file run, the first card's too, names its file and car
 
 test("opening a row of a multi-file run opens only that card's diff", (t) => {
     const runtime = fixture(t, "narrative");
-    setConfig({ ...config, editDiffCollapsedLines: PREVIEW });
+    setConfig({ ...config, expandedPreviewMaxLines: PREVIEW });
     const first = runtime.add("edit", { path: "src/a.ts" }, editResult(12, 1), false);
     const second = runtime.add("edit", { path: "src/b.ts" }, editResult(12, 1), false);
     clickLabel(first, SHOW_MORE);

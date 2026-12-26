@@ -89,6 +89,8 @@ export interface ToolCardControls {
     continuesEdit?(id: string): boolean;
     /** How many files the run of narrative changes this card belongs to names. */
     changeFiles?(id: string): number;
+    /** Whether a click closed this change, which then stays closed though diffs open by themselves. */
+    closedByHand?(id: string): boolean;
     spineRevision?(): number;
 }
 type CardState = {
@@ -228,6 +230,9 @@ class ToolCard implements Component {
     private inputCache: { key: unknown[]; lines: string[] } | undefined;
     private get hovered() {
         return this.hover.has(this);
+    }
+    private get grouped() {
+        return this.controls()?.isGrouped(this.context.toolCallId) ?? false;
     }
 
     constructor(
@@ -473,8 +478,8 @@ class ToolCard implements Component {
         const theme = this.theme;
         const context = this.context;
         const current = state(context);
-        const open = context.expanded;
-        const grouped = this.controls()?.isGrouped(context.toolCallId) ?? false;
+        const open = this.open;
+        const grouped = this.grouped;
         const turnStart = !grouped && (this.controls()?.isTurnStart?.(context.toolCallId) ?? false);
         const narrated = this.narratedChange(grouped);
         const follows = narrated && (this.controls()?.continuesEdit?.(context.toolCallId) ?? false);
@@ -686,10 +691,8 @@ class ToolCard implements Component {
             this.body = renderRichToolResult(
                 this.name,
                 this.result,
-                // A narrative change opens to its bounded preview under its own summary row; the full
-                // diff opens on its own.
                 {
-                    expanded: open && !this.narratedPreview(grouped),
+                    expanded: open,
                     isPartial: context.isPartial,
                     showHeader: !this.narratedChange(grouped),
                 },
@@ -905,15 +908,19 @@ class ToolCard implements Component {
     private narratedChange(grouped: boolean): boolean {
         return !grouped && !this.composite && narrative() && isFileEdit(this.name);
     }
-    /**
-     * Whether an open narrative change shows its collapsed preview. A preview set to counts only
-     * would repeat the summary row, so the change opens to its expanded diff instead.
-     */
-    private narratedPreview(grouped: boolean): boolean {
-        if (!this.narratedChange(grouped)) return false;
-        const lines =
-            this.name === "write" ? config.writeDiffCollapsedLines : config.editDiffCollapsedLines;
-        return lines > 0;
+    /** Whether a settled narrative change shows its diff without being opened. */
+    private opensItself(): boolean {
+        const { args, isPartial, isError, toolCallId } = this.context;
+        if (!config.autoExpandDiffs || isPartial || isError || !this.narratedChange(this.grouped))
+            return false;
+        if (this.controls()?.closedByHand?.(toolCallId)) return false;
+        const { result } = state(this.context);
+        const stats = richDiffStats(this.name, args, result?.details);
+        // One without a line to show would only trade its `[+] more` for a `[-] less`.
+        return !!stats && stats.added + stats.removed > 0;
+    }
+    private get open(): boolean {
+        return this.context.expanded || this.opensItself();
     }
     private changeHeading(
         width: number,
@@ -1110,9 +1117,10 @@ class ToolCard implements Component {
             return { handled: true, render: true };
         }
         // Consume inactive clicks so Pi's enclosing MouseRegion cannot expand a collapsed card.
-        if (this.context.expanded || hint) {
+        const { open } = this;
+        if (open || hint) {
             this.hover.clear();
-            this.controls()?.toggleTool(this.context.toolCallId, !this.context.expanded);
+            this.controls()?.toggleTool(this.context.toolCallId, !open);
             return { handled: true, render: true };
         }
         return { handled: true, render: false };
