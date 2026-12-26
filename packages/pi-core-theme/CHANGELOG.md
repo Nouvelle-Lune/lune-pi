@@ -5,6 +5,31 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Auto-expanded diffs.** **Transcript · Auto-expand diffs** shows the diff under every edit and
+  write of the `narrative` display as soon as the change is done, with no click on `[+] more`. A
+  click on `[-] less` closes a single one, which then stays closed. It is off by default.
+
+### Changed
+
+- **A shorter Theme settings page.** The 21 settings in one list are now up to ten rows under
+  **Look** and **Transcript**, with the finer ones on the **Diffs** and **Cards** pages. Settings
+  that do nothing in the chosen tool display are hidden, values carry their units, and **Native
+  tools** is picked from a list of the loaded tools instead of typed as JSON.
+- **One length for open diffs.** An open change in the `narrative` display now shows up to
+  **Diffs · Open length** (`expandedPreviewMaxLines`, 40 lines) for edits and writes alike. Before,
+  it borrowed the closed-card lengths of the legacy display, which now apply only there. A stored
+  `editDiffCollapsedLines` carries over as the open length.
+- **Summary width shows its real default.** `toolLabelClip` is 80 instead of a 0 that meant 80.
+  Stored settings are upgraded on first load, after which Pi sessions still running an older version
+  of the theme cannot read them until they restart.
+
+### Removed
+
+- **Activity refresh.** `animationIntervalMs` is gone, and running rows refresh every 300 ms as they
+  did by default. Values below 300 never had an effect; a stored value is dropped.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

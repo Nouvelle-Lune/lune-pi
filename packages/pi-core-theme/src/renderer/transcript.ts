@@ -43,7 +43,7 @@ import {
     ToolActivity,
     type CallStatus,
 } from "./tool/activity.ts";
-import { labelClip, presentToolHeading, renderToolLine } from "./tool/presentation.ts";
+import { presentToolHeading, renderToolLine } from "./tool/presentation.ts";
 import { fitSummary, toolBrief, toolHref, toolSummary } from "./tool/summary.ts";
 import { richDiffStats, richDiffSummary } from "./tool/diff/index.ts";
 import {
@@ -256,6 +256,8 @@ export function installTranscriptGroups(
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
+    /** By call, because Pi recreates the cards on compaction and tree navigation. */
+    const closedChanges = new Set<string>();
     const membership = new WeakMap<Component, ToolGroup>();
     const prototype = Container.prototype;
     const original = {
@@ -954,7 +956,7 @@ export function installTranscriptGroups(
                 name: item.toolName,
                 status: statuses[index]!,
             }));
-            const current = summary && fitSummary(summary, inner, labelClip());
+            const current = summary && fitSummary(summary, inner, config.toolLabelClip);
             const room = leadRoom(inner, SHOW_LESS) - visibleWidth(mark);
             return `${lead}${framedRow(
                 palette,
@@ -1917,9 +1919,14 @@ export function installTranscriptGroups(
             const component = indexed.get(id);
             if (component) membership.get(component)?.changed();
         },
+        closedByHand(id: string) {
+            return closedChanges.has(id);
+        },
         toggleTool(id: string, expanded: boolean) {
             const component = indexed.get(id);
             if (!component) return;
+            if (expanded) closedChanges.delete(id);
+            else if (config.autoExpandDiffs && changeCard(component)) closedChanges.add(id);
             const { target, apply } = opener(component);
             expansion.set(target, expanded, apply);
         },

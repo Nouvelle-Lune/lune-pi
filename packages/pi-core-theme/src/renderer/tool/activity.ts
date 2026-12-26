@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { config } from "../../config/config.ts";
 import type { LuneActivityStatus } from "@lune_99/pi-lune-extensions-core/theme";
 import { resultText } from "./output.ts";
 import { singleLine, toolHref, toolSummary } from "./summary.ts";
@@ -21,8 +20,8 @@ export interface NestedCall {
     result?: ToolResult;
 }
 
-export const animationInterval = () => Math.max(300, config.animationIntervalMs);
-export const animationFrame = () => Math.floor(Date.now() / animationInterval());
+export const ACTIVITY_FRAME_MS = 300;
+export const animationFrame = () => Math.floor(Date.now() / ACTIVITY_FRAME_MS);
 export function overallStatus(statuses: readonly CallStatus[]): CallStatus {
     if (statuses.includes("failed")) return "failed";
     if (statuses.includes("running") || !statuses.length) return "running";

@@ -419,7 +419,7 @@ test("the mode setting accepts narrative and rejects unknown values", () => {
 });
 
 test("the settings panel offers narrative as a mode choice with a preview", () => {
-    const panel = createThemePanel({} as never);
+    const panel = createThemePanel({} as never, () => []);
     const mode = panel.fields.find((entry) => entry.path === "mode") as
         | {
               choices: { value: string }[];

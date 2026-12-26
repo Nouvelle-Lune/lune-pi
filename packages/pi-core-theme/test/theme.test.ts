@@ -90,12 +90,12 @@ test("Core theme starts off and committed panel edits install and restore the he
     await assert.rejects(runtime.readRawScope("global"), { code: "ENOENT" });
     await field.set(true, "global");
     assert.equal(typeof runtime.calls[0], "function");
-    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: true });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 3, enabled: true });
     await runtime.section().reload();
     assert.equal(runtime.calls.length, 1);
     await field.set(false, "global");
     assert.deepEqual(runtime.calls.slice(1), [undefined]);
-    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: false });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 3, enabled: false });
 });
 
 test("persisted project overrides and reload control the effective Core theme", async (t) => {
@@ -144,10 +144,91 @@ for (const { stored, mode } of [
         assert.equal(actual.mode.source, "project");
         assert.equal(actual.palette, "pi-core-nebula");
         assert.equal(actual.fullscreenMouse, false);
-        assert.deepEqual(actual.global, { $version: 2, mode, palette: "pi-core-nebula" });
-        assert.deepEqual(actual.project, { $version: 2, mode, fullscreenMouse: false });
+        assert.deepEqual(actual.global, { $version: 3, mode, palette: "pi-core-nebula" });
+        assert.deepEqual(actual.project, { $version: 3, mode, fullscreenMouse: false });
     });
 }
+
+for (const { rule, stored, expected } of [
+    {
+        rule: "drops the activity interval, stores a summary width of 0 as 80 and opens changes to the closed edit length",
+        stored: {
+            $version: 2,
+            animationIntervalMs: 500,
+            toolLabelClip: 0,
+            editDiffCollapsedLines: 6,
+            writeDiffCollapsedLines: 4,
+        },
+        expected: {
+            toolLabelClip: 80,
+            editDiffCollapsedLines: 6,
+            writeDiffCollapsedLines: 4,
+            expandedPreviewMaxLines: 6,
+        },
+    },
+    {
+        rule: "keeps a chosen summary width and the legacy cards' lengths",
+        stored: { $version: 2, mode: "on", toolLabelClip: 40, editDiffCollapsedLines: 6 },
+        expected: { mode: "on", toolLabelClip: 40, editDiffCollapsedLines: 6 },
+    },
+    {
+        rule: "keeps a stored open length over the closed edit length",
+        stored: {
+            $version: 2,
+            mode: "narrative",
+            editDiffCollapsedLines: 6,
+            expandedPreviewMaxLines: 30,
+        },
+        expected: { mode: "narrative", editDiffCollapsedLines: 6, expandedPreviewMaxLines: 30 },
+    },
+    {
+        rule: "copies no open length from closed edits that showed only counts",
+        stored: { $version: 2, editDiffCollapsedLines: 0 },
+        expected: { editDiffCollapsedLines: 0 },
+    },
+    {
+        rule: "takes a version 1 file through both upgrades",
+        stored: {
+            mode: "compact",
+            animationIntervalMs: 200,
+            toolLabelClip: 0,
+            editDiffCollapsedLines: 6,
+        },
+        expected: {
+            mode: "narrative",
+            toolLabelClip: 80,
+            editDiffCollapsedLines: 6,
+            expandedPreviewMaxLines: 6,
+        },
+    },
+]) {
+    test(`the settings upgrade ${rule}`, async (t) => {
+        const runtime = await runtimeFixture(t);
+        await runtime.writeScope("global", stored);
+        await runtime.emit("session_start");
+
+        const actual = await runtime.readScope("global");
+
+        assert.deepEqual(actual, { $version: 3, ...expected });
+    });
+}
+
+test("an upgraded project summary width of 0 keeps hiding the global width", async (t) => {
+    const runtime = await runtimeFixture(t);
+    await runtime.writeScope("global", { $version: 2, toolLabelClip: 40 });
+    await runtime.writeScope("project", { $version: 2, toolLabelClip: 0 });
+    await runtime.emit("session_start");
+    const cards = runtime.section().fields.find(({ id }) => id === "cards")!;
+
+    const width = cards.menu!(runtime.ctx, "project")
+        .fields.find(({ id }) => id === "toolLabelClip")!
+        .inspect();
+
+    assert.equal(width.value, 80);
+    assert.equal(width.source, "project");
+    assert.deepEqual(await runtime.readScope("project"), { $version: 3, toolLabelClip: 80 });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 3, toolLabelClip: 40 });
+});
 
 test("Core theme restores the previous session and releases all hooks on shutdown", async (t) => {
     // Session replacement must retire the old field and project appearance together.
@@ -202,6 +283,6 @@ test("a failed header installation reports a committed Settings notification err
         return true;
     });
     assert.equal(field.inspect().value, true);
-    assert.deepEqual(await runtime.readScope("global"), { $version: 2, enabled: true });
+    assert.deepEqual(await runtime.readScope("global"), { $version: 3, enabled: true });
     assert.deepEqual(runtime.calls, []);
 });

@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneToolSubject, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
+import { config } from "../config/config.ts";
 import {
     FAILED_NODE,
     inkText,
@@ -17,7 +18,7 @@ import { SKILL_MARK } from "./skill.ts";
 import { spineRow } from "./spine-row.ts";
 import { BRANCH_FADE, SPINE_JOINS, SPINE_OPENS, spineRail } from "./spine.ts";
 import { overallStatus, type CallStatus } from "./tool/activity.ts";
-import { attentionCounts, formatDuration, labelClip } from "./tool/presentation.ts";
+import { attentionCounts, formatDuration } from "./tool/presentation.ts";
 import { fitSummary } from "./tool/summary.ts";
 
 /** What a call or notice is about, with what a notice says of it and the time it took. */
@@ -191,8 +192,9 @@ function tally(names: readonly Omit<Named, "count">[]): Named[] {
     return told;
 }
 
-/** Each call's summary keeps to the Label clip setting, as it does on a card. */
-const clipped = (summary: string) => fitSummary(summary, Number.POSITIVE_INFINITY, labelClip());
+/** Each call's summary keeps to the Summary width setting, as it does on a card. */
+const clipped = (summary: string) =>
+    fitSummary(summary, Number.POSITIVE_INFINITY, config.toolLabelClip);
 
 /** Different calls go by their brief names, unless two of them would then read the same. */
 function callNames(calls: readonly LedgerCall[]): string[] {
