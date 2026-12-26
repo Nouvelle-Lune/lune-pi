@@ -16,6 +16,8 @@ export interface SpineLineHost {
     seated(component: Component): boolean;
     /** Whether the line starts at a component, so the blank rows above its mark stay blank. */
     starts(component: Component): boolean;
+    /** The row that ends the line right below a component, if its turn stopped there. */
+    foot(component: Component, width: number): string | undefined;
 }
 
 type Rendered = Component & {
@@ -90,6 +92,7 @@ export function holdLine(component: Component, host: SpineLineHost): void {
     const hold: Hold = { host, release: () => undefined };
     let shift = 0;
     let drawn: Drawn | undefined;
+    let footed: { source: readonly string[]; foot: string; rows: readonly string[] } | undefined;
     /** The rows beside the line. Pi reuses unchanged rows by identity, so the same ones go back. */
     const beside = (source: readonly string[], draw: Drawn["draw"]): readonly string[] => {
         const theme = hold.host.theme();
@@ -109,7 +112,7 @@ export function holdLine(component: Component, host: SpineLineHost): void {
         wrapped[name] = value;
         Object.defineProperty(target, name, { value, configurable: true, writable: true });
     };
-    define("render", (width: number): readonly string[] => {
+    const lined = (width: number): readonly string[] => {
         const room = width - SPINE_GUTTER;
         if (room < 1 || !hold.host.passes(target)) {
             shift = 0;
@@ -122,6 +125,14 @@ export function holdLine(component: Component, host: SpineLineHost): void {
         if (moved !== aside) rows = render(width);
         shift = moved ? SPINE_GUTTER : 0;
         return beside(rows, moved ? railBeside : fillRail);
+    };
+    define("render", (width: number): readonly string[] => {
+        const source = lined(width);
+        const foot = hold.host.foot(target, width);
+        if (foot === undefined) return source;
+        if (footed?.source !== source || footed.foot !== foot)
+            footed = { source, foot, rows: [...source, foot] };
+        return footed.rows;
     });
     define("handleMouse", (event: TuiMouseEvent) => {
         const handle =

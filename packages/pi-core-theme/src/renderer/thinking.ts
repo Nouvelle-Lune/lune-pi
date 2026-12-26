@@ -587,8 +587,14 @@ export function installThinking(
         // A voice right below already says why Pi stopped, so Pi's own notice steps aside.
         const cut = message.stopReason === "aborted" || message.stopReason === "error";
         const told = () => cut && narrative() && spine.voicedBelow(this);
+        // A turn the user stops closes like an answered one, right above the words that end it. One
+        // stopped in a call has none, so the line of the turn draws its foot below the last row.
+        const stopped = message.stopReason === "aborted";
+        const answered = parts.at(-1) instanceof SpineProse;
+        const closes = () =>
+            stopped && !answered && narrative() && (spine.role(this).continued || sawThinkingHere);
         for (const component of skeleton!.tail) {
-            const gap = new SpineConnector(themeOf, () => (unfinished() ? "rail" : "blank"));
+            const gap = ending(() => (unfinished() ? "rail" : closes() ? "end" : "blank"));
             gap.collapse = told;
             const beside = new SpineProse(component, themeOf, () => "rail", this.outputPad);
             parts.push(gap, {

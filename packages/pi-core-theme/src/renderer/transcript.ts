@@ -506,6 +506,8 @@ export function installTranscriptGroups(
             membership.set(component, this);
             indexed.set(tool(component).toolCallId, tool(component));
             this.cached = undefined;
+            // A round the user stopped takes in more calls once a notice wakes the agent.
+            closed.delete(this);
             if (this.expanded && !tool(component).expanded) tool(component).setExpanded(true);
         }
         private get open() {
@@ -1142,7 +1144,7 @@ export function installTranscriptGroups(
             const closed = place && closedBy(place.siblings, place.at);
             if (!closed || (closed.last && turn.running())) return undefined;
             const work = workOf(this, place.siblings, place.at, closed.end + 1);
-            return work && voiceFoot(work, width);
+            return work && closingRow(work, width);
         }
         /** The round's calls and notices in the order they came, a composite's calls as its own. */
         private told(
@@ -1224,6 +1226,7 @@ export function installTranscriptGroups(
             let found = !message;
             for (let index = siblings.length - 1; index >= 0; index--) {
                 const sibling = siblings[index]!;
+                if (spine.stopsAt(sibling)) return false;
                 if (sibling === this) return found;
                 if (!passable(sibling)) return false;
                 if (sibling === message) found = true;
@@ -1440,8 +1443,8 @@ export function installTranscriptGroups(
         noticeVoice(notice)?.place === "opens" ? spine.joins(notice) : spine.role(notice).continued;
     /** Whether a notice woke the agent again, below the reply its turn had ended with. */
     const resumes = (notice: Component) => !!spine.role(notice).resumes;
-    /** The row that ends the spine below a voice, with what the work above it came to. */
-    const voiceFoot = (work: TurnWork, width: number) => {
+    /** The row that ends the spine with what the work above it came to. */
+    const closingRow = (work: TurnWork, width: number) => {
         const palette = context.ui.theme;
         const room = Math.max(0, width - 1 - SPINE_GUTTER);
         return truncateToWidth(`${spineEnd(palette)}${turnTrace(palette, work, room)}`, width, "");
@@ -1460,7 +1463,7 @@ export function installTranscriptGroups(
         const at = siblingsOf(notice);
         const work = at && workOf(notice, at.siblings, at.at, at.at);
         return work
-            ? { lead, rail: true, foot: voiceFoot(work, width) }
+            ? { lead, rail: true, foot: closingRow(work, width) }
             : { lead: SPINE_CLOSES, rail: false };
     };
     /** Draws a notice after `lead`; one that seats itself inside a turn drops Pi's gap above it. */
@@ -1603,6 +1606,12 @@ export function installTranscriptGroups(
             const { continued, asked } = spine.role(component);
             return !continued && !asked;
         },
+        foot: (component, width) => {
+            if (!active || !narrative() || !spine.stopsAt(component)) return undefined;
+            const place = siblingsOf(component);
+            const work = place && workOf(component, place.siblings, place.at, place.at + 1);
+            return work && closingRow(work, width);
+        },
     };
     /** How many children each container had when its turns were last followed. */
     const synced = new WeakMap<Container, number>();
@@ -1623,7 +1632,7 @@ export function installTranscriptGroups(
         spine.sync(parent, isToolGroup, groupable, narrative() ? turnEnds(parent) : undefined);
         synced.set(parent, parent.children.length);
         parent.children.forEach((child, index) => {
-            if (spine.pass(child)) holdLine(child, line);
+            if (spine.pass(child) || spine.stopsAt(child)) holdLine(child, line);
             const gap = parent.children[index - 1];
             if (!(gap instanceof Spacer) || gap instanceof SpineGap) return;
             const kind = () => {
