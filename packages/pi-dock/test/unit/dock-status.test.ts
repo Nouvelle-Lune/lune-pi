@@ -286,6 +286,22 @@ describe("dock status source", () => {
         }
     });
 
+    it("reports the new directory once the session moves, from one and the same source", () => {
+        const { session, collect } = createSource({ cwd: "/work/project" });
+        const moves: [string, string][] = [
+            ["/work/project", "/work/project"],
+            [join(homedir(), "projects", "app"), `~${sep}projects${sep}app`],
+            [homedir(), "~"],
+            ["/work/project", "/work/project"],
+        ];
+
+        for (const [cwd, expected] of moves) {
+            session.sessionManager.getCwd = () => cwd;
+            const actual = [collect().cwd, collect().cwd];
+            assert.deepEqual(actual, [expected, expected], `cwd ${cwd}`);
+        }
+    });
+
     it("reports Pi's used tokens, context share and window, and unknown values as null", () => {
         const { session, collect } = createSource();
         session.contextUsage = { tokens: 25_000, contextWindow: 100_000, percent: 25 };

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Less work per frame.** The info row, the model and the extension statuses are drawn again only
+  when something they show changes. Modules are still drawn on every frame.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { LuneDockDisplayMode } from "@lune_99/pi-lune-extensions-core/dock";
 import {
     composerFrame,
+    luneThemeRenderer,
     luneThemeTokens,
     type ComposerFrameHost,
 } from "@lune_99/pi-lune-extensions-core/theme";
@@ -107,7 +109,24 @@ interface RightSegment {
     width: number;
 }
 
+const flush = (text: string): RightSegment => ({ text, width: visibleWidth(text) });
+
 const SEPARATOR_WIDTH = visibleWidth(CELL_SEPARATOR);
+
+/** One part of the footer as drawn last, kept while everything it is drawn from stays the same. */
+class Kept<Part> {
+    private from: readonly unknown[] = [];
+    private part!: Part;
+
+    get(from: readonly unknown[], draw: () => Part): Part {
+        const last = this.from;
+        if (from.length !== last.length || from.some((value, index) => value !== last[index])) {
+            this.part = draw();
+            this.from = from;
+        }
+        return this.part;
+    }
+}
 
 /**
  * Takes over Pi's footer: the module cells beside the model, then the working directory beside
@@ -116,10 +135,21 @@ const SEPARATOR_WIDTH = visibleWidth(CELL_SEPARATOR);
 export class DockFooter {
     /** Owned here so the cell window survives the widget component being re-created. */
     private readonly cells = new DockView();
+    /**
+     * Pi draws the footer many times a second while an agent works, but the statistics only change
+     * with a response. The cells are live, so they are drawn on every frame.
+     */
+    private readonly right = new Kept<RightSegment>();
+    private readonly info = new Kept<string | undefined>();
+    private readonly statuses = new Kept<string | undefined>();
+    /** Stands in for every later status that says the same, so that the parts drawn from it are kept. */
+    private status: DockStatus | undefined;
 
-    render(width: number, theme: Theme, input: DockFooterInput): string[] {
+    render(width: number, theme: Theme, { status, ...rest }: DockFooterInput): string[] {
         width = Math.max(0, Math.floor(width));
         if (width === 0) return [];
+        if (!isDeepStrictEqual(status, this.status)) this.status = status;
+        const input: DockFooterInput = { ...rest, status: this.status };
         const frame = input.attached === false ? undefined : composerFrame();
         if (frame && input.layout.style === "boxed" && width >= MIN_BOX_WIDTH)
             return this.renderAttached(width, theme, input, frame);
@@ -173,28 +203,44 @@ export class DockFooter {
                     edge("│") +
                     " ",
             );
-        const statuses =
-            input.status && renderStatusRow(input.status.extensionStatuses, inner, theme);
+        const statuses = this.renderStatuses(inner, theme, input);
         if (statuses) lines.push(cell(statuses));
 
         const { status, layout } = input;
+        const tray = this.info.get([inner, theme.colors, luneThemeRenderer(), status, layout], () =>
+            this.renderTray(inner, theme, input),
+        );
+        if (tray) lines.push(" " + edge("│") + tray + edge("│") + " ");
+        lines.push(" " + edge("╰") + edge("─".repeat(inner)) + edge("╯") + " ");
+        return lines;
+    }
+
+    private renderTray(
+        width: number,
+        theme: Theme,
+        { status, layout }: DockFooterInput,
+    ): string | undefined {
         const embedded =
             status && (layout.showWorkspace || layout.showUsage)
-                ? renderBorderInfoParts(status, inner, theme, {
+                ? renderBorderInfoParts(status, width, theme, {
                       workspace: layout.showWorkspace,
                       usage: layout.showUsage,
                   })
                 : undefined;
-        if (embedded) {
-            const gap = Math.max(
-                1,
-                inner - visibleWidth(embedded.left) - visibleWidth(embedded.right),
-            );
-            const tray = embedded.left + " ".repeat(gap) + embedded.right;
-            lines.push(" " + edge("│") + paintSurface(theme, tray) + edge("│") + " ");
-        }
-        lines.push(" " + edge("╰") + edge("─".repeat(inner)) + edge("╯") + " ");
-        return lines;
+        if (!embedded) return undefined;
+        const gap = Math.max(1, width - visibleWidth(embedded.left) - visibleWidth(embedded.right));
+        return paintSurface(theme, embedded.left + " ".repeat(gap) + embedded.right);
+    }
+
+    private renderStatuses(
+        width: number,
+        theme: Theme,
+        { status }: DockFooterInput,
+    ): string | undefined {
+        return this.statuses.get(
+            [width, theme.colors, status],
+            () => status && renderStatusRow(status.extensionStatuses, width, theme),
+        );
     }
 
     /** Cells on the left, model flush right without an extra divider bar or grid gap. */
@@ -204,10 +250,14 @@ export class DockFooter {
         input: DockFooterInput,
     ): string | undefined {
         const hasCells = input.entries.length > 0;
-        const model =
-            input.status && input.layout.showModel && width >= MIN_MODEL_ROW_WIDTH
-                ? renderModelSegment(input.status, theme, Math.floor(width * 0.5))
-                : "";
+        const { status, layout } = input;
+        const { text: model } = this.right.get([width, theme.colors, status, layout], () =>
+            flush(
+                status && layout.showModel && width >= MIN_MODEL_ROW_WIDTH
+                    ? renderModelSegment(status, theme, Math.floor(width * 0.5))
+                    : "",
+            ),
+        );
         if (!hasCells && !model) return undefined;
         const leftBudget = model ? Math.max(0, width - visibleWidth(model) - 2) : width;
         const left = hasCells
@@ -302,14 +352,15 @@ export class DockFooter {
         const showInfo = status !== undefined && layout.style !== "minimal";
         return {
             dock: this.renderDockRow(width, theme, input, inlineHints),
-            info:
+            info: this.info.get([width, theme.colors, status, layout], () =>
                 showInfo && (layout.showWorkspace || layout.showUsage)
                     ? renderInfoRow(status, width, theme, {
                           workspace: layout.showWorkspace,
                           usage: layout.showUsage,
                       })
                     : undefined,
-            statuses: status && renderStatusRow(status.extensionStatuses, width, theme),
+            ),
+            statuses: this.renderStatuses(width, theme, input),
         };
     }
 
@@ -320,7 +371,11 @@ export class DockFooter {
         inlineHints: boolean,
     ): string | undefined {
         const hasCells = input.entries.length > 0;
-        const right = this.renderRightSegment(width, theme, input, inlineHints);
+        const focused = input.selectedId !== undefined;
+        const right = this.right.get(
+            [width, theme.colors, input.status, input.layout, inlineHints && focused],
+            () => this.renderRightSegment(width, theme, input, inlineHints),
+        );
         if (!hasCells && !right.text) return undefined;
 
         const segment =
@@ -350,7 +405,6 @@ export class DockFooter {
     ): RightSegment {
         const { status, layout } = input;
         const minimal = layout.style === "minimal";
-        const flush = (text: string): RightSegment => ({ text, width: visibleWidth(text) });
         // Minimal has no info row to share the line with, so the right side may claim more of it.
         const budget = Math.floor(width * (minimal ? 0.6 : 0.5)) - SEPARATOR_WIDTH;
         if (inlineHints && input.selectedId !== undefined) {
@@ -396,8 +450,7 @@ export class DockFooter {
             const span = spans.find((candidate) => candidate >= visibleWidth(text));
             if (span !== undefined) return { text, width: span };
         }
-        const text = renderModelSegment(status, theme, budget);
-        return { text, width: visibleWidth(text) };
+        return flush(renderModelSegment(status, theme, budget));
     }
 
     /** The hint rides the rule under the cells, so it never takes width from a cell or the model. */

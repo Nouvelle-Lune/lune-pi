@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
 import {
@@ -12,10 +13,12 @@ import {
 } from "../../src/dock-footer.ts";
 import {
     createLayout,
+    createRecordingTheme,
     createStatus,
     identityTheme,
     textComponent,
     textSnapshot,
+    withGlobal,
 } from "../harness.ts";
 
 const HINT_FULL = "←→ select  enter open  esc back";
@@ -1219,6 +1222,228 @@ describe("attached composer deck", () => {
                 );
                 assert.match(boxed[0]!, /^╭─+╮$/);
             });
+        }
+    });
+});
+
+describe("a footer used frame after frame", () => {
+    const COMPOSER_FRAME = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
+    const THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
+    const frame = { version: 1, active: true };
+
+    function inFrame<T>(attached: boolean, run: () => T): T {
+        return withGlobal(COMPOSER_FRAME, attached ? frame : undefined, run);
+    }
+
+    /** Every way to draw the footer: each style, and the deck attached to the input box. */
+    const PLACEMENTS = [
+        ...DOCK_STYLES.map((style) => ({ style, attached: false })),
+        { style: "boxed" as const, attached: true },
+    ];
+
+    it("draws what a new footer draws for the same input, whatever came before", () => {
+        const footer = new DockFooter();
+        const usage = { input: 1500, output: 20, cost: 0.12, cacheRead: 3000, cacheHitRate: 50 };
+        const model = { provider: "openai", id: "other-model", thinking: "low" };
+        const step = (
+            label: string,
+            overrides: Partial<DockFooterInput> = {},
+            width = 100,
+            attached = false,
+        ) => {
+            const given = input(overrides);
+            inFrame(attached, () => {
+                const actual = footer.render(width, identityTheme, given);
+                const expected = new DockFooter().render(width, identityTheme, given);
+                assert.deepEqual(actual, expected, label);
+            });
+        };
+
+        for (const { style, attached } of PLACEMENTS) {
+            const layout = createLayout({ style });
+            const at = `${style}${attached ? " attached" : ""}`;
+            const on = (
+                label: string,
+                overrides: Partial<DockFooterInput> = {},
+                width = 100,
+            ): void => step(`${at}: ${label}`, { layout, ...overrides }, width, attached);
+
+            on("first frame");
+            on("equal status in a new object", { status: createStatus() });
+            on("changed usage", { status: createStatus({ usage }) });
+            on("another model", { status: createStatus({ usage, model }) });
+            on("extension statuses", { status: createStatus({ extensionStatuses: ["alpha"] }) });
+            on("other extension statuses", {
+                status: createStatus({ extensionStatuses: ["beta"] }),
+            });
+            on("no status", { status: undefined });
+            on("status again", { status: createStatus({ extensionStatuses: ["beta"] }) });
+            on("narrower", {}, 60);
+            on("too narrow for a model", {}, 30);
+            on("wide again");
+            for (const part of ["showModel", "showWorkspace", "showUsage"] as const) {
+                on(`${part} off`, { layout: createLayout({ style, [part]: false }) });
+                on(`${part} on`, { layout: createLayout({ style }) });
+            }
+            on("focused", { selectedId: "shells" });
+            on("focus moved", { selectedId: "questions" });
+            on("focus off");
+            on("back to an earlier input", { status: createStatus({ usage }) });
+        }
+
+        // Another placement follows directly, at one width and with one status.
+        for (const { style, attached } of [...PLACEMENTS, ...[...PLACEMENTS].reverse()]) {
+            for (const selectedId of [undefined, "shells"]) {
+                const layout = createLayout({ style });
+                const label = `switch to ${style}, attached ${attached}, focus ${selectedId}`;
+                step(label, { layout, selectedId }, 100, attached);
+            }
+        }
+        const boxed = createLayout({ style: "boxed" });
+        for (const attached of [false, true, false, true])
+            step(`frame attached ${attached}`, { layout: boxed }, 100, attached);
+    });
+
+    it("does not draw the statistics, model or statuses again while the status says the same", () => {
+        // The long status never fits, so the status row asks the theme to color its "+2" count.
+        const extensionStatuses = ["x".repeat(200), "ok"];
+        const parts = {
+            model: /· high/,
+            directory: /project/,
+            context: /200k/,
+            statuses: /^\+2$/,
+        };
+        for (const { style, attached } of PLACEMENTS.filter((p) => p.style !== "classic")) {
+            const at = `${style}${attached ? " attached" : ""}`;
+            const footer = new DockFooter();
+            const recording = createRecordingTheme();
+            const layout = createLayout({ style });
+            const drawFrame = (branch: string) =>
+                inFrame(attached, () =>
+                    footer.render(
+                        100,
+                        recording.theme,
+                        input({
+                            layout,
+                            status: createStatus({ branch, extensionStatuses }),
+                        }),
+                    ),
+                );
+            const counts = () =>
+                Object.fromEntries(
+                    Object.entries(parts).map(([name, pattern]) => [
+                        name,
+                        recording.requestsFor(pattern),
+                    ]),
+                );
+
+            drawFrame("main");
+            const first = counts();
+            drawFrame("main");
+            drawFrame("main");
+            const repeated = counts();
+            drawFrame("other");
+            const changed = counts();
+
+            assert.deepEqual(repeated, first, at);
+            for (const name of Object.keys(parts)) {
+                // Minimal has no info row, so no directory.
+                if (style === "minimal" && name === "directory") continue;
+                assert.ok(first[name]! > 0, `${at}: ${name} is observed`);
+                assert.ok(changed[name]! > first[name]!, `${at}: ${name} follows a new status`);
+            }
+        }
+    });
+
+    it("draws with the new colors once the theme's colors are exchanged", () => {
+        const theme = {
+            colors: { code: 31 },
+            fg: (_color: string, text: string) => `\x1b[${theme.colors.code}m${text}\x1b[39m`,
+            bg: (_color: string, text: string) => `\x1b[${theme.colors.code + 10}m${text}\x1b[49m`,
+            bold: (text: string) => text,
+            style: (text: string) => text,
+        };
+        const piTheme = theme as unknown as Theme;
+        const status = createStatus({ extensionStatuses: ["x".repeat(200)] });
+
+        for (const { style, attached } of PLACEMENTS) {
+            for (const selectedId of [undefined, "shells"]) {
+                const at = `${style}, attached ${attached}, focus ${selectedId}`;
+                const given = input({ layout: createLayout({ style }), status, selectedId });
+                const footer = new DockFooter();
+                inFrame(attached, () => {
+                    theme.colors = { code: 31 };
+                    const before = footer.render(100, piTheme, given);
+                    theme.colors = { code: 32 };
+                    const actual = footer.render(100, piTheme, given);
+                    const expected = new DockFooter().render(100, piTheme, given);
+
+                    assert.notDeepEqual(actual, before, at);
+                    assert.deepEqual(actual, expected, at);
+                });
+            }
+        }
+    });
+
+    it("repaints the attached tray when the theme's renderer comes, is exchanged or goes", () => {
+        const renderer = (code: number) => ({
+            version: 1,
+            tokens: () => ({ paintRow: (line: string) => `\x1b[48;5;${code}m${line}\x1b[49m` }),
+        });
+        const footer = new DockFooter();
+        const given = input({ layout: createLayout({ style: "boxed" }) });
+        const trays: string[] = [];
+
+        for (const published of [undefined, renderer(1), renderer(2), undefined]) {
+            inFrame(true, () =>
+                withGlobal(THEME_RENDERER, published, () => {
+                    const actual = footer.render(100, identityTheme, given);
+                    const expected = new DockFooter().render(100, identityTheme, given);
+                    assert.deepEqual(actual, expected);
+                    trays.push(actual[1]!);
+                }),
+            );
+        }
+
+        assert.match(trays[1]!, /\x1b\[48;5;1m/);
+        assert.match(trays[2]!, /\x1b\[48;5;2m/);
+        assert.doesNotMatch(trays[3]!, /\x1b\[48;5;/);
+    });
+
+    it("asks every visible cell to render on every frame", () => {
+        for (const { style, attached } of PLACEMENTS) {
+            const at = `${style}${attached ? " attached" : ""}`;
+            const asked = [0, 0];
+            const texts = ["one", "two"];
+            const entries = texts.map((_, index) => ({
+                id: `cell-${index}`,
+                snapshot: {
+                    base: {
+                        render: () => {
+                            asked[index]!++;
+                            return [texts[index]!];
+                        },
+                        invalidate() {},
+                    },
+                },
+            }));
+            const footer = new DockFooter();
+            const given = input({ entries, layout: createLayout({ style }) });
+            const drawFrame = () =>
+                inFrame(attached, () =>
+                    footer.render(100, identityTheme, given).map(stripTerminalSequences).join("\n"),
+                );
+            drawFrame();
+
+            for (const word of ["red", "tan"]) {
+                const before = [...asked];
+                texts[0] = word;
+                const actual = drawFrame();
+
+                assert.ok(asked[0]! > before[0]!, `${at}: first cell was asked`);
+                assert.ok(asked[1]! > before[1]!, `${at}: unchanged cell was asked`);
+                assert.match(actual, new RegExp(`${word}.*two`), at);
+            }
         }
     });
 });
