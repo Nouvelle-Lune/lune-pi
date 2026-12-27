@@ -12,6 +12,14 @@ export const corePanel = defineSettingsPanel(coreSettings, {
                 "The model still gets only the summary. When off, Pi hides them, and /tree " +
                 "shows the full history.",
         }),
+        field("sendNowKeys", {
+            label: "Send now keys",
+            description:
+                "Keys that stop the agent and send your message at once, separated by spaces, " +
+                "such as super+enter alt+m. Super is Cmd and alt is Option on a Mac. Leave it " +
+                "empty to turn this off. A change applies after /reload.",
+            formatValue: (value) => value.trim() || "off",
+        }),
         field(["mention", "cacheSizeMB"], {
             label: "Session cache size",
             description:

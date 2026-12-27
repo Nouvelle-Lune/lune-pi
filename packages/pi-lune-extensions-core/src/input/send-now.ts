@@ -1,5 +1,5 @@
 /**
- * A key that sends the message now instead of after the agent's current step.
+ * Keys that send the message now instead of after the agent's current step.
  *
  * Pi can only queue a message while the agent works. A model reads nothing new while it answers or
  * waits for a tool, so sending now means stopping the run and starting the next one with the
@@ -10,10 +10,9 @@
  * mode holds.
  */
 import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { EditorComponent, KeyId } from "@earendil-works/pi-tui";
+import type { EditorComponent } from "@earendil-works/pi-tui";
 import type { ResourceScope } from "../resources/resources.ts";
-
-const SEND_NOW_KEY: KeyId = "alt+m";
+import { parseKeyList } from "./keys.ts";
 
 /** The private part of Pi's InteractiveMode that submits a message. */
 interface InputMode {
@@ -27,12 +26,14 @@ interface InputMode {
 
 export interface SendNowOptions {
     readonly interactiveMode: { readonly prototype: object };
+    /** See `parseKeyList`. */
+    readonly keys: string;
 }
 
 export function installSendNow(
     pi: ExtensionAPI,
     resources: ResourceScope,
-    { interactiveMode }: SendNowOptions,
+    { interactiveMode, keys }: SendNowOptions,
 ): void {
     const prototype = interactiveMode.prototype as InputMode;
     const original = prototype.setupExtensionShortcuts;
@@ -53,7 +54,7 @@ export function installSendNow(
     }
 
     let stopping = false;
-    pi.registerShortcut(SEND_NOW_KEY, {
+    const shortcut: Parameters<ExtensionAPI["registerShortcut"]>[1] = {
         description: "Send the message now and stop what the agent is doing",
         handler: async (ctx) => {
             // The text waits in the editor while the agent stops, so it is sent already.
@@ -85,7 +86,8 @@ export function installSendNow(
             ctx.ui.setEditorText("");
             mode.editor.onSubmit?.(text);
         },
-    });
+    };
+    for (const key of parseKeyList(keys)) pi.registerShortcut(key, shortcut);
 }
 
 const canSubmit = (mode: InputMode | undefined): mode is InputMode =>
