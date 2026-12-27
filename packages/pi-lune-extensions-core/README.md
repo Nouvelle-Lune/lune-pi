@@ -154,7 +154,7 @@ Core registers no appearance changes. The Lune header, palettes and tool cards l
 independent `@lune_99/pi-core-theme` extension, which adds its own `Theme` section.
 
 To develop a consumer against a local checkout, use Node.js **22.19.0 or newer** and npm.
-The Pi CLI must be available on `PATH`. Build Core before running a consumer against `dist`:
+The Pi CLI must be available on `PATH`. Build Core first, as type checks and tests resolve `dist`:
 
 ```sh
 cd /path/to/pi-lune-extensions-core
@@ -166,9 +166,10 @@ pi --extension /path/to/pi-lune-extensions-core/extension.ts --extension ./src/e
 ```
 
 A Pi package can list its own entry in `pi.extensions`. Core's manifest lists
-`extension.ts`; the root SDK is not a Pi factory. Pi loads the source entry so `/reload`
-replaces handlers; SDK consumers continue using `dist`. Loading the command entry does not
-initialize business features or perform model requests.
+`extension.ts`; the root SDK is not a Pi factory. Pi loads Core from its sources, for this entry
+and for every extension that imports the SDK, so `/reload` picks up changes; Node and TypeScript
+resolve `dist`. Loading the command entry does not initialize business features or perform model
+requests.
 
 ## Model choices
 
@@ -486,8 +487,8 @@ npm run build
 npm pack --dry-run --ignore-scripts
 ```
 
-Inspect the package file list without publishing. Public artifacts are `dist`, topic
-guides, README, changelog and license; declarations and explicit subpath entries must stay
-in sync. Importing the root or `/panel` must not load terminal rendering or the Pi SDK;
+Inspect the package file list without publishing. Public artifacts are `dist`, the sources that
+Pi loads, topic guides, README, changelog and license; declarations and explicit subpath entries
+must stay in sync. Importing the root or `/panel` must not load terminal rendering or the Pi SDK;
 `/panel/tui` is the deliberate renderer boundary. Do not expose private implementation
 files, add a second Host discovery key, or treat npm version equality as protocol compatibility.

@@ -12,7 +12,6 @@ import type {
     LuneToolHeadingPresentation,
     LuneToolPresenterContext,
 } from "@lune_99/pi-lune-extensions-core/theme";
-import { lookupToolPresenter } from "@lune_99/pi-lune-extensions-core/theme/host";
 import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import { CallList } from "../ui/call-list.ts";
 import type { HoverState } from "../ui/hover.ts";
@@ -29,6 +28,7 @@ import {
 } from "./tool/diff/index.ts";
 import { toolHref, toolSummary, singleLine } from "./tool/summary.ts";
 import { presentToolHeading, renderToolLine, safePresenterCall } from "./tool/presentation.ts";
+import { presenterOf } from "./tool/presenters.ts";
 import { renderBlocks } from "./blocks.ts";
 import {
     animationFrame,
@@ -69,6 +69,7 @@ import {
     writeCount,
 } from "./narrative.ts";
 import { SPINE_GUTTER, spineRail, spineStart } from "./spine.ts";
+import { wakeLine } from "./spine-line.ts";
 
 export const NATIVE_RENDERERS = Symbol.for("pi.lune.core.theme.native-renderers");
 export type LuneRenderers = ToolRenderers & { [NATIVE_RENDERERS]: ToolRenderers | undefined };
@@ -91,9 +92,8 @@ export interface ToolCardControls {
     changeFiles?(id: string): number;
     /** Whether a click closed this change, which then stays closed though diffs open by themselves. */
     closedByHand?(id: string): boolean;
-    spineRevision?(): number;
 }
-type CardState = {
+export type CardState = {
     startedAt?: number;
     finishedAt?: number;
     result?: ToolResult;
@@ -101,6 +101,10 @@ type CardState = {
     output?: string;
     outputLines?: number;
     revision: number;
+    /** Whether the card shows something under way, which it draws anew as time passes. */
+    moves?: boolean;
+    /** The transcript row that shows the card, once it rests. */
+    row?: Component;
 };
 function state(context: RenderContext): CardState {
     const current = (context.state.luneCard ??= { revision: 0 }) as CardState;
@@ -260,7 +264,7 @@ class ToolCard implements Component {
         this.callsCache = undefined;
         this.inputCache = undefined;
         const current = state(context);
-        current.revision++;
+        this.changed(current);
         if (!result) return;
         current.result = result;
         const text = resultText(result);
@@ -283,7 +287,11 @@ class ToolCard implements Component {
         this.inputCache = undefined;
         this.body?.invalidate();
         for (const diff of this.nestedDiffs.values()) diff.body?.invalidate();
-        state(this.context).revision++;
+        this.changed(state(this.context));
+    }
+    private changed(current: CardState) {
+        current.revision++;
+        if (current.row) wakeLine(current.row);
     }
     private calls() {
         const context = this.context;
@@ -484,13 +492,11 @@ class ToolCard implements Component {
         const narrated = this.narratedChange(grouped);
         const follows = narrated && (this.controls()?.continuesEdit?.(context.toolCallId) ?? false);
         const files = narrated ? (this.controls()?.changeFiles?.(context.toolCallId) ?? 0) : 0;
-        const presenter = lookupToolPresenter(this.name);
+        const presenter = presenterOf(this.name);
         // Nested presenters can change without a new tool result.
         const nestedPresenters =
             this.slot === "call"
-                ? this.calls().map(({ rendererName, name }) =>
-                      lookupToolPresenter(rendererName ?? name),
-                  )
+                ? this.calls().map(({ rendererName, name }) => presenterOf(rendererName ?? name))
                 : [];
         const key = [
             width,
@@ -501,7 +507,6 @@ class ToolCard implements Component {
             turnStart,
             follows,
             files,
-            this.controls()?.spineRevision?.(),
             this.hovered,
             [...this.hiddenActions.values()].find((target) => this.hover.has(target)),
             current.revision,
@@ -545,6 +550,7 @@ class ToolCard implements Component {
         this.callList.reset();
         this.hiddenRows.clear();
         const frame = status === "running" || context.isPartial ? animationFrame() : undefined;
+        if (this.slot === "call") current.moves = frame !== undefined;
         const lines = this.renderLines(width, open, grouped, turnStart, follows, files, {
             status,
             heading,
@@ -818,7 +824,7 @@ class ToolCard implements Component {
             const statuses = calls.map((call) => call.status);
             const stages = calls.map((call) => {
                 const name = call.rendererName ?? call.name;
-                const presenter = lookupToolPresenter(name);
+                const presenter = presenterOf(name);
                 const override = safePresenterCall(
                     () =>
                         presenter?.presentHeading?.({

@@ -6,59 +6,73 @@
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",
-            "default": "./dist/index.js"
+            "module-sync": "./dist/index.js",
+            "default": "./src/index.ts"
         },
         "./settings": {
             "types": "./dist/settings/index.d.ts",
-            "default": "./dist/settings/index.js"
+            "module-sync": "./dist/settings/index.js",
+            "default": "./src/settings/index.ts"
         },
         "./settings/backend": {
             "types": "./dist/settings/backend.d.ts",
-            "default": "./dist/settings/backend.js"
+            "module-sync": "./dist/settings/backend.js",
+            "default": "./src/settings/backend.ts"
         },
         "./delivery": {
             "types": "./dist/delivery/index.d.ts",
-            "default": "./dist/delivery/index.js"
+            "module-sync": "./dist/delivery/index.js",
+            "default": "./src/delivery/index.ts"
         },
         "./dock": {
             "types": "./dist/dock/index.d.ts",
-            "default": "./dist/dock/index.js"
+            "module-sync": "./dist/dock/index.js",
+            "default": "./src/dock/index.ts"
         },
         "./dock/host": {
             "types": "./dist/dock/host.d.ts",
-            "default": "./dist/dock/host.js"
+            "module-sync": "./dist/dock/host.js",
+            "default": "./src/dock/host.ts"
         },
         "./panel": {
             "types": "./dist/panel/index.d.ts",
-            "default": "./dist/panel/index.js"
+            "module-sync": "./dist/panel/index.js",
+            "default": "./src/panel/index.ts"
         },
         "./panel/host": {
             "types": "./dist/panel/host.d.ts",
-            "default": "./dist/panel/host.js"
+            "module-sync": "./dist/panel/host.js",
+            "default": "./src/panel/host.ts"
         },
         "./panel/tui": {
             "types": "./dist/panel/tui.d.ts",
-            "default": "./dist/panel/tui.js"
+            "module-sync": "./dist/panel/tui.js",
+            "default": "./src/panel/tui.ts"
         },
         "./resources": {
             "types": "./dist/resources/index.d.ts",
-            "default": "./dist/resources/index.js"
+            "module-sync": "./dist/resources/index.js",
+            "default": "./src/resources/index.ts"
         },
         "./settings/advanced": {
             "types": "./dist/settings/advanced.d.ts",
-            "default": "./dist/settings/advanced.js"
+            "module-sync": "./dist/settings/advanced.js",
+            "default": "./src/settings/advanced.ts"
         },
         "./testing": {
             "types": "./dist/testing/index.d.ts",
-            "default": "./dist/testing/index.js"
+            "module-sync": "./dist/testing/index.js",
+            "default": "./src/testing/index.ts"
         },
         "./theme": {
             "types": "./dist/theme/index.d.ts",
-            "default": "./dist/theme/index.js"
+            "module-sync": "./dist/theme/index.js",
+            "default": "./src/theme/index.ts"
         },
         "./theme/host": {
             "types": "./dist/theme/host.d.ts",
-            "default": "./dist/theme/host.js"
+            "module-sync": "./dist/theme/host.js",
+            "default": "./src/theme/host.ts"
         }
     },
     "files": [

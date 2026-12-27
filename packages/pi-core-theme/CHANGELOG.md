@@ -25,10 +25,13 @@ All notable changes are documented here using
   Stored settings are upgraded on first load, after which Pi sessions still running an older version
   of the theme cannot read them until they restart.
 - **Compactions stay on the timeline.** In the `narrative` display a compaction is now one row of the
-  turn, `◇ Compacted 241k tokens`, and the turn's spine runs on through it to one closing row with
-  the totals of all its work. Before, Pi's `[compaction]` box cut the turn in two. `[+] more` opens
-  the summary. Records that extensions leave in the transcript, such as `Tool review` and
-  `Soft compact`, sit on the spine as rows too.
+  turn, `◇ Compacted 241k tokens`, and the turn runs on through it under one `Thought` heading, to
+  one closing row with the totals of all its work. Before, Pi's `[compaction]` box cut the turn in
+  two. `[+] more` opens the summary. Records that extensions leave in the transcript, such as
+  `Tool review` and `Soft compact`, sit on the spine as rows too.
+- **Less work per frame in long sessions.** Rows that are done are drawn again only when something
+  they show changes. With 1,900 entries, Pi now runs about a quarter of the processor instructions
+  while the agent works, and about an eighth for each key you type.
 
 ### Fixed
 
@@ -36,6 +39,9 @@ All notable changes are documented here using
   same closing row as a finished one, such as `36 calls · 2 files changed · 3m 28s`. It stands above
   `Operation aborted`, or below the last row when the stop cut off a call. Before, the row was left
   out.
+- **Long sessions redraw without a freeze.** Pi draws the whole chat again when you resume a session,
+  and after a compaction with **Show compacted messages** on. With 9,700 entries that took over half
+  a minute, and now takes under half a second.
 
 ### Removed
 

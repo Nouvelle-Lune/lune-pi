@@ -4033,41 +4033,53 @@ test("renderToolLine right-aligns metadata when room permits and collapsed cards
     assert.match(output(card), INPUT_LABEL, "clicking right-aligned [+] more expands");
 });
 
-test("SpineTracker updates revision only when turn roles change", () => {
-    const tracker = new SpineTracker();
+test("SpineTracker raises the stamp of a touched row's turn and of the rows below it", () => {
+    initTheme("dark");
+    const call = (id: string) =>
+        new ToolExecutionComponent(
+            "read",
+            id,
+            { path: `${id}.ts` },
+            { showImages: false },
+            undefined,
+            { terminal: { rows: 40, columns: 80 }, requestRender() {} } as never,
+            process.cwd(),
+        );
+    const alone = new Container();
+    const [first, second] = [call("t1"), call("t2")];
+    alone.addChild(first);
+    alone.addChild(second);
+    const roles = new SpineTracker();
+    roles.sync(alone, () => false);
+    assert.equal(roles.role(first).continued, false);
+    assert.equal(roles.role(second).continued, true);
+
+    const earlier = [new UserMessageComponent("one", getMarkdownTheme()), call("a"), call("b")];
+    const later = [new Spacer(1), new UserMessageComponent("two", getMarkdownTheme()), call("c")];
+    const rows: Component[] = [...earlier, ...later];
     const container = new Container();
-    const toolA = new ToolExecutionComponent(
-        "read",
-        "t1",
-        { path: "a.ts" },
-        { showImages: false },
-        undefined,
-        { terminal: { rows: 40, columns: 80 }, requestRender() {} } as never,
-        process.cwd(),
-    );
-    const toolB = new ToolExecutionComponent(
-        "read",
-        "t2",
-        { path: "b.ts" },
-        { showImages: false },
-        undefined,
-        { terminal: { rows: 40, columns: 80 }, requestRender() {} } as never,
-        process.cwd(),
-    );
-    container.addChild(toolA);
-    container.addChild(toolB);
-    assert.equal(
-        tracker.sync(container, () => false),
-        true,
-    );
-    const rev1 = tracker.revision;
-    assert.equal(tracker.role(toolA).continued, false);
-    assert.equal(tracker.role(toolB).continued, true);
-    assert.equal(
-        tracker.sync(container, () => false),
-        false,
-    );
-    assert.equal(tracker.revision, rev1);
+    for (const row of rows) container.addChild(row);
+    const tracker = new SpineTracker();
+    tracker.sync(container, () => false);
+    const stamps = () => rows.map((row) => tracker.stampOf(row));
+    /** Which rows have a higher stamp than in `before`. */
+    const raised = (before: readonly number[]) =>
+        stamps().map((stamp, index) => stamp > before[index]!);
+
+    let before = stamps();
+    rows.forEach((row) => tracker.role(row));
+    assert.deepEqual(stamps(), before, "reading changes nothing");
+
+    tracker.touch(later.at(-1));
+    assert.deepEqual(raised(before), [false, false, false, true, true, true]);
+
+    before = stamps();
+    tracker.touch(earlier.at(-1));
+    assert.deepEqual(raised(before), [true, true, true, true, true, true]);
+
+    before = stamps();
+    tracker.touch();
+    assert.deepEqual(raised(before), [true, true, true, true, true, true]);
 });
 
 test("unchanged Markdown keeps its rendered spine rows while content, layout and color changes repaint", () => {
@@ -8047,6 +8059,43 @@ test("narrative keeps a turn whole through a compaction, which is a row on its r
     assert.ok(footRows(rows)[0]!.endsWith(" 2 calls"), rows.join("\n"));
 });
 
+for (const [between, addBetween] of [
+    ["a compaction", addCompaction],
+    ["an extension's entry", addRecordEntry],
+] as const) {
+    test(`narrative keeps one Thought heading for a turn that runs on through ${between}`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        addUser(runtime);
+        const step = (thought: string, elapsed: number) =>
+            addStep(runtime, clock, { thought, command: "a", elapsed });
+        const { assistant } = step("alpha idea", 1000);
+        lines(runtime.chat);
+        addBetween(runtime);
+        lines(runtime.chat);
+        step("beta idea", 2000);
+        addReply(runtime);
+
+        const headings = thoughtRows(runtime);
+        assert.equal(headings.length, 1, chatRows(runtime).join("\n"));
+        assert.match(headings[0]!, /Thought for 3\.0s {2,}alpha idea/);
+        assert.doesNotMatch(output(runtime.chat), /beta idea/);
+
+        clickDisclosure(assistant);
+        const opened = output(assistant);
+        assert.match(opened, /alpha idea/);
+        assert.match(opened, /beta idea/);
+
+        sendMessage(runtime, "go on");
+        step("gamma idea", 1000);
+        addReply(runtime);
+
+        const actual = thoughtRows(runtime);
+        assert.equal(actual.length, 2, chatRows(runtime).join("\n"));
+        assert.match(actual[1]!, /Thought for 1\.0s {2,}gamma idea/);
+    });
+}
+
 test("a compaction between turns stands alone with its record and starts no turn", (t) => {
     const { runtime, work } = openTurn(t);
     addReply(runtime);
@@ -8566,4 +8615,1593 @@ test('a stopped turn tells no totals in the "on" display and tells them again ba
             await switchMode(runtime, runtime.mounted, "narrative");
             assert.deepEqual(footRows(spineRows(runtime)), footRows(narrative));
         });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Rows at rest: a done row returns the same array until something it shows changes
+// ---------------------------------------------------------------------------------------------
+/** One frame as Pi draws it: the chat, then the extension's widget. */
+const drawFrame = (runtime: TurnFixture) => {
+    const rows = runtime.chat.render(120);
+    for (const widget of runtime.widgets.values()) widget.render(120);
+    return rows;
+};
+/** Two frames, so whatever can rest does; the rows of one component as the second shows them. */
+const settledRows = (runtime: TurnFixture, component: Component) => {
+    drawFrame(runtime);
+    drawFrame(runtime);
+    return component.render(120);
+};
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: adding rows does not look at the earlier messages again`, (t) => {
+        const readsWhileAdding = (count: number) => {
+            const runtime = fixture(t, mode as "on");
+            const clock = turnClock(t);
+            addUser(runtime);
+            const { assistant } = addStep(runtime, clock, { thought: "first", command: "a" });
+            drawFrame(runtime);
+            const probed = assistant as unknown as { lastMessage: AssistantMessage };
+            const message = probed.lastMessage;
+            let reads = 0;
+            Object.defineProperty(probed, "lastMessage", {
+                configurable: true,
+                get() {
+                    reads++;
+                    return message;
+                },
+                set() {},
+            });
+            for (let index = 0; index < count; index++)
+                addStep(runtime, clock, { thought: "next", command: "b" });
+            const total = reads;
+            // Hosts patch Pi's classes globally, so only one may be mounted at a time.
+            runtime.mounted.dispose();
+            return total;
+        };
+
+        const expected = readsWhileAdding(40);
+        const actual = readsWhileAdding(160);
+
+        assert.equal(actual, expected);
+    });
+
+    test(`${mode}: frames drawn while a chat grows do not change what it shows in the end`, (t) => {
+        const clock = turnClock(t);
+        const build = (framed: boolean) => {
+            const runtime = fixture(t, mode as "on");
+            const frame = () => void (framed && drawFrame(runtime));
+            const step = (command: string) =>
+                addStep(runtime, clock, { thought: `plan ${command}`, command, elapsed: 1000 });
+            const additions = [
+                () => startTurn(runtime),
+                () => addUser(runtime),
+                () => step("a"),
+                () => step("b"),
+                () => addEditTurn(runtime, clock, "file.ts"),
+                () => runtime.add("edit", { path: "file.ts" }, undefined, false),
+                () => addCompaction(runtime),
+                () => step("c"),
+                () => addRecordEntry(runtime),
+                () => step("d"),
+                () => addNotice(runtime),
+                () => step("e"),
+                () => addReply(runtime),
+                () => runtime.emit("agent_end", {}),
+                () => startTurn(runtime),
+                () => sendMessage(runtime, "go on"),
+                () => step("f"),
+                () => addReply(runtime),
+            ];
+            for (const add of additions) {
+                add();
+                frame();
+            }
+            const shown = { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+            runtime.mounted.dispose();
+            return shown;
+        };
+
+        const expected = build(false);
+        const actual = build(true);
+
+        assert.deepEqual(actual.kinds, expected.kinds);
+        assert.deepEqual(actual.rows, expected.rows);
+    });
+
+    test(`${mode}: the rows of a finished turn stay the same arrays while the next turn grows`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        const clock = turnClock(t);
+        let asked = 0;
+        t.after(
+            registerToolPresenters({
+                lune_probe: {
+                    version: 1,
+                    presentHeading: () => {
+                        asked++;
+                        return { summary: "probe" };
+                    },
+                },
+            }),
+        );
+        const step = (command: string) =>
+            addStep(runtime, clock, { thought: `plan ${command}`, command, elapsed: 1000 });
+        startTurn(runtime);
+        addUser(runtime);
+        step("a");
+        addCalling(runtime, ["lune_probe"]);
+        runtime.add("lune_probe", {}, undefined, false);
+        step("b");
+        addEditTurn(runtime, clock, "file.ts");
+        runtime.add("edit", { path: "file.ts" }, undefined, false);
+        addReply(runtime);
+        runtime.emit("agent_end", {});
+        drawFrame(runtime);
+        const finished = [...runtime.chat.children];
+        startTurn(runtime);
+        sendMessage(runtime, "go on");
+        step("c");
+        drawFrame(runtime);
+        drawFrame(runtime);
+        const expected = finished.map((row) => row.render(120));
+        const askedBefore = asked;
+        assert.ok(askedBefore > 0, "the presenter drew turn 1");
+
+        for (const add of [() => step("d"), () => step("e"), () => addReply(runtime)]) {
+            add();
+            clock.advance(1000);
+            drawFrame(runtime);
+            drawFrame(runtime);
+            finished.forEach((row, index) =>
+                assert.equal(
+                    row.render(120),
+                    expected[index],
+                    `row ${index}, a ${row.constructor.name}`,
+                ),
+            );
+        }
+        assert.equal(asked, askedBefore);
+    });
+}
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: every settled row shows the colors of a switched theme`, (t) => {
+        const clock = turnClock(t);
+        const build = () => {
+            const runtime = fixture(t, mode as "on");
+            addUser(runtime);
+            const step = (command: string) =>
+                addStep(runtime, clock, {
+                    thought: "plan",
+                    command,
+                    elapsed: 1000,
+                    prose: "Looking.",
+                });
+            step("a");
+            runtime.chat.addChild(new Spacer(1));
+            step("b");
+            addCompaction(runtime);
+            addEditTurn(runtime, clock, "file.ts");
+            runtime.add("edit", { path: "file.ts" }, undefined, false);
+            addReply(runtime);
+            return runtime;
+        };
+        const rowsOf = (runtime: TurnFixture) =>
+            runtime.chat.children.map((child) => child.render(120));
+        const switchTheme = (runtime: TurnFixture) => {
+            const theme = createPalette("pi-core-light", runtime.theme);
+            (runtime.context.ui as { theme: Theme }).theme = theme;
+            setThemeInstance(theme);
+            runtime.chat.invalidate();
+            for (const widget of runtime.widgets.values()) widget.invalidate();
+        };
+        const fresh = build();
+        switchTheme(fresh);
+        drawFrame(fresh);
+        const expected = rowsOf(fresh);
+        fresh.mounted.dispose();
+
+        const runtime = build();
+        drawFrame(runtime);
+        drawFrame(runtime);
+        const before = rowsOf(runtime);
+        switchTheme(runtime);
+        drawFrame(runtime);
+        const actual = rowsOf(runtime);
+
+        assert.notDeepEqual(actual, before);
+        assert.equal(actual.length, expected.length);
+        actual.forEach((row, index) =>
+            assert.deepEqual(
+                row,
+                expected[index],
+                `row ${index}, a ${runtime.chat.children[index]!.constructor.name}`,
+            ),
+        );
+    });
+}
+
+test("the hint of a settled row lights up under the pointer and goes out when it leaves", async (t) => {
+    const cases: {
+        name: string;
+        mode: "on" | "narrative";
+        build: (turn: TurnFixture) => Component;
+    }[] = [
+        { name: "a call's card", mode: "on", build: (runtime) => runtime.add("read") },
+        {
+            name: "a narrative round",
+            mode: "narrative",
+            build: (runtime) => {
+                const first = runtime.add("bash", { command: "a" });
+                runtime.add("bash", { command: "b" }, undefined, false);
+                return runtime.target(first);
+            },
+        },
+        {
+            name: "a thought heading",
+            mode: "narrative",
+            build: (runtime) =>
+                addStep(runtime, turnClock(t), {
+                    thought: "plan\nmore detail",
+                    command: "a",
+                    elapsed: 1000,
+                }).assistant,
+        },
+    ];
+    for (const { name, mode, build } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, mode as "on");
+            const row = build(runtime);
+            addReply(runtime);
+            const expected = settledRows(runtime, row);
+            const hint = hintAt(row, /\[\+\] more/);
+            assert.ok(hint.row >= 0, lines(row).join("\n"));
+
+            mouse(row, "move", hint.row, hint.column);
+            drawFrame(runtime);
+            const lit = row.render(120);
+            mouse(row, "move", hint.row, 1);
+            drawFrame(runtime);
+            const actual = row.render(120);
+
+            assert.notDeepEqual(lit, expected);
+            assert.deepEqual(actual, expected);
+        });
+});
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: opening a row by click closes the one a click opened in an earlier turn`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        // Two calls make a round, which has a hint to open it in either display.
+        const addRound = (name: string) => {
+            const call = runtime.add("bash", { command: `echo ${name}` }, undefined, false);
+            runtime.add("bash", { command: "true" }, undefined, false);
+            return runtime.target(call);
+        };
+        const first = addRound("one");
+        addReply(runtime);
+        sendMessage(runtime, "go on");
+        const second = addRound("two");
+        const expected = settledRows(runtime, first);
+        clickDisclosure(first);
+        const opened = settledRows(runtime, first);
+
+        clickDisclosure(second);
+        drawFrame(runtime);
+        const actual = first.render(120);
+
+        assert.notDeepEqual(opened, expected);
+        assert.deepEqual(actual, expected);
+    });
+
+    test(`${mode}: a settled message shows other content it is given`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        addUser(runtime);
+        const message = turnMessage([{ type: "text", text: "First answer." }], "stop");
+        const assistant = addAssistant(runtime, message);
+        settledRows(runtime, assistant);
+
+        assistant.updateContent(
+            { ...message, content: [{ type: "text", text: "Second answer." }] },
+            false,
+        );
+        drawFrame(runtime);
+        const actual = output(assistant);
+
+        assert.match(actual, /Second answer\./);
+        assert.doesNotMatch(actual, /First answer\./);
+    });
+}
+
+test("a narrative round shows a result that comes or changes after later rows were added", async (t) => {
+    for (const arrival of ["comes", "changes"] as const)
+        await t.test(`the result ${arrival}`, (t) => {
+            const runtime = fixture(t, "narrative");
+            const result = (isError: boolean) => ({
+                content: [{ type: "text" as const, text: "boom" }],
+                details: undefined,
+                isError,
+            });
+            const card = runtime.stream("bash", { command: "npm test" });
+            card.markExecutionStarted();
+            card.setArgsComplete();
+            if (arrival === "changes") card.updateResult(result(false), false);
+            const round = runtime.target(card);
+            addAssistant(runtime, turnMessage([{ type: "text", text: "Meanwhile." }]));
+            runtime.add("bash", { command: "echo later" }, undefined, false);
+            settledRows(runtime, round);
+            assert.doesNotMatch(output(round), /boom|failed/);
+
+            card.updateResult(result(true), false);
+            drawFrame(runtime);
+            const actual = output(round);
+
+            assert.match(actual, /boom|failed/);
+        });
+});
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: a settled codemode call shows a nested call that changes`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        const card = runtime.add(
+            "codemode",
+            { code: "text(1);" },
+            { content: [], details: { calls: [] } },
+            false,
+        );
+        const row = runtime.target(card);
+        addReply(runtime);
+        settledRows(runtime, row);
+        assert.doesNotMatch(output(row), /nested\.ts/);
+        const { toolCallId } = card as unknown as { toolCallId: string };
+        const nested = { toolCallId: "nested", parentToolCallId: toolCallId, toolName: "read" };
+
+        runtime.emit("tool_execution_start", { ...nested, args: { path: "nested.ts" } });
+        drawFrame(runtime);
+        const started = output(row);
+        runtime.emit("tool_execution_end", { ...nested, isError: true });
+        drawFrame(runtime);
+        const ended = output(row);
+
+        assert.match(started, /nested\.ts/);
+        assert.doesNotMatch(started, /failed/);
+        assert.match(ended, /failed/);
+    });
+
+    for (const moment of ["between two frames", "between the chat and the widget"] as const) {
+        test(`${mode}: a presenter registered ${moment}, then released, shows on drawn rows`, (t) => {
+            const runtime = fixture(t, mode as "on");
+            const card = runtime.add("lune_probe", {}, undefined, false);
+            const row = runtime.target(card);
+            addReply(runtime);
+            const expected = settledRows(runtime, row);
+            const change = (apply: () => void) => {
+                if (moment === "between two frames") apply();
+                else {
+                    runtime.chat.render(120);
+                    apply();
+                    for (const widget of runtime.widgets.values()) widget.render(120);
+                }
+                drawFrame(runtime);
+                return row.render(120);
+            };
+
+            let release = () => {};
+            t.after(() => release());
+            const registered = change(() => {
+                release = registerToolPresenters({
+                    lune_probe: {
+                        version: 1,
+                        presentHeading: () => ({ summary: "PRESENTED" }),
+                    },
+                });
+            });
+            const released = change(() => release());
+
+            assert.match(stripVTControlCharacters(registered.join("\n")), /PRESENTED/);
+            assert.deepEqual(released, expected);
+        });
+    }
+}
+
+test("a narrative heading that was drawn adds a thought of a later message to its time", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    const { assistant } = addStep(runtime, clock, {
+        thought: "first plan",
+        command: "a",
+        elapsed: 1000,
+    });
+    settledRows(runtime, assistant);
+    assert.match(thoughtRows(runtime)[0]!, /Thought for 1\.0s/);
+    const later = turnMessage([
+        { type: "thinking", thinking: "second plan" },
+        toolCallBlock("call-later", "b"),
+    ]);
+    addAssistant(runtime, later);
+    const think = (type: "thinking_start" | "thinking_end") => {
+        runtime.emit("message_update", {
+            message: later,
+            assistantMessageEvent: { type, contentIndex: 0 },
+        });
+        drawFrame(runtime);
+    };
+
+    think("thinking_start");
+    clock.advance(2000);
+    think("thinking_end");
+    runtime.emit("message_end", { message: later });
+    drawFrame(runtime);
+    const actual = output(assistant);
+
+    assert.match(actual, /Thought for 3\.0s/);
+});
+
+/** A notice whose text can change; Pi builds its content anew when it is invalidated. */
+const addChangingNotice = (runtime: TurnFixture) => {
+    const text = { summary: "npm test" };
+    const message = noticeMessage();
+    const notice = new CustomMessageComponent(message, (_message, options) =>
+        published().renderActivity(
+            {
+                title: "notice",
+                told: TOLD,
+                entries: [{ name: "bash", status: "done", summary: text.summary }],
+            },
+            { expanded: options.expanded, key: message },
+            runtime.theme,
+        ),
+    );
+    runtime.chat.addChild(notice);
+    return { notice, text };
+};
+
+test("a notice at rest opens and closes by click and by Pi's toggle, and shows new content", (t) => {
+    const { runtime } = closedTurn(t);
+    const { notice, text } = addChangingNotice(runtime);
+    const closed = settledRows(runtime, notice);
+    const next = (apply: () => void) => {
+        apply();
+        drawFrame(runtime);
+        return notice.render(120);
+    };
+
+    const clicked = next(() => clickLabel(notice, SHOW_MORE));
+    const clickedShut = next(() => clickLabel(notice, SHOW_LESS));
+    const toggled = next(() => notice.setExpanded(true));
+    const toggledShut = next(() => notice.setExpanded(false));
+    const rebuilt = next(() => {
+        text.summary = "npm run build";
+        notice.invalidate();
+    });
+
+    assert.notDeepEqual(clicked, closed);
+    assert.deepEqual(clickedShut, closed);
+    assert.notDeepEqual(toggled, closed);
+    assert.deepEqual(toggledShut, closed);
+    assert.match(stripVTControlCharacters(rebuilt.join("\n")), /npm run build/);
+});
+
+test("a round at rest shows the new content of a notice it tells", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("bash", { command: "echo one" });
+    const { notice, text } = addChangingNotice(runtime);
+    runtime.add("bash", { command: "echo two" }, undefined, false);
+    const round = runtime.target(first);
+    addReply(runtime);
+    settledRows(runtime, round);
+
+    text.summary = "npm run build";
+    notice.invalidate();
+    drawFrame(runtime);
+    const actual = output(round);
+
+    assert.match(actual, /npm run build/);
+});
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: disposing gives calls and messages at rest Pi's own drawing back`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        const message = turnMessage([
+            { type: "thinking", thinking: "plan" },
+            { type: "text", text: "Looking." },
+            callBlock("read"),
+        ]);
+        const assistant = addAssistant(runtime, message);
+        const args = { path: "file.ts" };
+        const result = {
+            content: [{ type: "text" as const, text: "first line" }],
+            details: undefined,
+        };
+        const card = runtime.add("read", args, result, false);
+        addReply(runtime);
+        settledRows(runtime, assistant);
+        settledRows(runtime, card);
+
+        runtime.mounted.dispose();
+
+        const native = new ToolExecutionComponent(
+            "read",
+            (card as unknown as { toolCallId: string }).toolCallId,
+            args,
+            { showImages: false },
+            createReadToolDefinition(process.cwd()) as ToolRenderers,
+            runtime.tui as never,
+            process.cwd(),
+        );
+        native.markExecutionStarted();
+        native.setArgsComplete();
+        native.updateResult({ ...result, isError: false }, false);
+        const expectedCard = native.render(120);
+        const expectedMessage = new AssistantMessageComponent(
+            message,
+            true,
+            getMarkdownTheme(),
+        ).render(120);
+        const actualCard = card.render(120);
+        const actualMessage = assistant.render(120);
+        assert.deepEqual(actualCard, expectedCard);
+        assert.deepEqual(actualMessage, expectedMessage);
+    });
+}
+
+test("the last rows stand beside the line again when the agent goes on without a new row", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    addUser(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const added = [new Spacer(1), addStatus(runtime), addForeignCard(runtime)];
+    const last = () => {
+        drawFrame(runtime);
+        return added.map((row) => trimmedLines(row));
+    };
+    last();
+    const expected = last();
+    runtime.emit("agent_end", {});
+    last();
+    const stopped = last();
+
+    runtime.emit("agent_start", {});
+    const actual = last();
+
+    assert.notDeepEqual(stopped, expected);
+    assert.deepEqual(actual, expected);
+});
+
+test("an opened heading tells the final content a later settled message is given", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const step = (thought: string) =>
+        addStep(runtime, clock, { thought, command: "a", elapsed: 1000 });
+    const first = step("opening idea");
+    const later = step("drafted idea");
+    addReply(runtime);
+    drawFrame(runtime);
+    clickDisclosure(first.assistant);
+    settledRows(runtime, first.assistant);
+    assert.match(output(first.assistant), /drafted idea/);
+    const final: AssistantMessage = {
+        ...later.message,
+        content: later.message.content.map((block) =>
+            block.type === "thinking" ? { ...block, thinking: "revised idea" } : block,
+        ),
+    };
+
+    later.assistant.updateContent(final, false);
+    drawFrame(runtime);
+    const actual = output(first.assistant);
+
+    assert.match(actual, /revised idea/);
+    assert.doesNotMatch(actual, /drafted idea/);
+});
+
+test("a round at rest shows the thought that starts in a message already on screen", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    const { card } = addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    const round = runtime.target(card);
+    // Some providers never stream the text of a thought.
+    const later = turnMessage([{ type: "thinking", thinking: "" }]);
+    addAssistant(runtime, later);
+    settledRows(runtime, round);
+    assert.doesNotMatch(output(round), /Thinking\b/);
+
+    runtime.emit("message_update", {
+        message: later,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    drawFrame(runtime);
+    const actual = output(round);
+
+    assert.match(actual, /Thinking\b/);
+});
+
+test("a call of an earlier turn shows what a record of a later turn reports about it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    t.after(
+        registerToolPresenters({
+            lune_spawn: {
+                version: 1,
+                presentHeading: () => ({
+                    summary: "review",
+                    subjects: [{ id: "agent-1", label: "review" }],
+                }),
+            },
+        }),
+    );
+    addUser(runtime);
+    const opening = addCalling(runtime, ["lune_spawn"]);
+    const card = runtime.add("lune_spawn", {}, undefined, false);
+    const round = runtime.target(card);
+    addAssistant(runtime, replyTo(opening));
+    sendMessage(runtime, "go on");
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    settledRows(runtime, round);
+    assert.doesNotMatch(output(round), /crashed/);
+
+    const message = noticeMessage();
+    const record: LuneRecord = {
+        title: "Agent finished",
+        stage: "agent",
+        status: "failed",
+        summary: "review",
+        subjects: [{ id: "agent-1", label: "review", status: "failed", detail: "crashed" }],
+        blocks: [],
+    };
+    runtime.chat.addChild(
+        new CustomMessageComponent(
+            message,
+            (_message, options) =>
+                new ThemedCard("renderRecord", () => record, {
+                    expanded: options.expanded,
+                    key: message,
+                    theme: runtime.theme,
+                    plain: new Text("Agent finished", 0, 0),
+                }),
+        ),
+    );
+    drawFrame(runtime);
+    const actual = output(round);
+
+    assert.match(actual, /crashed/);
+});
+
+test("Pi's toggle opens and closes the box of a notice that a round at rest tells", (t) => {
+    const { runtime, notice } = noticeRound(t);
+    const toggle = (expanded: boolean) => {
+        (notice as unknown as { setExpanded(value: boolean): void }).setExpanded(expanded);
+        drawFrame(runtime);
+        return lines(runtime.chat);
+    };
+    drawFrame(runtime);
+    settledRows(runtime, notice);
+    const expected = lines(runtime.chat);
+    const box = /● notice\b/;
+
+    const opened = toggle(true);
+    const closed = toggle(false);
+
+    // Below the rows of the collapsed round, which are drawn above it.
+    const boxAt = onlyRow(opened, box);
+    assert.ok(boxAt > onlyRow(opened, /Finished 1 shell/), opened.join("\n"));
+    assert.deepEqual(closed, expected);
+});
+
+test("a narrative heading of changes counts a second file once its path has streamed", (t) => {
+    const runtime = fixture(t, "narrative");
+    const first = runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+    const second = runtime.add("edit", {}, { content: [], details: undefined }, false, true);
+    settledRows(runtime, first);
+    assert.ok(nonBlank(first)[0]!.includes("Update(src/a.ts)"), output(first));
+
+    second.updateArgs({ path: "src/b.ts" });
+    drawFrame(runtime);
+    drawFrame(runtime);
+    const actual = nonBlank(first)[0]!;
+
+    assert.ok(actual.includes(`Update(${changeFiles(2)})`), actual);
+});
+
+test("a notice left open gets its own box back when Pi's toggle folds its round", async (t) => {
+    const cases: { name: string; fold: (group: Component) => void }[] = [
+        {
+            name: "toggled on the round",
+            fold: (group) => (group as Expandable).setExpanded(false),
+        },
+        {
+            name: "toggled on every call of the round",
+            fold: (group) => {
+                for (const call of (group as Container).children)
+                    (call as Expandable).setExpanded(false);
+            },
+        },
+    ];
+    for (const { name, fold } of cases)
+        await t.test(name, (t) => {
+            const { runtime, notice, group } = noticeRound(t);
+            (group as Expandable).setExpanded(true);
+            (notice as unknown as Expandable).setExpanded(true);
+            settledRows(runtime, notice);
+            assert.deepEqual(lines(notice), []);
+            onlyRow(lines(group), /● notice\b/);
+
+            fold(group);
+            drawFrame(runtime);
+            const actual = lines(runtime.chat);
+
+            const boxAt = onlyRow(actual, /● notice\b/);
+            assert.ok(boxAt > onlyRow(actual, /Finished 1 shell/), actual.join("\n"));
+            assert.match(output(notice), /● notice\b/);
+        });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Turns followed row by row
+// ---------------------------------------------------------------------------------------------
+/** Counts how often a row of the chat is looked up at its place. */
+const countReads = (runtime: TurnFixture, index: number) => {
+    const { children } = runtime.chat;
+    let row = children[index]!;
+    let reads = 0;
+    Object.defineProperty(children, index, {
+        configurable: true,
+        enumerable: true,
+        get() {
+            reads++;
+            return row;
+        },
+        set(value: Component) {
+            row = value;
+        },
+    });
+    return () => reads;
+};
+/** One turn as Pi places it, below its own blank row. */
+const addTurn = (runtime: TurnFixture, clock: ReturnType<typeof turnClock>, calls: boolean) => {
+    sendMessage(runtime, "go on");
+    if (calls) addStep(runtime, clock, { thought: "plan", command: "a" });
+    addReply(runtime);
+};
+
+for (const mode of ["on", "narrative"] as const) {
+    for (const calls of [true, false]) {
+        const chat = calls ? "with calls" : "without calls";
+        test(`${mode}: adding turns ${chat} does not look at the first row again`, (t) => {
+            const clock = turnClock(t);
+            const readsWhileAdding = (turns: number) => {
+                const runtime = fixture(t, mode as "on");
+                // Pi puts no gap above the first entry.
+                addUser(runtime);
+                if (calls) addStep(runtime, clock, { thought: "plan", command: "a" });
+                addReply(runtime);
+                drawFrame(runtime);
+                const reads = countReads(runtime, 0);
+                for (let turn = 0; turn < turns; turn++) addTurn(runtime, clock, calls);
+                const total = reads();
+                runtime.mounted.dispose();
+                return total;
+            };
+
+            const expected = readsWhileAdding(40);
+            const actual = readsWhileAdding(160);
+
+            assert.equal(actual, expected);
+        });
+    }
+
+    test(`${mode}: the first drawing of many turns reads the last row no more for more turns`, (t) => {
+        const clock = turnClock(t);
+        const readsWhileDrawing = (turns: number) => {
+            const runtime = fixture(t, mode as "on");
+            for (let turn = 0; turn < turns; turn++) addTurn(runtime, clock, true);
+            const reads = countReads(runtime, runtime.chat.children.length - 1);
+            drawFrame(runtime);
+            const total = reads();
+            runtime.mounted.dispose();
+            return total;
+        };
+
+        const expected = readsWhileDrawing(40);
+        const actual = readsWhileDrawing(160);
+
+        assert.equal(actual, expected);
+    });
+}
+
+test("the rail under a message follows its height when Pi's toggle opens it", async (t) => {
+    const cases: { name: string; open: (runtime: TurnFixture) => Component }[] = [
+        {
+            name: "a long message of the user's",
+            open: (runtime) => {
+                const message = numberedMessage(30);
+                runtime.chat.addChild(message);
+                return message;
+            },
+        },
+        { name: "a /skill call", open: (runtime) => invokeSkill(runtime, "commit") },
+        {
+            name: "a long voice that opens work",
+            open: (runtime) =>
+                addVoice(runtime, {
+                    ...WATCH,
+                    place: "opens",
+                    text: numberedLines("line", 30),
+                }),
+        },
+    ];
+    for (const { name, open } of cases)
+        await t.test(name, (t) => {
+            sendClock(t);
+            const build = (unfolded: boolean) => {
+                const runtime = fixture(t, "narrative");
+                const message = open(runtime) as Component & Expandable;
+                addStep(runtime, turnClock(t), { thought: "plan", command: "a" });
+                addReply(runtime);
+                if (unfolded) message.setExpanded(true);
+                return { runtime, message };
+            };
+            /** The chat's raw rows, and the one right under the message. */
+            const shown = ({ runtime, message }: ReturnType<typeof build>) => {
+                drawFrame(runtime);
+                const rows = [...drawFrame(runtime)];
+                const below = runtime.chat.children.slice(
+                    runtime.chat.children.indexOf(message) + 1,
+                );
+                return { rows, under: below.flatMap((row) => row.render(120))[0] };
+            };
+            const fresh = build(true);
+            const expected = shown(fresh);
+            fresh.runtime.mounted.dispose();
+            const folded = build(false);
+            const before = shown(folded);
+
+            folded.message.setExpanded(true);
+            const actual = shown(folded);
+
+            assert.notEqual(actual.under, before.under);
+            assert.deepEqual(actual.rows, expected.rows);
+        });
+});
+
+/** A call that Pi has placed and that has no result yet. */
+const startCall = (runtime: TurnFixture, name: string, args: Record<string, unknown>) =>
+    runtime.add(name, args, { content: [], details: undefined }, false, true);
+const finishCall = (card: ToolExecutionComponent, voice?: LuneVoice) =>
+    card.updateResult({ ...watchResult(voice), isError: false }, false);
+/** A message that thinks "plan one" and calls lune_watch, and before it bash, which finished. */
+const addWatchingStep = (
+    runtime: TurnFixture,
+    clock: ReturnType<typeof turnClock>,
+    calls: readonly string[] = ["bash", "lune_watch"],
+) => {
+    const message = turnMessage([
+        { type: "thinking", thinking: "plan one" },
+        ...calls.map(callBlock),
+    ]);
+    addAssistant(runtime, message);
+    settleThinking(runtime, clock, message, 1000);
+    const bash = calls.includes("bash") ? startCall(runtime, "bash", { command: "a" }) : undefined;
+    const watching = startCall(runtime, "lune_watch", { label: "ci" });
+    if (bash) finishCall(bash);
+    return watching;
+};
+
+test("what a call says late shows as if it had said it before the later rows came", async (t) => {
+    type Clock = ReturnType<typeof turnClock>;
+    const step = (runtime: TurnFixture, clock: Clock, thought: string, command: string) =>
+        addStep(runtime, clock, { thought, command, elapsed: 1000 });
+    const cases: {
+        name: string;
+        voice: LuneVoice;
+        /** What the message with the watch calls; bash and the watch unless told otherwise. */
+        calls?: readonly string[];
+        later: (runtime: TurnFixture, clock: Clock) => void;
+        check: (rows: string[]) => void;
+    }[] = [
+        {
+            name: "a voice that closes, then a message of the user's",
+            voice: WAITING,
+            later: (runtime, clock) => {
+                sendMessage(runtime, "steer");
+                step(runtime, clock, "plan two", "b");
+            },
+            check: (rows) => {
+                const at = rowOf(rows, "╭─ YOU ❯ steer");
+                assert.equal(rows[at - 1], "", rows.join("\n"));
+                assert.match(rows[at - 2]!, /^ ╰─/, rows.join("\n"));
+                assert.ok(onlyRow(rows, /^ ◐ Thought .*plan two/) > at, rows.join("\n"));
+            },
+        },
+        {
+            name: "a voice that closes, then a status line and a step",
+            voice: WAITING,
+            later: (runtime, clock) => {
+                addStatus(runtime);
+                step(runtime, clock, "plan two", "b");
+            },
+            check: (rows) => {
+                onlyRow(rows, /^ ◐ Thought .*plan two/);
+            },
+        },
+        {
+            name: "a voice without a place, then an edit",
+            voice: { ...WATCH, status: "noted" },
+            later: (runtime) => {
+                runtime.add("edit", { path: "src/a.ts" }, editResult(1, 1), false);
+            },
+            check: (rows) => {
+                const card = rows.findIndex((row) => row.includes("Update(src/a.ts)"));
+                const voice = rows.findIndex((row) => row.includes("WATCH"));
+                assert.ok(voice >= 0 && card > voice, rows.join("\n"));
+                assert.match(rows[card - 1]!, /^ │$/, rows.join("\n"));
+            },
+        },
+        {
+            name: "a voice that opens, then a step",
+            voice: { ...WATCH, place: "opens", status: "armed" },
+            later: (runtime, clock) => void step(runtime, clock, "plan two", "b"),
+            check: (rows) => {
+                assert.match(rows[rowOf(rows, "WATCH")]!, /^ ├─ .*WATCH/, rows.join("\n"));
+            },
+        },
+        {
+            name: "a voice that opens, then a step that speaks",
+            voice: { ...WATCH, place: "opens", status: "armed" },
+            later: (runtime, clock) =>
+                void addStep(runtime, clock, {
+                    thought: "plan two",
+                    command: "b",
+                    elapsed: 1000,
+                    prose: "Watching now.",
+                }),
+            check: (rows) => {
+                assert.match(rows[rowOf(rows, "WATCH")]!, /^ ├─ .*WATCH/, rows.join("\n"));
+            },
+        },
+        {
+            name: "a voice that opens on a call alone in its round, then a step that speaks",
+            calls: ["lune_watch"],
+            voice: { ...WATCH, place: "opens", status: "armed" },
+            later: (runtime, clock) =>
+                void addStep(runtime, clock, {
+                    thought: "plan two",
+                    command: "b",
+                    elapsed: 1000,
+                    prose: "Watching now.",
+                }),
+            check: (rows) => {
+                assert.match(rows[rowOf(rows, "WATCH")]!, /^ ├─ .*WATCH/, rows.join("\n"));
+            },
+        },
+        {
+            name: "a voice that closes, but the run goes on before a message of the user's",
+            voice: WAITING,
+            later: (runtime, clock) => {
+                step(runtime, clock, "plan two", "b");
+                sendMessage(runtime, "steer");
+                step(runtime, clock, "plan three", "c");
+            },
+            check: (rows) => {
+                onlyRow(rows, /Thought\b/);
+                onlyRow(rows, /^ ├─ YOU ❯ steer/);
+                // Nothing is closed while the turn runs on.
+                assert.deepEqual(footRows(rows), [], rows.join("\n"));
+            },
+        },
+    ];
+    for (const { name, voice, calls, later, check } of cases)
+        await t.test(name, (t) => {
+            const clock = turnClock(t);
+            const build = (late: boolean) => {
+                const runtime = fixture(t, "narrative");
+                watchTool(t);
+                startTurn(runtime);
+                sendMessage(runtime, "go");
+                const watching = addWatchingStep(runtime, clock, calls);
+                if (!late) finishCall(watching, voice);
+                later(runtime, clock);
+                if (late) {
+                    drawFrame(runtime);
+                    drawFrame(runtime);
+                    finishCall(watching, voice);
+                }
+                return runtime;
+            };
+            /** As the turn stands, once the reply came, and with the whole chat grouped anew. */
+            const shown = (runtime: TurnFixture) => {
+                const read = () => {
+                    drawFrame(runtime);
+                    drawFrame(runtime);
+                    // The turn runs on, and the star of its live row turns with the clock.
+                    const rows = normalizedRows(runtime).map((row) =>
+                        row.replace(/[·✢✳✶✻✽] Thinking/, "* Thinking"),
+                    );
+                    return { rows, kinds: kinds(runtime) };
+                };
+                const open = read();
+                const rows = trimmedRows(runtime);
+                addReply(runtime);
+                const replied = read();
+                runtime.emit("session_tree", {});
+                return { open, replied, regrouped: read(), rows };
+            };
+            const early = build(false);
+            const expected = shown(early);
+            early.mounted.dispose();
+
+            const actual = shown(build(true));
+
+            assert.deepEqual(actual.open, expected.open);
+            assert.deepEqual(actual.replied, expected.replied);
+            assert.deepEqual(actual.regrouped, expected.replied);
+            check(actual.rows);
+        });
+});
+
+test("a notice that comes while the closing call runs stays in its round, above the foot", async (t) => {
+    const cases = [
+        { name: "then a step that thinks", thinks: true },
+        { name: "then a step without a thought", thinks: false },
+    ];
+    for (const { name, thinks } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            watchTool(t);
+            startTurn(runtime);
+            sendMessage(runtime, "go");
+            const watching = addWatchingStep(runtime, clock);
+            addNotice(runtime);
+            drawFrame(runtime);
+            finishCall(watching, WAITING);
+            drawFrame(runtime);
+            if (thinks)
+                addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+            else {
+                addCalling(runtime, ["bash"]);
+                runtime.add("bash", { command: "b" }, undefined, false);
+            }
+            drawFrame(runtime);
+
+            const rows = trimmedRows(runtime);
+            const rounds = runtime.chat.children.filter(
+                (child) => child.constructor.name === "ToolGroup",
+            );
+            assert.equal(rounds.length, 2, rows.join("\n"));
+            assert.match(output(rounds[0]!), /Finished 1 shell/);
+            const foot = onlyRow(rows, /^ ╰─/);
+            assert.ok(onlyRow(rows, /Finished 1 shell/) < foot, rows.join("\n"));
+            assert.ok(onlyRow(rows, /Ran 1 command +b/) > foot, rows.join("\n"));
+            if (thinks) assert.ok(onlyRow(rows, /^ ◐ Thought .*plan two/) > foot, rows.join("\n"));
+        });
+});
+
+test("a message that says or thinks something between two of its calls splits their round", async (t) => {
+    const cases = [
+        { name: "a text", block: { type: "text", text: "Found it" }, told: /Found it/ },
+        {
+            name: "a thought",
+            block: { type: "thinking", thinking: "plan two" },
+            told: /Thought\b.*plan two/,
+        },
+    ] as const;
+    for (const { name, block, told } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            startTurn(runtime);
+            sendMessage(runtime, "go");
+            addCalling(runtime, ["bash"]);
+            runtime.add("bash", { command: "a" }, undefined, false);
+            const message = turnMessage([]);
+            const assistant = addAssistant(runtime, message);
+            const stream = (...content: TurnBlock[]) => {
+                const update = { ...message, content };
+                assistant.updateContent(update, true);
+                drawFrame(runtime);
+                return update;
+            };
+            const announce = (
+                type: "thinking_start" | "thinking_end" | "text_start" | "toolcall_start",
+                update: AssistantMessage,
+                contentIndex: number,
+            ) =>
+                runtime.emit("message_update", {
+                    message: update,
+                    assistantMessageEvent: { type, contentIndex },
+                });
+
+            const first = callBlock("bash");
+            stream(first);
+            runtime.add("bash", { command: "b" }, undefined, false);
+            drawFrame(runtime);
+            const started = stream(first, block);
+            announce(block.type === "text" ? "text_start" : "thinking_start", started, 1);
+            clock.advance(1000);
+            if (block.type === "thinking") announce("thinking_end", started, 1);
+            const last = stream(first, block, callBlock("bash"));
+            announce("toolcall_start", last, 2);
+            runtime.emit("message_end", { message: last });
+            runtime.add("bash", { command: "c" }, undefined, false);
+            drawFrame(runtime);
+
+            const rows = trimmedRows(runtime);
+            const before = onlyRow(rows, /Ran 2 commands +a, b/);
+            const middle = onlyRow(rows, told);
+            const after = onlyRow(rows, /Ran 1 command +c/);
+            assert.ok(before < middle && middle < after, rows.join("\n"));
+        });
+});
+
+test("a message Pi drops while it streams leaves the chat as if it never was", async (t) => {
+    type Clock = ReturnType<typeof turnClock>;
+    const cases: { name: string; goOn: (runtime: TurnFixture, clock: Clock) => void }[] = [
+        { name: "with nothing after it", goOn: () => {} },
+        {
+            name: "with a step and a reply right away",
+            goOn: (runtime, clock) => {
+                addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+                addReply(runtime);
+            },
+        },
+        {
+            name: "with a new message once the agent ended",
+            goOn: (runtime, clock) => {
+                runtime.emit("agent_end", {});
+                sendMessage(runtime, "again");
+                addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+            },
+        },
+    ];
+    for (const { name, goOn } of cases)
+        await t.test(name, (t) => {
+            const clock = turnClock(t);
+            const build = (dropped: boolean) => {
+                const runtime = fixture(t, "narrative");
+                sendMessage(runtime, "go");
+                addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+                // Runs beside the line only while something of the turn stands below it.
+                addStatus(runtime);
+                if (dropped) {
+                    const message = addAssistant(
+                        runtime,
+                        turnMessage([{ type: "text", text: "Half way" }], "stop"),
+                    );
+                    drawFrame(runtime);
+                    drawFrame(runtime);
+                    runtime.chat.removeChild(message);
+                }
+                goOn(runtime, clock);
+                drawFrame(runtime);
+                drawFrame(runtime);
+                const shown = { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+                runtime.mounted.dispose();
+                return shown;
+            };
+
+            const expected = build(false);
+            const actual = build(true);
+
+            assert.deepEqual(actual, expected);
+        });
+});
+
+test("a notice that speaks only later opens work as if it had spoken from the start", (t) => {
+    const clock = turnClock(t);
+    const build = (speaks: boolean) => {
+        const runtime = fixture(t, "narrative");
+        let speaking = speaks;
+        sendMessage(runtime, "go");
+        const message = noticeMessage("watch");
+        const notice = new CustomMessageComponent(message, (_message, options) =>
+            speaking
+                ? published().renderVoice?.(
+                      { ...WATCH, place: "opens" },
+                      { expanded: options.expanded, key: message },
+                      runtime.theme,
+                  )
+                : { render: () => [], invalidate() {} },
+        );
+        runtime.chat.addChild(notice);
+        addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+        addReply(runtime);
+        const shown = () => {
+            drawFrame(runtime);
+            drawFrame(runtime);
+            return { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+        };
+        const speak = () => {
+            speaking = true;
+            notice.invalidate();
+        };
+        return { runtime, shown, speak };
+    };
+    const spoken = build(true);
+    const expected = spoken.shown();
+    spoken.runtime.mounted.dispose();
+    const late = build(false);
+    const before = late.shown();
+
+    late.speak();
+    const actual = late.shown();
+
+    assert.notDeepEqual(actual.rows, before.rows);
+    assert.deepEqual(actual, expected);
+});
+
+for (const thought of [false, true]) {
+    const above = thought ? "below a thought" : "with no thought above it";
+    test(`a round after a compaction ${above} leaves a rail row only where its thought is untold`, (t) => {
+        const runtime = fixture(t, "narrative");
+        const clock = turnClock(t);
+        sendMessage(runtime, "go");
+        if (thought) addStep(runtime, clock, { thought: "plan one", command: "a" });
+        else {
+            addCalling(runtime, ["bash"]);
+            runtime.add("bash", { command: "a" }, undefined, false);
+        }
+        addCompaction(runtime);
+        addStep(runtime, clock, { thought: "plan two", command: "b", elapsed: 1000 });
+        addReply(runtime);
+        drawFrame(runtime);
+
+        const rows = trimmedRows(runtime);
+        const compaction = onlyRow(rows, COMPACTED_ROW);
+        const round = onlyRow(rows, /Ran 1 command +b/);
+        const between = rows.slice(compaction + 1, round).filter((row) => row !== "");
+        // The rail row under the compaction comes first.
+        assert.match(between[0]!, /^ │$/, rows.join("\n"));
+        if (thought) {
+            assert.doesNotMatch(rows.join("\n"), /plan two/);
+            assert.equal(between.length, 1, rows.join("\n"));
+        } else {
+            assert.match(between[1]!, /Thought\b.*plan two/, rows.join("\n"));
+            assert.equal(between.length, 2, rows.join("\n"));
+        }
+    });
+}
+
+for (const mode of ["on", "narrative"] as const) {
+    test(`${mode}: a finished call whose presenter says it runs keeps moving until it is done`, (t) => {
+        const runtime = fixture(t, mode as "on");
+        const clock = turnClock(t);
+        let status: "running" | "done" = "running";
+        t.after(
+            registerToolPresenters({
+                lune_probe: { version: 1, presentHeading: () => ({ status }) },
+            }),
+        );
+        const card = runtime.add("lune_probe", {}, undefined, false);
+        const row = runtime.target(card);
+        const first = settledRows(runtime, row);
+        const nextFrame = () => {
+            clock.advance(300);
+            drawFrame(runtime);
+            return row.render(120);
+        };
+
+        const moved = nextFrame();
+        status = "done";
+        card.updateResult({ content: [], details: undefined, isError: false }, false);
+        const finished = settledRows(runtime, row);
+        const actual = nextFrame();
+
+        assert.notDeepEqual(moved, first);
+        assert.equal(actual, finished);
+    });
+}
+
+test("a chat that was there before the theme is grouped like one that grew under it", async (t) => {
+    const clock = turnClock(t);
+    watchTool(t);
+    const build = (runtime: TurnFixture) => {
+        const step = (thought: string, command: string) =>
+            addStep(runtime, clock, { thought, command });
+        sendMessage(runtime, "go");
+        step("plan one", "a");
+        step("plan two", "b");
+        watch(runtime, "ci", WAITING);
+        addStatus(runtime);
+        step("plan three", "c");
+        step("plan four", "d");
+        addReply(runtime);
+    };
+    const shown = (runtime: TurnFixture) => {
+        drawFrame(runtime);
+        drawFrame(runtime);
+        // A message on screen before the theme shows no time.
+        const rows = normalizedRows(runtime).map((row) =>
+            row.replace(/ +\d\d:\d\d $/, "").trimEnd(),
+        );
+        return { rows, kinds: kinds(runtime) };
+    };
+    const grown = fixture(t, "narrative");
+    build(grown);
+    const expected = shown(grown);
+    grown.mounted.dispose();
+
+    const runtime = fixture(t, "narrative");
+    runtime.mounted.dispose();
+    build(runtime);
+    await remount(t, runtime);
+    const actual = shown(runtime);
+
+    assert.deepEqual(actual, expected);
+});
+
+test("work after a call's voice closed it is grouped as its own turn", async (t) => {
+    const cases = [
+        { name: "the watch speaks before the next message", late: false, drawn: false },
+        { name: "the watch speaks right after the next message", late: true, drawn: false },
+        { name: "the watch speaks once a frame showed the next message", late: true, drawn: true },
+    ];
+    for (const { name, late, drawn } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const clock = turnClock(t);
+            watchTool(t);
+            sendMessage(runtime, "go");
+            const watching = addWatchingStep(runtime, clock);
+            if (!late) finishCall(watching, WAITING);
+            sendMessage(runtime, "steer");
+            if (drawn) drawFrame(runtime);
+            if (late) finishCall(watching, WAITING);
+            addCalling(runtime, ["bash"]);
+            runtime.add("bash", { command: "b" }, undefined, false);
+            addStep(runtime, clock, { thought: "plan two", command: "c", elapsed: 1000 });
+            addReply(runtime);
+            const shown = () => {
+                drawFrame(runtime);
+                drawFrame(runtime);
+                return { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+            };
+
+            const expected = shown();
+            const rows = trimmedRows(runtime);
+            runtime.emit("session_tree", {});
+            const actual = shown();
+
+            const first = onlyRow(rows, /Ran 1 command +b$/);
+            const heading = onlyRow(rows, /Thought\b.*plan two/);
+            const second = onlyRow(rows, /Ran 1 command +c$/);
+            assert.ok(first < heading && heading < second, rows.join("\n"));
+            assert.deepEqual(actual, expected);
+        });
+});
+
+/** Counts how often a row is asked to draw itself, below the wrapper that lets it rest. */
+const countDraws = (row: Component) => {
+    const prototype = Object.getPrototypeOf(row) as Component;
+    const own = Object.getOwnPropertyDescriptor(prototype, "render");
+    const draw = prototype.render;
+    let draws = 0;
+    prototype.render = function (this: Component, width: number) {
+        if (this === row) draws++;
+        return draw.call(this, width);
+    };
+    return {
+        draws: () => draws,
+        restore() {
+            if (own) Object.defineProperty(prototype, "render", own);
+            else delete (prototype as Partial<Component>).render;
+        },
+    };
+};
+
+test("a row at rest is not asked to draw itself until it is woken", async (t) => {
+    type Row = { row: Component; wake: () => void };
+    const result = { content: [], details: undefined, isError: true };
+    const settledCall = (runtime: TurnFixture): Row => {
+        const card = runtime.add("read", { path: "a.ts" }, undefined, false);
+        return { row: card, wake: () => card.updateResult(result, false) };
+    };
+    const settledMessage = (runtime: TurnFixture): Row => {
+        const message = turnMessage([{ type: "text", text: "First." }], "stop");
+        const assistant = addAssistant(runtime, message);
+        const content: TurnBlock[] = [{ type: "text", text: "Second." }];
+        return {
+            row: assistant,
+            wake: () => assistant.updateContent({ ...message, content }, false),
+        };
+    };
+    const cases: { name: string; mode: "on" | "narrative"; build: typeof settledCall }[] = [
+        { name: "a finished call's card", mode: "on", build: settledCall },
+        {
+            name: "a finished round",
+            mode: "narrative",
+            build: (runtime) => {
+                const card = runtime.add("read", { path: "a.ts" }, undefined, false);
+                return {
+                    row: runtime.target(card),
+                    wake: () => card.updateResult(result, false),
+                };
+            },
+        },
+        {
+            name: "a change card",
+            mode: "narrative",
+            build: (runtime) => {
+                const card = runtime.add("edit", { path: "a.ts" }, editResult(1, 1), false);
+                return { row: card, wake: () => card.updateResult(result, false) };
+            },
+        },
+        { name: "a settled message", mode: "on", build: settledMessage },
+        { name: "a settled narrative message", mode: "narrative", build: settledMessage },
+    ];
+    for (const { name, mode, build } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, mode as "on");
+            const { row, wake } = build(runtime);
+            settledRows(runtime, row);
+            const counter = countDraws(row);
+            try {
+                for (let frame = 0; frame < 3; frame++) drawFrame(runtime);
+                const atRest = counter.draws();
+                wake();
+                drawFrame(runtime);
+
+                assert.equal(atRest, 0);
+                assert.ok(counter.draws() > 0, "a woken row draws itself");
+            } finally {
+                // Before the host is disposed, which restores what it patched.
+                counter.restore();
+            }
+        });
+});
+
+test("a run that goes on after a closing call is grouped the same with frames between", (t) => {
+    const clock = turnClock(t);
+    watchTool(t);
+    const build = (framed: boolean) => {
+        const runtime = fixture(t, "narrative");
+        const step = (thought: string, command: string) =>
+            addStep(runtime, clock, { thought, command, elapsed: 1000 });
+        for (const part of [
+            () => sendMessage(runtime, "go"),
+            () => finishCall(addWatchingStep(runtime, clock), WAITING),
+            () => step("plan two", "b"),
+            () => step("plan three", "c"),
+        ]) {
+            part();
+            if (framed) drawFrame(runtime);
+        }
+        const shown = () => {
+            drawFrame(runtime);
+            drawFrame(runtime);
+            return { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+        };
+        const live = shown();
+        const rows = trimmedRows(runtime);
+        runtime.emit("session_tree", {});
+        const regrouped = shown();
+        runtime.mounted.dispose();
+        return { live, regrouped, rows };
+    };
+
+    const expected = build(false);
+    const actual = build(true);
+
+    assert.deepEqual(actual.live, expected.live);
+    assert.deepEqual(expected.regrouped, expected.live);
+    assert.deepEqual(actual.regrouped, expected.live);
+    onlyRow(actual.rows, /Thought\b/);
+    const voice = onlyRow(actual.rows, /WATCH/);
+    assert.ok(onlyRow(actual.rows, /Ran 2 commands +b, c$/) > voice, actual.rows.join("\n"));
+});
+
+test("a row that tells something new as it is drawn asks for another frame", async (t) => {
+    const cases: { name: string; prepare: (t: TestContext, runtime: TurnFixture) => () => void }[] =
+        [
+            {
+                name: "a call's closing voice that comes after later rows",
+                prepare: (t, runtime) => {
+                    const clock = turnClock(t);
+                    watchTool(t);
+                    sendMessage(runtime, "go");
+                    const watching = addWatchingStep(runtime, clock);
+                    sendMessage(runtime, "steer");
+                    return () => finishCall(watching, WAITING);
+                },
+            },
+            {
+                name: "the streamed path of a second file, counted by the heading above",
+                prepare: (_t, runtime) => {
+                    runtime.add("edit", { path: "src/a.ts" }, editResult(2, 1), false);
+                    const second = runtime.add(
+                        "edit",
+                        {},
+                        { content: [], details: undefined },
+                        false,
+                        true,
+                    );
+                    return () => second.updateArgs({ path: "src/b.ts" });
+                },
+            },
+        ];
+    for (const { name, prepare } of cases)
+        await t.test(name, (t) => {
+            const runtime = fixture(t, "narrative");
+            const change = prepare(t, runtime);
+            drawFrame(runtime);
+            drawFrame(runtime);
+            change();
+            const before = runtime.requests();
+
+            drawFrame(runtime);
+
+            assert.ok(runtime.requests() > before);
+        });
+});
+
+test("a thought without text shows in its message when the last round is of an earlier turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    sendMessage(runtime, "go");
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addReply(runtime);
+    runtime.emit("agent_end", {});
+    startTurn(runtime);
+    sendMessage(runtime, "again");
+    const message = turnMessage([{ type: "thinking", thinking: "" }]);
+    addAssistant(runtime, message);
+    drawFrame(runtime);
+
+    runtime.emit("message_update", {
+        message,
+        assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    });
+    drawFrame(runtime);
+
+    const rows = trimmedRows(runtime);
+    const below = rows.slice(rowOf(rows, "YOU ❯ again") + 1);
+    onlyRow(below, /^ ◐ Thinking\b/);
+});
+
+test("a message that gets its content right after it was placed is grouped by it", (t) => {
+    const clock = turnClock(t);
+    const build = (empty: boolean) => {
+        const runtime = fixture(t, "narrative");
+        sendMessage(runtime, "go");
+        const message = turnMessage([
+            { type: "thinking", thinking: "plan one" },
+            callBlock("bash"),
+        ]);
+        const assistant = addAssistant(runtime, empty ? { ...message, content: [] } : message);
+        if (empty) assistant.updateContent(message, false);
+        runtime.add("bash", { command: "a" }, undefined, false);
+        addStep(runtime, clock, { thought: "plan two", command: "b" });
+        drawFrame(runtime);
+        drawFrame(runtime);
+        const shown = { rows: normalizedRows(runtime), kinds: kinds(runtime) };
+        runtime.mounted.dispose();
+        return shown;
+    };
+
+    const expected = build(false);
+    const actual = build(true);
+
+    assert.deepEqual(actual, expected);
+    onlyRow(actual.rows, /Ran 2 commands +a, b/);
+});
+
+test("disposing leaves Pi's blank row above a message that had joined a turn", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    startTurn(runtime);
+    sendMessage(runtime, "go");
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    sendMessage(runtime, "steer");
+    const message = runtime.chat.children.at(-1)!;
+    drawFrame(runtime);
+    const gap = () => lines(runtime.chat.children[runtime.chat.children.indexOf(message) - 1]!);
+    assert.match(gap().join("\n"), /│/);
+
+    runtime.mounted.dispose();
+    const actual = gap();
+
+    assert.deepEqual(actual, [""]);
 });

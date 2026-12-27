@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -76,18 +78,70 @@ process.stdout.write("Optional runtime peer boundary passed\\n");
     assert.equal(stdout, "Optional runtime peer boundary passed\n");
 });
 
-test("every package export resolves to a built module and the testing entry is declared", async () => {
-    const manifest = JSON.parse(await readFile(path.join(repository, "package.json"), "utf8")) as {
-        exports: Record<string, { types: string; default: string }>;
-    };
+interface Manifest {
+    name: string;
+    exports: Record<string, Record<"types" | "module-sync" | "default", string>>;
+    pi: { extensions: string[] };
+}
+
+async function readManifest(): Promise<Manifest> {
+    return JSON.parse(await readFile(path.join(repository, "package.json"), "utf8")) as Manifest;
+}
+
+test("every package export names a declaration, a compiled module and a source, and the testing entry is declared", async () => {
+    const manifest = await readManifest();
     assert.ok("./testing" in manifest.exports);
     for (const [name, target] of Object.entries(manifest.exports)) {
-        for (const file of [target.types, target.default])
+        assert.deepEqual(Object.keys(target), ["types", "module-sync", "default"], name);
+        assert.match(target.types, /^\.\/dist\/.+\.d\.ts$/, name);
+        assert.match(target["module-sync"], /^\.\/dist\/.+\.js$/, name);
+        assert.match(target.default, /^\.\/src\/.+(?<!\.d)\.ts$/, name);
+        for (const file of Object.values(target))
             assert.ok(
                 (await readFile(path.join(repository, file), "utf8")).length > 0,
                 `${name} must resolve to ${file}`,
             );
     }
+});
+
+test("Node resolves every package entry to the compiled module and Pi's loader to the source", async () => {
+    // Pi's loader hands compiled modules to Node, which then loads a second copy of Pi and TypeBox
+    // beside the running one.
+    const manifest = await readManifest();
+    const fromPi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+    const { createJiti } = fromPi("jiti") as {
+        createJiti(
+            from: string,
+            options: { moduleCache: boolean },
+        ): { esmResolve(name: string): string };
+    };
+    const piLoader = createJiti(import.meta.url, { moduleCache: false });
+    const file = (target: string) => pathToFileURL(path.join(repository, target)).href;
+
+    for (const [entry, target] of Object.entries(manifest.exports)) {
+        const name = manifest.name + entry.slice(1);
+        const actual = { node: import.meta.resolve(name), pi: piLoader.esmResolve(name) };
+        const expected = { node: file(target["module-sync"]), pi: file(target.default) };
+        assert.deepEqual(actual, expected, name);
+    }
+});
+
+test("the packed package holds every file that its exports and Pi entry name", async () => {
+    const manifest = await readManifest();
+    const { stdout } = await execute("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+        cwd: repository,
+    });
+    const [report] = JSON.parse(stdout) as [{ files: { path: string }[] }];
+    const packed = new Set(report.files.map((entry) => entry.path));
+    const named = [
+        ...Object.values(manifest.exports).flatMap((target) => Object.values(target)),
+        ...manifest.pi.extensions,
+    ];
+
+    assert.deepEqual(
+        named.filter((target) => !packed.has(path.posix.normalize(target))),
+        [],
+    );
 });
 
 test("README documentation targets exist in the Git-tracked repository rather than ignored local files", async () => {

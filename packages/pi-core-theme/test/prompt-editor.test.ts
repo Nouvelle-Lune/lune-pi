@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
-import { initTheme, CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+    initTheme,
+    CustomEditor,
+    type ExtensionContext,
+    type Theme,
+} from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import {
@@ -56,6 +61,12 @@ function build<T extends CustomEditor>(
     return editor;
 }
 
+/** Borders in real escape codes: the newline hint is only placed on a rule that ends in dashes. */
+const ansiEditorTheme = (piTheme: Theme) => ({
+    borderColor: (text: string) => piTheme.fg("border", text),
+    selectList: theme.selectList,
+});
+
 const TEXT = "hello\nworld";
 // Strip ANSI escapes, including the cursor marker Pi emits.
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
@@ -82,10 +93,7 @@ test("below 24 columns render falls back to plain borders with the themed arrow 
 test("widths >= 24 render the rounded composer frame with accent arrow and top working/scroll indicators", () => {
     initTheme("dark");
     const piTheme = getThemeByName("dark")!;
-    const ansiTheme = {
-        borderColor: (text: string) => piTheme.fg("border", text),
-        selectList: theme.selectList,
-    };
+    const ansiTheme = ansiEditorTheme(piTheme);
     const editor = new PromptEditor(() => true, tui as never, ansiTheme as never, keybindings, {
         getTheme: () => piTheme,
     });
@@ -119,10 +127,7 @@ test("widths >= 24 render the rounded composer frame with accent arrow and top w
 test("top border preserves Pi working spinner and hidden-line scroll indicator inside rounded corners", () => {
     initTheme("dark");
     const piTheme = getThemeByName("dark")!;
-    const ansiTheme = {
-        borderColor: (text: string) => piTheme.fg("border", text),
-        selectList: theme.selectList,
-    };
+    const ansiTheme = ansiEditorTheme(piTheme);
     class TopProbeEditor extends PromptEditor {
         probeTop(width: number, hidden: number) {
             return this.renderTopBorder(width, hidden);
@@ -153,6 +158,35 @@ test("top border preserves Pi working spinner and hidden-line scroll indicator i
     const scrolled = stripTerminalSequences(editor.probeTop(40, 3));
     assert.match(scrolled, /^ ╭─+ ↑ 3 more ─+╮ $/);
     assert.doesNotMatch(scrolled, /Shift\+Enter newline/);
+});
+
+test("one frame lays out Pi's working status once, with and without the newline hint", () => {
+    initTheme("dark");
+    const piTheme = getThemeByName("dark")!;
+    const ansiTheme = ansiEditorTheme(piTheme);
+    const editor = new PromptEditor(() => true, tui as never, ansiTheme as never, keybindings, {
+        embedWorkingStatus: true,
+        getTheme: () => piTheme,
+    });
+    let layouts = 0;
+    editor.setWorkingStatusIndicator({
+        renderInBorder: () => {
+            layouts++;
+            return "⠋ Working";
+        },
+        renderSpinnerInBorder: () => "⠋",
+    } as never);
+
+    for (const [width, hinted] of [
+        [60, true],
+        [40, false],
+    ] as const) {
+        layouts = 0;
+        const top = stripTerminalSequences(editor.render(width)[0]!);
+        assert.match(top, /⠋ Working/, `width ${width}`);
+        assert.equal(top.includes("Shift+Enter newline"), hinted, `width ${width}`);
+        assert.equal(layouts, 1, `width ${width}: status layouts in one frame`);
+    }
 });
 
 for (const paddingX of [undefined, 0, 1, 2, 4]) {
@@ -656,10 +690,7 @@ function labelFixture(
 function themedEditor(rows = 40) {
     initTheme("dark");
     const piTheme = getThemeByName("dark")!;
-    const ansiTheme = {
-        borderColor: (text: string) => piTheme.fg("border", text),
-        selectList: theme.selectList,
-    };
+    const ansiTheme = ansiEditorTheme(piTheme);
     const terminal = { terminal: { rows }, requestRender() {} };
     const editor = new PromptEditor(
         () => true,

@@ -66,6 +66,8 @@ const ARROW = "❯";
 /** Quiet multiline hint embedded on the right of the top rule when Pi's status leaves room. */
 const TOP_HINT = "Shift+Enter newline";
 const TOP_HINT_WIDTH = TOP_HINT.length + 4;
+/** The dashes the hint takes the place of, and one that stays in front of it. */
+const TOP_HINT_ROOM = "─".repeat(TOP_HINT_WIDTH + 1);
 /** What a label on the bottom edge adds around its text: a space at each side and two dashes. */
 const LABEL_EDGE = 4;
 /** Dashes the bottom edge keeps in front of its labels, so they read as part of the edge. */
@@ -214,8 +216,11 @@ export class PromptEditor extends CustomEditor {
         const theme = this.getTheme?.();
         if (!theme) return base;
         // Require an unbroken dash tail so the hint never crowds Pi's working spinner.
-        if (!stripVTControlCharacters(base).endsWith("─".repeat(TOP_HINT_WIDTH + 1))) return base;
-        const prefix = super.renderTopBorder(innerWidth - TOP_HINT_WIDTH, 0);
+        const end = base.lastIndexOf("─") + 1;
+        const closing = base.slice(end);
+        if (!base.endsWith(TOP_HINT_ROOM, end) || stripVTControlCharacters(closing)) return base;
+        // Cut here, as a second rule from Pi would lay out its working status again on every frame.
+        const prefix = base.slice(0, end - TOP_HINT_WIDTH) + closing;
         return prefix + " " + theme.fg("dim", TOP_HINT) + " " + this.borderColor("──");
     }
 

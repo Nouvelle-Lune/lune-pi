@@ -240,3 +240,84 @@ test("header hint rows carry no background escape next to the keys", () => {
         );
     }
 });
+
+test("the header hands Pi the same rows until width, expansion, theme colors or invalidate change them", () => {
+    // Pi keeps one Theme object for the header and exchanges what it holds.
+    let current = theme();
+    const standIn = new Proxy({} as Theme, {
+        get(_target, property) {
+            const value = Reflect.get(current, property);
+            return typeof value === "function" ? value.bind(current) : value;
+        },
+    });
+    const header = createLuneHeader(standIn, headerOptions);
+    let expanded = false;
+    let previous: readonly string[] = [];
+    const redraws = (change: string, width: number) => {
+        const actual = header.render(width);
+        const fresh = createLuneHeader(standIn, headerOptions);
+        fresh.setExpanded(expanded);
+        const expected = fresh.render(width);
+        assert.notStrictEqual(actual, previous, `${change}: draws anew`);
+        assert.deepEqual(actual, expected, `${change}: content`);
+        assert.strictEqual(header.render(width), actual, `${change}: keeps the new rows`);
+        previous = actual;
+        return actual;
+    };
+    const first = redraws("first frame", 120);
+    header.setExpanded(false);
+    assert.strictEqual(header.render(120), first, "collapsing a collapsed header changes nothing");
+
+    redraws("narrower", 60);
+    redraws("wider again", 120);
+
+    header.setExpanded((expanded = true));
+    const open = redraws("expanded", 120);
+    assert.match(open.map(stripTerminalSequences).join("\n"), /SHORTCUTS/);
+    header.setExpanded((expanded = false));
+    const closed = redraws("collapsed", 120);
+    assert.deepEqual(closed, first);
+
+    current = createPalette("pi-core-eclipse", theme());
+    const recolored = redraws("other theme colors", 120);
+    assert.notDeepEqual(recolored, closed);
+
+    // Same colors object, other color functions: only invalidate() tells the header.
+    const palette = current;
+    current = {
+        colors: palette.colors,
+        name: palette.name,
+        appearance: palette.appearance,
+        fg: (_color: string, text: string) => text,
+        bg: (_color: string, text: string) => text,
+        bold: (text: string) => text,
+        style: (text: string) => text,
+        getColorMode: () => palette.getColorMode(),
+    } as unknown as Theme;
+    header.invalidate();
+    const invalidated = redraws("invalidate()", 120);
+    assert.notDeepEqual(invalidated, recolored);
+});
+
+test("the header shows a rebound shortcut without being invalidated", (t) => {
+    // Pi announces no change of its keybindings.
+    const previous = getKeybindings();
+    t.after(() => setKeybindings(previous));
+    const keys = new KeybindingsManager({
+        "app.interrupt": { defaultKeys: "escape" },
+        "app.editor.external": { defaultKeys: [] },
+    });
+    setKeybindings(keys);
+    const header = createLuneHeader(theme(), headerOptions);
+    const text = () => header.render(120).map(stripTerminalSequences).join("\n");
+    assert.match(text(), /escape interrupt/);
+
+    keys.setUserBindings({ "app.interrupt": "ctrl+j" });
+    assert.match(text(), /ctrl\+j interrupt/);
+
+    // A shortcut that only the expanded list shows, going from unbound to bound.
+    header.setExpanded(true);
+    assert.doesNotMatch(text(), /external editor/);
+    keys.setUserBindings({ "app.interrupt": "ctrl+j", "app.editor.external": "ctrl+g" });
+    assert.match(text(), /ctrl\+g external editor/);
+});

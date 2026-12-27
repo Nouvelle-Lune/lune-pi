@@ -13,26 +13,13 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
 import { DockFooter, type DockFooterInput } from "../../src/dock-footer.ts";
-import { createLayout, createStatus, identityTheme, textSnapshot } from "../harness.ts";
+import { createLayout, createStatus, identityTheme, textSnapshot, withGlobal } from "../harness.ts";
 
 const COMPOSER_FRAME_SYMBOL = Symbol.for("@lune_99/pi-core-theme/composer-frame/v1");
 const LUNE_THEME_RENDERER = Symbol.for("@lune_99/pi-core-theme/renderer/v1");
 
 const SURFACE_RAISED = "\x1b[48;5;236m";
 const RESET_BG = "\x1b[49m";
-
-/** Publish one global handle for the duration of `run`, then restore the previous one. */
-function withGlobal<T>(symbol: symbol, value: unknown, run: () => T): T {
-    const hosts = globalThis as Record<symbol, unknown>;
-    const previous = hosts[symbol];
-    hosts[symbol] = value;
-    try {
-        return run();
-    } finally {
-        if (previous === undefined) delete hosts[symbol];
-        else hosts[symbol] = previous;
-    }
-}
 
 interface TokenCalls {
     readonly calls: { line: string; layer: string }[];

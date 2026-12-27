@@ -8,6 +8,7 @@ import {
     UserMessageComponent,
     type ExtensionAPI,
     type ExtensionContext,
+    type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
     Container,
@@ -29,6 +30,7 @@ import { createChatViewport } from "../../../node_modules/@earendil-works/pi-cod
 import { createInteractiveTuiReference } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
 
 import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
+import { createPalette } from "../src/palette.ts";
 import { createThemeRendererHost } from "../src/renderer/index.ts";
 import { luneThemeRenderer, type LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
@@ -155,7 +157,7 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
         await say(words);
     };
     /** A custom message another extension tells as a voice. */
-    const speak = async (voice: LuneVoice) => {
+    const speak = async (voice: LuneVoice, { keepsCard = false } = {}) => {
         const renderer = luneThemeRenderer()!;
         const message = {
             role: "custom" as const,
@@ -164,10 +166,13 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
             display: true,
             timestamp: Date.now(),
         };
+        let card: Component | undefined;
         chat.addChild(
-            new CustomMessageComponent(message, (_message, { expanded }) =>
-                renderer.renderVoice?.(voice, { expanded, key: message }, theme),
-            ),
+            new CustomMessageComponent(message, (_message, { expanded }) => {
+                if (!keepsCard || !card)
+                    card = renderer.renderVoice?.(voice, { expanded, key: message }, theme);
+                return card;
+            }),
         );
         current.requestRender();
         await settle();
@@ -203,6 +208,15 @@ function screen(t: TestContext, options: { rows?: number; regular?: boolean } = 
         mounted,
         viewport,
         tui: () => current,
+        /** What Pi does to switch its theme: another theme in place, every component invalid. */
+        async switchTheme(next: Theme) {
+            setThemeInstance(next);
+            (context.ui as { theme: Theme }).theme = next;
+            widget!.invalidate();
+            document.invalidate();
+            current.requestRender();
+            await settle();
+        },
         /** What Pi does to switch its screen mode: a new TUI, the same components. */
         async switchToFullscreen() {
             current.stop();
@@ -267,6 +281,41 @@ for (const [name, heading, expected] of [
         assert.deepEqual(actual, [`    WATCH ◇ ${expected}`]);
     });
 }
+
+test("a pinned voice is laid out again only when something it shows changes", async (t) => {
+    const pi = screen(t);
+    setConfig({ ...config, mode: "narrative" });
+    // The voice's words are inked by the theme whenever it is laid out.
+    let inked = 0;
+    const style = pi.theme.style.bind(pi.theme);
+    pi.theme.style = (value, options) => {
+        if (value.includes("keep the build green")) inked++;
+        return style(value, options);
+    };
+    t.after(() => {
+        pi.theme.style = style;
+    });
+    await pi.say("first question");
+    // An extension that keeps its card tells the same voice again when Pi invalidates it.
+    await pi.speak(
+        { name: "WATCH", mark: "◇", place: "opens", text: "keep the build green" },
+        { keepsCard: true },
+    );
+    await pi.reply("answer", 30);
+    const expected = pi.pinned();
+    assert.match(expected[0]!, /WATCH ◇ keep the build green$/);
+    assert.ok(inked > 0, "the voice's words are inked by the theme");
+
+    inked = 0;
+    pi.tui().requestRender();
+    await pi.settle();
+
+    assert.equal(inked, 0);
+    const painted = pi.painted().split("\n")[0]!;
+    await pi.switchTheme(createPalette("pi-core-light", getThemeByName("light")!));
+    assert.deepEqual(pi.pinned(), expected);
+    assert.notEqual(pi.painted().split("\n")[0], painted);
+});
 
 test("a voice that does not open work leaves the user's message pinned", async (t) => {
     const pi = screen(t);
