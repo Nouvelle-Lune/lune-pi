@@ -11,11 +11,14 @@ import { Container } from "@earendil-works/pi-tui";
 import luneCore from "../../src/extension.ts";
 import { installSendNow } from "../../src/input/send-now.ts";
 import { scopedExtension } from "../../src/resources/scoped-extension.ts";
+import { coreSettings } from "../../src/core/settings.ts";
 import { createSettingsSandbox } from "../../src/testing/index.ts";
 import { isolateExternalSessions } from "../harness/session-fixtures.ts";
 
 /** Alt+M as a terminal sends it. */
 const ALT_M = "\x1bm";
+/** Command+Enter as a terminal with the Kitty keyboard protocol sends it. */
+const SUPER_ENTER = "\x1b[13;9u";
 
 type Method = (this: unknown, ...args: unknown[]) => unknown;
 type Prototype = { setupExtensionShortcuts: Method };
@@ -38,12 +41,12 @@ function fakePi() {
     return { pi, shortcuts, shutdown };
 }
 
-/** Only the key, loaded the way Core's entry loads it. Shut down after the test. */
-async function loadSendNow(t: TestContext, interactiveMode: { prototype: object }) {
+/** Only the keys, loaded the way Core's entry loads them. Shut down after the test. */
+async function loadSendNow(t: TestContext, interactiveMode: { prototype: object }, keys = "alt+m") {
     const bridge = fakePi();
     t.after(bridge.shutdown);
     await scopedExtension((pi, resources) => {
-        installSendNow(pi, resources, { interactiveMode });
+        installSendNow(pi, resources, { interactiveMode, keys });
     })(bridge.pi);
     return bridge;
 }
@@ -92,8 +95,8 @@ function fakeSession(busy: boolean) {
  * Pi's own InteractiveMode without a terminal. Its shortcut setup, key matching, shortcut context,
  * queue restore and submit handler are all real.
  */
-async function piMode(t: TestContext, { busy }: { busy: boolean }) {
-    const core = await loadSendNow(t, InteractiveMode);
+async function piMode(t: TestContext, { busy, keys }: { busy: boolean; keys?: string }) {
+    const core = await loadSendNow(t, InteractiveMode, keys);
     const submitted: string[] = [];
     const warnings: string[] = [];
     const errors: string[] = [];
@@ -140,12 +143,14 @@ async function piMode(t: TestContext, { busy }: { busy: boolean }) {
                 ]),
             ),
     });
+    /** Whether Pi takes the input for a shortcut. */
+    const send = (data: string) => editor.onExtensionShortcut!(data);
     /** Returns the key's work, which stays pending while the agent is stopping. */
-    const press = () => {
-        assert.equal(editor.onExtensionShortcut?.(ALT_M), true);
+    const press = (data = ALT_M) => {
+        assert.equal(send(data), true);
         return runs.at(-1);
     };
-    return { mode, session, editor, submitted, warnings, errors, press };
+    return { mode, session, editor, submitted, warnings, errors, send, press };
 }
 
 test("while the agent works, the run is aborted and the message is submitted once when it is idle", async (t) => {
@@ -258,6 +263,40 @@ test("when another session takes over while stopping, nothing is submitted and t
     assert.equal(pi.editor.text, "for the old session");
 });
 
+for (const { keys, sending, ignored } of [
+    { keys: "super+enter alt+m", sending: [SUPER_ENTER, ALT_M], ignored: [] },
+    { keys: "  super+enter   alt+m  ", sending: [SUPER_ENTER, ALT_M], ignored: [] },
+    { keys: "super+enter", sending: [SUPER_ENTER], ignored: [ALT_M] },
+    { keys: "alt+m", sending: [ALT_M], ignored: [SUPER_ENTER] },
+]) {
+    test(`with the keys "${keys}", each of them sends the message and no other does`, async (t) => {
+        const pi = await piMode(t, { busy: false, keys });
+
+        for (const data of sending) {
+            pi.editor.text = JSON.stringify(data);
+            await pi.press(data);
+        }
+        pi.editor.text = "not sent";
+        const taken = ignored.map((data) => pi.send(data));
+
+        const expected = sending.map((data) => JSON.stringify(data));
+        assert.deepEqual(pi.submitted, expected);
+        assert.deepEqual(
+            taken,
+            ignored.map(() => false),
+        );
+        assert.equal(pi.editor.text, "not sent");
+    });
+}
+
+for (const keys of ["", "   "]) {
+    test(`with the keys "${keys}", no shortcut is registered`, async (t) => {
+        const core = await loadSendNow(t, { prototype: standIn().prototype }, keys);
+
+        assert.deepEqual([...core.shortcuts.keys()], []);
+    });
+}
+
 /** Enough of a mode to submit a message, without the method that lists the queued ones. */
 const modeWithoutQueueList = {
     session: { waitForIdle: async () => undefined },
@@ -331,7 +370,8 @@ test("shutting down an older load keeps the newer wrapper, which still reaches P
     assert.deepEqual(pi.calls, [{ self: mode, args: ["runner"] }]);
 });
 
-test("Core's entry registers the key and wraps the shortcut setup of the installed Pi", async (t) => {
+/** Core's whole entry, loaded over the given global settings file. Shut down after the test. */
+async function loadCore(t: TestContext, stored?: Record<string, unknown> | string) {
     const sandbox = await createSettingsSandbox({ prefix: "lune-core-send-now-" });
     const bridge = fakePi();
     t.after(async () => {
@@ -339,15 +379,37 @@ test("Core's entry registers the key and wraps the shortcut setup of the install
         await sandbox.dispose();
     });
     isolateExternalSessions(t, path.dirname(sandbox.agentDir));
+    if (stored !== undefined) await sandbox.writeStored(coreSettings, "global", stored);
+    await luneCore(bridge.pi);
+    return bridge;
+}
+
+test("Core's entry wraps the shortcut setup of the installed Pi and gives it back", async (t) => {
     const prototype = InteractiveMode.prototype as unknown as Prototype;
     const original = prototype.setupExtensionShortcuts;
 
-    await luneCore(bridge.pi);
+    const core = await loadCore(t);
     const wrapped = prototype.setupExtensionShortcuts;
-    await bridge.shutdown();
+    await core.shutdown();
 
     assert.equal(typeof original, "function");
     assert.notEqual(wrapped, original);
-    assert.ok(bridge.shortcuts.has("alt+m"));
     assert.equal(prototype.setupExtensionShortcuts, original);
 });
+
+const DEFAULT_KEYS = ["alt+m", "super+enter"];
+for (const [name, stored, expected] of [
+    ["no stored settings", undefined, DEFAULT_KEYS],
+    ["stored keys", { $version: 3, sendNowKeys: "f5 ctrl+enter" }, ["ctrl+enter", "f5"]],
+    ["stored empty keys", { $version: 3, sendNowKeys: "" }, []],
+    ["an invalid stored key", { $version: 3, sendNowKeys: "cmd+enter" }, DEFAULT_KEYS],
+    ["a settings file that is not JSON", "{ broken", DEFAULT_KEYS],
+] as const) {
+    test(`with ${name}, Core's entry loads and registers the matching keys`, async (t) => {
+        const core = await loadCore(t, stored);
+
+        const actual = [...core.shortcuts.keys()].sort();
+
+        assert.deepEqual(actual, expected);
+    });
+}

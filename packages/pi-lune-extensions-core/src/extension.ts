@@ -1,14 +1,15 @@
 /**
  * Optional Pi package entry for the shared command, Core's own settings section, `@` session
- * mentions, the chat that keeps compacted messages and the key that sends a message now.
+ * mentions, the chat that keeps compacted messages and the keys that send a message now.
  *
  * SDK consumers do not need this extension for Host discovery or settings storage.
  * Consumer plugins register their own sections; this entry owns only Core's Settings
  * binding and Panel registration. It opts into /panel/tui and terminal peers. Session
- * mentions, the chat change and the key live only behind this entry, so importing the SDK
+ * mentions, the chat change and the keys live only behind this entry, so importing the SDK
  * never activates them.
  */
 import { InteractiveMode } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
 import { corePanel } from "./core/panel.ts";
 import { coreSettings } from "./core/settings.ts";
 import { installCompactedMessages } from "./history/compacted-messages.ts";
@@ -21,12 +22,9 @@ import { megabytes } from "./mention/budget.ts";
 import { readGlobalSettings } from "./settings/acquire.ts";
 import { bindSettings } from "./settings/binding.ts";
 
-/** Unreadable settings count as off here; the binding reports them when the session starts. */
-const showsCompactedMessages = () =>
-    readGlobalSettings(coreSettings).then(
-        (values) => values.showCompactedMessages,
-        () => false,
-    );
+/** Unreadable settings count as the defaults here; the binding reports them when the session starts. */
+const settingsAtLoad = () =>
+    readGlobalSettings(coreSettings).catch(() => Value.Create(coreSettings.schema));
 
 /**
  * Register the shared command without acquiring any consumer's configuration.
@@ -52,10 +50,11 @@ export default scopedExtension(async (pi, resources) => {
         indexBudget: async (ctx) =>
             megabytes((await settings.view(ctx)).get("mention").cacheSizeMB),
     });
+    const { showCompactedMessages, sendNowKeys } = await settingsAtLoad();
     installCompactedMessages(pi, resources, {
         interactiveMode: InteractiveMode,
         settings,
-        initial: await showsCompactedMessages(),
+        initial: showCompactedMessages,
     });
-    installSendNow(pi, resources, { interactiveMode: InteractiveMode });
+    installSendNow(pi, resources, { interactiveMode: InteractiveMode, keys: sendNowKeys });
 });

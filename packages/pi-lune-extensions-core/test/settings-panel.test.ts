@@ -77,6 +77,7 @@ async function startCore(
 /** The Mention menu is the row below Core's own declared fields. */
 function openMentionMenu(ui: PanelUi) {
     ui.press(keys.down);
+    ui.press(keys.down);
     ui.press(keys.enter);
 }
 
@@ -166,7 +167,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         const actualBeforeStartup = registry.getSections(ui).map(({ id }) => id);
         assert.deepEqual(actualBeforeStartup, expectedBeforeStartup);
         await core.emit("session_start");
-        const expectedCore = [{ id: "core", label: "Core", fields: 2 }];
+        const expectedCore = [{ id: "core", label: "Core", fields: 3 }];
         const actualCore = registry
             .getSections(ui)
             .filter(({ id }) => id === "core")
