@@ -25,6 +25,22 @@ commands, model registry or error handling. Core's own Pi entry adds three small
 [`@` session mentions](#mentions), a chat that [keeps compacted messages](#compacted-messages) and
 keys that [send a message now](#send-now).
 
+## Lune packages built on Core
+
+These Lune for Pi extensions use Core and share its settings, panel, Dock, delivery and theme
+contracts. Install any of them with `pi install npm:<package>`, keeping Core installed beside them.
+
+| Package                                                                                    | What it adds                                                                                                             |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| [`@lune_99/pi-core-theme`](https://www.npmjs.com/package/@lune_99/pi-core-theme)           | Opt-in Lune appearance for Pi: compact tool rows, highlighted diffs, the pixel-moon header, `/context` and ten palettes. |
+| [`@lune_99/pi-dock`](https://www.npmjs.com/package/@lune_99/pi-dock)                       | A keyboard-operated Dock for the Lune extensions, the model, the working directory and session statistics.               |
+| [`@lune_99/pi-ask-question`](https://www.npmjs.com/package/@lune_99/pi-ask-question)       | Structured questions with options, previews, written answers and a review step before submitting.                        |
+| [`@lune_99/pi-shell-inspector`](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) | Background shell jobs with live output, job controls and results delivered back to the agent.                            |
+| [`@lune_99/pi-subagent`](https://www.npmjs.com/package/@lune_99/pi-subagent)               | Delegated tasks in separate Pi sessions, optional worktrees, reports and the `/agents` inspector.                        |
+| [`@lune_99/pi-goal`](https://www.npmjs.com/package/@lune_99/pi-goal)                       | Goals the agent keeps working on until met or needing you, and one-shot wakeups.                                         |
+| [`@lune_99/pi-recap`](https://www.npmjs.com/package/@lune_99/pi-recap)                     | A short reminder above the editor with the goal, progress, blocker and next step.                                        |
+| [`@lune_99/pi-compaction`](https://www.npmjs.com/package/@lune_99/pi-compaction)           | Your choice of summary model and thinking level for `/compact`, with optional tool-history review.                       |
+
 ## Quick start
 
 ```ts
@@ -242,8 +258,8 @@ after the list closes, Tab opens it again. A later word with a `/`, a quote or a
 not a keyword, so it completes as usual.
 
 ```text
-继续这个 @@recap
-→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么 › 把空闲时间改成可以在设置里配置
+continue this @@recap
+→ [pi]      3d  lune-pi          how recap timing works › make the idle delay configurable in settings
   [claude]  6d  lune-dock        Dock item order › …move the recap item behind the shell item
 ```
 

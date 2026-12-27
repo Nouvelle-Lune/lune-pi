@@ -44,7 +44,7 @@ export function words(text: string, camelParts = true): string[] {
             pushPairs(found, word);
             continue;
         }
-        // The broad class also takes CJK letters next to Latin ones, as in `Pi的`.
+        // A broad run can mix CJK letters with Latin ones; split around the CJK part.
         if (!HAS_CJK.test(word)) {
             pushWord(found, word, camelParts);
             continue;

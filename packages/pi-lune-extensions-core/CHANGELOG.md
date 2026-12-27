@@ -21,6 +21,10 @@ All notable changes are documented here using
 - **Pi loads Core from its sources.** The compiled modules stay for Node, type checks and tests. In a
   checkout, Pi no longer needs a build, nor loads a second copy of itself and TypeBox at every start,
   which took about 200 ms and 60 MB. Installs from npm did not have that copy.
+- **The Core README lists the Lune packages built on Core.** Core Theme, Dock, Ask Question, Shell
+  Inspector, Subagent, Goal, Recap and Compaction appear with what each adds and how to install them.
+  The mentions example now uses an English session title instead of Chinese text. See
+  [Lune packages built on Core](README.md#lune-packages-built-on-core).
 
 ## [0.3.0] - 2026-12-25
 
