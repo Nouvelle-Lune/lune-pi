@@ -21,8 +21,8 @@ You rarely notice Core, and that is its job. For users it adds the `/lune-core-s
   set up when Pi shuts the session down.
 
 Your features stay in your own extension. Core does not replace Pi's factories, events,
-commands, model registry or error handling. Core's own Pi entry adds one small feature:
-[`@` session mentions](#mentions).
+commands, model registry or error handling. Core's own Pi entry adds two small features:
+[`@` session mentions](#mentions) and a chat that [keeps compacted messages](#compacted-messages).
 
 ## Quick start
 
@@ -316,6 +316,20 @@ prompt is sent normally. Parser failures will be recorded in Core Log once it is
 
 Mentions are part of Core's Pi entry only; importing the SDK does not activate them.
 
+## Compacted messages
+
+After a compaction, Pi shows only the summary and the messages that the model still gets. The
+earlier ones stay in the session file, but leave the screen until you open `/tree`. To keep them in
+the chat, open `/lune-core-settings`, then **Core**, and turn on **Show compacted messages**. It is
+off by default.
+
+Every message then stays where it was, with each summary at the point of its compaction, also after
+`/reload` and when you resume a session. Only the screen changes: the model still gets the summary in
+place of those messages. The setting applies at once, or when the agent has finished its current run.
+
+Pi has no public API for this, so Core wraps the methods of Pi's interactive mode that draw the chat.
+If a Pi version does not have them, Core tells you and the chat stays as Pi draws it.
+
 ## API and guides
 
 The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
@@ -378,6 +392,7 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
 | `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
+| `src/history/`                              | The chat that keeps compacted messages, active only behind Core's Pi entry               |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |

@@ -92,3 +92,13 @@ test("the Mention settings are global only: a project file is refused and a proj
         /can only be stored globally/,
     );
 });
+
+test("compacted messages are hidden by default and nothing is stored for it", async (t) => {
+    const sandbox = await fixture(t);
+    const { settings } = await sandbox.acquire(coreSettings);
+
+    const actual = settings.get("showCompactedMessages");
+
+    assert.equal(actual, false);
+    assert.equal(await sandbox.readStored(coreSettings, "global"), undefined);
+});

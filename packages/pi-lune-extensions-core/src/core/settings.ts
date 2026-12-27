@@ -9,6 +9,7 @@ export const MENTION_CACHE_MAX_MB = 4096;
 export const coreSettings = defineSettings({
     id: "pi-lune-extensions-core",
     schema: Type.Object({
+        showCompactedMessages: Type.Boolean({ default: false }),
         mention: Type.Object(
             {
                 cacheSizeMB: Type.Integer({
