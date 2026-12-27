@@ -5,6 +5,13 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Compacted messages can stay in the chat.** Pi takes the messages that a compaction replaced off
+  the screen. Turn on **Show compacted messages** in `/lune-core-settings` under **Core** to keep
+  them, with each summary at the point of its compaction. The model still gets only the summary. It
+  is off by default. See [the guide](README.md#compacted-messages).
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
