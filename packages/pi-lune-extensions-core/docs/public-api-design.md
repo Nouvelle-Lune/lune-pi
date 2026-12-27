@@ -24,6 +24,11 @@ The default file backend imports Pi's path API only when acquired. TypeBox is th
 runtime peer; Pi AI, SDK and TUI remain optional peers for relevant runtime capabilities
 and public declaration resolution.
 
+Every entry has two targets: Node and TypeScript resolve the compiled `dist`, Pi's extension
+loader the sources. `module-sync` tells them apart, a condition that Node sets and the loader does
+not. The loader has Node import compiled modules, and in a checkout Node then finds the peers in
+`node_modules`: a second copy of Pi and TypeBox beside the ones that run.
+
 Plugins use native Pi factories, `pi.on` and `pi.registerCommand`.
 Core never intercepts arbitrary events, defines before-event fallbacks or substitutes
 a general `onError` policy. Pi owns event dispatch. Only SettingsBinding subscribes to

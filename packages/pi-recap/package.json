@@ -10,6 +10,7 @@
         }
     },
     "files": [
+        "src",
         "dist",
         "docs",
         "README.md",
@@ -18,7 +19,7 @@
     ],
     "pi": {
         "extensions": [
-            "./dist/extension.js"
+            "./src/extension.ts"
         ],
         "image": "./docs/recap-widget.png"
     },

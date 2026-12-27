@@ -16,6 +16,12 @@ All notable changes are documented here using
   before. What the agent was doing is cut off, as with Esc. Choose other keys with **Send now keys** in
   `/lune-core-settings` under **Core**. See [the guide](README.md#send-now).
 
+### Changed
+
+- **Pi loads Core from its sources.** The compiled modules stay for Node, type checks and tests. In a
+  checkout, Pi no longer needs a build, nor loads a second copy of itself and TypeBox at every start,
+  which took about 200 ms and 60 MB. Installs from npm did not have that copy.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
