@@ -80,6 +80,7 @@ async function loadExtension(
                 );
         },
         registerCommand: () => undefined,
+        registerShortcut: () => undefined,
     } as unknown as ExtensionAPI);
     const emit = async (type: string) => {
         for (const handler of handlers.get(type) ?? []) await handler({ type }, ctx);

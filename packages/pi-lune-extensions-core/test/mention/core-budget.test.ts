@@ -71,6 +71,7 @@ async function startCore(t: TestContext) {
                 );
         },
         registerCommand: () => undefined,
+        registerShortcut: () => undefined,
     } as unknown as ExtensionAPI);
     const emit = async (type: string, event: object = {}) => {
         // Handlers run in registration order, so Core's settings are bound before mentions read them.
