@@ -21,8 +21,9 @@ You rarely notice Core, and that is its job. For users it adds the `/lune-core-s
   set up when Pi shuts the session down.
 
 Your features stay in your own extension. Core does not replace Pi's factories, events,
-commands, model registry or error handling. Core's own Pi entry adds two small features:
-[`@` session mentions](#mentions) and a chat that [keeps compacted messages](#compacted-messages).
+commands, model registry or error handling. Core's own Pi entry adds three small features:
+[`@` session mentions](#mentions), a chat that [keeps compacted messages](#compacted-messages) and
+a key that [sends a message now](#send-now).
 
 ## Quick start
 
@@ -330,6 +331,21 @@ place of those messages. The setting applies at once, or when the agent has fini
 Pi has no public API for this, so Core wraps the methods of Pi's interactive mode that draw the chat.
 If a Pi version does not have them, Core tells you and the chat stays as Pi draws it.
 
+## Send now
+
+While the agent works, Pi only queues what you send: `Enter` delivers it after the current reply and
+its tool calls, `Alt+Enter` when the agent has finished. `Alt+M` (`Option+M` on a Mac) sends it now.
+
+A model reads nothing new while it answers or waits for a tool, so the key stops the agent first, like
+`Esc`, and then sends your message. What the agent was writing or running is cut off, a goal of Lune Goal
+is paused, and a running `/compact` is cancelled. Messages that you queued before go along, ahead of the
+new one. With an empty editor, the key sends just those. While the agent is idle, it works like `Enter`.
+
+If the key types `µ` instead, let your terminal send Option as Alt.
+
+Pi has no public API for this, so Core uses the submit handler of Pi's interactive mode. If a Pi version
+does not have it, the key tells you and your text stays in the editor.
+
 ## API and guides
 
 The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
@@ -393,6 +409,7 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
 | `src/history/`                              | The chat that keeps compacted messages, active only behind Core's Pi entry               |
+| `src/input/`                                | The key that sends a message now, active only behind Core's Pi entry                     |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |

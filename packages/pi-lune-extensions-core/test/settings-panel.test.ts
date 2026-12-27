@@ -69,6 +69,7 @@ async function startCore(
             name: string,
             definition: { handler(args: string, ctx: ExtensionContext): Promise<void> },
         ) => commands.set(name, definition),
+        registerShortcut: () => undefined,
     } as unknown as ExtensionAPI);
     return { handlers, commands, emit, context };
 }
@@ -1333,6 +1334,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
                     handler(args: string, ctx: ExtensionContext): Promise<void>;
                 },
             ) => commands.set(name, definition),
+            registerShortcut: () => undefined,
         } as unknown as ExtensionAPI);
         const opening = commands.get("lune-core-settings")!.handler("sample", ctx);
         assert.match(ui.text(), /Sample/);
