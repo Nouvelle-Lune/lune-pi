@@ -178,7 +178,11 @@ export function createThemeRendererHost(
                 expansion,
                 spine,
                 activity,
-                { running: () => turnStart !== undefined, thought: () => thinking.live() },
+                {
+                    running: () => turnStart !== undefined,
+                    thought: () => thinking.live(),
+                    settled: (message) => thinking.settled(message),
+                },
                 skills,
             );
             const thinking = installThinking(
@@ -217,7 +221,6 @@ export function createThemeRendererHost(
                 continuesEdit: groups.continuesEdit,
                 changeFiles: groups.changeFiles,
                 closedByHand: groups.closedByHand,
-                spineRevision: groups.spineRevision,
             };
             const policyKey = () =>
                 [config.mode, config.imagePlaceholders, ...config.excludeRenderers].join("\0");
@@ -307,10 +310,15 @@ export function createThemeRendererHost(
                 syncMouse();
                 pinnedMessage.sync();
                 return {
-                    render: () => [],
+                    // Pi draws it on every frame, after the transcript.
+                    render: () => {
+                        groups.endFrame();
+                        return [];
+                    },
+                    // Pi invalidates every component right after it switched its theme or screen mode.
                     invalidate() {
                         hover.clear();
-                        // Pi invalidates every component right after it switched its screen mode.
+                        spine.touch();
                         pinnedMessage.sync();
                     },
                 };
@@ -385,6 +393,7 @@ export function createThemeRendererHost(
             subscriptions.push(
                 pi.on("agent_start", () => {
                     turnStart = Date.now();
+                    spine.touch();
                     skills.refresh();
                     syncAnimation(true);
                 }),
@@ -392,6 +401,7 @@ export function createThemeRendererHost(
             subscriptions.push(
                 pi.on("agent_end", () => {
                     turnStart = undefined;
+                    spine.touch();
                     thinking.finish();
                     activity.finish();
                     executing.clear();

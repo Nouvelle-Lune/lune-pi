@@ -157,15 +157,28 @@ export function voiceRows(
     return rows.map((row) => truncateToWidth(row, width, ""));
 }
 
+/** What each voice last showed at the top of the screen, which every frame asks for twice. */
+const pins = new WeakMap<
+    LuneVoice,
+    { sent: SentTime; key: readonly unknown[]; rows: readonly string[] }
+>();
+
 /** A voice as the heading of a screen that shows its work further down. */
 export function pinVoice(theme: Theme, width: number, voice: LuneVoice): readonly string[] {
+    const known = pins.get(voice);
+    const sent = known?.sent ?? voiceTime(voice);
+    const time = sent.label();
+    const key = [width, theme.colors, time];
+    if (known?.key.every((value, index) => value === key[index])) return known.rows;
     const { change, heading } = voice;
     const told = heading ?? change?.to;
     const words: LuneVoice = told
         ? { ...voice, quiet: false, status: undefined, text: told }
         : voice;
-    const head = voiceHead(theme, width, words, PINNED_LEAD, voiceTime(voice).label());
-    return pinMessage(theme, width, head, () => voiceLines(theme, words, head));
+    const head = voiceHead(theme, width, words, PINNED_LEAD, time);
+    const rows = pinMessage(theme, width, head, () => voiceLines(theme, words, head));
+    pins.set(voice, { sent, key, rows });
+    return rows;
 }
 
 /** When a voice spoke; one that does not tell has no time. */

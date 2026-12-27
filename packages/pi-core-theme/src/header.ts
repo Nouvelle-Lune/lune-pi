@@ -135,97 +135,127 @@ function packItems(items: string[], available: number, gap: number): string[] {
     return lines;
 }
 
+type KeyText = HeaderOptions["keyText"];
+
+/** Rows as drawn last, with everything they were drawn from. */
+interface DrawnHeader {
+    readonly width: number;
+    readonly colors: Theme["colors"];
+    readonly keys: ReadonlyMap<Parameters<KeyText>[0], string>;
+    readonly rows: string[];
+}
+
 /** Passive header/preview; Pi owns repainting, expansion and the current Theme object. */
 export function createLuneHeader(
     theme: Theme,
     { version, piVersion, keyText }: HeaderOptions,
 ): Component & { setExpanded(expanded: boolean): void } {
     let expanded = false;
+    // Pi asks for the header on every frame, and it hardly ever changes.
+    let drawn: DrawnHeader | undefined;
     const dim = (value: string) => theme.fg("dim", value);
+
+    const draw = (width: number, keyText: KeyText): string[] => {
+        const inner = width - indent;
+        if (inner < 1) return [];
+        // Blue belongs to the crescent: keys are plain body text, without a background,
+        // and the tagline stays quiet.
+        const hint = (key: string, action: string) =>
+            key ? `${keyLabel(theme, key)} ${theme.fg("muted", action)}` : "";
+
+        // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
+        const identity = [
+            `${theme.bold(inkText(theme, "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
+            theme.fg("muted", "Light tools. Deeper work."),
+        ];
+        const hintGroups = [
+            [hint("/", "commands"), hint("!", "shell"), hint("/lune-core-settings", "settings")],
+            [
+                hint(keyText("app.tools.expand"), expanded ? "less" : "more"),
+                hint(keyText("app.interrupt"), "interrupt"),
+                hint("@", "files and sessions"),
+            ],
+        ];
+
+        const logo = moonLines(theme);
+        // Five lines of text, the same height as the five-line logo.
+        const info = [
+            ...identity,
+            "",
+            ...hintGroups.map((group) => packItems(group, Infinity, 3)[0] ?? ""),
+        ];
+        const infoWidth = Math.max(...info.map(visibleWidth));
+        const body =
+            inner >= logoWidth + logoGap + infoWidth
+                ? sideBySide(logo, logoWidth, info, logoGap)
+                : [
+                      ...logo,
+                      "",
+                      ...identity.flatMap((line) => wrapTextWithAnsi(line, inner)),
+                      "",
+                      ...hintGroups.flatMap((group) => packItems(group, inner, 3)),
+                  ];
+
+        const lines = [...body];
+        if (expanded) {
+            const shortcuts = [
+                hint(keyText("app.clear"), "clear (twice: exit)"),
+                hint(keyText("app.exit"), "exit on empty editor"),
+                hint(keyText("app.suspend"), "suspend"),
+                hint(keyText("app.thinking.cycle"), "cycle thinking level"),
+                hint(keyText("app.model.select"), "select model"),
+                hint(
+                    [keyText("app.model.cycleForward"), keyText("app.model.cycleBackward")]
+                        .filter(Boolean)
+                        .join(" / "),
+                    "cycle models",
+                ),
+                hint(keyText("app.tools.expand"), "expand tools and help"),
+                hint(keyText("app.thinking.toggle"), "expand thinking"),
+                hint(keyText("tui.editor.deleteToLineEnd"), "delete to line end"),
+                hint(keyText("app.editor.external"), "external editor"),
+                hint(keyText("app.message.followUp"), "queue follow-up"),
+                hint(keyText("app.message.dequeue"), "edit queued messages"),
+                hint(keyText("app.clipboard.pasteImage"), "paste image or file"),
+                hint("!!", "shell, not in context"),
+                hint("drop files", "attach"),
+            ].filter(Boolean);
+            lines.push("", indexLabel(theme, ["Shortcuts"]), ...columns(shortcuts, inner, 3));
+        }
+
+        const pad = " ".repeat(indent);
+        const space = Array.from({ length: verticalPadding }, () => "");
+        return [...space, ...lines.map((line) => (line ? pad + line : line)), ...space].map(
+            (line) => truncateToWidth(line, width, ""),
+        );
+    };
 
     return {
         setExpanded(value) {
+            if (value === expanded) return;
             expanded = value;
+            drawn = undefined;
         },
-        // Render from live theme/keybinding values so invalidation needs no cache cleanup.
-        invalidate() {},
+        invalidate() {
+            drawn = undefined;
+        },
         render(width) {
-            const inner = width - indent;
-            if (inner < 1) return [];
-            // Blue belongs to the crescent: keys are plain body text, without a background,
-            // and the tagline stays quiet.
-            const hint = (key: string, action: string) =>
-                key ? `${keyLabel(theme, key)} ${theme.fg("muted", action)}` : "";
-
-            // Group 1: who this is. Group 2: what to type. Group 3: which keys to press.
-            const identity = [
-                `${theme.bold(inkText(theme, "L U N E"))}  ${dim(`theme v${version} · pi v${piVersion}`)}`,
-                theme.fg("muted", "Light tools. Deeper work."),
-            ];
-            const hintGroups = [
-                [
-                    hint("/", "commands"),
-                    hint("!", "shell"),
-                    hint("/lune-core-settings", "settings"),
-                ],
-                [
-                    hint(keyText("app.tools.expand"), expanded ? "less" : "more"),
-                    hint(keyText("app.interrupt"), "interrupt"),
-                    hint("@", "files and sessions"),
-                ],
-            ];
-
-            const logo = moonLines(theme);
-            // Five lines of text, the same height as the five-line logo.
-            const info = [
-                ...identity,
-                "",
-                ...hintGroups.map((group) => packItems(group, Infinity, 3)[0] ?? ""),
-            ];
-            const infoWidth = Math.max(...info.map(visibleWidth));
-            const body =
-                inner >= logoWidth + logoGap + infoWidth
-                    ? sideBySide(logo, logoWidth, info, logoGap)
-                    : [
-                          ...logo,
-                          "",
-                          ...identity.flatMap((line) => wrapTextWithAnsi(line, inner)),
-                          "",
-                          ...hintGroups.flatMap((group) => packItems(group, inner, 3)),
-                      ];
-
-            const lines = [...body];
-            if (expanded) {
-                const shortcuts = [
-                    hint(keyText("app.clear"), "clear (twice: exit)"),
-                    hint(keyText("app.exit"), "exit on empty editor"),
-                    hint(keyText("app.suspend"), "suspend"),
-                    hint(keyText("app.thinking.cycle"), "cycle thinking level"),
-                    hint(keyText("app.model.select"), "select model"),
-                    hint(
-                        [keyText("app.model.cycleForward"), keyText("app.model.cycleBackward")]
-                            .filter(Boolean)
-                            .join(" / "),
-                        "cycle models",
-                    ),
-                    hint(keyText("app.tools.expand"), "expand tools and help"),
-                    hint(keyText("app.thinking.toggle"), "expand thinking"),
-                    hint(keyText("tui.editor.deleteToLineEnd"), "delete to line end"),
-                    hint(keyText("app.editor.external"), "external editor"),
-                    hint(keyText("app.message.followUp"), "queue follow-up"),
-                    hint(keyText("app.message.dequeue"), "edit queued messages"),
-                    hint(keyText("app.clipboard.pasteImage"), "paste image or file"),
-                    hint("!!", "shell, not in context"),
-                    hint("drop files", "attach"),
-                ].filter(Boolean);
-                lines.push("", indexLabel(theme, ["Shortcuts"]), ...columns(shortcuts, inner, 3));
+            const { colors } = theme;
+            if (
+                drawn?.width !== width ||
+                drawn.colors !== colors ||
+                // Pi announces no change of its keybindings.
+                [...drawn.keys].some(([key, text]) => keyText(key) !== text)
+            ) {
+                const keys = new Map<Parameters<KeyText>[0], string>();
+                const rows = draw(width, (key) => {
+                    const text = keyText(key);
+                    keys.set(key, text);
+                    return text;
+                });
+                drawn = { width, colors, keys, rows };
             }
-
-            const pad = " ".repeat(indent);
-            const space = Array.from({ length: verticalPadding }, () => "");
-            return [...space, ...lines.map((line) => (line ? pad + line : line)), ...space].map(
-                (line) => truncateToWidth(line, width, ""),
-            );
+            return drawn.rows;
         },
     };
 }
