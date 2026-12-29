@@ -49,6 +49,7 @@ import { richDiffStats, richDiffSummary } from "./tool/diff/index.ts";
 import {
     branch,
     SHOW_LESS,
+    stageNode,
     statusMark,
     SHOW_MORE,
     toolStage,
@@ -183,12 +184,15 @@ interface Nature {
     readonly voice: LuneVoice | undefined;
     /** Whether it has an activity, which a round tells among its own rows. */
     readonly tells: boolean;
+    /** Whether it is a step of the turn by itself: an activity, or a record. */
+    readonly steps: boolean;
     /** Whether it turned out to draw nothing at all. */
     readonly blank: boolean;
 }
 /** Whether two surfaces of a notice are the same to the rows around it. */
 const alike = (one: Nature, other: Nature) =>
     one.tells === other.tells &&
+    one.steps === other.steps &&
     one.blank === other.blank &&
     !one.voice === !other.voice &&
     one.voice?.place === other.voice?.place &&
@@ -382,8 +386,10 @@ export function installTranscriptGroups(
         if (record) noteReport(notice, record);
         const known = natures.get(notice);
         const tells = !!heard;
-        if (known?.surface === surface && known.tells === tells) return heard;
-        const nature = { surface, voice, tells, blank: !tells && !voice && !drawn.length };
+        const steps = tells || !!record;
+        if (known?.surface === surface && known.tells === tells && known.steps === steps)
+            return heard;
+        const nature = { surface, voice, tells, steps, blank: !steps && !voice && !drawn.length };
         natures.set(notice, nature);
         if (known && !alike(known, nature)) tellAnew(notice);
         return heard;
@@ -445,7 +451,7 @@ export function installTranscriptGroups(
         return call && callVoice(call);
     };
     spine.voiceOf = (component) => noticeVoice(component) ?? lastVoice(component);
-    spine.tells = tells;
+    spine.steps = (component) => !!natureOf(component)?.steps;
     spine.wake = wakeLine;
     /** Whether a row comes after the work above it, rather than going on with it or saying nothing. */
     const comesAfter = (component: Component) =>
@@ -1733,7 +1739,7 @@ export function installTranscriptGroups(
         const [gap] = entry.children;
         if (gap instanceof Spacer && !(gap instanceof SpineGap))
             entry.children[0] = joinedGap(entry);
-        const slot: SpineSlot = { lead: "", continued: false, entry: true, seated: false };
+        const slot: SpineSlot = { lead: "", continued: false, seated: false };
         const lines = withSpineSlot(slot, () => draw.call(entry, width));
         seat(entry, slot.seated);
         return lines;
@@ -1815,6 +1821,11 @@ export function installTranscriptGroups(
             const { continued, asked } = spine.role(component);
             return !continued && !asked;
         },
+        // What an extension draws in its own way is a step of the turn all the same.
+        node: (component) =>
+            component instanceof CustomMessageComponent || isEntry(component)
+                ? stageNode(context.ui.theme, "done")
+                : undefined,
         foot: (component, width) => {
             if (!active || !narrative() || !spine.stopsAt(component)) return undefined;
             const place = siblingsOf(component);
@@ -2352,7 +2363,7 @@ export function installTranscriptGroups(
             // The gaps that stay in place go back to Pi's blank rows.
             spine.touch();
             spine.voiceOf = () => undefined;
-            spine.tells = () => false;
+            spine.steps = () => false;
             spine.wake = () => undefined;
             ungroup();
             // Once every row a round had taken in is back in its place.

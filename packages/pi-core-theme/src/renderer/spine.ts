@@ -316,9 +316,10 @@ export interface SpineSlot {
     readonly ask?: (activity: LuneActivity, open: boolean) => void;
     /** Asked the same way, a voice answers here, as it is never one of a round's rows. */
     readonly hear?: (voice: LuneVoice) => void;
-    /** True for an entry of an extension, whose record tells itself as a row of the spine. */
-    readonly entry?: boolean;
-    /** Asked while a record draws, so a subject it reports on settles the calls that named it. */
+    /**
+     * Told of the record a notice or an entry draws, so a subject it reports on settles the calls
+     * that named it.
+     */
     readonly report?: (record: LuneRecord) => void;
     /** Where the notice stands if it is a voice. */
     readonly voice?: VoiceSeat;
@@ -494,7 +495,7 @@ export class SpineTracker {
     /** The voice a notice speaks with, or a round last did, in a transcript that tells voices. */
     voiceOf: (component: Component) => LuneVoice | undefined = () => undefined;
     /** Whether a notice tells itself as a row on the spine, in a transcript that has such rows. */
-    tells: (component: Component) => boolean = () => false;
+    steps: (component: Component) => boolean = () => false;
     /** Told of each row that has to look again, which may be at rest. */
     wake: (row: Component) => void = () => undefined;
 
@@ -957,7 +958,7 @@ export class SpineTracker {
                 const way = below[index];
                 const inside = waiting || (!!way && last !== undefined);
                 // A card that is no row of the turn only stands beside its line.
-                if (!compacted && !voice && !this.tells(child)) {
+                if (!compacted && !voice && !this.steps(child)) {
                     assign(child, inside && inTurn);
                     continue;
                 }

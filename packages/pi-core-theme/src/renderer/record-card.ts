@@ -24,7 +24,7 @@ import { renderBlocks } from "./blocks.ts";
 import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
 import { narrative } from "./narrative.ts";
 import { spineBox, spineRow } from "./spine-row.ts";
-import { SPINE_GUTTER, SPINE_INDENT, spineSlot } from "./spine.ts";
+import { SPINE_GUTTER, SPINE_INDENT, SPINE_OPENS, spineSlot } from "./spine.ts";
 import { animationFrame } from "./tool/activity.ts";
 import { fitSummary, singleLine } from "./tool/summary.ts";
 
@@ -66,11 +66,12 @@ export class RecordCard implements Component {
     render(width: number): string[] {
         let title = "";
         try {
-            const slot = spineSlot();
+            const slot = narrative() ? spineSlot() : undefined;
             slot?.report?.(this.record);
+            // A transcript that only asks what there is to tell takes no rows.
+            if (slot?.ask) return [];
             title = singleLine(this.record?.title);
-            const seated = !!slot?.entry && narrative();
-            if (seated) slot.seated = true;
+            if (slot) slot.seated = true;
             const key = [
                 width,
                 this.theme.colors,
@@ -79,12 +80,13 @@ export class RecordCard implements Component {
                 this.state.expanded,
                 this.interaction?.hover.has(this.state),
                 this.interaction?.hover.has(this.outputTarget),
-                seated,
+                !!slot,
+                slot?.opens,
             ];
             const previous = this.rendered?.key;
             if (previous?.every((value, index) => value === key[index]))
                 return this.rendered!.lines;
-            const lines = seated ? this.seated(width, title) : this.lines(width, title);
+            const lines = slot ? this.seated(width, title, !!slot.opens) : this.lines(width, title);
             this.rendered = { key, lines };
             return lines;
         } catch {
@@ -177,9 +179,10 @@ export class RecordCard implements Component {
 
     /**
      * The record as a row of the spine, ` ● Tool review   −14 calls`, with its blocks in a box
-     * below once it is open. The gutter beside them stays blank for the line of the turn.
+     * below once it is open. The gutter beside them stays blank for the line of the turn, which
+     * starts at the row itself when the record `opens` it.
      */
-    private seated(width: number, title: string): string[] {
+    private seated(width: number, title: string, opens: boolean): string[] {
         const { theme, record } = this;
         const { blocks } = record;
         const { expanded } = this.state;
@@ -188,8 +191,9 @@ export class RecordCard implements Component {
         const hint = hover && Array.isArray(blocks) && blocks.length > 0;
         const shown = expanded ? SHOW_LESS : SHOW_MORE;
         const rowWidth = hint ? Math.max(1, leadRoom(safeWidth, shown)) : safeWidth;
+        const corner = opens ? theme.fg("accent", SPINE_OPENS) : "";
         const parts = {
-            node: stageNode(theme, record.status, validStage(record.stage)),
+            node: `${corner}${stageNode(theme, record.status, validStage(record.stage))}`,
             label: this.title(title),
             names: (room: number) =>
                 theme.fg("muted", fitSummary(singleLine(record.summary), room, 0)),
