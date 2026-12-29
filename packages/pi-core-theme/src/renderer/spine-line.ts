@@ -25,6 +25,8 @@ export interface SpineLineHost {
     seated(component: Component): boolean;
     /** Whether the line starts at a component, so the blank rows above its mark stay blank. */
     starts(component: Component): boolean;
+    /** What marks a component that moved aside as a step of the turn, in place of the rail. */
+    node(component: Component): string | undefined;
     /** The row that ends the line right below a component, if its turn stopped there. */
     foot(component: Component, width: number): string | undefined;
 }
@@ -41,8 +43,13 @@ interface Lined {
     readonly room: number;
     readonly source: readonly string[];
     /** Puts the line beside the rows, where one runs. */
-    readonly beside?: typeof fillRail;
+    readonly beside?: (
+        theme: Theme,
+        rows: readonly string[],
+        place: Pick<Lined, "starts" | "node">,
+    ) => readonly string[];
     readonly starts: boolean;
+    readonly node: string | undefined;
     readonly foot: string | undefined;
     readonly rows: readonly string[];
 }
@@ -62,24 +69,34 @@ function railRow(theme: Theme, row: string): string {
 }
 
 /** Fills every gap the line has beside rows that sit on the spine; the same rows when it has none. */
-function fillRail(theme: Theme, rows: readonly string[], starts: boolean): readonly string[] {
+function fillRail(
+    theme: Theme,
+    rows: readonly string[],
+    { starts }: Pick<Lined, "starts">,
+): readonly string[] {
     const top = starts ? rows.findIndex((row) => !isBlank(row)) : 0;
     if (top < 0) return rows;
     const filled = rows.map((row, index) => (index < top ? row : railRow(theme, row)));
     return filled.every((row, index) => row === rows[index]) ? rows : filled;
 }
 
-/** Puts the rail before rows that moved aside for it. */
-const railBeside = (theme: Theme, rows: readonly string[]): readonly string[] =>
-    rows.map((row) => spineRail(theme) + row);
+/** Puts the rail before rows that moved aside for it, and a step's mark before its first words. */
+function railBeside(
+    theme: Theme,
+    rows: readonly string[],
+    { node }: Pick<Lined, "node">,
+): readonly string[] {
+    const marked = node ? rows.findIndex((row) => !isBlank(row)) : -1;
+    return rows.map((row, index) => (index === marked ? ` ${node} ` : spineRail(theme)) + row);
+}
 
 /** The rows with the line beside them, and the foot below that ends it. */
 function fit(
     theme: Theme,
     source: readonly string[],
-    { beside, starts, foot }: Pick<Lined, "beside" | "starts" | "foot">,
+    { beside, foot, ...place }: Pick<Lined, "beside" | "starts" | "node" | "foot">,
 ): readonly string[] {
-    const rows = beside ? beside(theme, source, starts) : source;
+    const rows = beside ? beside(theme, source, place) : source;
     return foot === undefined ? rows : [...rows, foot];
 }
 
@@ -138,6 +155,7 @@ export function holdLine(component: Component, host: SpineLineHost): void {
             room: moved ? room : width,
             beside: runs ? (moved ? railBeside : fillRail) : undefined,
             starts: runs && line.starts(target),
+            node: moved ? line.node(target) : undefined,
             foot: line.foot(target, width),
         };
         const { lined } = hold;
@@ -146,6 +164,7 @@ export function holdLine(component: Component, host: SpineLineHost): void {
             lined.colors === place.colors &&
             lined.beside === place.beside &&
             lined.starts === place.starts &&
+            lined.node === place.node &&
             lined.foot === place.foot;
         const rows = same ? lined.rows : fit(theme, source, place);
         return { stamp, width, ...place, source, rows };

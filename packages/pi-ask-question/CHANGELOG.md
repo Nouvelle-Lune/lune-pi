@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Your reply shows in the transcript.** With the Lune theme, `Questions answered` now has what you
+  chose or wrote right below it, without opening the row. A question the agent waited on has no such
+  row, so its `Asked 1 question` row names the reply instead, such as `Storage: SQLite`.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

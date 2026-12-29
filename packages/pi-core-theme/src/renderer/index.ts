@@ -30,6 +30,7 @@ import { installPinnedMessage } from "./pinned-message.ts";
 import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
 import { installCompactionMessages } from "./compaction-message.ts";
+import { installPlainMessages } from "./plain-message.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
 import { VoiceCard } from "./voice.ts";
@@ -206,6 +207,7 @@ export function createThemeRendererHost(
                 expansion,
                 spine,
             });
+            const plainMessages = installPlainMessages(current, () => tui, interaction);
             const pinnedMessage = installPinnedMessage(() => tui, {
                 heads: userMessages.heads,
                 renderPinned: (message, width) =>
@@ -289,6 +291,8 @@ export function createThemeRendererHost(
                 if (disposed) return;
                 skills.refresh();
                 refreshToolRenderers(tui, resolve, true);
+                // Before the turns are followed, which go by what each message draws.
+                plainMessages.refresh();
                 groups.refresh();
                 thinking.refresh();
                 userMessages.refresh();
@@ -436,6 +440,7 @@ export function createThemeRendererHost(
                     pinnedMessage.dispose();
                     userMessages.dispose();
                     compactions.dispose();
+                    plainMessages.dispose();
                     thinking.dispose();
                     groups.dispose();
                     context = undefined;

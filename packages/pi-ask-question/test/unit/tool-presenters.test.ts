@@ -128,6 +128,44 @@ describe("ask_user_questions presenter", () => {
         assert.equal(heading?.status, "done");
         assert.equal(heading?.detail, "2/2 answered");
         assert.equal(heading?.detailTone, "success");
+        assert.equal(heading?.summary, "Storage: SQLite · Auth: JWT");
+    });
+
+    it("names up to three replies of a settled request and counts the rest", () => {
+        const questions = ["A", "B", "C", "D"].map((header) => ({ ...QUESTIONS[0]!, header }));
+        const heading = presenter("ask_user_questions").presentHeading?.(
+            context({
+                args: askArgs(questions),
+                result: {
+                    content: [],
+                    details: {
+                        status: "answered",
+                        questions,
+                        answers: questions.map(() => ({ customText: "yes" })),
+                    },
+                },
+            }),
+        );
+
+        assert.equal(heading?.summary, "A: yes · B: yes · C: yes · +1");
+    });
+
+    it("falls back to the headers when no reply of a settled request is readable", () => {
+        const heading = presenter("ask_user_questions").presentHeading?.(
+            context({
+                args: askArgs(QUESTIONS),
+                result: {
+                    content: [],
+                    details: {
+                        status: "answered",
+                        questions: QUESTIONS,
+                        answers: [{ selectedIndexes: "1", customText: 7 }, "SQLite"],
+                    },
+                },
+            }),
+        );
+
+        assert.equal(heading?.summary, "Storage · Auth");
     });
 
     it("counts only the answers that carry a choice", () => {

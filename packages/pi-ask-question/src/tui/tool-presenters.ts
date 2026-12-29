@@ -93,6 +93,37 @@ export function answerSummary(questions: unknown): string {
     );
 }
 
+/** What the user said to one question, under the label that question goes by. */
+export interface PresentedReply {
+    readonly label: string;
+    readonly reply: string;
+}
+
+/** The replies of a settled request in the user's own words, without the questions left open. */
+export function answerReplies(
+    questions: readonly PresentedQuestion[],
+    answers: unknown,
+): PresentedReply[] {
+    const read = readAnswers(answers);
+
+    return questions.flatMap((question, index) => {
+        const reply = replyText(question, read[index]);
+
+        return reply.length === 0 ? [] : [{ label: questionLabel(question), reply }];
+    });
+}
+
+/** The written text, or the chosen options by name: their numbers only mean something to the model. */
+function replyText(question: PresentedQuestion, answer: AskQuestionAnswer | undefined): string {
+    const words =
+        answer?.customText ??
+        (answer?.selectedIndexes ?? [])
+            .map((index) => question.options?.[index]?.label ?? `option ${index + 1}`)
+            .join(", ");
+
+    return clipText(words, REPLY_COLUMNS);
+}
+
 function hasAnswer(value: unknown): boolean {
     return readAnswer(value) !== undefined;
 }
@@ -158,6 +189,8 @@ function readText(value: unknown): string | undefined {
 const SUMMARY_HEADERS = 3;
 /** Longest question text that stands in for a missing header. */
 const FALLBACK_HEADER_CHARS = 24;
+/** Longest reply told in the transcript; the open card has all of it. */
+const REPLY_COLUMNS = 240;
 /** Longest request id repeated in the heading of a withdrawal. */
 const REQUEST_ID_CHARS = 40;
 
@@ -197,10 +230,17 @@ const askPresenter: LuneToolPresenter = {
             case "answered": {
                 const total = details.questions.length;
                 const answered = answeredCount(details.questions, details.answers);
+                const replies = answerReplies(details.questions, details.answers);
 
                 return {
                     stage: "agent",
-                    summary,
+                    // The call waited for the reply, so no message after it tells that.
+                    summary:
+                        replies.length === 0
+                            ? summary
+                            : joinQuestionLabels(
+                                  replies.map(({ label, reply }) => `${label}: ${reply}`),
+                              ),
                     status: "done",
                     detail: `${answered}/${total} answered`,
                     detailTone: "success",

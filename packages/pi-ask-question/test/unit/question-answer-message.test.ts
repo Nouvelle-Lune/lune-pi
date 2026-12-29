@@ -151,6 +151,15 @@ describe("answer message record", () => {
                     ],
                 },
             ],
+            collapsedBlocks: [
+                {
+                    kind: "fields",
+                    items: [
+                        { label: "Storage", value: "SQLite" },
+                        { label: "Auth", value: "JWT" },
+                    ],
+                },
+            ],
         });
         assert.equal(card.calls[0]?.options.expanded, true);
     });
@@ -182,6 +191,45 @@ describe("answer message record", () => {
             },
             { header: "Auth", question: "Which auth?", answer: "(skipped)", answerTone: "dim" },
         ]);
+        assert.deepEqual(card.calls[0]?.record.collapsedBlocks, []);
+    });
+
+    it("leads the reply to a single question with a mark and names the chosen options", () => {
+        const card = recorder();
+
+        component({
+            ...ANSWERED,
+            questions: [QUESTIONS[0]!],
+            answers: [{ selectedIndexes: [1, 0] }],
+        }).render(80);
+
+        assert.deepEqual(card.calls[0]?.record.collapsedBlocks, [
+            { kind: "fields", items: [{ label: "›", value: "SQLite, Postgres" }] },
+        ]);
+    });
+
+    it("tells written replies on one clipped line and leaves unanswered questions out", () => {
+        const REPLY_COLUMNS = 240;
+        const card = recorder();
+
+        component({
+            ...ANSWERED,
+            questions: [...QUESTIONS, { ...QUESTIONS[0]!, header: "Region" }],
+            answers: [
+                { selectedIndexes: [], customText: "keep it\nlocal" },
+                { selectedIndexes: [] },
+                { selectedIndexes: [], customText: "x".repeat(500) },
+            ],
+        }).render(80);
+
+        const [block] = card.calls[0]!.record.collapsedBlocks!;
+        assert.equal(block?.kind, "fields");
+        const [written, long] = (block as unknown as { items: { label: string; value: string }[] })
+            .items;
+        assert.deepEqual(written, { label: "Storage", value: "keep it local" });
+        assert.equal(long?.label, "Region");
+        assert.equal(long?.value, `${"x".repeat(REPLY_COLUMNS - 1)}…`);
+        assert.equal((block as unknown as { items: unknown[] }).items.length, 2);
     });
 
     it("counts only the answered questions of a partially answered request", () => {
@@ -221,6 +269,7 @@ describe("answer message with corrupt data", () => {
         assert.deepEqual(lines, ["record 120"]);
         assert.equal(card.calls[0]?.record.detail, "0/0 answered");
         assert.deepEqual(card.calls[0]?.record.blocks, [{ kind: "qa", items: [] }]);
+        assert.deepEqual(card.calls[0]?.record.collapsedBlocks, []);
     });
 
     it("renders corrupt persisted details through its own row without throwing", () => {

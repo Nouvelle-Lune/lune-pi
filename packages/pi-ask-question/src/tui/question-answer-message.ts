@@ -3,17 +3,20 @@ import { Text } from "@earendil-works/pi-tui";
 import {
     ThemedCard,
     type LuneRecord,
+    type LuneToolBlock,
     type LuneToolQaItem,
 } from "@lune_99/pi-lune-extensions-core/theme";
 
 import { formatAnswer, questionHeaderPrefix, summarizeText } from "../core/question-format.ts";
 import type { AnswerMessageQuestion, AskQuestionAnswer } from "../core/question-types.ts";
 import {
+    answerReplies,
     answerSummary,
     answeredCount,
     readAnswers,
     readQuestions,
     type PresentedQuestion,
+    type PresentedReply,
 } from "./tool-presenters.ts";
 
 export interface AskQuestionAnswerMessageDetails {
@@ -79,6 +82,23 @@ function readAnswerMessage(details: AskQuestionAnswerMessageDetails | undefined)
     };
 }
 
+/** Leads the reply to a single question, which the row above it already names. */
+const REPLY_LEAD = "›";
+
+/** The replies below the closed row, each beside the question it answers. */
+function replyBlocks(replies: readonly PresentedReply[]): LuneToolBlock[] {
+    if (replies.length === 0) {
+        return [];
+    }
+
+    const items = replies.map(({ label, reply }) => ({
+        label: replies.length === 1 ? REPLY_LEAD : label,
+        value: reply,
+    }));
+
+    return [{ kind: "fields", items }];
+}
+
 /** The follow-up message in the theme's record vocabulary. */
 function answerRecord(details: AskQuestionAnswerMessageDetails | undefined): LuneRecord {
     const { skipped, questions, answers } = readAnswerMessage(details);
@@ -125,5 +145,6 @@ function answerRecord(details: AskQuestionAnswerMessageDetails | undefined): Lun
                   ],
               }),
         blocks: [{ kind: "qa", items }],
+        collapsedBlocks: skipped ? [] : replyBlocks(answerReplies(questions, answers)),
     };
 }

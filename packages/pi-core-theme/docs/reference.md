@@ -239,9 +239,15 @@ described in Core's
 
 - **Cards.** A message can be a call tree or a row that opens. The heading's `[+] more` and any
   hidden-output row open it, and a click on an open card closes it. Its output is capped like a tool
-  card's, with a row that opens the full-output browser. In the `narrative` tool display a card that
-  an extension keeps as an entry of the session is a row on the spine, such as
-  `● Tool review   −14 calls`.
+  card's, with a row that opens the full-output browser. In the `narrative` tool display each is a
+  row on the spine, such as `● Tool review   −14 calls` or `● Questions answered   Storage`.
+- **Extensions that take no part.** In the `narrative` tool display their messages stay on the line
+  of the turn too. A message without a look of its own is a row with the extension's name, such as
+  `● subagent-notify   Task completed`, and a longer text stands below the name. Nothing is hidden up
+  to 12 lines; a longer one folds to its first 8, as a message of yours does, and `[+] more` opens
+  the rest. One that draws itself keeps its look beside the line, with a grey `●` where it starts,
+  and is never folded. Their tools are told as `● Called 1 tool`, with the tool's name. The other
+  displays keep Pi's look for messages.
 - **Voices.** In the `narrative` tool display a message or a finished call can speak on the spine, as
   `├─ NAME ✧ what it says`. One that heads the work below it stays at the top of the screen in
   fullscreen, like a message of yours. One that ends the work above it closes the turn with its totals.

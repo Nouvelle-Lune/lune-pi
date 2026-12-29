@@ -29,6 +29,12 @@ All notable changes are documented here using
   one closing row with the totals of all its work. Before, Pi's `[compaction]` box cut the turn in
   two. `[+] more` opens the summary. Records that extensions leave in the transcript, such as
   `Tool review` and `Soft compact`, sit on the spine as rows too.
+- **Extension messages stay on the timeline.** In the `narrative` display a message that an extension
+  draws as a Lune record, such as `Questions answered`, is now a row of the turn; before, it stood
+  beside the line. A message from an extension that brings no look of its own is a row with the
+  extension's name and its text, in place of Pi's box. It is shown in full like a message of yours,
+  and folds to its first 8 lines only past 12. One that draws itself keeps its look and gets a grey
+  mark on the line.
 - **Less work per frame in long sessions.** Rows that are done are drawn again only when something
   they show changes. With 1,900 entries, Pi now runs about a quarter of the processor instructions
   while the agent works, and about an eighth for each key you type.

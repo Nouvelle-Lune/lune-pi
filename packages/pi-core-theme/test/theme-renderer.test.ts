@@ -7600,6 +7600,14 @@ const addForeignCard = (runtime: TurnFixture) => {
     runtime.chat.addChild(card);
     return card;
 };
+/** What an extension draws for a custom message of its own, which is no Lune card. */
+const drawnCard = (text = "drawn by its extension") =>
+    new CustomMessageComponent(noticeMessage("other"), () => new Text(text, 0, 0));
+const addDrawnCard = (runtime: TurnFixture, text?: string) => {
+    const card = drawnCard(text);
+    runtime.chat.addChild(card);
+    return card;
+};
 /** A message that only failed: no content, just Pi's error row. */
 const addFailure = (runtime: TurnFixture) => {
     const message = turnMessage([], "error");
@@ -7932,15 +7940,21 @@ test("what has nothing below it yet stands beside the line only while the agent 
     startTurn(runtime);
     addUser(runtime);
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    const added = [new Spacer(1), addStatus(runtime), addForeignCard(runtime)];
+    const added = [new Spacer(1), addStatus(runtime), addDrawnCard(runtime)];
     /** The rows the status and the card draw by themselves. */
-    const alone = (width: number) =>
-        [
-            added[0]!,
-            new Text("Status line", 1, 0),
-            new CustomMessageComponent(noticeMessage("other")),
-        ].flatMap((component) => trimmedLines(component, width));
-    const beside = alone(117).map((row) => ` │ ${row}`.trimEnd());
+    const status = (width: number) =>
+        [added[0]!, new Text("Status line", 1, 0)].flatMap((component) =>
+            trimmedLines(component, width),
+        );
+    const card = (width: number) => trimmedLines(drawnCard(), width);
+    const alone = (width: number) => [...status(width), ...card(width)];
+    const rail = (row: string) => ` │ ${row}`.trimEnd();
+    const marked = card(117).findIndex((row) => row !== "");
+    // The card is a step of the turn, so a mark takes the rail's column on its first words.
+    const beside = [
+        ...status(117).map(rail),
+        ...card(117).map((row, index) => (index === marked ? ` ● ${row}` : rail(row))),
+    ];
     const running = trimmedLines(runtime.chat).slice(-beside.length);
     assert.deepEqual(running, beside);
 
@@ -8164,7 +8178,7 @@ test("an entry that draws no Lune record keeps Pi's own look beside the rail", (
         runtime,
         new CustomEntryComponent(
             { type: "custom", customType: "other" } as never,
-            () => new Text("Foreign entry", 1, 0),
+            () => new Text("Foreign entry\nsecond line", 1, 0),
         ),
     );
     addCompaction(runtime);
@@ -8173,7 +8187,9 @@ test("an entry that draws no Lune record keeps Pi's own look beside the rail", (
 
     const rows = trimmedLines(runtime.chat);
     assertOneBox(rows, ["Foreign entry"]);
-    assert.match(rows[onlyRow(rows, /Foreign entry/)]!, /^ │ +Foreign entry$/);
+    const at = onlyRow(rows, /Foreign entry/);
+    assert.match(rows[at]!, /^ ● +Foreign entry$/);
+    assert.match(rows[at + 1]!, /^ │ +second line$/);
     // Only a record belongs to the compaction, so the gap between these two stays.
     assert.match(rows[onlyRow(rows, COMPACTED_ROW) - 1]!, RAIL_ONLY, rows.join("\n"));
 });
@@ -8311,6 +8327,284 @@ test("compaction and record rows fit narrow widths and draw the same twice", (t)
                 assert.deepEqual(component.render(width), first);
             }
     }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Extension messages on the narrative rail
+// ---------------------------------------------------------------------------------------------
+const answeredRecord = (): LuneRecord => ({
+    title: "Questions answered",
+    stage: "agent",
+    status: "done",
+    summary: "Storage",
+    blocks: [{ kind: "text", text: "Which database?" }],
+    collapsedBlocks: [{ kind: "fields", items: [{ label: "›", value: "SQLite" }] }],
+});
+/** A custom message whose renderer draws a record through `ThemedCard`, as Lune extensions do. */
+const addRecordMessage = (runtime: TurnFixture) => {
+    const record = answeredRecord();
+    const message = noticeMessage("answer");
+    return add(
+        runtime,
+        new CustomMessageComponent(
+            message,
+            (_message, options) =>
+                new ThemedCard("renderRecord", () => record, {
+                    expanded: options.expanded,
+                    key: message,
+                    theme: runtime.theme,
+                    plain: new Text(record.title, 0, 0),
+                }),
+        ),
+    );
+};
+const ANSWER_ROW = /^ ● Questions answered {2,}Storage\b/;
+
+test("a message drawn as a record is a row of its turn that runs on to one closing row", (t) => {
+    const { runtime, work } = openTurn(t);
+    addRecordMessage(runtime);
+    work("b");
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    assertOneBox(rows, ["Questions answered", "SQLite"]);
+    const at = onlyRow(rows, ANSWER_ROW);
+    assert.match(rows[at - 1]!, /Ran 1 command/, rows.join("\n"));
+    assert.match(rows[at + 1]!, /^ │ +› +SQLite$/, rows.join("\n"));
+});
+
+test("a record that arrives after the reply reopens the turn the agent goes on with", (t) => {
+    const { runtime, clock } = closedTurn(t);
+    addRecordMessage(runtime);
+    addStep(runtime, clock, { thought: "next", command: "b", elapsed: 1000 });
+    addReply(runtime);
+
+    const rows = spineRows(runtime);
+    const at = onlyRow(rows, ANSWER_ROW);
+    assert.deepEqual(rows.slice(0, at), REOPENED_ROWS, rows.join("\n"));
+    assert.equal(footRows(rows).length, 1, rows.join("\n"));
+});
+
+test("a record in a message outside a turn stands alone with no rail", (t) => {
+    const { runtime } = openTurn(t);
+    addReply(runtime);
+    const message = addRecordMessage(runtime);
+    lines(runtime.chat);
+
+    const actual = trimmedLines(message);
+
+    assert.equal(actual.length, 3, actual.join("\n"));
+    assert.equal(actual[0], "");
+    assert.match(actual[1]!, ANSWER_ROW);
+    assert.match(actual[2]!, /^ +› +SQLite$/);
+});
+
+test("a record that opens a reopened session starts the rail of the work after it", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    addRecordMessage(runtime);
+    addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    const at = onlyRow(rows, /Questions answered/);
+    assert.match(rows[at]!, /^ ╭─● Questions answered\b/, rows.join("\n"));
+    assert.match(rows[at + 2]!, /^ │/, rows.join("\n"));
+    assert.equal(footRows(rows).length, 1, rows.join("\n"));
+});
+
+/** A message of an extension that brings no renderer, unless one is given. */
+const addPlain = (
+    runtime: TurnFixture,
+    content = "Task completed",
+    {
+        type = "subagent-notify",
+        renderer,
+    }: { type?: string; renderer?: ConstructorParameters<typeof CustomMessageComponent>[1] } = {},
+) => add(runtime, new CustomMessageComponent({ ...noticeMessage(type), content }, renderer));
+const PLAIN_ROW = /^ ● subagent-notify\b/;
+const greyMark = (theme: Theme) => ` ${theme.fg("muted", "●")} `;
+
+for (const [how, renderer] of [
+    ["has no renderer", undefined],
+    ["has a renderer that draws nothing", () => undefined],
+] as const) {
+    test(`a message that ${how} is a marked row with a short text beside its name`, (t) => {
+        const { runtime, work } = openTurn(t);
+        const message = addPlain(runtime, "Task completed", { renderer });
+        work("b");
+        addReply(runtime);
+
+        const rows = trimmedLines(runtime.chat);
+        assertOneBox(rows, ["subagent-notify"]);
+        assert.match(rows[onlyRow(rows, PLAIN_ROW)]!, /^ ● subagent-notify +Task completed$/);
+        assert.doesNotMatch(rows.join("\n"), /\[subagent-notify\]/);
+        const raw = message.render(120).join("\n");
+        assert.ok(raw.includes(greyMark(runtime.theme)), JSON.stringify(raw));
+    });
+}
+
+test("a message's longer text stands below its name from column 3, beside the rail in a turn", (t) => {
+    const { runtime, work } = openTurn(t);
+    addPlain(runtime, "first line\nsecond line");
+    work("b");
+    addReply(runtime);
+    const outside = addPlain(runtime, "third line\nfourth line");
+
+    const rows = trimmedLines(runtime.chat);
+    const at = onlyRow(rows, /first line/);
+    assert.deepEqual(rows.slice(at - 1, at + 2), [
+        " ● subagent-notify",
+        " │ first line",
+        " │ second line",
+    ]);
+    assert.deepEqual(trimmedLines(outside).slice(1), [
+        " ● subagent-notify",
+        "   third line",
+        "   fourth line",
+    ]);
+});
+
+/** The most lines a message shows unfolded, and how many a longer one keeps. */
+const MESSAGE_FOLD_OVER = 12;
+const MESSAGE_FOLDED_LINES = 8;
+const longText = (count: number) => numberedLines("told", count);
+const toldRows = (component: Component) =>
+    lines(component).filter((row) => /told-\d+;/.test(row)).length;
+/** A message of one line past the fold inside a turn that goes on, with its closed rows. */
+const foldedMessage = (t: TestContext) => {
+    const { runtime, work } = openTurn(t);
+    const message = addPlain(runtime, longText(MESSAGE_FOLD_OVER + 1));
+    work("b");
+    lines(runtime.chat);
+    return { runtime, message };
+};
+
+test("a message folds only when its text is longer than the fold limit", (t) => {
+    const { runtime, work } = openTurn(t);
+    const whole = addPlain(runtime, longText(MESSAGE_FOLD_OVER));
+    const folded = addPlain(runtime, longText(MESSAGE_FOLD_OVER + 1));
+    work("b");
+    lines(runtime.chat);
+
+    assert.equal(toldRows(whole), MESSAGE_FOLD_OVER);
+    assert.doesNotMatch(output(whole), MORE);
+    assert.equal(toldRows(folded), MESSAGE_FOLDED_LINES);
+    const hidden = MESSAGE_FOLD_OVER + 1 - MESSAGE_FOLDED_LINES;
+    assert.match(lines(folded).at(-1)!, new RegExp(`\\+${hidden} lines`));
+    assert.match(lines(folded).at(-1)!, MORE);
+});
+
+test("a folded message opens and closes at its hint only, and stays open when rebuilt", (t) => {
+    const { message } = foldedMessage(t);
+    const closed = lines(message);
+    const hintRow = closed.length - 1;
+
+    // Its name and its text are no way to open it.
+    for (const row of [1, 2]) click(message, row, 5);
+    click(message, hintRow, 5);
+    assert.deepEqual(lines(message), closed);
+
+    click(message, hintRow, closed[hintRow]!.indexOf(SHOW_MORE));
+    assert.equal(toldRows(message), MESSAGE_FOLD_OVER + 1);
+    message.invalidate();
+    assert.equal(toldRows(message), MESSAGE_FOLD_OVER + 1);
+
+    const opened = lines(message);
+    click(message, opened.length - 1, opened.at(-1)!.indexOf(SHOW_LESS));
+    assert.equal(toldRows(message), MESSAGE_FOLDED_LINES);
+});
+
+test("Pi's tool-output toggle opens and closes a folded message", (t) => {
+    const { message } = foldedMessage(t);
+
+    message.setExpanded(true);
+    assert.equal(toldRows(message), MESSAGE_FOLD_OVER + 1);
+    message.setExpanded(false);
+    assert.equal(toldRows(message), MESSAGE_FOLDED_LINES);
+});
+
+test("a message with an empty text shows only its name", (t) => {
+    const { runtime, work } = openTurn(t);
+    const message = addPlain(runtime, "");
+    work("b");
+    lines(runtime.chat);
+
+    assert.deepEqual(trimmedLines(message), [" ● subagent-notify"]);
+});
+
+test("escape sequences and line breaks in a message's name and text never reach the terminal", (t) => {
+    const { runtime, work } = openTurn(t);
+    const message = addPlain(runtime, "one\x1b[2Jtwo\x1b]0;title\x07\rthree", {
+        type: "bad\x1b[2J\nname",
+    });
+    work("b");
+    lines(runtime.chat);
+
+    const rows = message.render(120);
+
+    for (const row of rows) assert.doesNotMatch(row, /\x1b\[2J|\x1b\]0;|\x07|[\r\n]/);
+    assert.match(rows.map(stripVTControlCharacters).join("\n"), /bad ?name[^]*onetwo/);
+});
+
+test("a message an extension draws keeps its look beside the rail, marked once and never folded", (t) => {
+    const { runtime, work } = openTurn(t);
+    const own = numberedLines("own", 20).split("\n");
+    const message = addPlain(runtime, "unused", {
+        renderer: () => new Text(own.join("\n"), 0, 0),
+    });
+    work("b");
+    addReply(runtime);
+
+    const rows = trimmedLines(runtime.chat);
+    assertOneBox(rows, own);
+    assert.deepEqual(trimmedLines(message), [
+        " │",
+        ` ● ${own[0]}`,
+        ...own.slice(1).map((line) => ` │ ${line}`),
+    ]);
+    const raw = message.render(120).join("\n");
+    assert.ok(raw.includes(greyMark(runtime.theme)), JSON.stringify(raw));
+});
+
+test("status lines and Pi's own components get no mark on the rail", (t) => {
+    const { runtime, work } = openTurn(t);
+    const status = addStatus(runtime);
+    const bash = new BashExecutionComponent("make all", runtime.tui as never);
+    bash.setComplete(0, false);
+    add(runtime, bash);
+    work("b");
+    lines(runtime.chat);
+
+    for (const component of [status, bash])
+        for (const row of trimmedLines(component)) assert.match(row, /^ │/);
+});
+
+test("a message without a renderer keeps Pi's box outside narrative, also once on screen", async (t) => {
+    const { runtime, work } = openTurn(t);
+    const message = addPlain(runtime);
+    work("b");
+    addReply(runtime);
+    const shown = () => {
+        const text = output(message);
+        return { box: text.includes("[subagent-notify]"), row: /● subagent-notify/.test(text) };
+    };
+    const row = { box: false, row: true };
+    const box = { box: true, row: false };
+
+    assert.deepEqual(shown(), row);
+    for (const [mode, expected] of [
+        ["on", box],
+        ["narrative", row],
+        ["off", box],
+        ["narrative", row],
+    ] as const) {
+        await switchMode(runtime, runtime.mounted, mode);
+        assert.deepEqual(shown(), expected, mode);
+    }
+
+    runtime.mounted.dispose();
+    assert.deepEqual(shown(), box);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -9152,7 +9446,7 @@ test("the last rows stand beside the line again when the agent goes on without a
     startTurn(runtime);
     addUser(runtime);
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
-    const added = [new Spacer(1), addStatus(runtime), addForeignCard(runtime)];
+    const added = [new Spacer(1), addStatus(runtime), addDrawnCard(runtime)];
     const last = () => {
         drawFrame(runtime);
         return added.map((row) => trimmedLines(row));
