@@ -115,6 +115,8 @@ interface FixtureOptions {
     columns?: number;
     /** Pi's slash commands, which list the skills it has loaded. */
     commands?: SlashCommandInfo[];
+    /** Names of the tools registered in Pi, which tell whether Lune Memory is loaded. */
+    tools?: string[];
 }
 type StatusCall =
     | { method: "setWorkingMessage"; args: [string?] }
@@ -154,6 +156,7 @@ function fixture(
             return () => values.delete(listener);
         },
         getCommands: () => [...(options.commands ?? [])],
+        getAllTools: () => (options.tools ?? []).map((name) => ({ name })),
     } as unknown as ExtensionAPI;
     let terminalInput: ((data: string) => void) | undefined;
     let outputPanel: Component | undefined;
@@ -10498,4 +10501,82 @@ test("disposing leaves Pi's blank row above a message that had joined a turn", (
     const actual = gap();
 
     assert.deepEqual(actual, [""]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Narrative memory: rows for the calls that use Lune Memory, while it is loaded
+// ---------------------------------------------------------------------------------------------
+const MEMORY_TOOL_NAMES = ["note_write", "note_update", "note_retract", "memory_location"];
+/**
+ * Draws one call without the padding around it. A subtest of its own disposes the host before the
+ * next one mounts, as two hosts at once would draw over each other.
+ */
+async function memoryRows(
+    t: TestContext,
+    tools: string[],
+    args: Record<string, unknown>,
+    result?: Result,
+) {
+    let rows: string[] = [];
+    await t.test(`with ${tools.length} tools: ${JSON.stringify(args)}`, (subtest) => {
+        const runtime = fixture(subtest, "narrative", false, { tools });
+        rows = lines(runtime.target(runtime.add("bash", args, result)))
+            .map((row) => row.replace(/ +\[\+\] more$/, "").trimEnd())
+            .filter((row) => row && row !== " │" && row !== "Separator");
+    });
+    return rows;
+}
+
+test("narrative gives memory calls their own rows only while Lune Memory's tools are registered", async (t) => {
+    const search = { command: "lune-memory search release steps" };
+    const mixed = { command: "rm -rf build; lune-memory search deploy" };
+
+    const found = await memoryRows(t, MEMORY_TOOL_NAMES, search);
+    assert.equal(found.length, 1, found.join("\n"));
+    assert.match(found[0]!, /^ [╭├]─ MEMORY ❖ searched release steps$/);
+
+    const beside = await memoryRows(t, MEMORY_TOOL_NAMES, mixed);
+    assert.equal(beside.length, 1, beside.join("\n"));
+    assert.match(beside[0]!, /^ ● Ran 1 command .*rm -rf build.* ❖ memory$/);
+
+    for (const tools of [[], MEMORY_TOOL_NAMES.slice(1)])
+        for (const args of [search, mixed]) {
+            const actual = await memoryRows(t, tools, args);
+            assert.equal(actual.length, 1, actual.join("\n"));
+            assert.match(actual[0]!, /^ ● Ran 1 command .*lune-memory search/);
+            assert.doesNotMatch(actual[0]!, /MEMORY|❖/);
+        }
+});
+
+test("narrative leaves a memory command running in the background on its ordinary row", async (t) => {
+    const command = "lune-memory search release";
+    const background: Result = {
+        content: [{ type: "text", text: "started" }],
+        details: { background: true },
+    };
+    for (const [args, result] of [
+        [{ command, mode: "background" }],
+        [{ command }, background],
+    ] as const) {
+        const actual = await memoryRows(t, MEMORY_TOOL_NAMES, args, result);
+        const expected = await memoryRows(t, [], args, result);
+
+        assert.deepEqual(actual, expected);
+        assert.doesNotMatch(actual.join("\n"), /MEMORY|❖/);
+    }
+});
+
+test("Lune Memory loaded after the session started is recognized from the next turn", (t) => {
+    const tools: string[] = [];
+    const runtime = fixture(t, "narrative", false, { tools });
+    const search = () =>
+        lines(runtime.target(runtime.add("bash", { command: "lune-memory search late" }))).join(
+            "\n",
+        );
+    assert.doesNotMatch(search(), /MEMORY/);
+
+    tools.push(...MEMORY_TOOL_NAMES);
+    startTurn(runtime);
+    runtime.chat.addChild(new UserMessageComponent("again", getMarkdownTheme()));
+    assert.match(search(), /MEMORY ❖ searched late/);
 });

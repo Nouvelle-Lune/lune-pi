@@ -233,6 +233,12 @@ export function commandName(command: string, depth = 0): string {
     }
     return name.join(" ") || commandSummary(command);
 }
+/** Whether a program only sets up or labels the commands around it. */
+export const isSetup = (program: string) => SETUP.has(program);
+/** A command's pipelines in order, each as the words of its commands from their program on. */
+export function commandPipelines(command: string): (readonly string[])[][] {
+    return shellUnits(command).map((unit) => unit.map(({ tokens }) => commandWords(tokens)));
+}
 /** The name of an image the user sent, which its path would hide. */
 const imageName = (path: string) =>
     config.imagePlaceholders ? sessionImages.label(path) : undefined;

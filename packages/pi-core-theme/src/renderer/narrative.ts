@@ -110,6 +110,8 @@ export function wordless(message: AssistantMessage | undefined): boolean {
     );
 }
 
+/** Calls that steer the work rather than do any, which a row of their own sets off. */
+export type Sign = "skill" | "memory";
 /** A kind of call as a digest names it: its verb in both tenses and its noun in both numbers. */
 export interface Phrase {
     readonly done: string;
@@ -126,6 +128,7 @@ export interface Phrase {
     readonly stage?: Stage;
     /** Sets what it is about to work, so that is under way until a later call or notice reports. */
     readonly begins?: boolean;
+    readonly sign?: Sign;
 }
 const words = (done: string, live: string, one: string, many = `${one}s`): Phrase => ({
     done,
@@ -153,7 +156,20 @@ const THINGS = (...told: Parameters<typeof words>): Phrase => ({
     distinct: true,
 });
 /** A read that loads a skill, which its row tells apart from the files read. */
-export const SKILLS: Phrase = THINGS("Loaded", "Loading", "skill");
+export const SKILLS: Phrase = { ...THINGS("Loaded", "Loading", "skill"), sign: "skill" };
+const MEMORY = (done: string, live: string): Phrase => ({
+    ...words(done, live, "memory", "memories"),
+    sign: "memory",
+});
+/** Calls that use Lune Memory, told apart from other commands and reads while it is loaded. */
+export const MEMORIES = {
+    searched: MEMORY("Searched", "Searching"),
+    read: MEMORY("Read", "Reading"),
+    saved: MEMORY("Saved", "Saving"),
+    updated: MEMORY("Updated", "Updating"),
+    retracted: MEMORY("Retracted", "Retracting"),
+    located: MEMORY("Located", "Locating"),
+} as const;
 const QUESTIONS = (done: string, live: string) => words(done, live, "question");
 const NOTES = (done: string, live: string) => words(done, live, "memory note");
 /** A bash call that leaves its command running starts a shell rather than running a command. */

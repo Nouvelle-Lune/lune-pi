@@ -65,17 +65,18 @@ import {
     toldPhrase,
     wordless,
 } from "./narrative.ts";
+import { MemoryCatalog } from "./memory.ts";
 import { SkillCatalog } from "./skill.ts";
 import { liveThoughtRow } from "./spine-row.ts";
 import { activityCalls } from "./activity-card.ts";
 import {
     callRow,
     isLive,
-    isSkillRow,
+    isSignRow,
     ledgerLine,
     ledgerRows,
     liveRow,
-    skillPad,
+    signPad,
     type LedgerCall,
     type LedgerRow,
 } from "./ledger.ts";
@@ -285,6 +286,7 @@ export function installTranscriptGroups(
     activity: ToolActivity = new ToolActivity(),
     turn: TurnState = IDLE,
     skills: SkillCatalog = new SkillCatalog(() => []),
+    memory: MemoryCatalog = new MemoryCatalog(() => []),
 ) {
     const groups = new Set<ToolGroup>();
     const indexed = new Map<string, ToolInternals>();
@@ -1160,15 +1162,14 @@ export function installTranscriptGroups(
                 opens: !continued && !asked && !started,
                 listed: this.listed,
             });
-            const isSkill = (step: Step | undefined) =>
-                step?.kind === "row" && isSkillRow(step.row);
+            const isSign = (step: Step | undefined) => step?.kind === "row" && isSignRow(step.row);
             const pad = (row: LedgerRow, opens: boolean) =>
-                lines.push(skillPad(palette, row, width, opens));
+                lines.push(signPad(palette, row, width, opens));
             // Rail rows set a voice off from the steps around it, unless its words end the round.
             const gap = (fade?: number) =>
                 lines.push(truncateToWidth(spineRail(palette, fade), width, ""));
             steps.forEach((step, index) => {
-                const skill = isSkill(step);
+                const sign = isSign(step);
                 const opens = !continued && !asked && !started;
                 if (step.kind === "voice") {
                     const { voice } = step;
@@ -1186,8 +1187,7 @@ export function installTranscriptGroups(
                     if (steps[index + 1]) gap();
                     return;
                 }
-                if (skill && !isSkill(steps[index - 1]) && step.kind === "row")
-                    pad(step.row, opens);
+                if (sign && !isSign(steps[index - 1]) && step.kind === "row") pad(step.row, opens);
                 if (step.kind === "notice") {
                     this.placeNotice(step.notice, width, started ? rail : lead, lines);
                     started = true;
@@ -1228,7 +1228,7 @@ export function installTranscriptGroups(
                         : line,
                 );
                 started = true;
-                if (skill && !isSkill(steps[index + 1])) pad(step.row, false);
+                if (sign && !isSign(steps[index + 1])) pad(step.row, false);
             });
             return lines.map((line) => truncateToWidth(line, width, ""));
         }
@@ -1405,7 +1405,11 @@ export function installTranscriptGroups(
         if (call.id && (brief || own)) names.set(call.id, brief || own);
         for (const { id, label } of heading?.subjects ?? []) if (label) names.set(id, label);
         const skill = args && skills.called(name, args, context.cwd);
-        const written = skill?.name ?? heading?.summary;
+        // A command left running is told by its shell, whatever it runs.
+        const recalled =
+            skill || !args || call.background ? undefined : memory.called(name, args, context.cwd);
+        const written =
+            skill?.name ?? (recalled?.phrase ? recalled.summary : undefined) ?? heading?.summary;
         const subjects = heading?.subjects?.map((subject) => {
             const reported = reportedSubject(subject.id);
             const merged = reported
@@ -1424,8 +1428,13 @@ export function installTranscriptGroups(
         const told: LedgerCall = {
             ...rest,
             name,
-            phrase: skill ? SKILLS : heading?.told && toldPhrase(heading.told),
-            about: skill?.description,
+            phrase: skill
+                ? SKILLS
+                : (recalled?.phrase ?? (heading?.told && toldPhrase(heading.told))),
+            about:
+                skill?.description ??
+                (recalled?.phrase && typeof args?.command === "string" ? own : undefined),
+            recalls: recalled && !recalled.phrase,
             stage: call.stage ?? heading?.stage,
             summary: written ?? own,
             // A summary its owner wrote is already the name to tell the call by.
@@ -2138,7 +2147,7 @@ export function installTranscriptGroups(
                     }
                     const work = call.stage ?? (call.background ? "run" : toolStage(call.name));
                     steps.push({
-                        stage: call.phrase === SKILLS ? "skill" : work,
+                        stage: call.phrase?.sign ?? work,
                         failed: call.status === "failed",
                         // A shell goes by the id of the call that started it.
                         ids: [
