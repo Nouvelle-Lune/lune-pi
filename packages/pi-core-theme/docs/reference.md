@@ -69,6 +69,10 @@ release removes the legacy `on` display and its two settings.
   accent color to moonlight, and `SKILL ✕` marks one that failed. Blank rows set it off above and
   below, their rail halfway between the accent and the grey spine. Reading any `SKILL.md` counts, as
   in Pi's own cards; a skill Pi has loaded goes by its own name, any other by its folder.
+  With [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory#readme) loaded in Pi, calls that use
+  it get rows of the same kind: `├─ MEMORY ❖ searched upload retry`, `read` for the pages it opened,
+  and `saved`, `updated` or `retracted` for its notes. A command that also does other work keeps its
+  own row, with `❖ memory` on the right. Without Lune Memory these calls read as any other.
   `[+] more` on the first row lists each call and notice in the order it
   came, with what each loaded skill is for. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
   keep their own heading, and `[+] more` opens the diff under it. With **Auto-expand diffs** on, a

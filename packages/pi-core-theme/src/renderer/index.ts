@@ -27,6 +27,7 @@ import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } fro
 import { installThinking } from "./thinking.ts";
 import { installUserMessages } from "./user-message.ts";
 import { installPinnedMessage } from "./pinned-message.ts";
+import { MemoryCatalog } from "./memory.ts";
 import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
 import { installCompactionMessages } from "./compaction-message.ts";
@@ -170,6 +171,7 @@ export function createThemeRendererHost(
             };
             const spine = new SpineTracker();
             const skills = new SkillCatalog(() => pi.getCommands());
+            const memory = new MemoryCatalog(() => pi.getAllTools());
             // Pi still counts the agent busy a moment after agent_end, so the turn is followed here.
             let turnStart: number | undefined;
             const groups = installTranscriptGroups(
@@ -185,6 +187,7 @@ export function createThemeRendererHost(
                     settled: (message) => thinking.settled(message),
                 },
                 skills,
+                memory,
             );
             const thinking = installThinking(
                 current,
@@ -290,6 +293,7 @@ export function createThemeRendererHost(
             const refresh = () => {
                 if (disposed) return;
                 skills.refresh();
+                memory.refresh();
                 refreshToolRenderers(tui, resolve, true);
                 // Before the turns are followed, which go by what each message draws.
                 plainMessages.refresh();
@@ -399,6 +403,7 @@ export function createThemeRendererHost(
                     turnStart = Date.now();
                     spine.touch();
                     skills.refresh();
+                    memory.refresh();
                     syncAnimation(true);
                 }),
             );

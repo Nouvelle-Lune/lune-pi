@@ -1,10 +1,10 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { meta, moonlightColor, stageText, type Stage } from "../ui/style.ts";
-import { formatSeconds } from "./narrative.ts";
+import { formatSeconds, type Sign } from "./narrative.ts";
 
-/** What a call's cell takes its hue from: the stage of its work, or the moonlight of a skill. */
-export type TraceStage = Stage | "skill";
+/** What a call's cell takes its hue from: the stage of its work, or the moonlight of a sign. */
+export type TraceStage = Stage | Sign;
 /** One call of a turn, as its trace marks it. */
 export interface TraceStep {
     readonly stage?: TraceStage;
@@ -54,7 +54,8 @@ function trace(theme: Theme, steps: readonly TraceStep[], width: number): string
         .map(({ stage, failed, calls }) => {
             const cells = CELL.repeat(Math.max(1, Math.round(calls * scale)));
             if (failed) return theme.fg("error", cells);
-            if (stage === "skill") return theme.style(cells, { fg: moonlightColor(theme) });
+            if (stage === "skill" || stage === "memory")
+                return theme.style(cells, { fg: moonlightColor(theme) });
             return stage ? stageText(theme, stage, cells) : theme.fg("muted", cells);
         })
         .join("");

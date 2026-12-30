@@ -13,7 +13,8 @@ import {
     uniformStage,
     type Stage,
 } from "../ui/style.ts";
-import { CALLS, phrase, SKILLS, type Phrase } from "./narrative.ts";
+import { MEMORY_MARK } from "./memory.ts";
+import { CALLS, phrase, type Phrase, type Sign } from "./narrative.ts";
 import { SKILL_MARK } from "./skill.ts";
 import { spineRow } from "./spine-row.ts";
 import { BRANCH_FADE, SPINE_JOINS, SPINE_OPENS, spineRail } from "./spine.ts";
@@ -52,6 +53,8 @@ export interface LedgerCall {
     detail?: string;
     /** A shell call that keeps its command running in the background. */
     background?: boolean;
+    /** A command that uses Lune Memory beside other work, so its row only notes it. */
+    recalls?: boolean;
     /** How long a running call has run. */
     elapsedMs?: number;
     /** Tells the call once it is done, in place of a row. */
@@ -84,7 +87,13 @@ const MIN_NAMES = 6;
 const NAME_WIDTH = 36;
 /** Sets what a name is about apart from the name. */
 const ABOUT_GAP = "  ";
-const SKILL_LABEL = "SKILL";
+/** How each sign's rows are labelled; `verb` tells what was done where that is not always one thing. */
+const SIGNS: Readonly<Record<Sign, { label: string; mark: string; verb?: boolean }>> = {
+    skill: { label: "SKILL", mark: SKILL_MARK },
+    memory: { label: "MEMORY", mark: MEMORY_MARK, verb: true },
+};
+/** Notes on a command's own row that it used Lune Memory too. */
+const RECALLS = `${MEMORY_MARK} memory`;
 
 /** A call that has not settled: it runs or waits on someone. */
 export const isLive = (status: CallStatus) => status === "running" || status === "waiting";
@@ -283,6 +292,10 @@ function outcome(theme: Theme, status: CallStatus | undefined, detail?: string):
 
 /** Outcome metadata on the right: the owner's report, the live call's time, or what failed. */
 function rowMeta(theme: Theme, row: LedgerRow, subjects: readonly LedgerSubject[]): string {
+    const recalls = row.calls.some((call) => call.recalls) && theme.fg("accent", RECALLS);
+    return meta(theme, [recalls || "", rowOutcome(theme, row, subjects)]);
+}
+function rowOutcome(theme: Theme, row: LedgerRow, subjects: readonly LedgerSubject[]): string {
     const { calls } = row;
     const running = calls.findLast((call) => call.status === "running");
     const elapsed =
@@ -323,51 +336,57 @@ function rowStatus(row: LedgerRow, subjects: readonly LedgerSubject[]): CallStat
     return first && statuses.every((status) => status === first) ? first : "done";
 }
 
-/** Whether a ledger row tells the skills loaded in a turn. */
-export function isSkillRow(row: LedgerRow): boolean {
-    return row.phrase === SKILLS;
+/** Whether a ledger row tells skills loaded or memory used, set off from the steps around it. */
+export function isSignRow(row: LedgerRow): boolean {
+    return !!row.phrase.sign;
 }
 
 /**
- * How far the rail beside a skill row has faded: halfway between its accent lead and the grey
- * rail once the skill has loaded, and plain grey while it still loads.
+ * How far the rail beside a sign's row has faded: halfway between its accent lead and the grey
+ * rail once its calls are done, and plain grey while they still run.
  */
-function skillRailFade(row: LedgerRow): number {
+function signRailFade(row: LedgerRow): number {
     const status = rowStatus(row, []);
     return status === "done" || status === "failed" ? BRANCH_FADE : 1;
 }
 
 /**
- * One padding row around a skill block: blank where the block opens the spine, and otherwise the
- * fading rail that sets the skill row off.
+ * One padding row around a block of signs: blank where the block opens the spine, and otherwise the
+ * fading rail that sets it off.
  */
-export function skillPad(theme: Theme, row: LedgerRow, width: number, opens: boolean): string {
+export function signPad(theme: Theme, row: LedgerRow, width: number, opens: boolean): string {
     if (opens) return "";
-    return truncateToWidth(spineRail(theme, skillRailFade(row)), width, "");
+    return truncateToWidth(spineRail(theme, signRailFade(row)), width, "");
 }
 
 /**
- * Skills told as a voice that joins the turn, ` ├─ SKILL ✦ commit, test-writer`: they steer the
- * work rather than do any. The words stay grey until a skill has loaded, then rise into moonlight.
+ * Skills and memory told as a voice that joins the turn, ` ├─ SKILL ✦ commit, test-writer` or
+ * ` ├─ MEMORY ❖ searched release steps`. The words stay grey until the calls are done, then rise
+ * into moonlight.
  */
-function skillLine(theme: Theme, row: LedgerRow, width: number, place: RowPlace): string {
+function signLine(
+    theme: Theme,
+    row: LedgerRow,
+    sign: Sign,
+    width: number,
+    place: RowPlace,
+): string {
+    const { label: name, mark, verb } = SIGNS[sign];
     const status = rowStatus(row, []);
     const loaded = status === "done";
     const lead = place.opens ? SPINE_OPENS : SPINE_JOINS;
     const [node, ...label] = loaded
-        ? moonrise(theme, [lead, SKILL_LABEL, SKILL_MARK])
+        ? moonrise(theme, [lead, name, mark])
         : status === "failed"
-          ? [
-                theme.fg("accent", lead),
-                theme.bold(theme.fg("error", `${SKILL_LABEL} ${FAILED_NODE}`)),
-            ]
-          : [
-                theme.fg("border", lead),
-                theme.bold(theme.fg("muted", `${SKILL_LABEL} ${SKILL_MARK}`)),
-            ];
+          ? [theme.fg("accent", lead), theme.bold(theme.fg("error", `${name} ${FAILED_NODE}`))]
+          : [theme.fg("border", lead), theme.bold(theme.fg("muted", `${name} ${mark}`))];
     const paint = loaded
         ? (text: string) => theme.bold(inkText(theme, text))
         : (text: string) => theme.fg("muted", text);
+    if (verb) {
+        const { live, done } = row.phrase;
+        label.push(theme.fg("muted", (row.live ? live : done).toLowerCase()));
+    }
     const about = (place.listed && row.calls[0]?.about) || "";
     return spineRow(
         {
@@ -395,7 +414,7 @@ export function ledgerLine(
 ): string {
     const { calls, live } = row;
     const kind = row.phrase;
-    if (isSkillRow(row)) return skillLine(theme, row, width, place);
+    if (kind.sign) return signLine(theme, row, kind.sign, width, place);
     const subjects = rowSubjects(calls);
     // The row takes the stage of its thread or the one its calls share; mixed calls stay ink.
     const stage =

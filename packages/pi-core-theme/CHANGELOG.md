@@ -10,6 +10,11 @@ All notable changes are documented here using
 - **Auto-expanded diffs.** **Transcript · Auto-expand diffs** shows the diff under every edit and
   write of the `narrative` display as soon as the change is done, with no click on `[+] more`. A
   click on `[-] less` closes a single one, which then stays closed. It is off by default.
+- **Memory use stands out in the narrative display.** With Lune Memory loaded in Pi, a call that uses
+  it reads `├─ MEMORY ❖ searched upload retry` on the spine, in the style of the skill rows, instead of
+  passing for any other command or file read. Pages read and notes saved, updated or retracted get
+  such rows too. A command that also does other work keeps its own row and shows `❖ memory` on the
+  right. Without Lune Memory nothing changes.
 
 ### Changed
 
