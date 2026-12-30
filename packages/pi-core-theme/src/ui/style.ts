@@ -27,6 +27,8 @@ export const THINKING_MARK = "✻";
 export const RESULT_MARK = "⎿";
 // A running call waxes through the moon; settled calls are full or new moons.
 const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
+/** The moon of work under way, a phase further with each animation frame. */
+export const turningMoon = () => MOON_PHASES[animationFrame() % MOON_PHASES.length]!;
 const DONE_MARK = "●";
 export const FAILED_NODE = "✕";
 
@@ -46,7 +48,7 @@ function statusColor(status: CallStatus) {
 export function statusMark(status: CallStatus, theme: Theme): string {
     const mark =
         status === "running"
-            ? MOON_PHASES[animationFrame() % MOON_PHASES.length]!
+            ? turningMoon()
             : status === "cancelled"
               ? "○"
               : status === "waiting"

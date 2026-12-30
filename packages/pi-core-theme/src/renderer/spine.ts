@@ -37,8 +37,8 @@ export const SPINE_STARTS = "╭";
 /** Opens a turn, in the place its rail starts from. */
 export const OPENING_MOON = "◐";
 
-export function spineMoon(theme: Theme): string {
-    return ` ${theme.fg("accent", OPENING_MOON)} `;
+export function spineMoon(theme: Theme, moon = OPENING_MOON): string {
+    return ` ${theme.fg("accent", moon)} `;
 }
 
 /**
