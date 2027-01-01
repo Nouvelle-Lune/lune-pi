@@ -354,10 +354,18 @@ While the agent works, Pi only queues what you send: `Enter` delivers it after t
 its tool calls, `Alt+Enter` when the agent has finished. `Super+Enter` (`Cmd+Enter` on a Mac) or `Alt+M`
 (`Option+M`) sends it now.
 
-A model reads nothing new while it answers or waits for a tool, so the keys stop the agent first, like
-`Esc`, and then sends your message. What the agent was writing or running is cut off, a goal of Lune Goal
-is paused, and a running `/compact` is cancelled. Messages that you queued before go along, ahead of the
-new one. With an empty editor, the keys send just those. While the agent is idle, they work like `Enter`.
+What that means depends on what the agent is doing:
+
+- **The model thinks or writes.** Your message goes in as soon as the reply is complete. The tools that the
+  reply asks for are skipped, and the model is told so. A model reads nothing new during a reply, and Pi
+  forgets a reply that is cut off, so stopping it would waste all its thinking. To stop it anyway, press the
+  key again with an empty editor. If you typed something else, that joins the message that waits.
+- **A tool runs, or anything else.** The agent is stopped, like with `Esc`, and your message is sent at once.
+  The tool is cut off, a goal of Lune Goal is paused, and a running `/compact` is cancelled. The reply that
+  called the tool is kept.
+
+Messages that you queued before go along, ahead of the new one. With an empty editor, the keys send just
+those. While the agent is idle, they work like `Enter`, and so do commands while the model replies.
 
 Many terminals use `Cmd+Enter` themselves, such as for full screen. It reaches Pi only when the terminal
 leaves it alone and supports the Kitty keyboard protocol. If `Option+M` types `µ`, let your terminal send

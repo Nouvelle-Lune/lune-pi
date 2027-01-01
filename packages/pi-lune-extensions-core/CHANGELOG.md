@@ -12,9 +12,10 @@ All notable changes are documented here using
   them, with each summary at the point of its compaction. The model still gets only the summary. It
   is off by default. See [the guide](README.md#compacted-messages).
 - **`Cmd+Enter` or `Alt+M` sends a message now.** While the agent works, Pi only queues what you send.
-  The new keys stop the agent and send your message at once, together with the messages you queued
-  before. What the agent was doing is cut off, as with Esc. Choose other keys with **Send now keys** in
-  `/lune-core-settings` under **Core**. See [the guide](README.md#send-now).
+  The new keys send it with the messages you queued before, without waiting for tools: a running tool is
+  stopped, and a reply is completed first but its tools are skipped, so no thinking is wasted. Press
+  again to stop the reply too. Choose other keys with **Send now keys** in `/lune-core-settings` under
+  **Core**. See [the guide](README.md#send-now).
 
 ### Changed
 
