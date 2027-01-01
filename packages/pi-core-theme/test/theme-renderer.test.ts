@@ -105,6 +105,7 @@ import { config, DEFAULT_CONFIG, setConfig } from "../src/config/config.ts";
 import { WriteExecutionMetadataStore } from "../src/renderer/tool/diff/write-execution.ts";
 import { shikiHighlightCache } from "../src/renderer/tool/diff/shiki-highlight.ts";
 import { TURN_VERBS } from "../src/renderer/thinking-animation.ts";
+import { ACTIVITY_FRAME_MS } from "../src/renderer/tool/activity.ts";
 import { workingStatusWidth } from "../src/ui/prompt-editor.ts";
 import { sessionImages } from "../src/ui/image-placeholders.ts";
 import { enableBoldStyling } from "./harness/theme.ts";
@@ -5174,7 +5175,7 @@ test("narrative turn heading reads Thinking with its subject, and no time, while
     advanceFrames(t, clock, 2500);
     const rows = chatRows(runtime).filter((row) => /\bThinking\b/.test(row));
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
-    assert.match(rows[0]!, /^ ◐ Thinking {2,}map the cache layout/);
+    assert.match(rows[0]!, new RegExp(`^ ${RUNNING_MARK} Thinking {2,}map the cache layout`));
     assert.doesNotMatch(rows[0]!, /\bfor \d/);
     assert.deepEqual(verbMarks(rows[0]!), []);
     assert.equal(thoughtRows(runtime).length, 0);
@@ -5186,27 +5187,65 @@ test("narrative turn heading reads Thought for its time once the first thought s
     mockFrames(t);
     startTurn(runtime);
     addStep(runtime, clock, { thought: "plan", command: "a", elapsed: 1000 });
+    // Drawn at a later frame, where a turning moon would no longer read ◐.
+    clock.advance(ACTIVITY_FRAME_MS);
     const rows = thoughtRows(runtime);
     assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
     assert.match(rows[0]!, /^ ◐ Thought for 1\.0s {2,}plan\b/);
     assert.deepEqual(verbMarks(rows[0]!), []);
 });
 
-// The round's own Thinking row below the digest keeps counting; only the turn heading holds still.
+// The round's own Thinking row below the digest has a star for its mark, never a moon.
 const turnHeadingRows = (runtime: TurnFixture) =>
-    chatRows(runtime).filter((row) => /◐ Thinking\b|Thought\b/.test(row));
+    chatRows(runtime).filter((row) =>
+        new RegExp(`${RUNNING_MARK} Thinking\\b|Thought\\b`).test(row),
+    );
+/** The one heading row `select` finds, at each of `count` animation frames from this one on. */
+const headingFrames = (
+    t: TestContext,
+    runtime: TurnFixture,
+    clock: ReturnType<typeof turnClock>,
+    count: number,
+    select = turnHeadingRows,
+) =>
+    Array.from({ length: count }, (_, frame) => {
+        if (frame) advanceFrames(t, clock, ACTIVITY_FRAME_MS);
+        const rows = select(runtime);
+        assert.equal(rows.length, 1, chatRows(runtime).join("\n"));
+        return rows[0]!;
+    });
 
-test("narrative turn heading holds still as the clock advances while its first thought streams", (t) => {
+test("narrative turn heading turns its moon and keeps its words while its first thought streams", (t) => {
     const runtime = fixture(t, "narrative");
     const clock = turnClock(t);
     mockFrames(t);
     startTurn(runtime);
     streamThought(runtime, "first idea");
-    const expected = turnHeadingRows(runtime);
-    assert.equal(expected.length, 1, chatRows(runtime).join("\n"));
-    advanceFrames(t, clock, 10_000);
-    const actual = turnHeadingRows(runtime);
-    assert.deepEqual(actual, expected);
+    // One frame more than a cycle, to see the moon come back round.
+    const rows = headingFrames(t, runtime, clock, 5);
+    const cycle = ["◐", "◓", "◑", "◒"];
+    const start = cycle.indexOf(rows[0]!.charAt(1));
+    assert.deepEqual(
+        rows.map((row) => row.charAt(1)),
+        rows.map((_, frame) => cycle[(start + frame) % cycle.length]),
+    );
+    assert.deepEqual(
+        rows.map((row) => row.slice(2)),
+        rows.map(() => rows[0]!.slice(2)),
+    );
+});
+
+test("narrative turn heading keeps its moon still while its streaming first thought is open", (t) => {
+    const runtime = fixture(t, "narrative");
+    const clock = turnClock(t);
+    mockFrames(t);
+    startTurn(runtime);
+    streamThought(runtime, "first idea");
+    clickLabel(runtime.chat.children.at(-1)!, SHOW_MORE);
+    // Opened, the moon stands in the gutter of a card whose top edge names the thought.
+    const openedHeading = () => chatRows(runtime).filter((row) => row.includes(SHOW_LESS));
+    const actual = headingFrames(t, runtime, clock, 4, openedHeading);
+    for (const row of actual) assert.match(row, /^ ◐ │ ✻ Thinking \(first idea\)/);
 });
 
 test("narrative turn heading holds still as the clock advances and stays Thought at the turn's end", (t) => {

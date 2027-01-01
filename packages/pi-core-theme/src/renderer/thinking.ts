@@ -14,7 +14,7 @@ import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame, TurnAnimation } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
+import { SHOW_LESS, SHOW_MORE, THINKING_MARK, turningMoon } from "../ui/style.ts";
 import {
     carryLead,
     NO_ROWS,
@@ -277,8 +277,13 @@ export function installThinking(
             // A narrative heading tells its whole turn: each settled thought and their summed time.
             const runs = narrated ? turnOf(this.assistant, this.start) : [];
             const told = runs.length > 1;
-            // The heading of the turn under way holds still; the turn's live line runs by the prompt.
+            // The heading of the turn under way keeps its words still; the turn's live line runs by
+            // the prompt.
             const live = narrated && this.leading;
+            // Its moon turns while it thinks. An open thought can push its heading off the screen,
+            // where any change has Pi clear and redraw everything, so that one keeps its moon still.
+            const turning = live && running && !open;
+            const moon = opening ? (turning ? turningMoon() : OPENING_MOON) : undefined;
             const elapsedDone = told
                 ? thoughtFor(runs)
                 : durations.get(key(this.timestamp, this.start));
@@ -302,7 +307,7 @@ export function installThinking(
             ];
             const cacheKey = [
                 ...layoutKey,
-                opening,
+                moon,
                 about,
                 running && !live ? thinkingFrame() : undefined,
                 running,
@@ -346,7 +351,7 @@ export function installThinking(
             }
             const now = Date.now();
             const elapsed = running ? now - active!.since : elapsedDone;
-            const lead = opening ? spineMoon(theme) : rail;
+            const lead = moon ? spineMoon(theme, moon) : rail;
             this.disclosure.reset();
             const hint = thought ? (open ? SHOW_LESS : SHOW_MORE) : "";
             // A heading still thinking its turn's first thought names it until it settles.
@@ -365,7 +370,7 @@ export function installThinking(
                     ? thoughtRow(
                           theme,
                           {
-                              node: opening ? theme.fg("accent", OPENING_MOON) : undefined,
+                              node: moon && theme.fg("accent", moon),
                               running,
                               elapsedMs: running ? undefined : elapsed,
                               about,

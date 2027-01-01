@@ -46,6 +46,9 @@ All notable changes are documented here using
 
 ### Fixed
 
+- **The first `◐ Thinking` turns its moon.** In the `narrative` display the moon of a turn's first
+  thought now turns while the thought streams, like the mark of a running call, and rests at `◐` once
+  it is done. Before, it stood still. An opened thought keeps its moon still.
 - **Stopped turns show their totals.** In the `narrative` display a turn you stop now ends in the
   same closing row as a finished one, such as `36 calls · 2 files changed · 3m 28s`. It stands above
   `Operation aborted`, or below the last row when the stop cut off a call. Before, the row was left
