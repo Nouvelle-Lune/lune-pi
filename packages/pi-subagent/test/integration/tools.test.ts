@@ -15,7 +15,11 @@ import {
     type Fixture,
 } from "../harness/fixture.ts";
 
-async function setup(fx: Fixture, definitions = [definition({ name: "reviewer" })]) {
+async function setup(
+    fx: Fixture,
+    definitions = [definition({ name: "reviewer" })],
+    options: { oneShot?: boolean } = {},
+) {
     const manager = fx.createManager(definitions);
     const tools = createSubagentTools({
         manager,
@@ -23,6 +27,7 @@ async function setup(fx: Fixture, definitions = [definition({ name: "reviewer" }
         models: ["faux/faux-1", "faux/faux-2"],
         autoOnly: false,
         catalog: await loadToolCatalog(fx.cwd, fx.agentDir),
+        ...options,
     });
     const call = async (name: string, params: Parameters<typeof fauxToolCall>[1]) => {
         const tool = tools.find((candidate) => candidate.name === name) as ToolDefinition;
@@ -136,6 +141,24 @@ test("subagent_send steers a running run and tells the main agent so", async (t)
 
     gate.open();
     await waitForTurns(manager, run, 1);
+});
+
+test("in a one-shot session the start and send results promise no message", async (t) => {
+    const fx = await createFixture(t);
+    const { manager, call } = await setup(fx, [], { oneShot: true });
+
+    fx.faux.setResponses([reportResponse("done", "one"), reportResponse("done", "two")]);
+    const started = await call("subagent_start", { task: "work" });
+    const [run] = manager.branchRuns();
+    await waitForTurns(manager, run!, 1);
+    const sent = await call("subagent_send", { runId: run!.id, message: "again" });
+    await waitForTurns(manager, run!, 2);
+
+    for (const { text } of [started, sent]) {
+        assert.match(text, /exits after your final reply/);
+        assert.match(text, /its report may never reach you\.$/);
+        assert.doesNotMatch(text, /A message arrives/);
+    }
 });
 
 test("the tools only reach runs of the current branch", async (t) => {

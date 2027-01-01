@@ -11,7 +11,10 @@
  * `test/integration/extension-registration.test.ts`.
  */
 import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
 
 import {
     createTempWorkDir,
@@ -191,6 +194,55 @@ describe("pi-shell-inspector background_shell invocation", () => {
             "call-silent: running - sleep 30\n(no output yet)",
             "a requested but empty screen must be marked explicitly",
         );
+    });
+
+    it("bounds a long queried screen and points at the complete file while the real screen stays whole", async () => {
+        const lineCount = 1200;
+        const command = `node -e 'for (let i = 0; i < ${lineCount}; i++) console.log("screen line " + String(i).padStart(4, "0") + " " + "x".repeat(70))'`;
+        const { jobId } = await startBackgroundBashCommand(session.tool, {
+            command,
+            ctx: session.ctx,
+            toolCallId: "call-long-screen",
+        });
+        await waitForJobSettled(session.manager, jobId, 20_000);
+
+        const path = session.manager.getJob(jobId)?.output.fullOutputPath;
+        assert.ok(path, `guard: the long output must spill to a file, got ${String(path)}`);
+        try {
+            const text = await inspect(inspector, {
+                jobs: [{ jobID: jobId, includeOutput: true }],
+            });
+            const firstLine = `screen line 0000 ${"x".repeat(70)}`;
+            const lastLine = `screen line ${String(lineCount - 1).padStart(4, "0")} ${"x".repeat(70)}`;
+
+            assert.ok(
+                text.includes(firstLine),
+                "the queried excerpt must keep the head of the screen",
+            );
+            assert.ok(
+                text.includes(lastLine),
+                "the queried excerpt must keep the tail of the screen",
+            );
+            assert.ok(text.includes(path), "the queried excerpt must name the complete log file");
+            assert.ok(
+                Buffer.byteLength(text) <= DEFAULT_MAX_BYTES + 4 * 1024,
+                `the queried screen text must stay near the shared budget, got ${Buffer.byteLength(text)} bytes`,
+            );
+            assert.ok(
+                Buffer.byteLength(text) < Buffer.byteLength(firstLine) * lineCount,
+                "the queried screen text must stay far below the full screen",
+            );
+
+            const persisted = readFileSync(path, "utf8");
+            assert.ok(persisted.includes(firstLine), "the complete log must keep the first line");
+            assert.ok(persisted.includes(lastLine), "the complete log must keep the last line");
+            const screen = session.manager.getScreenLines(jobId);
+            assert.equal(screen.length, lineCount, "the real xterm screen must keep every line");
+            assert.equal(screen.at(0), firstLine, "the real xterm screen must keep its first line");
+            assert.equal(screen.at(-1), lastLine, "the real xterm screen must keep its last line");
+        } finally {
+            rmSync(path, { force: true });
+        }
     });
 
     it("answers one block per requested shell and isolates unknown ids", async () => {

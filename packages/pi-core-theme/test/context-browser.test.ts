@@ -7,7 +7,11 @@ import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-
 import { createPalette } from "../src/palette.ts";
 import { palettes, type PaletteName } from "../src/palettes/index.ts";
 import { indexLabel, inkColor, inkText, stageColor, surface, type Stage } from "../src/ui/style.ts";
-import { createContextPanel } from "../src/ui/context-browser.ts";
+import {
+    createContextPanel,
+    formatContextOverview,
+    type ContextOverviewDetails,
+} from "../src/ui/context-browser.ts";
 
 const categories = [
     { label: "System prompt", tokens: 1200, content: "## Runtime\n\nSystem instructions." },
@@ -27,22 +31,27 @@ const categories = [
 ];
 const summary: ContextUsage = { tokens: 32000, contextWindow: 128000, percent: 25 };
 
-function fixture(usage = summary, parts = categories) {
+function fixture(usage = summary, parts = categories, details?: ContextOverviewDetails) {
     initTheme("dark");
     const native = getThemeByName("dark")!;
     let theme: Theme = createPalette("pi-core-dark", native);
     let rows = 36;
     const copied: string[] = [];
-    const panel = createContextPanel(usage, parts, {
-        theme: () => theme,
-        rows: () => rows,
-        repaint() {},
-        close() {},
-        copy: async (text) => {
-            copied.push(text);
+    const panel = createContextPanel(
+        usage,
+        parts,
+        {
+            theme: () => theme,
+            rows: () => rows,
+            repaint() {},
+            close() {},
+            copy: async (text) => {
+                copied.push(text);
+            },
+            notify() {},
         },
-        notify() {},
-    });
+        details,
+    );
     return {
         panel,
         copied,
@@ -315,4 +324,85 @@ test("usage meter colors reflect muted, warning (>70%) and error (>90%) threshol
         const meterPrefix = theme.fg(expectedColor, "━").split("━")[0]!;
         assert.ok(meterRow.includes(`${meterPrefix}━`), `percent=${percent} uses ${expectedColor}`);
     }
+});
+
+const sampleDetails: ContextOverviewDetails = {
+    tools: [
+        {
+            name: "bash",
+            definitionTokens: 320,
+            callTokens: 180,
+            callCount: 2,
+            resultTokens: 1500,
+            resultCount: 3,
+            totalTokens: 2000,
+        },
+        {
+            name: "very_long_extension_tool_name_for_narrow_terminals",
+            definitionTokens: 480,
+            callTokens: 0,
+            callCount: 0,
+            resultTokens: 0,
+            resultCount: 0,
+            totalTokens: 480,
+        },
+    ],
+    customMessages: [
+        { customType: "background-shell-notification", tokens: 640, count: 2 },
+        { customType: "pi-goal:objective", tokens: 120, count: 1 },
+    ],
+};
+
+test("createContextPanel with details renders per-tool breakdown, custom message types, and estimate notes within narrow terminal bounds", async () => {
+    const runtime = fixture(summary, categories, sampleDetails);
+    runtime.resize(40);
+    const initial = runtime.render(112).join("\n");
+    assert.match(initial, /Per-tool breakdown/);
+    assert.match(initial, /Subset of Tool definitions, tool calls in Messages, and Tool results/);
+
+    // Details extend the Overview past the 15-row viewport, so scrolling reveals the rest.
+    runtime.panel.handleInput("\x1b[F");
+    const scrolled = runtime.render(112).join("\n");
+    assert.match(scrolled, /bash/);
+    assert.match(scrolled, /2,000\s+\(def 320 · 2 calls 180 · 3 res 1,500\)/);
+    assert.match(scrolled, /Custom message types/);
+    assert.match(scrolled, /Subset of Messages/);
+    assert.match(scrolled, /background-shell-notification \(2\)/);
+    assert.match(scrolled, /pi-goal:objective \(1\)/);
+    assert.match(scrolled, /About estimates/);
+    assert.match(scrolled, /not counted again/i);
+    runtime.panel.handleInput("\x1b[H");
+
+    for (const rows of [12, 14, 24, 40]) {
+        runtime.resize(rows);
+        for (const width of [40, 64, 112]) {
+            const frame = runtime.render(width);
+            assert.ok(frame.length <= rows - 4);
+            assert.ok(
+                frame.every((line) => visibleWidth(line) <= width),
+                `rows=${rows}, width=${width} exceeded width`,
+            );
+            assert.ok(frame.at(-2)!.includes("Esc"));
+        }
+    }
+
+    runtime.panel.handleInput("c");
+    await Promise.resolve();
+    assert.equal(runtime.copied[0], formatContextOverview(summary, categories, sampleDetails));
+});
+
+test("formatContextOverview with details outputs per-tool and custom message breakdowns without double-counting", () => {
+    const text = formatContextOverview(summary, categories, sampleDetails);
+
+    assert.match(text, /Pi context usage: 32,000 \/ 128,000 tokens/);
+    assert.match(
+        text,
+        /Per-tool breakdown \(subset of Tool definitions, tool calls in Messages, and Tool results; not added to totals\):/,
+    );
+    assert.match(text, /- bash: 2,000 estimated tokens \(def 320, 2 calls 180, 3 results 1,500\)/);
+    assert.match(text, /Custom message types \(subset of Messages; not added to totals\):/);
+    assert.match(text, /- background-shell-notification: 640 estimated tokens \(2 messages\)/);
+    assert.match(text, /- pi-goal:objective: 120 estimated tokens \(1 message\)/);
+    assert.match(text, /Notes:/);
+    assert.match(text, /not counted twice/i);
 });

@@ -1,9 +1,26 @@
-import { truncateTail } from "@earendil-works/pi-coding-agent";
+import {
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_LINES,
+    truncateTail,
+} from "@earendil-works/pi-coding-agent";
 
 import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+
+import { excerpt, logReference, LogPreview, type LogText } from "./log-preview.ts";
+
+// Only live executions have a preview. Snapshots and the screen keep their original raw tail.
+const previews = new WeakMap<JobOutput, LogPreview>();
+
+export function modelLog(output: JobOutput): LogText {
+    const preview = previews.get(output);
+    if (preview) return preview.snapshot();
+    const replay = new LogPreview();
+    replay.append(output.content);
+    return replay.snapshot();
+}
 
 /**
  * Bounded copy of a job's output plus the totals of everything appended so far.
@@ -33,6 +50,12 @@ export function emptyJobOutput(): JobOutput {
 
 /** Append `chunk` to `output` in place, spilling the stream to a file once it crosses the limits. */
 export function appendRetainedOutput(output: JobOutput, chunk: string): void {
+    let preview = previews.get(output);
+    if (!preview) {
+        preview = new LogPreview();
+        previews.set(output, preview);
+    }
+    preview.append(chunk);
     const next = output.content + chunk;
     output.totalBytes += Buffer.byteLength(chunk);
     output.totalLines += (chunk.match(/\n/g) ?? []).length;
@@ -50,12 +73,34 @@ export function appendRetainedOutput(output: JobOutput, chunk: string): void {
         return;
     }
 
-    const path = join(tmpdir(), `pi-shell-inspector-bash-${randomUUID()}.log`);
-    writeFileSync(path, next, "utf8");
-
-    output.fullOutputPath = path;
+    output.fullOutputPath = saveLog(next);
     output.truncated = true;
     output.content = truncation.content;
+}
+
+/** A batch can omit text even when this job did not cross the individual spill limit. */
+export function jobExcerpt(output: JobOutput, count = 1, log = modelLog(output)) {
+    const preview = excerpt(
+        log,
+        Math.floor(DEFAULT_MAX_BYTES / count),
+        Math.floor(DEFAULT_MAX_LINES / count),
+    );
+    let path = output.fullOutputPath;
+    let error: string | undefined;
+    if (preview.omitted && !path) {
+        try {
+            path = saveLog(output.content);
+        } catch (cause) {
+            error = cause instanceof Error ? cause.message : String(cause);
+        }
+    }
+    return { text: preview.text + logReference(path, error, preview.omitted), path };
+}
+
+function saveLog(content: string): string {
+    const path = join(tmpdir(), `pi-shell-inspector-bash-${randomUUID()}.log`);
+    writeFileSync(path, content, { flag: "wx", mode: 0o600 });
+    return path;
 }
 
 /** Remove the spill file of an output nobody will read. */

@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
+import { formatRunList, formatRunStatus } from "./format.ts";
 import type { Run, SendOutcome } from "../run/run.ts";
 import type { ArchiveActor, Isolation, ReportStatus, RunState } from "../run/types.ts";
 
@@ -41,6 +44,7 @@ export interface SubagentStatusRunDetails {
 
 export interface SubagentStatusListDetails {
     readonly kind: "subagent_status_list";
+    readonly luneProgressKey?: string;
     readonly runs: readonly SubagentStatusRunDetails[];
     readonly otherBranches: number;
     readonly archivedCount: number;
@@ -48,6 +52,7 @@ export interface SubagentStatusListDetails {
 
 export interface SubagentStatusOneDetails {
     readonly kind: "subagent_status_one";
+    readonly luneProgressKey?: string;
     readonly runId: string;
     readonly title: string;
     readonly agent?: string;
@@ -125,6 +130,11 @@ export function statusRunDetails(run: Run): SubagentStatusRunDetails {
     };
 }
 
+// Keep the random output boundary and elapsed time in the reply without counting them as work.
+function progressKey(status: string): string {
+    return createHash("sha256").update(status).digest("base64");
+}
+
 export function statusListDetails(
     runs: readonly Run[],
     otherBranches: number,
@@ -132,6 +142,7 @@ export function statusListDetails(
 ): SubagentStatusListDetails {
     return {
         kind: "subagent_status_list",
+        luneProgressKey: progressKey(formatRunList(runs, otherBranches, archive, "started")),
         runs: runs.map(statusRunDetails),
         otherBranches,
         archivedCount: runs.filter((run) => archive.has(run.id)).length,
@@ -140,11 +151,16 @@ export function statusListDetails(
 
 export function statusOneDetails(
     run: Run,
-    archived: boolean,
-    reportText: string,
+    archivedBy: ArchiveActor | undefined,
 ): SubagentStatusOneDetails {
+    const reportText = formatRunStatus(run, archivedBy);
     return {
         kind: "subagent_status_one",
+        luneProgressKey: progressKey(
+            run.state === "running"
+                ? formatRunStatus(run, archivedBy, undefined, "started")
+                : reportText,
+        ),
         runId: run.id,
         title: run.title,
         agent: run.customAgent?.name,
@@ -152,7 +168,7 @@ export function statusOneDetails(
         reportStatus: run.lastTurn?.report?.status,
         isolation: run.snapshot?.isolation,
         model: run.model,
-        archived,
+        archived: archivedBy !== undefined,
         reportSummary: run.lastTurn?.report?.summary,
         reportText,
     };

@@ -10,9 +10,17 @@ import type {
     TurnRecord,
 } from "../run/types.ts";
 
+// Progress comparisons need the same evidence without time passing between two observations.
+type StatusClock = "elapsed" | "started";
+
 /** How much of a summary or task a run list shows; one run shows all of it. */
 const PREVIEW_CHARS = 200;
 const DIAGNOSTICS_SHOWN = 5;
+
+/** In print and JSON mode, what follows a started turn in place of a promised message. */
+export const ONE_SHOT_OUTLOOK =
+    "This session exits after your final reply; a run that still works then is interrupted, and its " +
+    "report may never reach you.";
 
 /** The workspace lines `subagent_start` and `subagent_status` return. */
 export function workspaceLines(run: Run): string[] {
@@ -126,13 +134,14 @@ export function riskText(risk: AutoRisk): string {
         : `not high risk (${formatPercent(risk.probability)})`;
 }
 
-export function formatStarted(run: Run): string {
+export function formatStarted(run: Run, oneShot = false): string {
     return [
         startedHeading(run),
         ...titleLines(run),
         ...startValueLines(run),
         ...workspaceLines(run),
-        "The run works in the background. A message arrives when its turn ends.",
+        "The run works in the background. " +
+            (oneShot ? ONE_SHOT_OUTLOOK : "A message arrives when its turn ends."),
     ].join("\n");
 }
 
@@ -141,7 +150,12 @@ export function formatStarted(run: Run): string {
  * `archivedBy` is who archived the run, when the branch archives it. For the main agent, `outputTag`
  * marks what the run wrote; without it, the text is for the user, who sees whose report it is.
  */
-export function formatRunStatus(run: Run, archivedBy?: ArchiveActor, outputTag?: string): string {
+export function formatRunStatus(
+    run: Run,
+    archivedBy?: ArchiveActor,
+    outputTag?: string,
+    clock: StatusClock = "elapsed",
+): string {
     const lines = [heading(run), ...titleLines(run), ...archivedLines(archivedBy)];
 
     if (run.loadError) {
@@ -152,7 +166,7 @@ export function formatRunStatus(run: Run, archivedBy?: ArchiveActor, outputTag?:
 
     lines.push(...startValueLines(run), ...workspaceLines(run));
     lines.push(`Turns: ${run.turns}`, `Usage: ${formatUsage(run.usage)}`);
-    lines.push(...runningLines(run));
+    lines.push(...runningLines(run, clock));
     lines.push(...diagnosticLines(run));
     lines.push(...currentUserLines(run, false));
     lines.push("", "Task:", run.snapshot?.task ?? "");
@@ -177,6 +191,7 @@ export function formatRunList(
     runs: readonly Run[],
     elsewhere: number,
     archive: ReadonlyMap<string, ArchiveActor> = new Map(),
+    clock: StatusClock = "elapsed",
 ): string {
     const listed = runs.filter((run) => !archive.has(run.id));
     const hidden = runs.filter((run) => archive.has(run.id)).map((run) => run.id);
@@ -191,7 +206,7 @@ export function formatRunList(
             ...startValueLines(run).slice(0, 1),
             ...workspaceLines(run),
             `Turns: ${run.turns} · Usage: ${formatUsage(run.usage)}`,
-            ...runningLines(run),
+            ...runningLines(run, clock),
             ...currentUserLines(run, true),
             ...diagnosticLines(run),
             ...(run.lastTurn ? turnLines(run.lastTurn, true) : []),
@@ -293,25 +308,28 @@ function titleLines(run: Run): string[] {
     return title === undefined ? [] : [`Title: ${title}`];
 }
 
-function runningLines(run: Run): string[] {
+function runningLines(run: Run, clock: StatusClock): string[] {
     if (run.state !== "running") {
         return [];
     }
 
     const started = run.turnStartedAt;
     const lines = [
-        started
-            ? `Turn running for ${formatDuration(Date.now() - Date.parse(started))}`
-            : "Turn running",
+        !started
+            ? "Turn running"
+            : clock === "started"
+              ? `Turn started at ${started}`
+              : `Turn running for ${formatDuration(Date.now() - Date.parse(started))}`,
     ];
 
     lines.push(`Tool calls this turn: ${run.turnToolCalls}`);
 
     for (const tool of run.runningTools.values()) {
-        lines.push(
-            `Running tool: ${tool.name} ${argsSummary(tool.args)} ` +
-                `(${formatDuration(Date.now() - tool.startedAt)})`,
-        );
+        const timing =
+            clock === "started"
+                ? `started at ${tool.startedAt}`
+                : formatDuration(Date.now() - tool.startedAt);
+        lines.push(`Running tool: ${tool.name} ${argsSummary(tool.args)} (${timing})`);
     }
 
     if (run.activity) {

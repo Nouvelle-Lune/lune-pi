@@ -10,18 +10,25 @@ const ACTIONS = ["set", "wait", "cancel"] as const;
 /** An agent that leaves `wait` out almost always means to stop here. */
 const DEFAULT_WAIT = true;
 
-const wakeupParameters = Type.Object({
-    // A plain string enum: some providers reject the schema of a literal union.
-    action: Type.Unsafe<(typeof ACTIONS)[number]>({
-        type: "string",
-        enum: [...ACTIONS],
-        description: wakeupToolText.action,
-    }),
-    delay_minutes: Type.Optional(Type.Number({ description: wakeupToolText.delayMinutes })),
-    message: Type.Optional(Type.String({ description: wakeupToolText.message })),
-    wait: Type.Optional(Type.Boolean({ default: DEFAULT_WAIT, description: wakeupToolText.wait })),
-    replace: Type.Optional(Type.Boolean({ default: false, description: wakeupToolText.replace })),
-});
+const wakeupParameters = Type.Object(
+    {
+        // A plain string enum: some providers reject the schema of a literal union.
+        action: Type.Unsafe<(typeof ACTIONS)[number]>({
+            type: "string",
+            enum: [...ACTIONS],
+            description: wakeupToolText.action,
+        }),
+        delay_minutes: Type.Optional(Type.Number({ description: wakeupToolText.delayMinutes })),
+        message: Type.Optional(Type.String({ description: wakeupToolText.message })),
+        wait: Type.Optional(
+            Type.Boolean({ default: DEFAULT_WAIT, description: wakeupToolText.wait }),
+        ),
+        replace: Type.Optional(
+            Type.Boolean({ default: false, description: wakeupToolText.replace }),
+        ),
+    },
+    { additionalProperties: false },
+);
 
 export function wakeupTool(host: GoalHost) {
     return defineTool({
@@ -38,7 +45,7 @@ export function wakeupTool(host: GoalHost) {
             const reply = ((): ToolReply => {
                 switch (params.action) {
                     case "set":
-                        if (params.delay_minutes === undefined)
+                        if (params.delay_minutes == null)
                             return missing("delay_minutes", params.action);
                         if (!params.message?.trim()) return missing("message", params.action);
                         return host.setWakeup({
@@ -57,11 +64,13 @@ export function wakeupTool(host: GoalHost) {
         },
 
         renderCall(args, theme) {
+            // Strict JSON-schema providers send `null` for unused optionals before validation runs.
             const summary =
-                args.action === "set" && args.delay_minutes !== undefined
+                args.action === "set" && typeof args.delay_minutes === "number"
                     ? `set, in ${args.delay_minutes} min${args.wait === false ? ", keeps working" : ""}`
                     : args.action;
-            return renderToolCall(WAKEUP_TOOL, summary, args.message, theme);
+            const body = typeof args.message === "string" ? args.message : undefined;
+            return renderToolCall(WAKEUP_TOOL, summary, body, theme);
         },
 
         renderResult: (result, _options, theme) => renderReply(result, theme),

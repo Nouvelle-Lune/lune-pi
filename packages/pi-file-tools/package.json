@@ -1,0 +1,56 @@
+{
+    "name": "@lune_99/pi-file-tools",
+    "version": "0.1.0",
+    "description": "Reject unknown file tool options and report write sizes and edited line numbers in Pi",
+    "type": "module",
+    "files": [
+        "src",
+        "docs",
+        "README.md",
+        "CHANGELOG.md",
+        "LICENSE"
+    ],
+    "pi": {
+        "extensions": [
+            "./src/index.ts"
+        ],
+        "image": "./docs/overview.png"
+    },
+    "scripts": {
+        "test": "node --experimental-strip-types --test 'test/**/*.test.ts'",
+        "typecheck": "tsc --noEmit",
+        "prepublishOnly": "npm run typecheck && npm test"
+    },
+    "keywords": [
+        "pi-package",
+        "pi",
+        "pi-coding-agent",
+        "file-tools"
+    ],
+    "author": "Nouvelle-Lune",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Nouvelle-Lune/lune-pi.git",
+        "directory": "packages/pi-file-tools"
+    },
+    "homepage": "https://github.com/Nouvelle-Lune/lune-pi/tree/main/packages/pi-file-tools#readme",
+    "bugs": {
+        "url": "https://github.com/Nouvelle-Lune/lune-pi/issues"
+    },
+    "engines": {
+        "node": ">=22.19.0"
+    },
+    "peerDependencies": {
+        "@earendil-works/pi-coding-agent": ">=1.11.0"
+    },
+    "devDependencies": {
+        "@earendil-works/pi-ai": "1.11.0",
+        "@earendil-works/pi-coding-agent": "1.11.0",
+        "@types/node": "^22.20.2",
+        "typescript": "5.9.3"
+    },
+    "publishConfig": {
+        "access": "public"
+    }
+}

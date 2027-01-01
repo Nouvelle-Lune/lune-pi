@@ -17,6 +17,27 @@ export interface ContextCategory {
     tokens: number;
 }
 
+export interface ContextToolBreakdown {
+    name: string;
+    definitionTokens: number;
+    callTokens: number;
+    callCount: number;
+    resultTokens: number;
+    resultCount: number;
+    totalTokens: number;
+}
+
+export interface ContextCustomMessageBreakdown {
+    customType: string;
+    tokens: number;
+    count: number;
+}
+
+export interface ContextOverviewDetails {
+    tools: readonly ContextToolBreakdown[];
+    customMessages: readonly ContextCustomMessageBreakdown[];
+}
+
 type PanelHost = Pick<TextPanelOptions, "theme" | "rows" | "repaint" | "close" | "copy" | "notify">;
 
 // Six distinct stage hues keep categories legible without flooding the chart in blue.
@@ -59,15 +80,31 @@ function composition(
     return used + theme.fg("dim", "░".repeat(width - previous));
 }
 
+function formatToolParts(tool: ContextToolBreakdown, compact: boolean): string {
+    const parts: string[] = [];
+    if (tool.definitionTokens > 0)
+        parts.push(`def ${tool.definitionTokens.toLocaleString("en-US")}`);
+    if (tool.callCount > 0) {
+        const unit = tool.callCount === 1 ? "call" : "calls";
+        parts.push(`${tool.callCount} ${unit} ${tool.callTokens.toLocaleString("en-US")}`);
+    }
+    if (tool.resultCount > 0) {
+        const unit = compact ? "res" : tool.resultCount === 1 ? "result" : "results";
+        parts.push(`${tool.resultCount} ${unit} ${tool.resultTokens.toLocaleString("en-US")}`);
+    }
+    return parts.join(compact ? " · " : ", ");
+}
+
 export function formatContextOverview(
     usage: ContextUsage,
     categories: readonly ContextCategory[],
+    details?: ContextOverviewDetails,
 ): string {
     const remaining =
         usage.tokens !== null && usage.contextWindow > 0
             ? Math.max(0, usage.contextWindow - usage.tokens)
             : null;
-    return [
+    const lines = [
         "Context window",
         `Pi context usage: ${usage.tokens === null ? "unknown" : usage.tokens.toLocaleString("en-US")} / ${usage.contextWindow > 0 ? usage.contextWindow.toLocaleString("en-US") : "unknown"} tokens`,
         `Pi context share: ${usage.percent === null ? "unknown" : `${usage.percent.toFixed(1)}%`}`,
@@ -77,7 +114,37 @@ export function formatContextOverview(
             (category) =>
                 `${category.label}: ${category.tokens.toLocaleString("en-US")} estimated tokens`,
         ),
-    ].join("\n");
+    ];
+    if (details) {
+        if (details.tools.length > 0) {
+            lines.push(
+                "",
+                "Per-tool breakdown (subset of Tool definitions, tool calls in Messages, and Tool results; not added to totals):",
+                ...details.tools.map((tool) => {
+                    const breakdown = formatToolParts(tool, false);
+                    return `- ${tool.name}: ${tool.totalTokens.toLocaleString("en-US")} estimated tokens${breakdown ? ` (${breakdown})` : ""}`;
+                }),
+            );
+        }
+        if (details.customMessages.length > 0) {
+            lines.push(
+                "",
+                "Custom message types (subset of Messages; not added to totals):",
+                ...details.customMessages.map(
+                    (entry) =>
+                        `- ${entry.customType}: ${entry.tokens.toLocaleString("en-US")} estimated tokens (${entry.count} ${entry.count === 1 ? "message" : "messages"})`,
+                ),
+            );
+        }
+        lines.push(
+            "",
+            "Notes:",
+            "- Header usage comes from Pi; category and breakdown rows use Pi's local token heuristic (~4 chars/token, 1,200/image) over projected context.",
+            "- Per-tool and custom-message rows are subsets of the categories above and are not counted twice.",
+            "- Standalone per-tool definition and call counts can differ slightly from combined category totals due to serialization framing and rounding.",
+        );
+    }
+    return lines.join("\n");
 }
 
 function renderOverview(
@@ -85,6 +152,7 @@ function renderOverview(
     categories: readonly ContextCategory[],
     width: number,
     theme: Theme,
+    details?: ContextOverviewDetails,
 ): string[] {
     const share = (tokens: number) =>
         usage.contextWindow > 0 ? `  ${((tokens / usage.contextWindow) * 100).toFixed(1)}%` : "";
@@ -109,6 +177,53 @@ function renderOverview(
             );
         }),
     ];
+    if (details) {
+        if (details.tools.length > 0) {
+            lines.push(
+                "",
+                theme.bold(inkText(theme, "Per-tool breakdown")),
+                theme.fg(
+                    "dim",
+                    "Subset of Tool definitions, tool calls in Messages, and Tool results",
+                ),
+                ...details.tools.flatMap((tool) => {
+                    const parts = formatToolParts(tool, true);
+                    const value =
+                        tool.totalTokens.toLocaleString("en-US") + (parts ? `  (${parts})` : "");
+                    return metricRows(theme.fg("text", tool.name), theme.fg("muted", value), width);
+                }),
+            );
+        }
+        if (details.customMessages.length > 0) {
+            lines.push(
+                "",
+                theme.bold(inkText(theme, "Custom message types")),
+                theme.fg("dim", "Subset of Messages"),
+                ...details.customMessages.flatMap((entry) =>
+                    metricRows(
+                        theme.fg("text", `${entry.customType} (${entry.count})`),
+                        theme.fg(
+                            "muted",
+                            entry.tokens.toLocaleString("en-US") + share(entry.tokens),
+                        ),
+                        width,
+                    ),
+                ),
+            );
+        }
+        lines.push(
+            "",
+            theme.bold(inkText(theme, "About estimates")),
+            theme.fg(
+                "dim",
+                "Header totals come from Pi; category and breakdown rows use Pi's local token heuristic (~4 chars/token, 1,200/image) over projected context.",
+            ),
+            theme.fg(
+                "dim",
+                "Per-tool and custom-message rows are subsets of the categories above and are not counted again. Standalone per-tool definition and call counts can differ slightly from combined totals due to framing and rounding.",
+            ),
+        );
+    }
     return lines.flatMap((line) => wrapTextWithAnsi(line, width));
 }
 
@@ -171,12 +286,14 @@ export function createContextPanel(
     usage: ContextUsage,
     categories: readonly ContextCategory[],
     host: PanelHost,
+    details?: ContextOverviewDetails,
 ): TextPanel {
     const items: TextPanelItem[] = [
         {
             label: "Overview",
-            content: formatContextOverview(usage, categories),
-            render: (_content, width, theme) => renderOverview(usage, categories, width, theme),
+            content: formatContextOverview(usage, categories, details),
+            render: (_content, width, theme) =>
+                renderOverview(usage, categories, width, theme, details),
         },
         ...categories.map((category, index) => ({
             label: category.label,
@@ -201,17 +318,23 @@ export async function showContextBrowser(
     ctx: Pick<ExtensionContext, "ui">,
     usage: ContextUsage,
     categories: readonly ContextCategory[],
+    details?: ContextOverviewDetails,
 ) {
     await ctx.ui.custom<void>(
         (tui, _theme, _keys, done) =>
-            createContextPanel(usage, categories, {
-                theme: () => ctx.ui.theme,
-                rows: () => tui.terminal.rows,
-                repaint: () => tui.requestRender(),
-                close: () => done(),
-                copy: copyToClipboard,
-                notify: (message, level) => ctx.ui.notify(message, level),
-            }),
+            createContextPanel(
+                usage,
+                categories,
+                {
+                    theme: () => ctx.ui.theme,
+                    rows: () => tui.terminal.rows,
+                    repaint: () => tui.requestRender(),
+                    close: () => done(),
+                    copy: copyToClipboard,
+                    notify: (message, level) => ctx.ui.notify(message, level),
+                },
+                details,
+            ),
         {
             overlay: true,
             overlayOptions: { width: 100, maxHeight: 24, anchor: "center", margin: 2 },

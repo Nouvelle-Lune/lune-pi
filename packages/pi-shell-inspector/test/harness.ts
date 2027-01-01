@@ -621,6 +621,7 @@ export function createFakeContext(cwd: string, options: FakeContextOptions = {})
  * split the extension relies on to persist the departing branch's shell state.
  */
 export type PiEventName =
+    | "context"
     | "session_start"
     | "session_before_tree"
     | "session_tree"

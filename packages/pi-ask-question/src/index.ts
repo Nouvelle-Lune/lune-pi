@@ -4,6 +4,7 @@ import { registerToolPresenters } from "@lune_99/pi-lune-extensions-core/theme";
 import { registerQuestionCommand } from "./commands/question.ts";
 import { ASK_QUESTION_ANSWER_MESSAGE, QuestionDelivery } from "./core/question-delivery.ts";
 import { QuestionManager } from "./core/questionManager.ts";
+import { QuestionToolOffer } from "./core/tool-offer.ts";
 import { askUserQuestions } from "./tools/ask-user-questions.ts";
 import { withdrawUserQuestions } from "./tools/withdraw-user-questions.ts";
 import { QuestionPanels } from "./tui/panel/question-panel.ts";
@@ -25,6 +26,7 @@ export default function (pi: ExtensionAPI): void {
 export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
     const questionManager = new QuestionManager();
     const panels = new QuestionPanels(questionManager);
+    const offer = new QuestionToolOffer(pi, questionManager);
 
     /**
      * Write the question state, and report a failure instead of throwing it.
@@ -68,6 +70,7 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
 
         // A session starts from the question state recorded on its branch.
         questionManager.restore(ctx);
+        offer.update(ctx);
         dock.attach(ctx);
 
         unsubscribeManager = questionManager.subscribe(
@@ -127,6 +130,7 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
         panels.reset();
         questionManager.clearAll();
         questionManager.restore(ctx);
+        offer.update(ctx);
 
         // Reconciliation reads the branch that is active now, never the one being left:
         // branch A's undelivered answers must not be sent into branch B.
@@ -135,8 +139,8 @@ export function installAskQuestion(pi: ExtensionAPI): QuestionManager {
         dock.refresh();
     });
 
-    pi.registerTool(askUserQuestions(questionManager, panels, persist));
-    pi.registerTool(withdrawUserQuestions(questionManager));
+    pi.registerTool(askUserQuestions(questionManager, panels, persist, offer));
+    pi.registerTool(withdrawUserQuestions(questionManager, offer));
     registerQuestionCommand(pi, questionManager, panels, persist);
 
     pi.registerMessageRenderer(ASK_QUESTION_ANSWER_MESSAGE, questionAnswerCard);

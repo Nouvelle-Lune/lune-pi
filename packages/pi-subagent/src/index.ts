@@ -144,6 +144,7 @@ export default function (pi: ExtensionAPI): void {
                 models,
                 autoOnly,
                 catalog: sessionCatalog,
+                oneShot: ctx.mode === "print" || ctx.mode === "json",
             });
 
             // Only the allowlist and Auto mode only replace the start schema; other settings

@@ -117,8 +117,11 @@ editing for changes, and a shell only when commands are needed. A shell can modi
 The main agent's catalog is the reference for authoring, not a guarantee of child availability.
 A run gets Pi native tools, the codemode, tool-search and MCP built-ins, and the tools of the user's
 extensions: for each selected extension tool, the run loads that extension with only the selected
-tools. The subagent tools are never available, and an extension tool that needs the user interface
-does not work in a run, which has none. Disclose this if a recommendation depends on such a tool. Do
+tools. Some tools work only in the main session, and a definition that names one does not load: the
+subagent tools, `goal`, `wakeup`, `ask_user_questions`, `withdraw_user_questions`,
+`background_shell` and `kill_background_shell`. A run asks through its report and has Pi's own
+`bash`, without background mode. Any other extension tool that needs the user interface does not
+work in a run either, which has none. Disclose this if a recommendation depends on such a tool. Do
 not silently remove or substitute a tool the user chose.
 
 ### Isolation
@@ -161,6 +164,10 @@ for the start call unless the user explicitly wants them fixed in the role.
 The body is appended to Pi's system prompt. The package then adds its own guide for reporting and
 questions. Do not replace that protocol, duplicate its full instructions, instruct the run to ask
 the user directly, or give it subagent-management tools.
+
+Shell commands in a run have no default timeout, and the package's guide already tells runs to set
+one. When the role runs slow commands, such as a full test suite, name their expected time in the
+body so that the run can choose a timeout that fits.
 
 ## 4. Present the draft and obtain approval
 

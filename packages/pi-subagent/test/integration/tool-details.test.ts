@@ -27,6 +27,7 @@ import {
     definition,
     gatedResponse,
     reportResponse,
+    waitForState,
     waitForTurns,
     type Fixture,
 } from "../harness/fixture.ts";
@@ -38,6 +39,17 @@ function tagOf(text: string): string {
     assert.ok(match, "the text has no output tag");
 
     return match[1]!;
+}
+
+function progressKeyOf(details: { luneProgressKey?: string }): string {
+    const key = details.luneProgressKey;
+
+    assert.ok(
+        typeof key === "string" && key.length > 0,
+        "luneProgressKey must be a nonempty string",
+    );
+
+    return key;
 }
 
 async function setup(fx: Fixture) {
@@ -180,6 +192,7 @@ test("subagent_status lists the runs of the branch in details and keeps the list
     assert.match(status.text, new RegExp(`^Run ${first.id}: idle`, "m"));
     assert.match(status.text, new RegExp(`^Run ${second.id}: idle`, "m"));
     assert.equal(details.kind, "subagent_status_list");
+    progressKeyOf(details);
     assert.equal(details.otherBranches, 0);
     assert.equal(details.archivedCount, 0);
     assert.deepEqual(details.runs, [
@@ -202,6 +215,91 @@ test("subagent_status lists the runs of the branch in details and keeps the list
             model: "faux/faux-1",
         },
     ]);
+});
+
+test("subagent_status keeps luneProgressKey stable for the same report while tags change and changes with content", async (t) => {
+    const fx = await createFixture(t);
+    const { manager, call } = await setup(fx);
+
+    fx.faux.setResponses([reportResponse("done", "ok")]);
+    await call("subagent_start", { task: "Review.", title: "Review", agent: "reviewer" });
+    const [run] = manager.branchRuns();
+
+    assert.ok(run);
+    await waitForTurns(manager, run, 1);
+
+    const first = await call("subagent_status", { runId: run.id });
+    const repeated = await call("subagent_status", { runId: run.id });
+    const firstDetails = first.details as SubagentStatusOneDetails;
+    const repeatedDetails = repeated.details as SubagentStatusOneDetails;
+
+    assert.notEqual(tagOf(first.text), tagOf(repeated.text));
+    assert.equal(repeatedDetails.reportText, firstDetails.reportText);
+    assert.equal(progressKeyOf(repeatedDetails), progressKeyOf(firstDetails));
+
+    const list = await call("subagent_status", {});
+    const repeatedList = await call("subagent_status", {});
+    assert.equal(
+        progressKeyOf(repeatedList.details as SubagentStatusListDetails),
+        progressKeyOf(list.details as SubagentStatusListDetails),
+    );
+
+    fx.faux.setResponses([reportResponse("done", "different")]);
+    await call("subagent_send", { runId: run.id, message: "Again." });
+    await waitForTurns(manager, run, 2);
+
+    const changed = await call("subagent_status", { runId: run.id });
+    assert.notEqual(
+        progressKeyOf(changed.details as SubagentStatusOneDetails),
+        progressKeyOf(firstDetails),
+    );
+    const changedList = await call("subagent_status", {});
+    assert.notEqual(
+        progressKeyOf(changedList.details as SubagentStatusListDetails),
+        progressKeyOf(list.details as SubagentStatusListDetails),
+    );
+});
+
+test("subagent_status keeps luneProgressKey stable while a running turn's elapsed time advances", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const fx = await createFixture(t);
+    const { manager, call } = await setup(fx);
+    const gate = createGate();
+
+    t.after(() => gate.open());
+    fx.faux.setResponses([gatedResponse(gate)]);
+
+    await call("subagent_start", { task: "Run.", title: "Running", agent: "reviewer" });
+    const [run] = manager.branchRuns();
+
+    assert.ok(run);
+    await waitForState(manager, run, "running");
+
+    const single = await call("subagent_status", { runId: run.id });
+    const list = await call("subagent_status", {});
+    const singleKey = progressKeyOf(single.details as SubagentStatusOneDetails);
+    const listKey = progressKeyOf(list.details as SubagentStatusListDetails);
+
+    assert.match(single.text, /Turn running for 0\.0s/);
+    assert.match(list.text, /Turn running for 0\.0s/);
+
+    t.mock.timers.setTime(Date.parse("2026-01-01T00:00:05.000Z"));
+
+    const laterSingle = await call("subagent_status", { runId: run.id });
+    const laterList = await call("subagent_status", {});
+
+    assert.match(laterSingle.text, /Turn running for 5\.0s/);
+    assert.match(laterList.text, /Turn running for 5\.0s/);
+    assert.equal(progressKeyOf(laterSingle.details as SubagentStatusOneDetails), singleKey);
+    assert.equal(progressKeyOf(laterList.details as SubagentStatusListDetails), listKey);
+
+    gate.open();
+    await waitForTurns(manager, run, 1);
+
+    const settled = await call("subagent_status", { runId: run.id });
+    assert.notEqual(progressKeyOf(settled.details as SubagentStatusOneDetails), singleKey);
+    const settledList = await call("subagent_status", {});
+    assert.notEqual(progressKeyOf(settledList.details as SubagentStatusListDetails), listKey);
 });
 
 test("subagent_status counts only the archived runs among those of the current branch", async (t) => {
@@ -253,11 +351,13 @@ test("subagent_status of one run carries the whole report as details and as text
     const details = status.details as SubagentStatusOneDetails;
 
     const tag = tagOf(status.text);
+    const progressKey = progressKeyOf(details);
 
     assert.ok(status.text.includes(`<${tag}>\nQuestion: Which file?\nSummary:\nStuck.\n</${tag}>`));
     assert.equal(status.text, formatRunStatus(run, undefined, tag));
     assert.deepEqual(details, {
         kind: "subagent_status_one",
+        luneProgressKey: progressKey,
         runId: run.id,
         title: "Security review",
         agent: "reviewer",

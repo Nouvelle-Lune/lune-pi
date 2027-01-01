@@ -67,6 +67,18 @@ test("the goal and wakeup tools stay with the main session", () => {
     assert.deepEqual(actual, ["ext_tool"]);
 });
 
+test("the question tools and the background shell tools stay with the main session", () => {
+    const actual = list([
+        toolInfo("ask_user_questions"),
+        toolInfo("withdraw_user_questions"),
+        toolInfo("background_shell"),
+        toolInfo("kill_background_shell"),
+        toolInfo("ext_tool"),
+    ]).map((tool) => tool.name);
+
+    assert.deepEqual(actual, ["ext_tool"]);
+});
+
 test("project tools need a trusted project; user tools do not", () => {
     const tools = [toolInfo("project_tool", { scope: "project" }), toolInfo("user_tool")];
 

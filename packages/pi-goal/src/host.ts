@@ -404,8 +404,11 @@ export class GoalHost {
     }
 
     waitForWakeup(): ToolReply {
+        const { ctx } = this.requireSession();
+        if (!this.activeGoal && ONE_SHOT_MODES.has(ctx.mode))
+            return refuse(wakeupReplies.oneShotSession);
         const wakeup = this.pendingWakeup;
-        if (!wakeup) return this.refuseWithoutWakeup();
+        if (!wakeup) return this.refuseWithoutWakeup("wait");
         this.declaration = { kind: "waiting" };
         return {
             ok: true,
@@ -417,7 +420,7 @@ export class GoalHost {
 
     cancelWakeupByAgent(): ToolReply {
         const wakeup = this.closeWakeup("cancelled");
-        if (!wakeup) return this.refuseWithoutWakeup();
+        if (!wakeup) return this.refuseWithoutWakeup("cancel");
         this.declaration = undefined;
         return {
             ok: true,
@@ -475,7 +478,7 @@ export class GoalHost {
 
     toolResult(event: ToolResultEvent): void {
         if (event.toolName === GOAL_TOOL || event.toolName === WAKEUP_TOOL) return;
-        this.guard.recordCall(event.toolName, event.input, event.content);
+        this.guard.recordCall(event);
     }
 
     context(event: ContextEvent): ContextEventResult | undefined {
@@ -861,8 +864,8 @@ export class GoalHost {
         return this.pendingWakeup?.goalId === goal.id ? this.closeWakeup("cancelled") : undefined;
     }
 
-    private refuseWithoutWakeup(): ToolReply {
-        return refuse(wakeupReplies.nothingPending(this.lastClosedWakeup, Date.now()));
+    private refuseWithoutWakeup(action: "wait" | "cancel"): ToolReply {
+        return refuse(wakeupReplies.nothingPending(this.lastClosedWakeup, Date.now(), action));
     }
 
     // ---- Talking to the user ----

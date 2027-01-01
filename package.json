@@ -9,6 +9,7 @@
         "packages/pi-dock",
         "packages/pi-ask-question",
         "packages/pi-shell-inspector",
+        "packages/pi-file-tools",
         "packages/pi-compaction",
         "packages/pi-recap",
         "packages/pi-subagent",

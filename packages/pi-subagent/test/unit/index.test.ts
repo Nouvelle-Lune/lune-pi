@@ -74,6 +74,46 @@ test("session_start registers the five tools with the loaded definitions in the 
     assert.deepEqual(start.parameters.properties.agent.enum, ["reviewer"]);
 });
 
+/** The guideline of `subagent_start` about waiting for reports, for a session in `mode`. */
+async function waitGuideline(t: TestContext, mode: string): Promise<string> {
+    const { pi, fire } = load(t);
+    const { ctx } = fakeCtx({ mode });
+
+    await fire("session_start", { reason: "startup" }, ctx);
+    t.after(() => fire("session_shutdown", {}, ctx));
+
+    const start = pi.tools.get("subagent_start") as unknown as { promptGuidelines: string[] };
+    const found = start.promptGuidelines.filter((line) => line.includes("rules for waiting"));
+
+    assert.equal(found.length, 1);
+
+    return found[0]!;
+}
+
+const GOAL_FIRST = /An active goal's own rules for waiting always take precedence\.$/;
+
+for (const mode of ["tui", "rpc"]) {
+    test(`in ${mode} mode the main agent ends its turn to wait for reports`, async (t) => {
+        const actual = await waitGuideline(t, mode);
+
+        assert.match(actual, /end your turn to wait/);
+        assert.match(actual, /do not poll/);
+        assert.match(actual, GOAL_FIRST);
+    });
+}
+
+for (const mode of ["print", "json"]) {
+    test(`in ${mode} mode the main agent is told not to delegate work it would only wait for`, async (t) => {
+        const actual = await waitGuideline(t, mode);
+
+        assert.match(actual, /exits after your final reply/);
+        assert.match(actual, /Do not delegate required sequential work/);
+        assert.match(actual, GOAL_FIRST);
+        // Waiting is no option here: a run may have no shell, and nothing arrives after the exit.
+        assert.doesNotMatch(actual, /end your turn|sleep|Reports arrive/);
+    });
+}
+
 const AGENTS_CHANNEL = "lune-subagent:agents-loaded";
 
 test("session_start publishes the sorted loaded names and leaves out unusable definitions", async (t) => {

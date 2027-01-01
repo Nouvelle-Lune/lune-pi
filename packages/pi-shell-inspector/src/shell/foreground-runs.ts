@@ -49,6 +49,7 @@ export interface ForegroundRunView {
 export interface ForegroundRunHandle {
     /** The execution backend to give pi's built-in bash tool. */
     readonly operations: BashOperations;
+    readonly output: JobOutput;
     /** Release the run if it is still registered; a call ends it in its `finally`. */
     end(): void;
 }
@@ -153,6 +154,7 @@ export class ForegroundRuns {
 
         return {
             operations: { exec: (command, cwd, options) => this.exec(run, command, cwd, options) },
+            output: run.output,
             end: () => this.finish(run),
         };
     }
@@ -248,7 +250,12 @@ export class ForegroundRuns {
                 signal: run.controller.signal,
                 onData: (data) => this.receive(run, data, forward),
             })
-            .finally(() => this.appendToJob(run, run.decoder.decode()));
+            .finally(() => {
+                const last = run.decoder.decode();
+                if (!last) return;
+                if (this.runs.get(run.id) === run) appendRetainedOutput(run.output, last);
+                else this.appendToJob(run, last);
+            });
 
         return new Promise((resolve, reject) => {
             run.execution = execution;

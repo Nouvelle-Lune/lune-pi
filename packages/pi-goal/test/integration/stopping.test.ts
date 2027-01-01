@@ -220,3 +220,22 @@ test("a run that another extension continues gets nothing added and is not count
     assert.equal(second!.messages.at(-1)!.text, "OTHER-CONTINUES");
     assert.deepEqual(runsAtRequest, [0, 0, 1]);
 });
+
+test("objective and continuation messages state that background shells and subagents require an explicit wakeup wait", async (t) => {
+    const h = await Harness.create(t);
+    h.script(
+        say("stopping without declaring wait"),
+        setWakeup("CHECK-BG", { wait: false }),
+        say("still no wait"),
+        wakeup({ action: "wait" }),
+    );
+    await h.prompt("/goal OBJ-ALPHA");
+    await h.settle(4);
+
+    assert.ok(h.carries(0, "background shells or subagents"));
+    assert.ok(h.carries(1, 'action: "set"'));
+    assert.ok(h.carries(1, "background shells, or subagents"));
+    assert.ok(h.carries(3, 'action: "wait"'));
+    assert.ok(h.carries(3, "background shells or subagents"));
+    assert.equal(h.goal()?.stop?.kind, "waiting");
+});

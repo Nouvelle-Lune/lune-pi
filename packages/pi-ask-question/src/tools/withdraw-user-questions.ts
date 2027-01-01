@@ -5,6 +5,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { committedRequestIds } from "../core/question-delivery.ts";
 import { requestHeaders, singleLine, summarizeText } from "../core/question-format.ts";
 import type { QuestionManager } from "../core/questionManager.ts";
+import type { QuestionToolOffer } from "../core/tool-offer.ts";
 
 import Type from "typebox";
 
@@ -26,10 +27,11 @@ export type WithdrawUserQuestionsDetails =
       };
 
 /**
- * Lets the agent take back its own pending question. The tool stays active at all times:
- * switching tools on and off changes the system prompt and breaks the prompt cache.
+ * Lets the agent take back its own pending question. In the TUI it is offered whether or not one is
+ * pending: switching tools on and off within a session changes the system prompt and breaks its
+ * cache. `QuestionToolOffer` decides for the other modes.
  */
-export function withdrawUserQuestions(manager: QuestionManager) {
+export function withdrawUserQuestions(manager: QuestionManager, offer: QuestionToolOffer) {
     return defineTool({
         name: "withdraw_user_questions",
         label: "Withdraw User Questions",
@@ -47,6 +49,7 @@ export function withdrawUserQuestions(manager: QuestionManager) {
         // It closes the shared panel, so it runs alone like `ask_user_questions`.
         exposure: "model-only",
         executionMode: "sequential",
+        prepareLoadout: () => offer.loadoutOf("withdraw_user_questions"),
 
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const requestId = params.requestId.trim();
@@ -156,15 +159,18 @@ function refused(requestId: string, text: string) {
     };
 }
 
-const withdrawUserQuestionsSchema = Type.Object({
-    requestId: Type.String({
-        minLength: 1,
-        description: "The request id from the ask_user_questions result.",
-    }),
+const withdrawUserQuestionsSchema = Type.Object(
+    {
+        requestId: Type.String({
+            minLength: 1,
+            description: "The request id from the ask_user_questions result.",
+        }),
 
-    reason: Type.String({
-        minLength: 1,
-        description:
-            "Short reason shown to the user, summarizing the chat answer when applicable, such as 'answered in chat: use SQLite', 'answered by the test run', or 'replaced by a clearer question'.",
-    }),
-});
+        reason: Type.String({
+            minLength: 1,
+            description:
+                "Short reason shown to the user, summarizing the chat answer when applicable, such as 'answered in chat: use SQLite', 'answered by the test run', or 'replaced by a clearer question'.",
+        }),
+    },
+    { additionalProperties: false },
+);

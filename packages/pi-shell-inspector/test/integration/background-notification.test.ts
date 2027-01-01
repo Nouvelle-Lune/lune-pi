@@ -14,6 +14,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { DEFAULT_MAX_BYTES } from "@earendil-works/pi-coding-agent";
+
 import { ShellManager } from "../../src/shell/shell-manager.ts";
 import type { BackgroundShellNotificationDetails } from "../../src/shell/shell-notification.ts";
 import {
@@ -281,6 +283,24 @@ describe("pi-shell-inspector background notifications", () => {
                 text.includes("Error: timeout:1"),
                 `the notification must report the failure reason: ${text}`,
             );
+            const recovery = text.slice(
+                text.indexOf("Error: timeout:1") + "Error: timeout:1".length,
+            );
+            assert.match(
+                recovery,
+                /retry|rerun|re-run/i,
+                `the timeout notice must say how to recover: ${recovery}`,
+            );
+            assert.match(
+                recovery,
+                /timeout/i,
+                `the recovery hint must name the timeout setting: ${recovery}`,
+            );
+            assert.match(
+                recovery,
+                /seconds?/i,
+                `the recovery hint must mention seconds: ${recovery}`,
+            );
             assert.ok(
                 !text.includes("Exit code:"),
                 "a failed execution reports no process exit code",
@@ -488,10 +508,9 @@ describe("pi-shell-inspector background notifications", () => {
         });
     });
 
-    it("reports a spilled job as a bounded tail pointing at the complete file", async () => {
-        // Contract: the notification uses getJobOutput(), so a job whose output crossed pi's limits
-        // sends the retained tail plus the file path - never the whole flood and never the raw
-        // JobOutput object.
+    it("reports a spilled job as a bounded head-and-tail excerpt pointing at the complete file", async () => {
+        // Contract: the notification uses the cleaned model log, keeps both ends of a spilled job
+        // and names the complete file - never the whole flood and never the raw JobOutput object.
         await withSession("notify-spilled", async (session) => {
             startJob(session.manager, "job-spilled", "noisy-command");
             const full = Array.from({ length: 2500 }, (_, index) => `L${index}`).join("\n");
@@ -501,39 +520,297 @@ describe("pi-shell-inspector background notifications", () => {
             const path = session.manager.getJob("job-spilled")?.output.fullOutputPath;
             assert.ok(path, `guard: the flood must have spilled, got ${String(path)}`);
 
+            try {
+                await waitFor(
+                    "the batched shell notification",
+                    () => session.host.sendMessageCalls.length === 1,
+                );
+                assert.equal(
+                    session.host.sendMessageCalls.length,
+                    1,
+                    "a spilled job must notify once",
+                );
+                const text = messageText(session.host.sendMessageCalls[0]!);
+
+                assert.ok(
+                    text.includes(`[Output truncated. Full output: ${path}]`),
+                    `the notification must point at the spill file: ${text}`,
+                );
+                assert.ok(
+                    text.includes("L0\n"),
+                    `the head of the output must reach the agent, got ${JSON.stringify(text.slice(0, 300))}`,
+                );
+                assert.ok(
+                    text.includes("L2499"),
+                    `the newest line must reach the agent, got ${JSON.stringify(text.slice(-200))}`,
+                );
+                assert.ok(
+                    !text.includes("[object Object]"),
+                    `the structured output must be rendered, got ${JSON.stringify(text.slice(0, 400))}`,
+                );
+                assert.ok(
+                    !text.includes("Showing last"),
+                    `the banner must not claim line numbers the counter cannot supply, got ${JSON.stringify(text.slice(0, 200))}`,
+                );
+                assert.ok(
+                    text.length < full.length,
+                    `the reported text must stay bounded, reported ${text.length} vs full ${full.length} characters`,
+                );
+                assert.equal(
+                    readFileSync(path, "utf8"),
+                    full,
+                    "the spill file must hold the complete log",
+                );
+
+                rmSync(path, { force: true });
+            } finally {
+                rmSync(path, { force: true });
+            }
+        });
+    });
+
+    it("cleans chunked terminal output in the notification while the raw job log stays intact", async () => {
+        await withSession("notify-clean-chunks", async (session) => {
+            startJob(session.manager, "job-clean", "printf noisy");
+            const chunks = [
+                "done\r",
+                "\n",
+                "\x1b[3",
+                "1mprogress 0%\x1b[0m\r\x1b[3",
+                "2mprogress 100%\x1b[0m\n",
+                "\x1b]0;window ti",
+                "tle\x07\x1b[1m日本語",
+                " 🚀\x1b[0m\n",
+            ];
+            for (const chunk of chunks) {
+                session.manager.appendOutput("job-clean", chunk);
+            }
+            session.manager.settleJob("job-clean", { type: "completed", exitCode: 0 });
+
             await waitFor(
                 "the batched shell notification",
                 () => session.host.sendMessageCalls.length === 1,
             );
-            assert.equal(session.host.sendMessageCalls.length, 1, "a spilled job must notify once");
-            const text = messageText(session.host.sendMessageCalls[0]!);
+            const call = session.host.sendMessageCalls[0]!;
+            const text = messageText(call);
+            const job = (call.message.details as BackgroundShellNotificationDetails).jobs[0]!;
+            const slice = text.slice(job.output.start, job.output.end);
+            const expected = "done\r\nprogress 100%\n日本語 🚀\n";
 
-            assert.ok(
-                text.includes(`[Output truncated. Full output: ${path}]`),
-                `the notification must point at the spill file: ${text}`,
+            assert.equal(
+                slice,
+                expected,
+                "the notification output must be the cleaned chunked log",
             );
-            assert.ok(
-                text.includes("L2499"),
-                `the newest line must reach the agent, got ${JSON.stringify(text.slice(-200))}`,
-            );
-            assert.ok(
-                !text.includes("L0\n"),
-                `the dropped head must not reach the agent, got ${JSON.stringify(text.slice(0, 200))}`,
-            );
-            assert.ok(
-                !text.includes("[object Object]"),
-                `the structured output must be rendered, got ${JSON.stringify(text.slice(0, 400))}`,
-            );
-            assert.ok(
-                !text.includes("Showing last"),
-                `the banner must not claim line numbers the counter cannot supply, got ${JSON.stringify(text.slice(0, 200))}`,
-            );
-            assert.ok(
-                text.length < full.length,
-                `the reported text must stay bounded, reported ${text.length} vs full ${full.length} characters`,
+            assert.deepEqual(
+                { shellJobId: job.shellJobId, status: job.status, exitCode: job.exitCode },
+                { shellJobId: "job-clean", status: "completed", exitCode: 0 },
+                "the job metadata must stay intact",
             );
 
-            rmSync(path, { force: true });
+            const raw = session.manager.getJob("job-clean")!.output.content;
+            assert.equal(raw, chunks.join(""), "the raw job log must keep every chunk verbatim");
+            assert.equal(
+                session.manager.getJobOutput("job-clean"),
+                raw,
+                "manager.getJobOutput must keep returning the raw log",
+            );
+        });
+    });
+
+    it("keeps the head and tail of a single Unicode line and points at the complete readable file", async () => {
+        await withSession("notify-unicode-line", async (session) => {
+            startJob(session.manager, "job-unicode", "noisy-unicode");
+            const full = `頭${"界".repeat(20_000)}🚀尾\n`;
+            session.manager.appendOutput("job-unicode", full);
+            session.manager.settleJob("job-unicode", { type: "completed", exitCode: 0 });
+
+            const path = session.manager.getJob("job-unicode")?.output.fullOutputPath;
+            assert.ok(path, `guard: the long line must have spilled, got ${String(path)}`);
+            try {
+                await waitFor(
+                    "the batched shell notification",
+                    () => session.host.sendMessageCalls.length === 1,
+                );
+                const call = session.host.sendMessageCalls[0]!;
+                const text = messageText(call);
+                const job = (call.message.details as BackgroundShellNotificationDetails).jobs[0]!;
+                const slice = text.slice(job.output.start, job.output.end);
+
+                assert.ok(slice.includes("頭"), "the head of the long Unicode line must be kept");
+                assert.ok(slice.includes("尾"), "the tail of the long Unicode line must be kept");
+                assert.ok(slice.includes("🚀"), "the final emoji must stay intact");
+                assert.ok(!slice.includes("\uFFFD"), "truncation must not corrupt UTF-8");
+                assert.doesNotMatch(
+                    slice,
+                    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+                    "truncation must not leave a lone UTF-16 surrogate",
+                );
+                assert.ok(
+                    text.includes(path),
+                    "the notification must name the complete readable file",
+                );
+                assert.equal(job.fullOutputPath, path, "details must name the same complete file");
+                assert.equal(
+                    readFileSync(path, "utf8"),
+                    full,
+                    "the spill file must hold every character",
+                );
+            } finally {
+                rmSync(path, { force: true });
+            }
+        });
+    });
+
+    it("shares one output budget across a batch and points omitted jobs at readable logs", async () => {
+        await withSession("notify-batch-budget", async (session) => {
+            const specs = [
+                {
+                    id: "batch-a",
+                    command: "echo batch-a",
+                    outcome: { type: "completed", exitCode: 0 } as const,
+                },
+                {
+                    id: "batch-b",
+                    command: "exit 3",
+                    outcome: {
+                        type: "failed",
+                        exitCode: 3,
+                        error: "Background shell exited with code 3",
+                    } as const,
+                },
+                {
+                    id: "batch-c",
+                    command: "sleep 30",
+                    outcome: { type: "killed", error: "manual kill" } as const,
+                },
+                {
+                    id: "batch-d",
+                    command: "echo batch-d",
+                    outcome: { type: "completed", exitCode: 0 } as const,
+                },
+            ];
+            const lineCount = 200;
+            const outputs = new Map<string, string>();
+            for (const spec of specs) {
+                startJob(session.manager, spec.id, spec.command);
+                const full =
+                    Array.from(
+                        { length: lineCount },
+                        (_, index) =>
+                            `${spec.id} line ${String(index).padStart(3, "0")} ${"x".repeat(80)}`,
+                    ).join("\n") + "\n";
+                outputs.set(spec.id, full);
+                session.manager.appendOutput(spec.id, full);
+            }
+
+            for (const spec of specs) {
+                const job = session.manager.getJob(spec.id)!;
+                assert.equal(
+                    job.output.truncated,
+                    false,
+                    `guard: ${spec.id} must stay below the individual spill limit`,
+                );
+                assert.equal(
+                    job.output.fullOutputPath,
+                    undefined,
+                    `guard: ${spec.id} must not have an individual spill file`,
+                );
+                assert.equal(session.manager.settleJob(spec.id, spec.outcome), true);
+            }
+
+            const createdPaths = new Set<string>();
+            try {
+                await waitFor(
+                    "the batched shell notification",
+                    () => session.host.sendMessageCalls.length === 1,
+                );
+                const call = session.host.sendMessageCalls[0]!;
+                const text = messageText(call);
+                const jobs = (call.message.details as BackgroundShellNotificationDetails).jobs;
+                const sections = text.split("\n\n---\n\n");
+
+                assert.equal(jobs.length, 4, "every settled job must appear in the batch");
+                assert.equal(sections.length, 4, "every job must keep its own section");
+                assert.deepEqual(
+                    jobs.map(({ shellJobId, status, exitCode, command, error }) => ({
+                        shellJobId,
+                        status,
+                        exitCode,
+                        command,
+                        error,
+                    })),
+                    [
+                        {
+                            shellJobId: "batch-a",
+                            status: "completed",
+                            exitCode: 0,
+                            command: "echo batch-a",
+                            error: undefined,
+                        },
+                        {
+                            shellJobId: "batch-b",
+                            status: "failed",
+                            exitCode: 3,
+                            command: "exit 3",
+                            error: "Background shell exited with code 3",
+                        },
+                        {
+                            shellJobId: "batch-c",
+                            status: "killed",
+                            exitCode: undefined,
+                            command: "sleep 30",
+                            error: "manual kill",
+                        },
+                        {
+                            shellJobId: "batch-d",
+                            status: "completed",
+                            exitCode: 0,
+                            command: "echo batch-d",
+                            error: undefined,
+                        },
+                    ],
+                    "batch metadata and statuses must stay separate from the output budget",
+                );
+
+                let totalOutputBytes = 0;
+                const omitted: string[] = [];
+                for (const [index, job] of jobs.entries()) {
+                    const slice = text.slice(job.output.start, job.output.end);
+                    const full = outputs.get(job.shellJobId)!;
+                    totalOutputBytes += Buffer.byteLength(slice);
+                    if (slice === full) continue;
+
+                    omitted.push(job.shellJobId);
+                    const path = job.fullOutputPath;
+                    assert.ok(
+                        path,
+                        `a job omitted by the batch must expose a readable log path: ${job.shellJobId}`,
+                    );
+                    createdPaths.add(path);
+                    assert.ok(
+                        sections[index]!.includes(path),
+                        `the ${job.shellJobId} section must name its log path`,
+                    );
+                    const persisted = readFileSync(path, "utf8");
+                    assert.equal(
+                        persisted,
+                        full,
+                        `the ${job.shellJobId} log must hold the complete output`,
+                    );
+                }
+
+                assert.ok(
+                    omitted.length > 0,
+                    "guard: four ~20KB jobs must exceed the shared output budget",
+                );
+                assert.ok(
+                    totalOutputBytes <= DEFAULT_MAX_BYTES + 2 * 1024,
+                    `the batch output must share about 50KiB, got ${totalOutputBytes} bytes`,
+                );
+            } finally {
+                for (const path of createdPaths) rmSync(path, { force: true });
+            }
         });
     });
 

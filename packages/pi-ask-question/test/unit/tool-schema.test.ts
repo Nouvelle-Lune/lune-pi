@@ -1,6 +1,5 @@
 /**
- * Schema contract of `ask_user_questions`, checked against the validator pi runs before
- * `execute`.
+ * Schema contract of the question tools, checked against the validator pi runs before `execute`.
  *
  * The harness in the other suites calls `execute` directly, so a request that pi would have
  * rejected can still "pass" there. This file is what proves the arguments are invocable.
@@ -15,8 +14,8 @@ import { createFakePiHost, requireTool } from "../harness.ts";
 
 const TOOL_NAME = "ask_user_questions";
 
-function toolSchema(): Tool {
-    const tool = requireTool(createFakePiHost(luneAskQuestion), TOOL_NAME);
+function toolSchema(name = TOOL_NAME): Tool {
+    const tool = requireTool(createFakePiHost(luneAskQuestion), name);
 
     return {
         name: tool.name,
@@ -134,5 +133,60 @@ describe("ask_user_questions mode", () => {
 
     it("rejects any other mode", () => {
         assert.throws(() => validate(question, { mode: "wait" }), /mode/);
+    });
+});
+
+describe("unknown fields and nulls", () => {
+    const option = { label: "Postgres" };
+    const question = { header: "Storage", question: "Which database?" };
+
+    it("rejects a field the tool does not know, at every level of ask_user_questions", () => {
+        const cases: Array<[string, () => unknown]> = [
+            ["modes", () => validate([question], { modes: "block" })],
+            ["context", () => validate([{ ...question, context: "single node" }])],
+            [
+                "recommended",
+                () =>
+                    validate([
+                        { ...question, options: [{ ...option, recommended: true }, option] },
+                    ]),
+            ],
+        ];
+
+        for (const [field, call] of cases) {
+            assert.throws(call, new RegExp(`${field}: unknown field`), field);
+        }
+    });
+
+    it("counts null in an optional field of ask_user_questions as left out, at every level", () => {
+        const actual = validate(
+            [
+                {
+                    ...question,
+                    displayText: null,
+                    multiSelect: null,
+                    options: [{ ...option, description: null, preview: null }, option],
+                },
+                { ...question, options: null },
+            ],
+            { mode: null },
+        );
+        const expected = { questions: [{ ...question, options: [option, option] }, question] };
+
+        assert.deepEqual(actual, expected);
+    });
+
+    it("rejects a field that withdraw_user_questions does not know", () => {
+        const withdraw = (args: JsonObject) =>
+            validateToolArguments(toolSchema("withdraw_user_questions"), {
+                type: "toolCall",
+                id: "call-1",
+                name: "withdraw_user_questions",
+                arguments: args,
+            });
+        const known = { requestId: "abcd1234", reason: "Answered in chat." };
+
+        assert.deepEqual(withdraw(known), known);
+        assert.throws(() => withdraw({ ...known, force: true }), /force: unknown field/);
     });
 });
