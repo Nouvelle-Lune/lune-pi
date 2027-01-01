@@ -1,6 +1,12 @@
 /** Mouse expansion has one owner; streaming updates never replace that ownership. */
 export class ExpansionState {
     private current: { target: object; collapse: () => void } | undefined;
+    private revision = 0;
+
+    /** Goes up with every panel that opens or closes. */
+    get version() {
+        return this.revision;
+    }
 
     get owner(): object | undefined {
         return this.current?.target;
@@ -13,6 +19,7 @@ export class ExpansionState {
         } else if (this.current?.target === target) {
             this.current = undefined;
         }
+        this.revision++;
         apply(expanded);
     }
 
@@ -30,6 +37,7 @@ export class ExpansionState {
     collapse() {
         const previous = this.current;
         this.current = undefined;
+        this.revision++;
         previous?.collapse();
     }
 }

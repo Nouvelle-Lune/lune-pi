@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Your reply shows in the transcript.** With the Lune theme, `Questions answered` now has what you
+  chose or wrote right below it, without opening the row. A question the agent waited on has no such
+  row, so its `Asked 1 question` row names the reply instead, such as `Storage: SQLite`.
+
+- **Unknown fields are rejected.** `ask_user_questions` and `withdraw_user_questions` used to drop a
+  misspelled or invented field without a word, also inside a question or an option. The call now
+  fails and names the field, so the model can correct it. An optional field sent as `null` still
+  counts as left out.
+
+### Fixed
+
+- **No question tools where nobody can answer.** Print, JSON and RPC sessions offered
+  `ask_user_questions` to the model although only the TUI has the panel, so every call failed. These
+  modes now leave it out, and offer `withdraw_user_questions` only when the session brings a pending
+  question along. The next TUI session has both tools again, except one that you turned off.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

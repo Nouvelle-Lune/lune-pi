@@ -10,6 +10,7 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { TuiAltScreen, type Component, type Terminal } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import registerContext from "../src/feature/context.ts";
 
@@ -231,3 +232,94 @@ for (const scenario of [
         assert.doesNotMatch(notices[0]!, /adjustment|Category estimate:|billing/i);
     });
 }
+
+test("the headless context command outputs per-tool breakdown, background-shell-notification custom messages, and estimate notes", async () => {
+    const sessionManager = SessionManager.inMemory();
+    sessionManager.appendMessage({
+        role: "system",
+        content: "system prompt",
+        timestamp: 0,
+        toolsAdded: [
+            {
+                name: "bash",
+                description: "Run shell commands",
+                parameters: Type.Object({ command: Type.String() }),
+            },
+        ],
+    });
+    sessionManager.appendMessage({
+        role: "assistant",
+        timestamp: 1,
+        api: "openai-responses",
+        provider: "openai",
+        model: "test",
+        content: [
+            {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "npm test" },
+            },
+        ],
+        stopReason: "toolUse",
+        usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+    });
+    sessionManager.appendMessage({
+        role: "toolResult",
+        toolCallId: "call-1",
+        toolName: "bash",
+        isError: false,
+        content: [{ type: "text", text: "all tests passed ".repeat(40) }],
+        timestamp: 2,
+    });
+    sessionManager.appendCustomMessageEntry(
+        "background-shell-notification",
+        "Background command finished with exit code 0",
+        true,
+    );
+
+    const notices: string[] = [];
+    let handler: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
+    registerContext(
+        {
+            registerCommand(_name, options) {
+                handler = options.handler;
+            },
+        } as ExtensionAPI,
+        async () => true,
+    );
+
+    await handler!("", {
+        mode: "print",
+        sessionManager,
+        model: { contextWindow: 32000 },
+        getContextUsage: () => ({ tokens: 2048, contextWindow: 32000, percent: 6.4 }),
+        ui: { notify: (message: string) => notices.push(message) },
+    } as unknown as ExtensionCommandContext);
+
+    assert.equal(notices.length, 1);
+    const output = notices[0]!;
+    assert.match(output, /Pi context usage: 2,048 \/ 32,000 tokens/);
+    assert.match(
+        output,
+        /Per-tool breakdown \(subset of Tool definitions, tool calls in Messages, and Tool results; not added to totals\):/,
+    );
+    assert.match(
+        output,
+        /- bash: \d[\d,]* estimated tokens \(def \d[\d,]*, 1 call \d[\d,]*, 1 result \d[\d,]*\)/,
+    );
+    assert.match(output, /Custom message types \(subset of Messages; not added to totals\):/);
+    assert.match(
+        output,
+        /- background-shell-notification: \d[\d,]* estimated tokens \(1 message\)/,
+    );
+    assert.match(output, /Notes:/);
+    assert.match(output, /not counted twice/i);
+});

@@ -27,8 +27,11 @@ import { installTranscriptGroups, refreshToolRenderers, type TranscriptTui } fro
 import { installThinking } from "./thinking.ts";
 import { installUserMessages } from "./user-message.ts";
 import { installPinnedMessage } from "./pinned-message.ts";
+import { MemoryCatalog } from "./memory.ts";
 import { SkillCatalog } from "./skill.ts";
 import { SpineTracker } from "./spine.ts";
+import { installCompactionMessages } from "./compaction-message.ts";
+import { installPlainMessages } from "./plain-message.ts";
 import { ActivityCard, ActivityInteraction } from "./activity-card.ts";
 import { RecordCard } from "./record-card.ts";
 import { VoiceCard } from "./voice.ts";
@@ -44,7 +47,7 @@ import {
     stageText,
     surface,
 } from "../ui/style.ts";
-import { animationInterval, ToolActivity } from "./tool/activity.ts";
+import { ACTIVITY_FRAME_MS, ToolActivity } from "./tool/activity.ts";
 import { cleanVoice } from "./tool/presentation.ts";
 import { THINKING_FRAME_MS, thinkingFrame } from "./thinking-animation.ts";
 import {
@@ -168,6 +171,7 @@ export function createThemeRendererHost(
             };
             const spine = new SpineTracker();
             const skills = new SkillCatalog(() => pi.getCommands());
+            const memory = new MemoryCatalog(() => pi.getAllTools());
             // Pi still counts the agent busy a moment after agent_end, so the turn is followed here.
             let turnStart: number | undefined;
             const groups = installTranscriptGroups(
@@ -177,8 +181,13 @@ export function createThemeRendererHost(
                 expansion,
                 spine,
                 activity,
-                { running: () => turnStart !== undefined, thought: () => thinking.live() },
+                {
+                    running: () => turnStart !== undefined,
+                    thought: () => thinking.live(),
+                    settled: (message) => thinking.settled(message),
+                },
                 skills,
+                memory,
             );
             const thinking = installThinking(
                 current,
@@ -195,6 +204,13 @@ export function createThemeRendererHost(
                 () => turnStart,
             );
             const userMessages = installUserMessages(current, () => tui, hover, expansion, spine);
+            const compactions = installCompactionMessages({
+                context: current,
+                hover,
+                expansion,
+                spine,
+            });
+            const plainMessages = installPlainMessages(current, () => tui, interaction);
             const pinnedMessage = installPinnedMessage(() => tui, {
                 heads: userMessages.heads,
                 renderPinned: (message, width) =>
@@ -209,7 +225,7 @@ export function createThemeRendererHost(
                 isTurnStart: groups.isTurnStart,
                 continuesEdit: groups.continuesEdit,
                 changeFiles: groups.changeFiles,
-                spineRevision: groups.spineRevision,
+                closedByHand: groups.closedByHand,
             };
             const policyKey = () =>
                 [config.mode, config.imagePlaceholders, ...config.excludeRenderers].join("\0");
@@ -251,7 +267,7 @@ export function createThemeRendererHost(
                     : thinking.active || thinking.narrating
                       ? THINKING_FRAME_MS
                       : executing.size
-                        ? animationInterval()
+                        ? ACTIVITY_FRAME_MS
                         : 0;
                 const changed = timerInterval !== interval;
                 if (changed) {
@@ -277,7 +293,10 @@ export function createThemeRendererHost(
             const refresh = () => {
                 if (disposed) return;
                 skills.refresh();
+                memory.refresh();
                 refreshToolRenderers(tui, resolve, true);
+                // Before the turns are followed, which go by what each message draws.
+                plainMessages.refresh();
                 groups.refresh();
                 thinking.refresh();
                 userMessages.refresh();
@@ -299,10 +318,15 @@ export function createThemeRendererHost(
                 syncMouse();
                 pinnedMessage.sync();
                 return {
-                    render: () => [],
+                    // Pi draws it on every frame, after the transcript.
+                    render: () => {
+                        groups.endFrame();
+                        return [];
+                    },
+                    // Pi invalidates every component right after it switched its theme or screen mode.
                     invalidate() {
                         hover.clear();
-                        // Pi invalidates every component right after it switched its screen mode.
+                        spine.touch();
                         pinnedMessage.sync();
                     },
                 };
@@ -377,13 +401,16 @@ export function createThemeRendererHost(
             subscriptions.push(
                 pi.on("agent_start", () => {
                     turnStart = Date.now();
+                    spine.touch();
                     skills.refresh();
+                    memory.refresh();
                     syncAnimation(true);
                 }),
             );
             subscriptions.push(
                 pi.on("agent_end", () => {
                     turnStart = undefined;
+                    spine.touch();
                     thinking.finish();
                     activity.finish();
                     executing.clear();
@@ -417,6 +444,8 @@ export function createThemeRendererHost(
                     expansion.collapse();
                     pinnedMessage.dispose();
                     userMessages.dispose();
+                    compactions.dispose();
+                    plainMessages.dispose();
                     thinking.dispose();
                     groups.dispose();
                     context = undefined;

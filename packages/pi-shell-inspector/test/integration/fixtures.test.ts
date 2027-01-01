@@ -84,9 +84,10 @@ describe("pi-shell-inspector long-running fixtures", () => {
                 );
             });
 
-            it("forwards cumulative onUpdate snapshots ending with the reported output", () => {
-                // Contract: the first snapshot is empty, later snapshots are cumulative and never
-                // shrink, and the last snapshot is a prefix of the text the call finally reports.
+            it("forwards raw cumulative onUpdate snapshots while the final report is cleaned", () => {
+                // Contract: updates stay the raw built-in snapshots - cumulative, never cleaned -
+                // while the settled model text is the cleaned terminal log. Raw output must remain
+                // complete either in structuredContent or in the spilled full log.
                 assert.ok(
                     run.updates.length >= 2,
                     `expected the initial empty update plus a content update, got ${run.updates.length}`,
@@ -116,10 +117,31 @@ describe("pi-shell-inspector long-running fixtures", () => {
                     previous = snapshot;
                 }
 
+                const result = requireResult(run);
+                const structured = result.structuredContent as Record<string, unknown> | undefined;
+                const rawFull = expectations.truncated
+                    ? readFileSync(result.details?.fullOutputPath ?? "", "utf8")
+                    : String(structured?.output ?? "");
                 const lastSnapshot = snapshots.at(-1) ?? "";
                 assert.ok(
-                    reportedText(run).startsWith(lastSnapshot),
-                    `the reported text must extend the last streamed snapshot, got ${JSON.stringify(reportedText(run).slice(0, 200))} vs snapshot ${JSON.stringify(lastSnapshot.slice(0, 200))}`,
+                    rawFull.includes(lastSnapshot),
+                    `the raw stream must keep the last streamed snapshot, got ${JSON.stringify(rawFull.slice(0, 200))} vs snapshot ${JSON.stringify(lastSnapshot.slice(0, 200))}`,
+                );
+                for (const needle of expectations.rawOutputIncludes ?? []) {
+                    assert.ok(
+                        rawFull.includes(needle),
+                        `the raw stream must keep ${JSON.stringify(needle)}, got ${JSON.stringify(rawFull.slice(0, 300))}`,
+                    );
+                }
+
+                const finalText = reportedText(run);
+                assert.ok(
+                    !finalText.includes("\x1b"),
+                    `the final model text must drop ANSI/OSC sequences, got ${JSON.stringify(finalText.slice(0, 200))}`,
+                );
+                assert.ok(
+                    !/\r(?!\n)/.test(finalText),
+                    `the final model text must collapse bare carriage returns, got ${JSON.stringify(finalText.slice(0, 200))}`,
                 );
             });
 
@@ -162,6 +184,10 @@ describe("pi-shell-inspector long-running fixtures", () => {
                         text.includes(`Command exited with code ${exitCode}`),
                         `result text must report the exit code ${exitCode}, got ${JSON.stringify(text)}`,
                     );
+                    assert.ok(
+                        !text.includes("\x1b") && !/\r(?!\n)/.test(text),
+                        `a failed model report must still be cleaned, got ${JSON.stringify(text.slice(0, 200))}`,
+                    );
                 });
             } else {
                 it("returns the output text the fixture produced", () => {
@@ -174,6 +200,14 @@ describe("pi-shell-inspector long-running fixtures", () => {
                             `output must contain ${JSON.stringify(needle)}, got: ${JSON.stringify(output)}`,
                         );
                     }
+                    assert.ok(
+                        !output.includes("\x1b"),
+                        `the model report must drop ANSI/OSC sequences, got ${JSON.stringify(output.slice(0, 200))}`,
+                    );
+                    assert.ok(
+                        !/\r(?!\n)/.test(output),
+                        `the model report must collapse bare carriage returns, got ${JSON.stringify(output.slice(0, 200))}`,
+                    );
                 });
             }
 
@@ -216,21 +250,21 @@ describe("pi-shell-inspector long-running fixtures", () => {
                     }
                 });
 
-                it("reports only the tail of the output and points at the complete file", () => {
-                    // Contract: the truncated body keeps the built-in footer with the retained line
-                    // range and the full output path, while the head that was dropped stays gone.
+                it("keeps the head and tail of the cleaned log and points at the complete file", () => {
+                    // Contract: a truncated model report keeps both ends of the cleaned log and
+                    // names the complete log file, while the persisted file keeps every line.
                     const result = requireResult(run);
                     const output = resultText(result);
                     const details = result.details;
+                    const fullOutputPath = details?.fullOutputPath ?? "";
 
-                    assert.match(
-                        output,
-                        /\[Showing lines \d+-\d+ of \d+[^\]]*\]/,
-                        "the built-in truncation footer must be kept",
+                    assert.ok(
+                        fullOutputPath.length > 0,
+                        `expected details.fullOutputPath on a truncated result, got ${JSON.stringify(details)}`,
                     );
                     assert.ok(
-                        output.includes(`Full output: ${details?.fullOutputPath ?? ""}`),
-                        `the footer must point at details.fullOutputPath, got ${JSON.stringify(output.slice(-200))}`,
+                        output.includes(fullOutputPath),
+                        `the reported text must name the complete log, got ${JSON.stringify(output.slice(-300))}`,
                     );
 
                     for (const needle of expectations.fullOutputIncludes) {
@@ -240,18 +274,26 @@ describe("pi-shell-inspector long-running fixtures", () => {
                         );
                     }
 
-                    const persistedFirstLine =
-                        readFileSync(details?.fullOutputPath ?? "", "utf8")
-                            .split("\n")
-                            .at(0) ?? "";
+                    const persisted = readFileSync(fullOutputPath, "utf8");
+                    const persistedLines = persisted.split("\n");
+                    const persistedFirstLine = persistedLines.at(0) ?? "";
+                    const persistedLastLine =
+                        persistedLines.filter((line) => line.length > 0).at(-1) ?? "";
                     assert.ok(
                         persistedFirstLine.length > 0,
-                        `the persisted output must not be empty, got ${JSON.stringify(readFileSync(details?.fullOutputPath ?? "", "utf8").slice(0, 200))}`,
+                        `the persisted output must not be empty, got ${JSON.stringify(persisted.slice(0, 200))}`,
                     );
-                    assert.equal(
+                    assert.ok(
                         output.includes(persistedFirstLine),
-                        false,
-                        "the dropped head must not be reported",
+                        `the reported text must keep the head of the output: ${JSON.stringify(persistedFirstLine)}, got ${JSON.stringify(output.slice(0, 300))}`,
+                    );
+                    assert.ok(
+                        output.includes(persistedLastLine),
+                        `the reported text must keep the tail of the output: ${JSON.stringify(persistedLastLine)}, got ${JSON.stringify(output.slice(-300))}`,
+                    );
+                    assert.ok(
+                        output.length < persisted.length,
+                        `the reported text must stay bounded, reported ${output.length} vs persisted ${persisted.length} characters`,
                     );
                 });
 

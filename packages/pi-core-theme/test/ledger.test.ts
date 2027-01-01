@@ -4,7 +4,7 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { activityCalls } from "../src/renderer/activity-card.ts";
-import { CALLS, SKILLS, toldPhrase } from "../src/renderer/narrative.ts";
+import { CALLS, MEMORIES, SKILLS, toldPhrase } from "../src/renderer/narrative.ts";
 import { createPalette } from "../src/palette.ts";
 import {
     ledgerLine,
@@ -488,4 +488,28 @@ test("only a listed skill row tells what the skill is for, cut to the width", ()
     assert.match(plain(painted), /^ ├─ SKILL ✦ commit {2}Commit the .*…$/);
     assert.ok(visibleWidth(painted) <= 40, painted);
     assert.ok(painted.includes(paint.fg("dim", plain(painted).split("commit  ")[1]!)), painted);
+});
+
+const memory = (summary: string, extra: Partial<LedgerCall> = {}) =>
+    call("bash", summary, { phrase: MEMORIES.searched, ...extra });
+
+test("a memory row says what was done, is being done or failed", () => {
+    for (const [calls, expected] of [
+        [[memory("release steps")], /^ ├─ MEMORY ❖ searched release steps$/],
+        [[memory("release"), memory("deploy")], /^ ├─ MEMORY ❖ searched release, deploy$/],
+        [[memory("release", { status: "running" })], /^ ├─ MEMORY ❖ searching release$/],
+        [[memory("release", { status: "failed" })], /^ ├─ MEMORY ✕ searched release +failed$/],
+    ] as const)
+        assert.match(plain(skillRow([...calls]).painted), expected);
+});
+
+test("a command that also used memory keeps its own label and notes memory on the right", () => {
+    for (const [status, expected] of [
+        ["done", /^ ● Ran 1 command +make +❖ memory$/],
+        ["failed", /Ran 1 command +make +❖ memory · failed$/],
+    ] as const) {
+        const actual = plain(skillRow([call("bash", "make", { status, recalls: true })]).painted);
+        assert.match(actual, expected);
+        assert.doesNotMatch(actual, /MEMORY/);
+    }
 });

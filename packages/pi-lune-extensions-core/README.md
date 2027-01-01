@@ -21,8 +21,26 @@ You rarely notice Core, and that is its job. For users it adds the `/lune-core-s
   set up when Pi shuts the session down.
 
 Your features stay in your own extension. Core does not replace Pi's factories, events,
-commands, model registry or error handling. Core's own Pi entry adds one small feature:
-[`@` session mentions](#mentions).
+commands, model registry or error handling. Core's own Pi entry adds three small features:
+[`@` session mentions](#mentions), a chat that [keeps compacted messages](#compacted-messages) and
+keys that [send a message now](#send-now).
+
+## Lune packages built on Core
+
+These Lune for Pi extensions use Core and share its settings, panel, Dock, delivery and theme
+contracts. Install any of them with `pi install npm:<package>`, keeping Core installed beside them.
+
+| Package                                                                                    | What it adds                                                                                                             |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| [`@lune_99/pi-core-theme`](https://www.npmjs.com/package/@lune_99/pi-core-theme)           | Opt-in Lune appearance for Pi: compact tool rows, highlighted diffs, the pixel-moon header, `/context` and ten palettes. |
+| [`@lune_99/pi-dock`](https://www.npmjs.com/package/@lune_99/pi-dock)                       | A keyboard-operated Dock for the Lune extensions, the model, the working directory and session statistics.               |
+| [`@lune_99/pi-ask-question`](https://www.npmjs.com/package/@lune_99/pi-ask-question)       | Structured questions with options, previews, written answers and a review step before submitting.                        |
+| [`@lune_99/pi-shell-inspector`](https://www.npmjs.com/package/@lune_99/pi-shell-inspector) | Background shell jobs with live output, job controls and results delivered back to the agent.                            |
+| [`@lune_99/pi-file-tools`](https://www.npmjs.com/package/@lune_99/pi-file-tools)           | Checks for file tool options, and receipts with write sizes and changed lines. Works without Core.                       |
+| [`@lune_99/pi-subagent`](https://www.npmjs.com/package/@lune_99/pi-subagent)               | Delegated tasks in separate Pi sessions, optional worktrees, reports and the `/agents` inspector.                        |
+| [`@lune_99/pi-goal`](https://www.npmjs.com/package/@lune_99/pi-goal)                       | Goals the agent keeps working on until met or needing you, and one-shot wakeups.                                         |
+| [`@lune_99/pi-recap`](https://www.npmjs.com/package/@lune_99/pi-recap)                     | A short reminder above the editor with the goal, progress, blocker and next step.                                        |
+| [`@lune_99/pi-compaction`](https://www.npmjs.com/package/@lune_99/pi-compaction)           | Your choice of summary model and thinking level for `/compact`, with optional tool-history review.                       |
 
 ## Quick start
 
@@ -153,7 +171,7 @@ Core registers no appearance changes. The Lune header, palettes and tool cards l
 independent `@lune_99/pi-core-theme` extension, which adds its own `Theme` section.
 
 To develop a consumer against a local checkout, use Node.js **22.19.0 or newer** and npm.
-The Pi CLI must be available on `PATH`. Build Core before running a consumer against `dist`:
+The Pi CLI must be available on `PATH`. Build Core first, as type checks and tests resolve `dist`:
 
 ```sh
 cd /path/to/pi-lune-extensions-core
@@ -165,9 +183,10 @@ pi --extension /path/to/pi-lune-extensions-core/extension.ts --extension ./src/e
 ```
 
 A Pi package can list its own entry in `pi.extensions`. Core's manifest lists
-`extension.ts`; the root SDK is not a Pi factory. Pi loads the source entry so `/reload`
-replaces handlers; SDK consumers continue using `dist`. Loading the command entry does not
-initialize business features or perform model requests.
+`extension.ts`; the root SDK is not a Pi factory. Pi loads Core from its sources, for this entry
+and for every extension that imports the SDK, so `/reload` picks up changes; Node and TypeScript
+resolve `dist`. Loading the command entry does not initialize business features or perform model
+requests.
 
 ## Model choices
 
@@ -240,8 +259,8 @@ after the list closes, Tab opens it again. A later word with a `/`, a quote or a
 not a keyword, so it completes as usual.
 
 ```text
-继续这个 @@recap
-→ [pi]      3d  lune-pi          调查recap现在生成的条件是什么 › 把空闲时间改成可以在设置里配置
+continue this @@recap
+→ [pi]      3d  lune-pi          how recap timing works › make the idle delay configurable in settings
   [claude]  6d  lune-dock        Dock item order › …move the recap item behind the shell item
 ```
 
@@ -316,6 +335,51 @@ prompt is sent normally. Parser failures will be recorded in Core Log once it is
 
 Mentions are part of Core's Pi entry only; importing the SDK does not activate them.
 
+## Compacted messages
+
+After a compaction, Pi shows only the summary and the messages that the model still gets. The
+earlier ones stay in the session file, but leave the screen until you open `/tree`. To keep them in
+the chat, open `/lune-core-settings`, then **Core**, and turn on **Show compacted messages**. It is
+off by default.
+
+Every message then stays where it was, with each summary at the point of its compaction, also after
+`/reload` and when you resume a session. Only the screen changes: the model still gets the summary in
+place of those messages. The setting applies at once, or when the agent has finished its current run.
+
+Pi has no public API for this, so Core wraps the methods of Pi's interactive mode that draw the chat.
+If a Pi version does not have them, Core tells you and the chat stays as Pi draws it.
+
+## Send now
+
+While the agent works, Pi only queues what you send: `Enter` delivers it after the current reply and
+its tool calls, `Alt+Enter` when the agent has finished. `Super+Enter` (`Cmd+Enter` on a Mac) or `Alt+M`
+(`Option+M`) sends it now.
+
+What that means depends on what the agent is doing:
+
+- **The model thinks or writes.** Your message goes in as soon as the reply is complete. The tools that the
+  reply asks for are skipped, and the model is told so. A model reads nothing new during a reply, and Pi
+  forgets a reply that is cut off, so stopping it would waste all its thinking. To stop it anyway, press the
+  key again with an empty editor. If you typed something else, that joins the message that waits.
+- **A tool runs, or anything else.** The agent is stopped, like with `Esc`, and your message is sent at once.
+  The tool is cut off, a goal of Lune Goal is paused, and a running `/compact` is cancelled. The reply that
+  called the tool is kept.
+
+Messages that you queued before go along, ahead of the new one. With an empty editor, the keys send just
+those. While the agent is idle, they work like `Enter`, and so do commands while the model replies.
+
+Many terminals use `Cmd+Enter` themselves, such as for full screen. It reaches Pi only when the terminal
+leaves it alone and supports the Kitty keyboard protocol. If `Option+M` types `µ`, let your terminal send
+Option as Alt.
+
+To use other keys, open `/lune-core-settings`, then **Core**, and edit **Send now keys**. Separate several
+keys with spaces and write them in [Pi's key syntax](https://pi.dev/docs/latest/keybindings), such as
+`super+enter alt+m`. Each needs a modifier, except `f1` to `f12`, and `shift` alone is not enough for a key that
+types a character. An empty value turns the feature off. The setting is global and applies after `/reload`.
+
+Pi has no public API for this, so Core uses the submit handler of Pi's interactive mode. If a Pi version
+does not have it, the keys tell you and your text stays in the editor.
+
 ## API and guides
 
 The root exports `defineSettings`, `bindSettings`, `readGlobalSettings`,
@@ -378,6 +442,8 @@ required on `PATH` for `npm run dev` and the interactive demo.
 | `src/delivery/`                             | Messages from an extension to the agent, and the moment to start a run                   |
 | `src/theme/`                                | What Pi Core Theme and the other extensions tell each other, and the cards that use it   |
 | `src/resources/`                            | Instance-local reverse-order cleanup and `scopedExtension`, independent of other domains |
+| `src/history/`                              | The chat that keeps compacted messages, active only behind Core's Pi entry               |
+| `src/input/`                                | The keys that send a message now, active only behind Core's Pi entry                     |
 | `src/testing/`                              | `createSettingsSandbox`, the public test helper exported as `/testing`                   |
 | `src/core/host.ts`                          | The single process-local discovery boundary for shared services                          |
 | `src/core/settings.ts`, `src/core/panel.ts` | Core's own configuration, such as the Mention menu, and its panel declarations           |
@@ -446,8 +512,8 @@ npm run build
 npm pack --dry-run --ignore-scripts
 ```
 
-Inspect the package file list without publishing. Public artifacts are `dist`, topic
-guides, README, changelog and license; declarations and explicit subpath entries must stay
-in sync. Importing the root or `/panel` must not load terminal rendering or the Pi SDK;
+Inspect the package file list without publishing. Public artifacts are `dist`, the sources that
+Pi loads, topic guides, README, changelog and license; declarations and explicit subpath entries
+must stay in sync. Importing the root or `/panel` must not load terminal rendering or the Pi SDK;
 `/panel/tui` is the deliberate renderer boundary. Do not expose private implementation
 files, add a second Host discovery key, or treat npm version equality as protocol compatibility.

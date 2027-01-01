@@ -205,6 +205,7 @@ export class DockStatusSource {
     };
     private readonly readAutoCompact: () => boolean;
     private readonly now: () => number;
+    private directory: { cwd: string; text: string } | undefined;
     private response:
         | {
               ui: ExtensionContext["ui"];
@@ -309,7 +310,7 @@ export class DockStatusSource {
             )
             .filter((text) => text.length > 0);
         return {
-            cwd: abbreviateHome(ctx.sessionManager.getCwd()),
+            cwd: this.workingDirectory(ctx),
             branch: footerData.getGitBranch(),
             sessionName: ctx.sessionManager.getSessionName(),
             model: model && {
@@ -328,6 +329,12 @@ export class DockStatusSource {
             autoCompact: this.readAutoCompact(),
             extensionStatuses: statuses,
         };
+    }
+
+    private workingDirectory(ctx: ExtensionContext): string {
+        const cwd = ctx.sessionManager.getCwd();
+        if (this.directory?.cwd !== cwd) this.directory = { cwd, text: abbreviateHome(cwd) };
+        return this.directory.text;
     }
 
     /** Both getEntries and the context projection walk the transcript. Pi can count entries without copying them. */

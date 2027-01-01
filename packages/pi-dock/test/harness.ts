@@ -42,6 +42,8 @@ export const identityTheme = {
 export function createRecordingTheme(): {
     theme: Theme;
     colorsOf(text: string): string[];
+    /** How many requests so far were for a text that matches. */
+    requestsFor(pattern: RegExp): number;
 } {
     const requests: { color: string; text: string }[] = [];
     const theme = {
@@ -56,7 +58,21 @@ export function createRecordingTheme(): {
     return {
         theme,
         colorsOf: (text) => requests.filter((request) => request.text === text).map((r) => r.color),
+        requestsFor: (pattern) => requests.filter((request) => pattern.test(request.text)).length,
     };
+}
+
+/** Publish one global handle for the duration of `run`, then restore the previous one. */
+export function withGlobal<T>(symbol: symbol, value: unknown, run: () => T): T {
+    const hosts = globalThis as Record<symbol, unknown>;
+    const previous = hosts[symbol];
+    hosts[symbol] = value;
+    try {
+        return run();
+    } finally {
+        if (previous === undefined) delete hosts[symbol];
+        else hosts[symbol] = previous;
+    }
 }
 
 /** Raw terminal input for every key the dock handles, plus Kitty-protocol release events. */

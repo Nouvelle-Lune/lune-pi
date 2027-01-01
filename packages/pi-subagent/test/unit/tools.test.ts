@@ -223,6 +223,49 @@ test("SDK validation accepts a named start and rejects the removed tasks paramet
     );
 });
 
+test("SDK validation rejects an unknown field of every tool", (t) => {
+    const { byName } = toolsFor(t, { definitions: ["reviewer"], models: ["a/one"] });
+    const calls: Record<(typeof SUBAGENT_TOOL_NAMES)[number], ToolCall["arguments"]> = {
+        subagent_start: { task: "one", name: "One" },
+        subagent_send: { runId: "8416992c", message: "Go on.", name: "One" },
+        subagent_status: { runId: "8416992c", name: "One" },
+        subagent_stop: { runId: "8416992c", name: "One" },
+        subagent_archive: { runIds: ["8416992c"], name: "One" },
+    };
+
+    for (const name of SUBAGENT_TOOL_NAMES) {
+        const tool = byName(name) as unknown as Tool;
+        const { name: _unknown, ...known } = calls[name];
+
+        assert.deepEqual(validateToolArguments(tool, fauxToolCall(name, known)), known, name);
+        assert.throws(
+            () => validateToolArguments(tool, fauxToolCall(name, calls[name])),
+            /name: unknown field/,
+            name,
+        );
+    }
+});
+
+test("SDK validation takes null in an optional field as left out", (t) => {
+    const { byName } = toolsFor(t, { definitions: ["reviewer"], models: ["a/one"] });
+    const start = validateStart(byName("subagent_start"), {
+        task: "one",
+        title: null,
+        agent: null,
+        model: null,
+        thinking: null,
+        tools: null,
+        isolation: null,
+    });
+    const status = validateToolArguments(
+        byName("subagent_status") as unknown as Tool,
+        fauxToolCall("subagent_status", { runId: null }),
+    );
+
+    assert.deepEqual(start, { task: "one" });
+    assert.deepEqual(status, {});
+});
+
 test("the tools description lists the catalog without report, clips long text and names MCP", (t) => {
     const description: string = properties(toolsFor(t).byName("subagent_start"))["tools"]!
         .description;

@@ -69,8 +69,16 @@ async function startCore(
             name: string,
             definition: { handler(args: string, ctx: ExtensionContext): Promise<void> },
         ) => commands.set(name, definition),
+        registerShortcut: () => undefined,
     } as unknown as ExtensionAPI);
     return { handlers, commands, emit, context };
+}
+
+/** The Mention menu is the row below Core's own declared fields. */
+function openMentionMenu(ui: PanelUi) {
+    ui.press(keys.down);
+    ui.press(keys.down);
+    ui.press(keys.enter);
 }
 
 // Fixtures scope real persistence through PI_CODING_AGENT_DIR and remain serial in this process.
@@ -159,7 +167,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         const actualBeforeStartup = registry.getSections(ui).map(({ id }) => id);
         assert.deepEqual(actualBeforeStartup, expectedBeforeStartup);
         await core.emit("session_start");
-        const expectedCore = [{ id: "core", label: "Core", fields: 1 }];
+        const expectedCore = [{ id: "core", label: "Core", fields: 3 }];
         const actualCore = registry
             .getSections(ui)
             .filter(({ id }) => id === "core")
@@ -192,7 +200,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
 
         assert.match(ui.text(), new RegExp(`Mention →\\s+cache ${INDEX_BUDGET_MB} MB`));
         assert.doesNotMatch(ui.text(), /Session cache size/);
-        ui.press(keys.enter);
+        openMentionMenu(ui);
         assert.match(ui.text(), /Lune settings › Mention/);
         assert.match(ui.text(), new RegExp(`Session cache size\\s+${INDEX_BUDGET_MB} MB`));
         assert.doesNotMatch(ui.text(), /Session text limit/);
@@ -219,7 +227,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
         const opening = core.commands.get("lune-core-settings")!.handler("core", core.context);
-        ui.press(keys.enter);
+        openMentionMenu(ui);
 
         ui.press(keys.enter);
         ui.press(keys.end);
@@ -242,7 +250,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
         const core = await startCore(t, { ctx, ui, releases, root });
         await core.emit("session_start");
         const opening = core.commands.get("lune-core-settings")!.handler("core", core.context);
-        ui.press(keys.enter);
+        openMentionMenu(ui);
 
         ui.press(keys.scope);
 
@@ -256,6 +264,33 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
             code: "ENOENT",
         });
         ui.press(keys.escape);
+        ui.press(keys.escape);
+        await opening;
+    });
+
+    test("the Core compacted messages toggle starts off and Enter stores it on and off globally", async (t) => {
+        const { ctx, ui, releases, root, sandbox } = await fixture(t);
+        const core = await startCore(t, { ctx, ui, releases, root });
+        await core.emit("session_start");
+        const opening = core.commands.get("lune-core-settings")!.handler("core", core.context);
+        const { label } = getSettingsPanelRegistry()
+            .getSections(ui)
+            .find(({ id }) => id === "core")!
+            .fields.find(({ id }) => id === "showCompactedMessages")!;
+        const shows = (state: "on" | "off") => new RegExp(`${label}\\s+${state}\\b`);
+        const stored = async () =>
+            JSON.parse(await readFile(sandbox.settingsFile(coreSettings, "global"), "utf8"));
+
+        assert.match(ui.text(), shows("off"));
+        await assert.rejects(readFile(sandbox.settingsFile(coreSettings, "global"), "utf8"), {
+            code: "ENOENT",
+        });
+        await ui.save();
+        assert.match(ui.text(), shows("on"));
+        assert.deepEqual(await stored(), { $version: 3, showCompactedMessages: true });
+        await ui.save();
+        assert.match(ui.text(), shows("off"));
+        assert.deepEqual(await stored(), { $version: 3, showCompactedMessages: false });
         ui.press(keys.escape);
         await opening;
     });
@@ -1300,6 +1335,7 @@ describe("unified settings panel", { concurrency: false, timeout: 10000 }, () =>
                     handler(args: string, ctx: ExtensionContext): Promise<void>;
                 },
             ) => commands.set(name, definition),
+            registerShortcut: () => undefined,
         } as unknown as ExtensionAPI);
         const opening = commands.get("lune-core-settings")!.handler("sample", ctx);
         assert.match(ui.text(), /Sample/);

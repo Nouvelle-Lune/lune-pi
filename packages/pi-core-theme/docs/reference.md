@@ -31,12 +31,37 @@ as those lists, respects quiet startup, and is hidden when no agents are loaded.
 
 ## Appearance options
 
-The same **Theme** tab configures:
+The same **Theme** tab lists the palette and the header under **Look**, and how the work is told
+under **Transcript**, whose **Diffs** and **Cards** pages hold the finer settings:
 
-- **Style:** `narrative` for one row per kind of action between the replies, `on` for the
-  legacy individual cards and groups, which a later release removes, or `off` for native Pi
-  tools; tool exclusions and width-aware summaries. A narrative row sits on the spine and
-  reads like `● Read 3 files   greet.ts, app.ts ×2, +1`: its mark takes the color of its stage, the
+| Page       | Setting            | Key                       | Default         | What it does                                                        |
+| ---------- | ------------------ | ------------------------- | --------------- | ------------------------------------------------------------------- |
+| Look       | Color palette      | `palette`                 | `inherit`       | See the palettes below                                              |
+| Look       | Palette background | `paletteBackground`       | `false`         | Paints the terminal in the palette's colors; needs a Lune palette   |
+| Look       | Lune header        | `showStartupHeader`       | `true`          | The moon and the main keyboard hints                                |
+| Transcript | Tool display       | `mode`                    | `narrative`     | `narrative`, `on` (legacy cards) or `off` (native Pi tools)         |
+| Transcript | Auto-expand diffs  | `autoExpandDiffs`         | `false`         | `narrative` only: shows the diff under every settled edit and write |
+| Transcript | Image placeholders | `imagePlaceholders`       | `true`          | Shows image files as `[Image #n]`                                   |
+| Transcript | Mouse interactions | `fullscreenMouse`         | `true`          | Clicks open and close rows in fullscreen                            |
+| Diffs      | Open length        | `expandedPreviewMaxLines` | `40`            | The most lines an open diff shows                                   |
+| Diffs      | Closed edits       | `editDiffCollapsedLines`  | `24`            | `on` only: diff lines on a closed edit card; 0 shows only counts    |
+| Diffs      | Closed writes      | `writeDiffCollapsedLines` | `0`             | `on` only: diff lines on a closed write card                        |
+| Diffs      | Layout             | `diffViewMode`            | `auto`          | `split`, `unified`, or `auto` by width                              |
+| Diffs      | Split from         | `diffSplitMinWidth`       | `120`           | The width from which `auto` splits                                  |
+| Diffs      | Indicators         | `diffIndicatorMode`       | `bars`          | `bars`, `classic` plus and minus, or `none`                         |
+| Diffs      | Wrap lines         | `diffWordWrap`            | `true`          | Wraps long lines instead of cutting them                            |
+| Cards      | Input              | `expandedInputMaxLines`   | `5`             | The most input lines of an open card                                |
+| Cards      | Output             | `expandedOutputMaxLines`  | `10`            | The most output lines of an open card                               |
+| Cards      | Preview            | `previewLines`            | `5`             | Lines of a closed card, and of each call inside an open one         |
+| Cards      | Summary width      | `toolLabelClip`           | `80`            | The most columns of a command, path or other call summary           |
+| Cards      | Surface            | `expandedCardBackground`  | `userMessageBg` | The palette color behind open cards                                 |
+| Cards      | Native tools       | `excludeRenderers`        | `[]`            | Tools that keep Pi's own look                                       |
+
+The tab hides settings that do nothing in the display you chose; their stored values stay. A later
+release removes the legacy `on` display and its two settings.
+
+- **Narrative display:** one row per kind of action between the replies. A narrative row sits on the
+  spine and reads like `● Read 3 files   greet.ts, app.ts ×2, +1`: its mark takes the color of its stage, the
   names of failed calls turn red, and failed, waiting or running counts stand on the right.
   Everything about a background shell or a subagent, from its start to its closing notice, shares
   one row under its label. A read that loads a skill is told apart from the files read, as
@@ -44,21 +69,29 @@ The same **Theme** tab configures:
   accent color to moonlight, and `SKILL ✕` marks one that failed. Blank rows set it off above and
   below, their rail halfway between the accent and the grey spine. Reading any `SKILL.md` counts, as
   in Pi's own cards; a skill Pi has loaded goes by its own name, any other by its folder.
+  With [Lune Memory](https://github.com/Nouvelle-Lune/lune-memory#readme) loaded in Pi, calls that use
+  it get rows of the same kind: `├─ MEMORY ❖ searched upload retry`, `read` for the pages it opened,
+  and `saved`, `updated` or `retracted` for its notes. A command that also does other work keeps its
+  own row, with `❖ memory` on the right. Without Lune Memory these calls read as any other.
   `[+] more` on the first row lists each call and notice in the order it
   came, with what each loaded skill is for. The last row shows what the turn is doing now, with the elapsed time. Edit and write calls
-  keep their own heading and diff. A settled thought shows only its `Thought for 12.4s` heading. The row
+  keep their own heading, and `[+] more` opens the diff under it. With **Auto-expand diffs** on, a
+  diff opens by itself once its change is done; `[-] less` closes that one, and it stays closed.
+  Failed changes and those without a recorded diff have none to open. A settled thought shows only its `Thought for 12.4s` heading. The row
   that closes a turn shows a colored cell for each call and the turn's totals, such as
   `╰─━━━━━━──── 22 calls · 3 files changed +13 -4 · 2 failed · 1m 12s`; a narrow terminal keeps
-  only the totals. Pi's tool-output toggle still opens every card.
-- **Diff:** automatic/split/unified layouts, inline changes, syntax highlighting,
-  indicators, wrapping and collapsed edit/write preview limits.
-- **UI:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
+  only the totals. Pi's tool-output toggle still opens every card. A compaction is a row of the turn
+  it falls in, `◇ Compacted 241k tokens`, and `[+] more` opens its summary; a branch summary keeps
+  Pi's box and ends the turn.
+- **Diffs:** automatic/split/unified layouts, inline changes, syntax highlighting,
+  indicators and wrapping.
+- **Transcript:** bounded input/output previews, compact call trees, Lunar Spine turn framing and fullscreen mouse
   interactions. A user message opens its turn as `╭─ YOU ❯` (`❯` on narrow terminals), with the time
   it was sent on the right, and keeps Pi's OSC 133 prompt zones and Markdown links. Its `YOU ❯` mark
   rises from the accent color to moonlight like the skill label, and its rail starts in the accent
   color and fades into the grey rail of the reply. Absolute image paths outside code
   show as `[Image #n]`, by the same number as in the input box and the tool rows, unless
-  **UI · Image placeholders** is off. One sent while
+  **Transcript · Image placeholders** is off. One sent while
   the agent works joins the turn as `├─ YOU ❯` in the `narrative` tool display, and the rail above
   it brightens toward the accent color. There a skill called
   with `/skill:name` heads the message as `╭─ YOU ❯ ✦ name`, with your words below it; a click on
@@ -103,7 +136,7 @@ The same **Theme** tab configures:
   has no expansion hint and reserves its row before the first token arrives. Active
   thinking animates its `✻ Thinking` header at 30fps, blending from the thinking text
   color to the active theme's accent. The completed title uses the accent color. Tool
-  activity retains a 300ms minimum.
+  activity refreshes every 300 ms.
   A mouse-expanded card stays open while the agent keeps working and when Pi rebuilds the
   transcript; it closes when clicked or when another card is opened, and panels opened with
   Pi's expand toggle stay open. Dragging and jump-to-latest navigation remain native Pi behavior.
@@ -137,8 +170,14 @@ The following are enabled automatically with Core theme and have no separate set
 - **Context:** `/context` shows Pi context usage separately from estimated category
   sizes, with browsable System prompt, Memory, Skills, Tool definitions, Tool results
   and Messages categories. Memory holds the project instruction files and the recall that
-  lune-memory adds to the prompt. A persistent usage meter, category token counts and an
-  overview chart use the active theme's colors and update when the palette changes.
+  lune-memory adds to the prompt. The overview and category documents also show per-tool
+  token estimates (covering active tool definitions, assistant tool calls in Messages,
+  and Tool results) and a custom message type breakdown (including shell notifications
+  such as `background-shell-notification`, inside Messages), explicitly labeled as
+  non-overlapping subsets that are not double-counted, alongside a short note explaining
+  how local estimates relate to Pi's reported usage. A persistent usage meter, category
+  token counts and an overview chart use the active theme's colors and update when the
+  palette changes.
   The centered panel is capped at 100 columns and 24 rows and adapts to smaller terminals.
   Header usage, percentage and available capacity come directly from Pi, matching Dock.
   The colored bar spans the full context window, with remaining capacity calculated
@@ -164,7 +203,7 @@ If you previously saved Markdown/context overrides, remove `markdownEnabled`,
 `enableContextCommand` from the `pi-core-theme` namespace; these options no
 longer exist.
 
-Choose a palette under **Style · Color palette**, or select its theme name through Pi's
+Choose a palette under **Look · Color palette**, or select its theme name through Pi's
 native theme selector:
 
 | Label                 | Theme name            | Appearance |
@@ -186,7 +225,7 @@ header moon and thinking levels, and keeps separate success, error and warning t
 
 Pi themes only color text and cards; everything else shows the terminal's default
 background, so a light palette on a dark terminal profile would read as dark text on
-black. While the theme applies a Lune palette, **Style · Palette background**
+black. While the theme applies a Lune palette, **Look · Palette background**
 (`paletteBackground`, off by default) sets the terminal's default background and text
 colors to the palette's (OSC 11/10) and restores the profile's colors (OSC 111/110)
 when the palette changes to **Inherit**, the theme turns off or Pi exits. Terminals
@@ -210,7 +249,15 @@ described in Core's
 
 - **Cards.** A message can be a call tree or a row that opens. The heading's `[+] more` and any
   hidden-output row open it, and a click on an open card closes it. Its output is capped like a tool
-  card's, with a row that opens the full-output browser.
+  card's, with a row that opens the full-output browser. In the `narrative` tool display each is a
+  row on the spine, such as `● Tool review   −14 calls` or `● Questions answered   Storage`.
+- **Extensions that take no part.** In the `narrative` tool display their messages stay on the line
+  of the turn too. A message without a look of its own is a row with the extension's name, such as
+  `● subagent-notify   Task completed`, and a longer text stands below the name. Nothing is hidden up
+  to 12 lines; a longer one folds to its first 8, as a message of yours does, and `[+] more` opens
+  the rest. One that draws itself keeps its look beside the line, with a grey `●` where it starts,
+  and is never folded. Their tools are told as `● Called 1 tool`, with the tool's name. The other
+  displays keep Pi's look for messages.
 - **Voices.** In the `narrative` tool display a message or a finished call can speak on the spine, as
   `├─ NAME ✧ what it says`. One that heads the work below it stays at the top of the screen in
   fullscreen, like a message of yours. One that ends the work above it closes the turn with its totals.

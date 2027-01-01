@@ -7,20 +7,23 @@ import { renderReply, renderToolCall, toToolResult } from "./tool-view.ts";
 
 const ACTIONS = ["complete", "blocked", "revise"] as const;
 
-const goalParameters = Type.Object({
-    // A plain string enum: some providers reject the schema of a literal union.
-    action: Type.Unsafe<(typeof ACTIONS)[number]>({
-        type: "string",
-        enum: [...ACTIONS],
-        description: goalToolText.action,
-    }),
-    evidence: Type.Optional(
-        Type.Array(Type.String({ minLength: 1 }), { description: goalToolText.evidence }),
-    ),
-    need: Type.Optional(Type.String({ description: goalToolText.need })),
-    objective: Type.Optional(Type.String({ description: goalToolText.objective })),
-    quote: Type.Optional(Type.String({ description: goalToolText.quote })),
-});
+const goalParameters = Type.Object(
+    {
+        // A plain string enum: some providers reject the schema of a literal union.
+        action: Type.Unsafe<(typeof ACTIONS)[number]>({
+            type: "string",
+            enum: [...ACTIONS],
+            description: goalToolText.action,
+        }),
+        evidence: Type.Optional(
+            Type.Array(Type.String({ minLength: 1 }), { description: goalToolText.evidence }),
+        ),
+        need: Type.Optional(Type.String({ description: goalToolText.need })),
+        objective: Type.Optional(Type.String({ description: goalToolText.objective })),
+        quote: Type.Optional(Type.String({ description: goalToolText.quote })),
+    },
+    { additionalProperties: false },
+);
 
 export function goalTool(host: GoalHost) {
     return defineTool({
@@ -52,12 +55,22 @@ export function goalTool(host: GoalHost) {
         },
 
         renderCall(args, theme) {
+            // Strict JSON-schema providers send `null` for unused optionals before validation runs.
             const body =
                 args.action === "complete"
-                    ? args.evidence?.map((item) => `- ${item}`).join("\n")
+                    ? Array.isArray(args.evidence)
+                        ? args.evidence
+                              .filter((item): item is string => typeof item === "string")
+                              .map((item) => `- ${item}`)
+                              .join("\n")
+                        : undefined
                     : args.action === "blocked"
-                      ? args.need
-                      : args.objective;
+                      ? typeof args.need === "string"
+                          ? args.need
+                          : undefined
+                      : typeof args.objective === "string"
+                        ? args.objective
+                        : undefined;
             return renderToolCall(GOAL_TOOL, args.action, body, theme);
         },
 

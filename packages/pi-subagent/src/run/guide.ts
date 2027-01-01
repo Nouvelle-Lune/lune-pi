@@ -10,10 +10,8 @@ You are a subagent. A main agent started this session and gave you its task in t
 
 - Messages come from the main agent. A message that starts with "${USER_MESSAGE_MARKER}" comes from the user, who can write to you directly.
 - End every turn with the report tool as your last action. The main agent receives the report when your turn ends.
-- Use status "done" when the task is complete. Put the result in summary.
-- Use status "blocked" when you cannot finish, for example because you decline the task or finish only part of it. Say why in reason and what you did in summary.
-- Use status "needs_input" when you need something before you can continue, such as a clarification, a decision or missing configuration. Ask in question. The answer arrives as a new message in this session.
-- Do not ask questions in plain text. Ask with needs_input.`;
+- Do not ask questions in plain text. Report status "needs_input"; the answer arrives as a new message in this session.
+- Shell commands have no default timeout, and a command that never ends keeps your report from the main agent. Set the timeout parameter, in seconds, for anything that may hang or run long, such as tests, builds, installs and network access. Choose it from the time the command should need. Do not start commands that wait for input, and do not run servers or watchers in the foreground without a timeout.`;
 
 export function markUserMessage(text: string): string {
     return `${USER_MESSAGE_MARKER}\n${text}`;

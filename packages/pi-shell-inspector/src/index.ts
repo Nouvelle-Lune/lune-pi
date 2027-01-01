@@ -15,7 +15,12 @@ import { ShellManager } from "./shell/shell-manager.ts";
 
 import { shellToolPresenters } from "./shell/lune-theme-presenters.ts";
 
-import { BashTool, BackgroundShellTool, KillBackgroundShellTool } from "./tools/bash-tool.ts";
+import {
+    BashTool,
+    BackgroundShellTool,
+    KillBackgroundShellTool,
+    includeShellTimings,
+} from "./tools/bash-tool.ts";
 import {
     BACKGROUND_SHELL_NOTIFICATION_TYPE,
     registerBackgroundShellNotifications,
@@ -63,6 +68,8 @@ export function installShellInspector(
     let unsubscribeRuns: (() => void) | undefined;
 
     let stopNotifications: (() => void) | undefined;
+
+    pi.on("context", includeShellTimings);
 
     pi.on("session_start", (_event, ctx) => {
         // Release the old context before manager resets can notify its subscribers.

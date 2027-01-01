@@ -5,6 +5,69 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Auto-expanded diffs.** **Transcript · Auto-expand diffs** shows the diff under every edit and
+  write of the `narrative` display as soon as the change is done, with no click on `[+] more`. A
+  click on `[-] less` closes a single one, which then stays closed. It is off by default.
+- **Memory use stands out in the narrative display.** With Lune Memory loaded in Pi, a call that uses
+  it reads `├─ MEMORY ❖ searched upload retry` on the spine, in the style of the skill rows, instead of
+  passing for any other command or file read. Pages read and notes saved, updated or retracted get
+  such rows too. A command that also does other work keeps its own row and shows `❖ memory` on the
+  right. Without Lune Memory nothing changes.
+- **`/context` per-tool and custom-message token breakdowns.** `/context` now shows per-tool token
+  estimates across active declarations, assistant tool calls, and tool results, plus a per-type
+  breakdown for custom messages (including `background-shell-notification`), in both the TUI browser
+  and headless output. Sub-breakdowns are labeled as subsets of the six top-level categories to avoid
+  double-counting, retain existing previews, and explain how local heuristic estimates relate to Pi's
+  reported context usage.
+
+### Changed
+
+- **A shorter Theme settings page.** The 21 settings in one list are now up to ten rows under
+  **Look** and **Transcript**, with the finer ones on the **Diffs** and **Cards** pages. Settings
+  that do nothing in the chosen tool display are hidden, values carry their units, and **Native
+  tools** is picked from a list of the loaded tools instead of typed as JSON.
+- **One length for open diffs.** An open change in the `narrative` display now shows up to
+  **Diffs · Open length** (`expandedPreviewMaxLines`, 40 lines) for edits and writes alike. Before,
+  it borrowed the closed-card lengths of the legacy display, which now apply only there. A stored
+  `editDiffCollapsedLines` carries over as the open length.
+- **Summary width shows its real default.** `toolLabelClip` is 80 instead of a 0 that meant 80.
+  Stored settings are upgraded on first load, after which Pi sessions still running an older version
+  of the theme cannot read them until they restart.
+- **Compactions stay on the timeline.** In the `narrative` display a compaction is now one row of the
+  turn, `◇ Compacted 241k tokens`, and the turn runs on through it under one `Thought` heading, to
+  one closing row with the totals of all its work. Before, Pi's `[compaction]` box cut the turn in
+  two. `[+] more` opens the summary. Records that extensions leave in the transcript, such as
+  `Tool review` and `Soft compact`, sit on the spine as rows too.
+- **Extension messages stay on the timeline.** In the `narrative` display a message that an extension
+  draws as a Lune record, such as `Questions answered`, is now a row of the turn; before, it stood
+  beside the line. A message from an extension that brings no look of its own is a row with the
+  extension's name and its text, in place of Pi's box. It is shown in full like a message of yours,
+  and folds to its first 8 lines only past 12. One that draws itself keeps its look and gets a grey
+  mark on the line.
+- **Less work per frame in long sessions.** Rows that are done are drawn again only when something
+  they show changes. With 1,900 entries, Pi now runs about a quarter of the processor instructions
+  while the agent works, and about an eighth for each key you type.
+
+### Fixed
+
+- **The first `◐ Thinking` turns its moon.** In the `narrative` display the moon of a turn's first
+  thought now turns while the thought streams, like the mark of a running call, and rests at `◐` once
+  it is done. Before, it stood still. An opened thought keeps its moon still.
+- **Stopped turns show their totals.** In the `narrative` display a turn you stop now ends in the
+  same closing row as a finished one, such as `36 calls · 2 files changed · 3m 28s`. It stands above
+  `Operation aborted`, or below the last row when the stop cut off a call. Before, the row was left
+  out.
+- **Long sessions redraw without a freeze.** Pi draws the whole chat again when you resume a session,
+  and after a compaction with **Show compacted messages** on. With 9,700 entries that took over half
+  a minute, and now takes under half a second.
+
+### Removed
+
+- **Activity refresh.** `animationIntervalMs` is gone, and running rows refresh every 300 ms as they
+  did by default. Values below 300 never had an effect; a stored value is dropped.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

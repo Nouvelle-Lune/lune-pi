@@ -14,9 +14,10 @@ import type { HoverState } from "../ui/hover.ts";
 import { ThinkingAnimation, thinkingFrame, TurnAnimation } from "./thinking-animation.ts";
 import { framedRow } from "./cards.ts";
 import { sanitizeToolResultText } from "../utils/tool-result-sanitize.ts";
-import { SHOW_LESS, SHOW_MORE, THINKING_MARK } from "../ui/style.ts";
+import { SHOW_LESS, SHOW_MORE, THINKING_MARK, turningMoon } from "../ui/style.ts";
 import {
     carryLead,
+    NO_ROWS,
     SPINE_GUTTER,
     SpineConnector,
     type SpineConnectorKind,
@@ -27,6 +28,7 @@ import {
     spineRail,
     type ThoughtLead,
 } from "./spine.ts";
+import { wakeLine } from "./spine-line.ts";
 import { walkTranscript, type TranscriptTui } from "./transcript.ts";
 import { runExtent, thinkingRun, type ThinkingRun } from "./thinking-content.ts";
 import { firstLine, liveThought, narrative, thoughtHeading, thoughtMark } from "./narrative.ts";
@@ -170,7 +172,8 @@ export function installThinking(
         private readonly disclosure = new Disclosure();
         private readonly animation = new ThinkingAnimation();
         private layout?: { key: unknown[]; lines: string[] };
-        private rendered?: { key: unknown[]; lines: string[] };
+        /** What the heading drew last, from what it says itself and where the turns stood. */
+        private rendered?: { stamp: number; own: unknown[]; key: unknown[]; lines: string[] };
         private bodyRevision = 0;
         private previewRevision = 0;
         readonly state: ThinkingState;
@@ -244,12 +247,28 @@ export function installThinking(
                 active.index <= this.end
             );
         }
-        render(width: number) {
+        render(width: number): readonly string[] {
             const narrated = narrative();
-            if (narrated && this.folded) return [];
+            if (narrated && this.folded) return NO_ROWS;
             const theme = context.ui.theme;
+            const stamp = spine.stampOf(this.assistant);
             const open = this.state.expanded;
             const hovered = hover.has(this.state);
+            const own = [
+                width,
+                open,
+                hovered,
+                theme.colors,
+                this.title,
+                this.bodyRevision,
+                this.previewRevision,
+            ];
+            const running = this.running;
+            const { rendered } = this;
+            // Telling its turn takes a walk down all of it, so a settled heading stands until the
+            // turns or its own thought change.
+            if (!running && rendered?.stamp === stamp && equal(rendered.own, own))
+                return rendered.lines;
             const opening = this.isFirstRun && !spine.role(this.assistant).continued;
             // Reserve column `width - 1` on collapsed rows so Pi's fullscreen scrollbar never clips text.
             const safeWidth = Math.max(1, width - 1);
@@ -258,9 +277,13 @@ export function installThinking(
             // A narrative heading tells its whole turn: each settled thought and their summed time.
             const runs = narrated ? turnOf(this.assistant, this.start) : [];
             const told = runs.length > 1;
-            const running = this.running;
-            // The heading of the turn under way holds still; the turn's live line runs by the prompt.
+            // The heading of the turn under way keeps its words still; the turn's live line runs by
+            // the prompt.
             const live = narrated && this.leading;
+            // Its moon turns while it thinks. An open thought can push its heading off the screen,
+            // where any change has Pi clear and redraw everything, so that one keeps its moon still.
+            const turning = live && running && !open;
+            const moon = opening ? (turning ? turningMoon() : OPENING_MOON) : undefined;
             const elapsedDone = told
                 ? thoughtFor(runs)
                 : durations.get(key(this.timestamp, this.start));
@@ -284,14 +307,17 @@ export function installThinking(
             ];
             const cacheKey = [
                 ...layoutKey,
-                opening,
+                moon,
                 about,
                 running && !live ? thinkingFrame() : undefined,
                 running,
                 elapsedDone,
                 thought,
             ];
-            if (equal(this.rendered?.key, cacheKey)) return this.rendered!.lines;
+            if (rendered && equal(rendered.key, cacheKey)) {
+                this.rendered = { ...rendered, stamp, own };
+                return rendered.lines;
+            }
             const rail = spineRail(theme);
             if (!equal(this.layout?.key, layoutKey)) {
                 let source = open ? (story ?? this.text) : this.preview;
@@ -325,7 +351,7 @@ export function installThinking(
             }
             const now = Date.now();
             const elapsed = running ? now - active!.since : elapsedDone;
-            const lead = opening ? spineMoon(theme) : rail;
+            const lead = moon ? spineMoon(theme, moon) : rail;
             this.disclosure.reset();
             const hint = thought ? (open ? SHOW_LESS : SHOW_MORE) : "";
             // A heading still thinking its turn's first thought names it until it settles.
@@ -344,7 +370,7 @@ export function installThinking(
                     ? thoughtRow(
                           theme,
                           {
-                              node: opening ? theme.fg("accent", OPENING_MOON) : undefined,
+                              node: moon && theme.fg("accent", moon),
                               running,
                               elapsedMs: running ? undefined : elapsed,
                               about,
@@ -384,7 +410,7 @@ export function installThinking(
                   ? this.disclosure.render(theme, safeWidth, 0, hovered, row, hint, "right")
                   : truncateToWidth(row, safeWidth, "");
             const lines = [top, ...this.layout!.lines];
-            this.rendered = { key: cacheKey, lines };
+            this.rendered = { stamp, own, key: cacheKey, lines };
             return lines;
         }
         handleMouse(event: TuiMouseEvent) {
@@ -464,6 +490,8 @@ export function installThinking(
             skeleton = { key: nativeKey, prose, tail: nodes.slice(node) };
             native.set(this, skeleton);
         }
+        // The heading of the turn tells the thoughts of a message once it settled.
+        if (!isStreaming && (this.isStreaming || this.lastMessage !== message)) spine.touch(this);
         this.isStreaming = isStreaming;
         this.lastMessage = message;
         this.hasToolCalls = hasToolCalls;
@@ -491,7 +519,7 @@ export function installThinking(
             return work ? turnTrace(themeOf(), work, width) : "";
         };
         const ending = (kind: () => SpineConnectorKind) => {
-            const connector = new SpineConnector(themeOf, kind);
+            const connector = new SpineConnector(spine, this, themeOf, kind);
             connector.foot = foot;
             return connector;
         };
@@ -551,7 +579,7 @@ export function installThinking(
                 !(parts.at(-1) instanceof Spacer) &&
                 !(parts.at(-1) instanceof SpineConnector)
             )
-                parts.push(new SpineConnector(themeOf, () => "rail"));
+                parts.push(new SpineConnector(spine, this, themeOf, () => "rail"));
             let card = byStart.get(run.start);
             if (card) card.update(this, run);
             else {
@@ -579,7 +607,7 @@ export function installThinking(
         const lastProse = parts.findLastIndex((part) => part instanceof SpineProse);
         if (hasToolCalls && !skeleton!.tail.length && lastProse >= 0) {
             const after = parts.slice(lastProse).filter((part) => part instanceof ThinkingCard);
-            const gap = new SpineConnector(themeOf, () => "rail");
+            const gap = new SpineConnector(spine, this, themeOf, () => "rail");
             gap.collapse = () =>
                 !narrative() || !rounds.leadsRound(this) || after.some((card) => !card.folded);
             parts.push(gap);
@@ -587,17 +615,24 @@ export function installThinking(
         // A voice right below already says why Pi stopped, so Pi's own notice steps aside.
         const cut = message.stopReason === "aborted" || message.stopReason === "error";
         const told = () => cut && narrative() && spine.voicedBelow(this);
+        // A turn the user stops closes like an answered one, right above the words that end it. One
+        // stopped in a call has none, so the line of the turn draws its foot below the last row.
+        const stopped = message.stopReason === "aborted";
+        const answered = parts.at(-1) instanceof SpineProse;
+        const closes = () =>
+            stopped && !answered && narrative() && (spine.role(this).continued || sawThinkingHere);
         for (const component of skeleton!.tail) {
-            const gap = new SpineConnector(themeOf, () => (unfinished() ? "rail" : "blank"));
+            const gap = ending(() => (unfinished() ? "rail" : closes() ? "end" : "blank"));
             gap.collapse = told;
             const beside = new SpineProse(component, themeOf, () => "rail", this.outputPad);
             parts.push(gap, {
                 render: (width) =>
-                    told() ? [] : (unfinished() ? beside : component).render(width),
+                    told() ? NO_ROWS : (unfinished() ? beside : component).render(width),
                 invalidate: () => component.invalidate(),
             });
         }
         this.contentContainer.children = parts;
+        wakeLine(this);
         hostVisibility.set(this, this.hideThinkingBlock);
         rounds.followMessage(this);
     };
@@ -618,9 +653,10 @@ export function installThinking(
         if (!active) return;
         const finished = active;
         active = undefined;
+        const assistant = assistants.get(finished.timestamp)?.deref();
+        spine.touch(assistant);
         const id = key(finished.timestamp, finished.start);
         durations.set(id, (durations.get(id) ?? 0) + Date.now() - finished.since);
-        const assistant = assistants.get(finished.timestamp)?.deref();
         if (assistant)
             assistant.updateContent(
                 message?.timestamp === finished.timestamp ? message : finished.message,
@@ -652,6 +688,11 @@ export function installThinking(
                 "",
             );
         },
+        /** Whether a message is done, so it draws the same rows until its content is set again. */
+        settled(message: Component) {
+            const { isStreaming, lastMessage } = message as AssistantInternals;
+            return !!lastMessage && !isStreaming && active?.timestamp !== lastMessage.timestamp;
+        },
         /** The thought under way: when it began and, once streamed, what it is about. */
         live() {
             if (!active) return undefined;
@@ -664,6 +705,7 @@ export function installThinking(
             while (start > 0 && message.content[start - 1]?.type === "thinking") start--;
             const receivedVersion = ++version;
             versions.set(message, receivedVersion);
+            const assistant = assistants.get(message.timestamp)?.deref();
             if (active?.timestamp !== message.timestamp || active.start !== start) {
                 finish();
                 active = {
@@ -674,12 +716,12 @@ export function installThinking(
                     message,
                     version: receivedVersion,
                 };
+                spine.touch(assistant);
             } else {
                 active.index = index;
                 active.message = message;
                 active.version = receivedVersion;
             }
-            const assistant = assistants.get(message.timestamp)?.deref();
             if (!assistant) return;
             const card = cards.get(assistant)?.get(start);
             if (!card) assistant.updateContent(message, true);

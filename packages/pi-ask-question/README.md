@@ -32,6 +32,7 @@ pi
 - **Brings the answer back into the session.** Answering or skipping adds a `Questions answered` or `Questions skipped` row to the transcript and resumes the model from there.
 - **A question waits as long as you need.** `Esc` closes the panel without settling anything: a dock below the editor says a question is still pending, and `/question` reopens it with the focused row and your drafts intact.
 - **Survives a restart.** A pending question and what you had written come back after `/reload`, `/resume` or `/tree`.
+- **Only where you can answer.** The panel needs the TUI, so the model is not offered `ask_user_questions` in print, JSON or RPC mode. It is offered `withdraw_user_questions` there only when the session it continues has a pending question, which your prompt may answer. Continuing a session in another mode changes nothing for its next TUI session: both tools are back, and a tool that you turned off stays off.
 - **Compares options before answering.** An option can carry a Markdown preview - a diff, a config block, a mockup - in a pane beside the options, side by side on a wide terminal and stacked under them on a narrow one. A preview is only for you: it never becomes the answer.
 - **Only as tall as its content.** A short question covers as little of the transcript as possible; a long one scrolls, with the tab strip pinned above the body. While you are writing an answer, the body scrolls with you to keep the whole input box - and its cursor - in view instead of clipping the newest lines.
 
@@ -41,6 +42,8 @@ pi
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ask_user_questions`      | Ask one to four questions in one panel. `mode` is `continue` (the default) or `block`. The result gives a short request id, such as `Request id: 3f2a9c1e`. |
 | `withdraw_user_questions` | Withdraw a pending request by its `requestId`, with a short `reason` that the panel shows to you. No message is sent; the tool result is the record.        |
+
+Both tools reject a field they do not know, also inside a question or an option, and the error names it. An optional field that a provider sends as `null` counts as left out.
 
 ## Panel
 

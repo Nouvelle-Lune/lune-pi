@@ -40,7 +40,7 @@ Run this command in the foreground because I need the result before continuing.
 
 ## What it does
 
-- **Keeps foreground bash native.** Normal commands continue to use Pi's standard foreground behavior and transcript rendering.
+- **Uses Pi's foreground shell.** Pi still runs the command, streams updates, and handles cancellation. The final reply gives the agent a readable log.
 - **Runs independent work in the background.** Background shell jobs return immediately so the agent can continue with other work.
 - **Moves a foreground command to the background on request.** When a foreground command runs longer than expected, `Cmd+B` turns it into a background shell without restarting it. The agent gets what the command printed so far and continues, and the shell's completion reaches it like any other.
 - **Shows live shell status below the editor.** The dock summarizes running and settled jobs without taking over the transcript.
@@ -48,7 +48,7 @@ Run this command in the foreground because I need the result before continuing.
 - **Makes terminal output readable.** Progress bars, redraws, spinners, and other terminal-style output are rendered as a screen instead of raw escape sequences.
 - **Lets the agent inspect background jobs.** The `background_shell` tool can query job status and, when needed, current output.
 - **Lets the agent stop a job it no longer needs.** A running background shell can be cancelled on request, and it stays in the list with its output, so nothing has to be read before the job is stopped.
-- **Returns completion to the agent.** When a background job finishes, fails, or is killed, the result is delivered back to the agent so it can react without constant polling, and the same batch appears in the transcript as a status band with the command, outcome and output tail (`ctrl+o` expands it; with the Lune theme on, a click does too). A shell the agent kills with `kill_background_shell` sends no notice, because the tool result already reports the kill.
+- **Returns completion to the agent.** When a background job finishes, fails, or is killed, the result is delivered back to the agent so it can react without constant polling, and the same batch appears in the transcript as a status band with the command, outcome and output preview (`ctrl+o` expands it; with the Lune theme on, a click does too). A shell the agent kills with `kill_background_shell` sends no notice, because the tool result already reports the kill.
 - **Follows the Pi session.** Shell state is restored with the active session branch, and running jobs are stopped when their owning Pi session shuts down.
 
 ## Moving a foreground command to the background
@@ -147,13 +147,19 @@ Output follows the newest lines by default. Scrolling upward pauses that follow 
 
 ### `bash`
 
-Foreground is the default. Background execution is intended for commands that can safely continue independently while the agent does other work. A background call may carry an optional `label`, which the `/shell` job list shows in place of the command.
+Foreground is the default. Use `{"command":"npm test","mode":"background","timeout":120,"label":"Tests"}` for independent work. The optional `timeout` is in seconds; the optional `label` identifies a background job in `/shell`. Unknown fields are errors, not aliases.
+
+The foreground result and background completion notice preserve completed log lines, strip terminal escapes, and fold carriage-return redraws of the current line. They don't guess whether ordinary lines are progress, or replay cursor movement across earlier lines. Long logs keep the beginning and end and link to the raw log. A batch shares 2,000 lines and 50 KiB of output, separate from job status and log paths. Live updates and Codemode's structured results keep Pi's original data.
+
+For successful foreground calls lasting at least 30 seconds, the model also sees Pi’s elapsed wall time in seconds. This is a timing note, not part of the command output or a deadline.
+
+Jobs belong to the session. Closing it stops them, and `/tree` stops jobs outside the destination branch. An interactive agent can yield for a completion notice; an active goal requires an explicit wait. Use foreground for required work in one-shot runs, which can exit before a notice arrives.
 
 When you move a foreground call to the background, its result tells the agent the shell ID and includes the output printed before the move. With the Lune theme on, the row reads `↗ moved to background · /shell`, and `[+] more` shows that output.
 
 ### `background_shell`
 
-The companion tool lets the agent:
+Use `{}` to list jobs or `{"jobs":[{"jobID":"call-123","includeOutput":true}]}` for a current terminal view. The companion tool lets the agent:
 
 - list managed background shells;
 - query selected shell IDs;

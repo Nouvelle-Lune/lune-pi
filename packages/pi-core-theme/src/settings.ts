@@ -17,6 +17,7 @@ const integer = (initial: number, minimum: number, maximum: number) =>
 
 const properties = {
     mode: choice(["on", "narrative", "off"] as const, "narrative"),
+    autoExpandDiffs: Type.Boolean({ default: false }),
     palette: choice(["inherit", ...paletteNames] as const, "inherit"),
     paletteBackground: Type.Boolean({ default: false }),
     excludeRenderers: Type.Array(Type.String({ minLength: 1 }), { default: [], uniqueItems: true }),
@@ -41,9 +42,8 @@ const properties = {
     ),
     expandedInputMaxLines: integer(5, 1, 2000),
     expandedOutputMaxLines: integer(10, 1, 2000),
-    toolLabelClip: integer(0, 0, 500),
+    toolLabelClip: integer(80, 1, 500),
     previewLines: integer(5, 0, 20),
-    animationIntervalMs: integer(300, 40, 2000),
     fullscreenMouse: Type.Boolean({ default: true }),
     showStartupHeader: Type.Boolean({ default: true }),
     imagePlaceholders: Type.Boolean({ default: true }),
@@ -72,5 +72,15 @@ export const themeSettings = defineSettings({
         // 1 → 2: narrative replaced the compact tool display.
         (overrides) =>
             overrides.mode === "compact" ? { ...overrides, mode: "narrative" } : overrides,
+        // 2 → 3: activity refreshes at a fixed interval, a summary width of 0 had meant 80, and a
+        // narrative change opens to the length of an open diff instead of a closed edit's.
+        (overrides) => {
+            const next = { ...overrides };
+            delete next.animationIntervalMs;
+            if (next.toolLabelClip === 0) next.toolLabelClip = 80;
+            if (next.mode !== "on" && next.editDiffCollapsedLines)
+                next.expandedPreviewMaxLines ??= next.editDiffCollapsedLines;
+            return next;
+        },
     ],
 });

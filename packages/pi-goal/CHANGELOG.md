@@ -4,6 +4,15 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **Clearer goal wait and one-shot wakeup guidance.** Tool descriptions, goal instructions, continuation notices, and refusal replies now state explicitly that an active goal must declare a wait with `wakeup` even while waiting for background shells or subagents, that `wakeup` `wait` requires an already-pending wakeup, and that one-shot sessions (`print`/`json`) without an active goal cannot wait beyond process exit.
+
+### Fixed
+
+- **Unknown arguments on `goal` and `wakeup` are rejected instead of ignored.** Both tool schemas now disallow additional properties without adding parameter aliases, while preserving strict-provider `null` values for unused optional fields and safely rendering validation errors or nullable call arguments.
+- **Loop guard ignores structural per-call noise.** Repeated identical tool calls no longer reset the stall counter when they differ only in JSON key order, Pi's declared spilled-output paths (`fullOutputPath` / `full_output_path`), echoed `toolCallId` metadata, Pi `codemode`'s leading wall-time header block, or the clock and random report tags in `subagent_status`.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

@@ -5,6 +5,28 @@ All notable changes are documented here using
 
 ## [Unreleased]
 
+### Added
+
+- **Compacted messages can stay in the chat.** Pi takes the messages that a compaction replaced off
+  the screen. Turn on **Show compacted messages** in `/lune-core-settings` under **Core** to keep
+  them, with each summary at the point of its compaction. The model still gets only the summary. It
+  is off by default. See [the guide](README.md#compacted-messages).
+- **`Cmd+Enter` or `Alt+M` sends a message now.** While the agent works, Pi only queues what you send.
+  The new keys send it with the messages you queued before, without waiting for tools: a running tool is
+  stopped, and a reply is completed first but its tools are skipped, so no thinking is wasted. Press
+  again to stop the reply too. Choose other keys with **Send now keys** in `/lune-core-settings` under
+  **Core**. See [the guide](README.md#send-now).
+
+### Changed
+
+- **Pi loads Core from its sources.** The compiled modules stay for Node, type checks and tests. In a
+  checkout, Pi no longer needs a build, nor loads a second copy of itself and TypeBox at every start,
+  which took about 200 ms and 60 MB. Installs from npm did not have that copy.
+- **The Core README lists the Lune packages built on Core.** Core Theme, Dock, Ask Question, Shell
+  Inspector, Subagent, Goal, Recap and Compaction appear with what each adds and how to install them.
+  The mentions example now uses an English session title instead of Chinese text. See
+  [Lune packages built on Core](README.md#lune-packages-built-on-core).
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { fauxToolCall, validateToolArguments, type Tool } from "@earendil-works/pi-ai";
+
 import { createReportTool, normalizeReport, REPORT_TOOL_NAME } from "../../src/run/report-tool.ts";
 import type { RunReport } from "../../src/run/types.ts";
 
@@ -77,4 +79,14 @@ test("the report schema offers exactly the three statuses", () => {
         .status;
 
     assert.deepEqual(status.enum, ["done", "blocked", "needs_input"]);
+});
+
+test("SDK validation rejects a report field that would be lost, and takes null as left out", () => {
+    const tool = createReportTool(() => undefined) as unknown as Tool;
+    const validate = (args: Parameters<typeof fauxToolCall>[1]) =>
+        validateToolArguments(tool, fauxToolCall(REPORT_TOOL_NAME, args));
+    const report = { status: "done", summary: "All good." };
+
+    assert.deepEqual(validate({ ...report, reason: null, question: null }), report);
+    assert.throws(() => validate({ ...report, files: ["a.ts"] }), /files: unknown field/);
 });

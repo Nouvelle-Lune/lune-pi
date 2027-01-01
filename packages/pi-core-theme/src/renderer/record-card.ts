@@ -7,13 +7,14 @@ import {
 } from "@earendil-works/pi-tui";
 import { config, configRevision } from "../config/config.ts";
 import type { LuneRecord } from "@lune_99/pi-lune-extensions-core/theme";
-import { Disclosure, openHint } from "../ui/disclosure.ts";
+import { Disclosure, leadRoom, openHint } from "../ui/disclosure.ts";
 import {
     hoverText,
     meta,
     normalizeTone,
     SHOW_LESS,
     SHOW_MORE,
+    stageNode,
     stageText,
     statusMark,
     validStage,
@@ -21,9 +22,11 @@ import {
 import type { ActivityInteraction } from "./activity-card.ts";
 import { renderBlocks } from "./blocks.ts";
 import { framedRow, HIDDEN_OUTPUT } from "./cards.ts";
-import { spineSlot } from "./spine.ts";
+import { narrative } from "./narrative.ts";
+import { spineBox, spineRow } from "./spine-row.ts";
+import { SPINE_GUTTER, SPINE_INDENT, SPINE_OPENS, spineSlot } from "./spine.ts";
 import { animationFrame } from "./tool/activity.ts";
-import { singleLine } from "./tool/summary.ts";
+import { fitSummary, singleLine } from "./tool/summary.ts";
 
 const COLLAPSED_INDENT = "   ";
 const DETAIL_GAP = "  ";
@@ -63,8 +66,12 @@ export class RecordCard implements Component {
     render(width: number): string[] {
         let title = "";
         try {
-            spineSlot()?.report?.(this.record);
+            const slot = narrative() ? spineSlot() : undefined;
+            slot?.report?.(this.record);
+            // A transcript that only asks what there is to tell takes no rows.
+            if (slot?.ask) return [];
             title = singleLine(this.record?.title);
+            if (slot) slot.seated = true;
             const key = [
                 width,
                 this.theme.colors,
@@ -73,11 +80,13 @@ export class RecordCard implements Component {
                 this.state.expanded,
                 this.interaction?.hover.has(this.state),
                 this.interaction?.hover.has(this.outputTarget),
+                !!slot,
+                slot?.opens,
             ];
             const previous = this.rendered?.key;
             if (previous?.every((value, index) => value === key[index]))
                 return this.rendered!.lines;
-            const lines = this.lines(width, title);
+            const lines = slot ? this.seated(width, title, !!slot.opens) : this.lines(width, title);
             this.rendered = { key, lines };
             return lines;
         } catch {
@@ -132,24 +141,104 @@ export class RecordCard implements Component {
         return { handled: true as const, render: true };
     }
 
-    private heading(width: number, hint: string, title: string): string {
+    private title(title: string): string {
         const { theme, record } = this;
         const stage = validStage(record.stage);
-        const styledTitle = theme.bold(
-            stage ? stageText(theme, stage, title) : theme.fg("toolTitle", title),
-        );
-        const summary = singleLine(record.summary);
-        const lead = `${statusMark(record.status, theme)} ${styledTitle}${summary ? `  ${theme.fg("muted", summary)}` : ""}`;
+        return theme.bold(stage ? stageText(theme, stage, title) : theme.fg("toolTitle", title));
+    }
+
+    private detail(): string {
+        const { theme, record } = this;
         const fact = singleLine(record.detail);
-        if (!fact) return lead;
-        const detail =
-            record.detailTone === undefined
-                ? meta(theme, [fact])
-                : theme.fg(normalizeTone(record.detailTone, "dim"), fact);
+        if (!fact) return "";
+        return record.detailTone === undefined
+            ? meta(theme, [fact])
+            : theme.fg(normalizeTone(record.detailTone, "dim"), fact);
+    }
+
+    private heading(width: number, hint: string, title: string): string {
+        const { theme, record } = this;
+        const summary = singleLine(record.summary);
+        const lead = `${statusMark(record.status, theme)} ${this.title(title)}${summary ? `  ${theme.fg("muted", summary)}` : ""}`;
+        const detail = this.detail();
+        if (!detail) return lead;
         const reserve = hint ? DETAIL_GAP.length + visibleWidth(hint) : 0;
         const leftWidth = width - reserve - DETAIL_GAP.length - visibleWidth(detail);
         const left = leftWidth > 0 ? truncateToWidth(lead, leftWidth, "…", true) : lead;
         return left + DETAIL_GAP + detail;
+    }
+
+    /** The row under an open record that leads to all of its output. */
+    private hiddenOutput(width: number): string {
+        const { theme } = this;
+        const label = truncateToWidth(HIDDEN_OUTPUT, width);
+        return this.interaction?.hover.has(this.outputTarget)
+            ? hoverText(theme, label)
+            : theme.fg("dim", label);
+    }
+
+    /**
+     * The record as a row of the spine, ` ● Tool review   −14 calls`, with its blocks in a box
+     * below once it is open. The gutter beside them stays blank for the line of the turn, which
+     * starts at the row itself when the record `opens` it.
+     */
+    private seated(width: number, title: string, opens: boolean): string[] {
+        const { theme, record } = this;
+        const { blocks } = record;
+        const { expanded } = this.state;
+        const hover = this.interaction?.hover;
+        const safeWidth = Math.max(1, width - 1);
+        const hint = hover && Array.isArray(blocks) && blocks.length > 0;
+        const shown = expanded ? SHOW_LESS : SHOW_MORE;
+        const rowWidth = hint ? Math.max(1, leadRoom(safeWidth, shown)) : safeWidth;
+        const corner = opens ? theme.fg("accent", SPINE_OPENS) : "";
+        const parts = {
+            node: `${corner}${stageNode(theme, record.status, validStage(record.stage))}`,
+            label: this.title(title),
+            names: (room: number) =>
+                theme.fg("muted", fitSummary(singleLine(record.summary), room, 0)),
+        };
+        const told = spineRow(parts, rowWidth);
+        const detail = this.detail();
+        // The outcome says more than the detail, which only shows beside all of it.
+        const fits = visibleWidth(told + DETAIL_GAP + detail) <= rowWidth;
+        const row = detail && fits ? spineRow({ ...parts, right: detail }, rowWidth) : told;
+        this.disclosure.reset();
+        this.outputRow = -1;
+        if (!expanded) {
+            const body = renderBlocks(
+                theme,
+                record.collapsedBlocks ?? [],
+                Math.max(1, safeWidth - SPINE_GUTTER),
+            );
+            return [
+                hint
+                    ? this.disclosure.render(
+                          theme,
+                          safeWidth,
+                          0,
+                          hover.has(this.state),
+                          row,
+                          undefined,
+                          "right",
+                      )
+                    : row,
+                ...body.lines.map((line) => truncateToWidth(SPINE_INDENT + line, safeWidth, "")),
+            ];
+        }
+        const heading = hint ? openHint(theme, safeWidth, row, undefined, "right") : row;
+        const box = spineBox(
+            theme,
+            width,
+            (room) => {
+                const body = renderBlocks(theme, blocks, room);
+                if (!body.truncated || !hover) return body.lines;
+                this.outputRow = 1 + body.lines.length;
+                return [...body.lines, this.hiddenOutput(room)];
+            },
+            SPINE_INDENT,
+        );
+        return [heading, ...box];
     }
 
     private lines(width: number, title: string): string[] {
@@ -189,10 +278,7 @@ export class RecordCard implements Component {
         for (const line of body.lines) lines.push(line);
         if (body.truncated && hover) {
             this.outputRow = lines.length;
-            const label = truncateToWidth(HIDDEN_OUTPUT, inner);
-            lines.push(
-                hover.has(this.outputTarget) ? hoverText(theme, label) : theme.fg("dim", label),
-            );
+            lines.push(this.hiddenOutput(inner));
         }
         return lines.map((line) => framedRow(theme, line, width));
     }

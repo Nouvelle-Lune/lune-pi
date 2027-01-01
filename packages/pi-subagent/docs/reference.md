@@ -13,16 +13,16 @@ When a project definition and a user definition have the same name, the project 
 
 Pi asks whether to trust a project only when the project has resources that Pi itself guards, such as `.pi/settings.json` or `.pi/extensions/`. A project whose only `.pi` content is `lune-subagents/` counts as trusted without a prompt, the same as its `AGENTS.md`. Read the definitions of a project you did not write before you use them.
 
-| Field         | Required | Meaning                                                                                                                                                      |
-| ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`        | Yes      | Unique name. The main agent uses it to pick the agent.                                                                                                       |
-| `description` | Yes      | When to use the agent. Shown in the system prompt's agent list.                                                                                              |
-| `tools`       | No       | Tool names, extension tools included, as a comma-separated string or a list. Default: `defaultTools`.                                                        |
-| `model`       | No       | `provider/id`, or `auto` for the model of the task's tier. Default: the main agent's model.                                                                  |
-| `thinking`    | No       | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Default: the main agent's level. Omit with `model: auto`, which routes both model and thinking. |
-| `isolation`   | No       | `shared` or `worktree`. Default: `shared`.                                                                                                                   |
-| `skills`      | No       | Skills to load in full at the start, as a comma-separated string or a list of names. Default: none.                                                          |
-| `maxRequests` | No       | The most model requests one turn may take, a whole number of at least 1. Default: the **Request limit** setting.                                             |
+| Field         | Required | Meaning                                                                                                                                                       |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | Yes      | Unique name. The main agent uses it to pick the agent.                                                                                                        |
+| `description` | Yes      | When to use the agent. Shown in the system prompt's agent list.                                                                                               |
+| `tools`       | No       | Tool names, extension tools included, as a comma-separated string or a list. [Main-session tools](#extension-tools) are not allowed. Default: `defaultTools`. |
+| `model`       | No       | `provider/id`, or `auto` for the model of the task's tier. Default: the main agent's model.                                                                   |
+| `thinking`    | No       | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Default: the main agent's level. Omit with `model: auto`, which routes both model and thinking.  |
+| `isolation`   | No       | `shared` or `worktree`. Default: `shared`.                                                                                                                    |
+| `skills`      | No       | Skills to load in full at the start, as a comma-separated string or a list of names. Default: none.                                                           |
+| `maxRequests` | No       | The most model requests one turn may take, a whole number of at least 1. Default: the **Request limit** setting.                                              |
 
 The body is added to the end of Pi's system prompt; it does not replace it. Definitions load when a session starts, so a new or changed file takes effect after `/new` or `/reload`. Edits in the [settings panel](#settings) are the exception: everything but the name and description applies to the next run at once. A file with invalid frontmatter, an unknown field, a missing field or a name that another file in the same folder uses is reported and not loaded.
 
@@ -148,12 +148,29 @@ A run can select a tool that one of your user or project extensions registers in
 
 - The extension runs in the run, not in the main session, and its event handlers run too. An extension that adds to the system prompt or blocks tool calls does the same in the run.
 - Pi reuses a loaded extension module for the sessions in the same working directory. A `shared` run can therefore use the same module as the main session and as other `shared` runs. An extension that keeps session state at module level, and not in the state that its factory creates, shares that state with them.
-- The run has no UI, so a tool that needs your input does not work in a run. A tool that checks for the interactive UI returns an error. A dialog that an extension opens is answered as dismissed and shows as a run diagnostic.
+- The run has no UI, so a tool that needs your input does not work in a run. A tool that checks for the interactive UI returns an error. A dialog that an extension opens is answered as dismissed and shows as a run diagnostic. A run asks with a `needs_input` [report](#reports-and-states) instead.
 - Names that the run has on its own stay Pi's. An extension that replaces `bash` in the main session does not replace it in the run, and an extension loaded for one tool adds none of its other tools.
-- A tool that works together with a replaced built-in tool is therefore incomplete in a run. For example, Lune Shell Inspector's `background_shell` shows background jobs, but only its `bash` starts them, so a run has no jobs to show.
-- The subagent tools are never available, so runs cannot start runs. Tools of project extensions are available only while Pi trusts the project.
+- A tool that works together with a replaced built-in tool is therefore incomplete in a run.
+- Tools of project extensions are available only while Pi trusts the project.
 - An extension that fails to load, or that does not register the selected tool in the run's working directory, fails the start.
 - A run that continues after you resume the session loads the extensions of its tools again, as the main session has them at that time. When the main session no longer has one of its tools, the run cannot continue.
+
+Some Lune tools work only in the main session, so a run never has them:
+
+| Tools                                           | Why                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| The five subagent tools                         | Runs do not start runs.                                                                        |
+| `goal`, `wakeup`                                | They steer the session you are in, and a run ends with its report.                             |
+| `ask_user_questions`, `withdraw_user_questions` | They need the question panel of the TUI.                                                       |
+| `background_shell`, `kill_background_shell`     | Only the `bash` of Lune Shell Inspector starts background shells, and a run keeps Pi's `bash`. |
+
+`subagent_start` does not list them, and a start that selects one fails and names it. A definition that names one does not load. In `defaultTools`, which also serves the main session, they are left out of the run, and a run diagnostic says so. The same applies to a run that an earlier version started with such a tool: it continues without it.
+
+### Long commands
+
+Pi's `bash` has no default timeout, in a run as in the main session, and the package adds none: a limit that fits every command does not exist, and ending a long build or test halfway would lose its work. A command that never ends therefore keeps the run's report from the main agent. The guide that every run gets tells it to set `timeout`, in seconds, on commands that may hang or run long and on servers and watchers in the foreground, and not to start commands that wait for input. When the timeout expires, Pi ends the command, and the run goes on with the error.
+
+For a command that hangs anyway, `subagent_status` shows how long each running tool has worked, and `subagent_stop` ends the turn. A [request limit](#request-limit) does not help here, because a run makes no model request while it waits for a command. When a role often runs slow commands, name their expected time in the body of its definition or in the task.
 
 ### Skills
 
@@ -187,6 +204,8 @@ Archiving a run removes its worktree when nothing in it differs from the base co
 
 Every tool that takes a run addresses it by the ID that `subagent_start` returned: eight hexadecimal characters, such as `8416992c`. A run's title and name identify it only in the inspector, the Dock and notices; a tool given either one fails, and the error lists the branch's run IDs.
 
+The tools reject a field they do not know and name it in the error, and so does the run's `report` tool. An optional field that a provider sends as `null` counts as left out.
+
 | Tool               | Parameters                                                                                                                                                                        | Effect                                                                                                                                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `subagent_start`   | required `task`; optional `agent`, `title`; for inline runs `model`, `thinking` (both absent with Auto mode only; `thinking` is invalid with `model: auto`), `tools`, `isolation` | Creates one run and returns its ID, workspace and start values.                                                                                      |
@@ -216,6 +235,14 @@ A message that reaches a run while it reports, for example a steer message from 
 Pi gives a report message to the main agent as a user message. Everything the run wrote in it therefore sits inside a tag, such as `<subagent-output-6c780356>`, and the message starts by saying that a subagent wrote that text. The tag is random and new for each message, so a report cannot close it and pass off the rest as your words. `subagent_status` with a `runId` and `subagent_stop` mark a report in the same way. The cards in the transcript show the text without the tags.
 
 A report reaches a working main agent at the end of its current turn, and starts an idle one. When you interrupt the main agent, a report that was waiting appears in the transcript without starting it again; the agent reads it with your next message.
+
+How the main agent waits for a report depends on the session:
+
+- **Interactive, and RPC.** It goes on with other useful work, or ends its turn. The report then starts it again.
+- **Print and JSON mode.** Pi exits after the main agent's final reply. Runs that still work then are interrupted, and their reports may never reach it. It is told to delegate only while it has other useful work to do, to do required sequential work itself, and to say in its reply when a report is missing. The runs stay in the saved session: resume it to continue them.
+- **With an active goal** of Lune Goal, in every mode, the goal's own rules for waiting take precedence.
+
+In none of them should it poll `subagent_status`.
 
 The run state describes the session, not the task: `running`, `idle`, `failed` (the last turn ended with an error after Pi's retries) or `interrupted` (stopped, or the main session shut down). For a `running` run, `subagent_status` also shows how many tools the turn has called and which are running, with their main argument and time. An `idle` run can be `blocked`.
 

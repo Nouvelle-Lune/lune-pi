@@ -11,6 +11,7 @@ import {
 } from "../core/question-format.ts";
 import { toAnswerMessageQuestion, type QuestionManager } from "../core/questionManager.ts";
 import type { AnswerMessageQuestion, AskQuestionAnswer } from "../core/question-types.ts";
+import type { QuestionToolOffer } from "../core/tool-offer.ts";
 import type { QuestionPanels } from "../tui/panel/question-panel.ts";
 import { renderQuestionAnswerMessage } from "../tui/question-answer-message.ts";
 
@@ -44,6 +45,7 @@ export function askUserQuestions(
     manager: QuestionManager,
     panels: QuestionPanels,
     persist: (ctx: ExtensionContext) => void,
+    offer: QuestionToolOffer,
 ) {
     return defineTool({
         name: "ask_user_questions",
@@ -67,6 +69,7 @@ export function askUserQuestions(
         // panel state must not be mutated by parallel calls.
         exposure: "model-only",
         executionMode: "sequential",
+        prepareLoadout: () => offer.loadoutOf("ask_user_questions"),
 
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (ctx.mode !== "tui") {
@@ -190,81 +193,98 @@ export function askUserQuestions(
     });
 }
 
-const askUserQuestionsSchema = Type.Object({
-    questions: Type.Array(
-        Type.Object({
-            question: Type.String({
-                description:
-                    "One atomic decision prompt in a single sentence, with enough context to answer without reading surrounding prose.",
-            }),
+/**
+ * Closed objects: without this, a misspelled or invented field passes validation and is dropped, and
+ * the model never learns that the user did not see it. An optional field may still be `null`, which
+ * strict providers send for a field left out; Pi drops it before the check.
+ */
+const CLOSED = { additionalProperties: false } as const;
 
-            header: Type.String({
-                minLength: 1,
-                maxLength: 16,
-                description: "Tab label naming the question's subject in a word or two.",
-            }),
-
-            displayText: Type.Optional(
-                Type.String({
-                    description:
-                        "Markdown shown above the options, the same for every option: context or evidence the whole question needs, such as a diff, an excerpt or the current values.",
-                }),
-            ),
-
-            options: Type.Optional(
-                Type.Array(
-                    Type.Object({
-                        label: Type.String({
-                            description:
-                                "Short, scannable choice label, preferably 1-5 words. Put a clearly preferred option first and suffix its label with '(Recommended)'.",
-                        }),
-
-                        description: Type.Optional(
-                            Type.String({
-                                description:
-                                    "One short sentence on the consequence or tradeoff of this option.",
-                            }),
-                        ),
-
-                        preview: Type.Optional(
-                            Type.String({
-                                description:
-                                    "Markdown for this option only, shown beside the options while it is focused. Keep it to about a dozen lines.",
-                            }),
-                        ),
+const askUserQuestionsSchema = Type.Object(
+    {
+        questions: Type.Array(
+            Type.Object(
+                {
+                    question: Type.String({
+                        description:
+                            "One atomic decision prompt in a single sentence, with enough context to answer without reading surrounding prose.",
                     }),
-                    {
-                        minItems: 2,
-                        maxItems: 4,
-                        description: "Two to four distinct choices. Omit for free-form input.",
-                    },
-                ),
-            ),
 
-            multiSelect: Type.Optional(
-                Type.Boolean({
-                    default: false,
-                    description:
-                        "True when several options can apply at once; keep false for mutually exclusive choices.",
-                }),
-            ),
-        }),
-        {
-            minItems: 1,
-            maxItems: 4,
-            description:
-                "Questions shown together in one panel. Prefer one; batch up to four only when the decisions are independent and already known to be necessary.",
-        },
-    ),
+                    header: Type.String({
+                        minLength: 1,
+                        maxLength: 16,
+                        description: "Tab label naming the question's subject in a word or two.",
+                    }),
 
-    mode: Type.Optional(
-        // A plain string enum: some providers reject the anyOf/const schema of a literal union.
-        Type.Unsafe<"continue" | "block">({
-            type: "string",
-            enum: ["continue", "block"],
-            default: "continue",
-            description:
-                "'continue' returns at once and the answers arrive as a follow-up message; 'block' waits and returns them as this tool's result.",
-        }),
-    ),
-});
+                    displayText: Type.Optional(
+                        Type.String({
+                            description:
+                                "Markdown shown above the options, the same for every option: context or evidence the whole question needs, such as a diff, an excerpt or the current values.",
+                        }),
+                    ),
+
+                    options: Type.Optional(
+                        Type.Array(
+                            Type.Object(
+                                {
+                                    label: Type.String({
+                                        description:
+                                            "Short, scannable choice label, preferably 1-5 words. Put a clearly preferred option first and suffix its label with '(Recommended)'.",
+                                    }),
+
+                                    description: Type.Optional(
+                                        Type.String({
+                                            description:
+                                                "One short sentence on the consequence or tradeoff of this option.",
+                                        }),
+                                    ),
+
+                                    preview: Type.Optional(
+                                        Type.String({
+                                            description:
+                                                "Markdown for this option only, shown beside the options while it is focused. Keep it to about a dozen lines.",
+                                        }),
+                                    ),
+                                },
+                                CLOSED,
+                            ),
+                            {
+                                minItems: 2,
+                                maxItems: 4,
+                                description:
+                                    "Two to four distinct choices. Omit for free-form input.",
+                            },
+                        ),
+                    ),
+
+                    multiSelect: Type.Optional(
+                        Type.Boolean({
+                            default: false,
+                            description:
+                                "True when several options can apply at once; keep false for mutually exclusive choices.",
+                        }),
+                    ),
+                },
+                CLOSED,
+            ),
+            {
+                minItems: 1,
+                maxItems: 4,
+                description:
+                    "Questions shown together in one panel. Prefer one; batch up to four only when the decisions are independent and already known to be necessary.",
+            },
+        ),
+
+        mode: Type.Optional(
+            // A plain string enum: some providers reject the anyOf/const schema of a literal union.
+            Type.Unsafe<"continue" | "block">({
+                type: "string",
+                enum: ["continue", "block"],
+                default: "continue",
+                description:
+                    "'continue' returns at once and the answers arrive as a follow-up message; 'block' waits and returns them as this tool's result.",
+            }),
+        ),
+    },
+    CLOSED,
+);

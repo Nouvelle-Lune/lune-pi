@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { KEY_LIST_PATTERN } from "../input/keys.ts";
 import { INDEX_BUDGET_MB } from "../mention/budget.ts";
 import { defineSettings } from "../settings/definition.ts";
 
@@ -9,6 +10,9 @@ export const MENTION_CACHE_MAX_MB = 4096;
 export const coreSettings = defineSettings({
     id: "pi-lune-extensions-core",
     schema: Type.Object({
+        showCompactedMessages: Type.Boolean({ default: false }),
+        // Many terminals keep Command+Enter for themselves, so a second key works out of the box.
+        sendNowKeys: Type.String({ pattern: KEY_LIST_PATTERN, default: "super+enter alt+m" }),
         mention: Type.Object(
             {
                 cacheSizeMB: Type.Integer({
@@ -35,5 +39,6 @@ export const coreSettings = defineSettings({
     ],
     // Every Pi process shares one database. Projects with different sizes would make each
     // process drop the text that the other stored, and read it again.
-    globalOnly: ["mention"],
+    // Pi takes shortcuts while Core loads, before it knows whether to trust the project.
+    globalOnly: ["mention", "sendNowKeys"],
 });

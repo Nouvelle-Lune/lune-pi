@@ -22,6 +22,8 @@ export interface FixtureExpectations {
     truncated: boolean;
     /** Substrings the final output body must contain (successful fixtures only). */
     outputIncludes: string[];
+    /** Substrings the raw stream must contain even when the model-facing text is cleaned. */
+    rawOutputIncludes?: string[];
     /** Substrings the thrown error message must contain (failing fixture only). */
     errorIncludes: string[];
     /** Substrings the persisted full-output file must contain once truncation kicked in. */
@@ -67,6 +69,7 @@ export const LONG_RUNNING_FIXTURES: LongRunningFixture[] = [
             fails: false,
             truncated: false,
             outputIncludes: ["progress: 100%", "progress: done"],
+            rawOutputIncludes: ["progress:   2%", "progress: 100%"],
             errorIncludes: [],
             fullOutputIncludes: [],
             minLines: 2,
@@ -83,9 +86,10 @@ export const LONG_RUNNING_FIXTURES: LongRunningFixture[] = [
             fails: false,
             truncated: false,
             outputIncludes: ["spinner: done"],
+            rawOutputIncludes: ["installing dependencies   5%", "installing dependencies 100%"],
             errorIncludes: [],
             fullOutputIncludes: [],
-            minLines: 2,
+            minLines: 1,
             minDurationMs: 1500,
             maxDurationMs: 10000,
         },

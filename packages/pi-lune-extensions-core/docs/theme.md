@@ -59,6 +59,11 @@ The first argument chooses the card, the second returns its content:
 
 - **Voices exist only in the theme's `narrative` tool display.** In the other displays the message
   keeps its plain look.
+- **In `narrative` a card is a row on the line of its turn.** `collapsedBlocks` of a record show
+  below its closed row, for what a reader should see without opening it.
+- **Without any of this a message still has its place there.** A message with no renderer is told
+  under its `customType`, so give the type a name that says who is speaking. Its text folds past 12
+  lines; put what matters first, or draw the message yourself, as the theme never folds that.
 - **Content is read when the theme first draws the card.** If it is `undefined`, the theme draws
   nothing, for example because a tool call already told the same.
 - **`key` lets the user open the card with a click.** Use an object that stays the same, such as the

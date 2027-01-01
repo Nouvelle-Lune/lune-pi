@@ -1,5 +1,7 @@
 import {
     AssistantMessageComponent,
+    BranchSummaryMessageComponent,
+    CompactionSummaryMessageComponent,
     CustomMessageComponent,
     SkillInvocationMessageComponent,
     ToolExecutionComponent,
@@ -17,6 +19,7 @@ import {
     type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import type { LuneActivity, LuneRecord, LuneVoice } from "@lune_99/pi-lune-extensions-core/theme";
+import { configRevision } from "../config/config.ts";
 import { narrative, stopNotice } from "./narrative.ts";
 import { runExtent } from "./thinking-content.ts";
 
@@ -34,8 +37,8 @@ export const SPINE_STARTS = "╭";
 /** Opens a turn, in the place its rail starts from. */
 export const OPENING_MOON = "◐";
 
-export function spineMoon(theme: Theme): string {
-    return ` ${theme.fg("accent", OPENING_MOON)} `;
+export function spineMoon(theme: Theme, moon = OPENING_MOON): string {
+    return ` ${theme.fg("accent", moon)} `;
 }
 
 /**
@@ -66,12 +69,32 @@ export function spineEnd(theme: Theme): string {
     return ` ${theme.fg("border", SPINE_CLOSES)}`;
 }
 
+/** Looked up once, as jiti looks an import up at every use and each row asks for it on every frame. */
+const settingsRevision = configRevision;
+
+/** No rows at all. Pi draws every row on every frame, and passes over one that returns the same array. */
+export const NO_ROWS: string[] = [];
+const BLANK_ROW = [""];
+
+/** What a row drew last, which stands while nothing it read off the transcript has changed. */
+interface Drawn {
+    readonly stamp: number;
+    readonly width: number;
+    readonly colors: Theme["colors"];
+    readonly rows: readonly string[];
+}
+const stands = (drawn: Drawn | undefined, stamp: number, width: number, colors: Theme["colors"]) =>
+    drawn?.stamp === stamp && drawn.width === width && drawn.colors === colors;
+
 export type SpineConnectorKind = "blank" | "rail" | "end";
 
 /** A 1-row separator inside an assistant turn that keeps the vertical rail unbroken or closes it. */
 export class SpineConnector implements Component {
+    private readonly spine: SpineTracker;
+    private readonly row: Component;
     private readonly getTheme: () => Theme;
     private readonly kind: () => SpineConnectorKind;
+    private drawn?: Drawn;
     /** Set when the part after the connector may render nothing, so no row is left behind. */
     collapse?: () => boolean;
     /** What the spine's end trails, once the turn it closes has something to tell. */
@@ -79,18 +102,34 @@ export class SpineConnector implements Component {
     /** How far the rail has faded right under a user message; at rest everywhere else. */
     fade?: () => number | undefined;
 
-    constructor(getTheme: () => Theme, kind: () => SpineConnectorKind) {
+    /** `row` is the part of the transcript that the separator belongs to. */
+    constructor(
+        spine: SpineTracker,
+        row: Component,
+        getTheme: () => Theme,
+        kind: () => SpineConnectorKind,
+    ) {
+        this.spine = spine;
+        this.row = row;
         this.getTheme = getTheme;
         this.kind = kind;
     }
 
     invalidate(): void {}
 
-    render(width: number): string[] {
-        if (width <= 0 || this.collapse?.()) return [];
-        const current = this.kind();
-        if (current === "blank") return [""];
+    render(width: number): readonly string[] {
         const theme = this.getTheme();
+        const stamp = this.spine.stampOf(this.row);
+        const { colors } = theme;
+        if (!stands(this.drawn, stamp, width, colors))
+            this.drawn = { stamp, width, colors, rows: this.draw(theme, width) };
+        return this.drawn!.rows;
+    }
+
+    private draw(theme: Theme, width: number): readonly string[] {
+        if (width <= 0 || this.collapse?.()) return NO_ROWS;
+        const current = this.kind();
+        if (current === "blank") return BLANK_ROW;
         const line =
             current === "end"
                 ? `${spineEnd(theme)}${this.foot?.(Math.max(0, width - 1 - SPINE_GUTTER)) ?? ""}`
@@ -103,25 +142,45 @@ export class SpineConnector implements Component {
 export type SpineGapKind = "blank" | "rail" | "closed";
 
 /**
- * Pi's gap above a user message. The rail of a turn that the message joins runs on through it,
- * brightening toward the message, and it closes above words that go on from the skill they were
- * sent with.
+ * Pi's gap above a user message, a compaction or an entry. The rail of a turn that a message joins
+ * runs on through it, brightening toward the message. It closes above words that go on from the
+ * skill they were sent with, and between a compaction and the record that belongs to it.
  */
 export class SpineGap extends Spacer {
+    private readonly spine: SpineTracker;
+    private readonly row: Component;
     private readonly getTheme: () => Theme;
     private readonly kind: () => SpineGapKind;
+    private drawn?: Drawn;
 
-    constructor(getTheme: () => Theme, kind: () => SpineGapKind) {
+    /** `row` is the message, compaction or entry below the gap. */
+    constructor(
+        spine: SpineTracker,
+        row: Component,
+        getTheme: () => Theme,
+        kind: () => SpineGapKind,
+    ) {
         super(1);
+        this.spine = spine;
+        this.row = row;
         this.getTheme = getTheme;
         this.kind = kind;
     }
 
-    override render(width: number): ReturnType<Spacer["render"]> {
+    override render(width: number): readonly string[] {
+        const theme = this.getTheme();
+        const stamp = this.spine.stampOf(this.row);
+        const { colors } = theme;
+        if (!stands(this.drawn, stamp, width, colors))
+            this.drawn = { stamp, width, colors, rows: this.draw(theme, width) };
+        return this.drawn!.rows;
+    }
+
+    private draw(theme: Theme, width: number): readonly string[] {
         const kind = this.kind();
-        if (kind === "closed") return [];
+        if (kind === "closed") return NO_ROWS;
         if (width <= 0 || kind === "blank") return super.render(width);
-        return [truncateToWidth(spineRail(this.getTheme(), BRANCH_FADE), width, "")];
+        return [truncateToWidth(spineRail(theme, BRANCH_FADE), width, "")];
     }
 }
 
@@ -257,7 +316,10 @@ export interface SpineSlot {
     readonly ask?: (activity: LuneActivity, open: boolean) => void;
     /** Asked the same way, a voice answers here, as it is never one of a round's rows. */
     readonly hear?: (voice: LuneVoice) => void;
-    /** Asked while a record draws, so a subject it reports on settles the calls that named it. */
+    /**
+     * Told of the record a notice or an entry draws, so a subject it reports on settles the calls
+     * that named it.
+     */
     readonly report?: (record: LuneRecord) => void;
     /** Where the notice stands if it is a voice. */
     readonly voice?: VoiceSeat;
@@ -289,6 +351,8 @@ export interface SpineRole {
     /** True for a notice that woke the agent again, so the turn above it goes on. */
     readonly resumes?: boolean;
 }
+
+const NO_ROLE: SpineRole = { continued: false };
 
 /** The thinking run heading a narrative turn: the turn's first thought, which tells the rest. */
 export interface ThoughtLead {
@@ -351,11 +415,55 @@ function shapeOf(component: AssistantMessageComponent) {
     const says = has("text", (block) => block.type === "text" && !!block.text.trim());
     const calls = !!hasToolCalls || has("toolCall", () => true);
     const draws = thinks || says || calls;
-    return { thinks, says, draws, open: message ? !closesTurn(message) : calls };
+    // Pi notes nothing below a call the user stopped it in, so the turn ends without a word.
+    const stopped = calls && message?.stopReason === "aborted";
+    const open = message ? !stopped && !closesTurn(message) : calls;
+    return { thinks, says, draws, stopped, open };
 }
 
-/** Where a compaction or a branch took the place of the transcript above it. */
-const isSummary = (component: Component) => !!component.constructor?.name?.includes("Summary");
+/** Whether a component is a compaction that a narrative transcript tells as a row of the turn. */
+export const isCompaction = (component: Component) =>
+    narrative() && component instanceof CompactionSummaryMessageComponent;
+
+/** An entry of an extension, by the name of the class it is drawn in, which Pi does not export. */
+export const isEntry = (component: Component) =>
+    component.constructor.name === "CustomEntryComponent";
+
+/** Whether a component is a row of a transcript, rather than a part of one or of the screen around. */
+export const isRow = (component: Component) =>
+    component instanceof AssistantMessageComponent ||
+    component instanceof ToolExecutionComponent ||
+    component instanceof CustomMessageComponent ||
+    component instanceof UserMessageComponent ||
+    component instanceof SkillInvocationMessageComponent ||
+    component instanceof CompactionSummaryMessageComponent ||
+    component instanceof BranchSummaryMessageComponent ||
+    isEntry(component);
+
+/**
+ * Where a summary took the place of the transcript above it, so no turn goes on past it. The agent
+ * works on through a compaction, and a narrative turn goes on with it.
+ */
+const cutsOff = (component: Component) =>
+    component instanceof BranchSummaryMessageComponent ||
+    (component instanceof CompactionSummaryMessageComponent && !narrative());
+
+/** Where the turn stands below a row, which is all that the rows after it go by. */
+interface Turn {
+    lead: ThoughtLead | undefined;
+    /** Whether the turn still works, so a user message arriving now joins it. */
+    open: boolean;
+    /** Whether Pi cut the last message short, so the calls it left behind go nowhere. */
+    cut: boolean;
+    /** The skill just called, when Pi puts the words sent with it next. */
+    called: SkillInvocationMessageComponent | undefined;
+}
+/** A turn followed down to a container's newest row, from which the next one goes on. */
+interface Trail {
+    readonly turn: Turn;
+    rows: number;
+    newest: Component | undefined;
+}
 
 /** Tracks opening vs continuation spine roles across a transcript container's children. */
 export class SpineTracker {
@@ -369,23 +477,132 @@ export class SpineTracker {
     private readonly runningOn = new WeakMap<Component, SpineWay>();
     private readonly passed = new WeakMap<Component, SpinePass>();
     private readonly followed = new WeakMap<Component, string>();
-    private version = 0;
+    private readonly stops = new WeakSet<Component>();
+    private readonly trails = new WeakMap<Container, Trail>();
+    /** The rows that open work, and whether each opened a turn in which no row above it has a say. */
+    private readonly headed = new WeakMap<Component, boolean>();
+    /** How often each row had to look again at the rows of its turn. */
+    private readonly stamps = new WeakMap<Component, number>();
+    /** Rows whose turn has to look again, once something reads it. */
+    private readonly touched = new Set<Component>();
+    /** How often all rows had to. */
+    private touches = 0;
+    /**
+     * Follows the rows that came since the turns were last read. Pi can place thousands of them at
+     * once, so they are followed together, by whatever reads the turns first.
+     */
+    catchUp: (() => void) | undefined;
     /** The voice a notice speaks with, or a round last did, in a transcript that tells voices. */
     voiceOf: (component: Component) => LuneVoice | undefined = () => undefined;
     /** Whether a notice tells itself as a row on the spine, in a transcript that has such rows. */
-    tells: (component: Component) => boolean = () => false;
+    steps: (component: Component) => boolean = () => false;
+    /** Told of each row that has to look again, which may be at rest. */
+    wake: (row: Component) => void = () => undefined;
 
-    get revision(): number {
-        return this.version;
+    /**
+     * Goes up with everything a row reads off the rest of the transcript: its turn, the rows that
+     * take their place on the spine there, whether the agent works, and the settings. Pi draws
+     * thousands of rows on every frame, so a row drawn at this stamp is not worked out again.
+     */
+    stampOf(row: Component): number {
+        return this.settled + (this.stamps.get(row) ?? 0);
+    }
+
+    /** The part of every stamp that goes up for all rows at once; the rows it leaves out are woken. */
+    get settled(): number {
+        this.settle();
+        return this.touches + settingsRevision();
+    }
+
+    /**
+     * Has the rows of a row's turn, and those below it, look again at what they read off the
+     * others. Without one, every row does.
+     */
+    touch(row?: Component): void {
+        if (row) this.touched.add(row);
+        else this.touches++;
+    }
+
+    private settle(): void {
+        const { catchUp, touched } = this;
+        if (catchUp) {
+            // Taken off first, as following the turns reads them too.
+            this.catchUp = undefined;
+            catchUp();
+        }
+        if (!touched.size) return;
+        const from = new Map<Container, number>();
+        for (const row of touched) {
+            const place = this.standing(row);
+            // One that Pi has not placed yet comes with rows to follow, which look again by that.
+            if (!place) continue;
+            const { parent, at } = place;
+            from.set(parent, Math.min(from.get(parent) ?? at, at));
+        }
+        touched.clear();
+        for (const [parent, at] of from)
+            if (at >= 0) this.restamp(parent, this.opening(parent, at + 1));
+    }
+
+    /** Where a row stands now: -1 in the container it was followed in if Pi took it out since. */
+    private standing(row: Component): { parent: Container; at: number } | undefined {
+        const place = this.places.get(row);
+        if (!place) return undefined;
+        const { parent, index } = place;
+        return {
+            parent,
+            at: parent.children[index] === row ? index : parent.children.indexOf(row),
+        };
+    }
+
+    /** Has the rows of a container look again from an opening on, with the gap above that. */
+    private restamp(parent: Container, from: number): void {
+        const { children } = parent;
+        for (let index = Math.max(0, from - 1); index < children.length; index++)
+            this.lookAgain(children[index]!);
+    }
+
+    private lookAgain(row: Component): void {
+        this.stamps.set(row, (this.stamps.get(row) ?? 0) + 1);
+        this.wake(row);
+    }
+
+    /**
+     * Where the turn above row `at` of a container started when it was last followed: at the message
+     * that opened it, as no row reads anything past one. The first row when none did, or when rows
+     * above it came or went.
+     */
+    opening(parent: Container, at: number): number {
+        const { children } = parent;
+        for (let index = Math.min(at, children.length) - 1; index > 0; index--) {
+            const child = children[index]!;
+            if (!this.headed.get(child)) continue;
+            const place = this.places.get(child);
+            return place?.parent === parent && place.index === index ? index : 0;
+        }
+        return 0;
     }
 
     role(component: Component): SpineRole {
-        return this.roles.get(component) ?? { continued: false };
+        this.settle();
+        return this.roles.get(component) ?? NO_ROLE;
     }
 
     /** Tells the rows a user message takes, so the gap below it goes on fading its rail. */
     drew(message: Component, rows: number): void {
+        if (this.messageRows.get(message) === rows) return;
         this.messageRows.set(message, rows);
+        this.settle();
+        const place = this.standing(message);
+        if (!place || place.at < 0) return;
+        const { children } = place.parent;
+        // Every message tells this when it is first drawn, so only the rows right under it look again.
+        for (let index = place.at + 1; index < children.length; index++) {
+            const child = children[index]!;
+            const role = this.roles.get(child);
+            if (role ? role.asked !== message : this.headed.has(child)) return;
+            if (role) this.lookAgain(child);
+        }
     }
 
     /** The fade of the gap between a user message and the component right under it. */
@@ -400,22 +617,26 @@ export class SpineTracker {
      * a narrative turn runs on through a message; the other displays start anew below it.
      */
     joins(message: Component): boolean {
+        this.settle();
         return narrative() && this.joined.has(message);
     }
 
     /** The `/skill:name` call a user message holds the words of, which is told right above it. */
     skillOf(message: Component): SkillInvocationMessageComponent | undefined {
+        this.settle();
         return narrative() ? this.skills.get(message) : undefined;
     }
 
     /** The words sent with a `/skill:name` call. */
     wordsOf(skill: Component): UserMessageComponent | undefined {
+        this.settle();
         return this.words.get(skill);
     }
 
     /** Whether a component is where a message of the user's starts, or a voice that opens work. */
     heads(component: Component): boolean {
-        return this.opensWork(component) && !this.skillOf(component);
+        this.settle();
+        return this.headed.has(component) && !this.skillOf(component);
     }
 
     /**
@@ -424,27 +645,40 @@ export class SpineTracker {
      * work it woke the agent for.
      */
     runsOn(component: Component): boolean {
+        this.settle();
         return this.runningOn.has(component);
     }
 
     /** Whether a voice right below a message says why its work stopped. */
     voicedBelow(message: Component): boolean {
+        this.settle();
         return this.runningOn.get(message) === "voice";
+    }
+
+    /** Whether a component is the last row of a turn the user stopped in the middle of a call. */
+    stopsAt(component: Component): boolean {
+        this.settle();
+        return this.stops.has(component);
     }
 
     /** How the line of a turn goes by a component, if it does. */
     pass(component: Component): SpinePass | undefined {
+        this.settle();
         return this.passed.get(component);
     }
 
-    /** Whether a message now shows something other than when its turn was last followed. */
+    /** Whether a message or a call now tells something other than when its turn was last followed. */
     stale(component: Component): boolean {
         const known = this.followed.get(component);
-        return (
-            known !== undefined &&
-            component instanceof AssistantMessageComponent &&
-            known !== JSON.stringify(shapeOf(component))
-        );
+        return known !== undefined && known !== this.tellsTurn(component);
+    }
+
+    /** What the turns go by in a message or a call. */
+    private tellsTurn(component: Component): string {
+        if (component instanceof AssistantMessageComponent)
+            return JSON.stringify(shapeOf(component));
+        const voice = this.voiceOf(component);
+        return voice ? `speaks ${voice.place}` : "";
     }
 
     /** Whether the work below a component is what it asked for. */
@@ -452,12 +686,21 @@ export class SpineTracker {
         return asks(component) || this.voiceOf(component)?.place === "opens";
     }
 
+    /** Whether a component opened a turn of its own when the turns were followed to it. */
+    startsTurn(component: Component): boolean {
+        return this.opensWork(component) && !this.joined.has(component);
+    }
+
     /** Whether a turn's spine starts at a component, rather than one that sits on no spine. */
     opens(component: Component): boolean {
+        this.settle();
         return this.roles.get(component)?.continued === false;
     }
 
-    /** The run heading the narrative turn an assistant message sits in, if one came before it. */
+    /**
+     * The run heading the narrative turn an assistant message sits in, if one came before it. Known
+     * as soon as the message is placed, as the calls after it are grouped by it.
+     */
     lead(component: Component): ThoughtLead | undefined {
         return this.leads.get(component);
     }
@@ -470,72 +713,123 @@ export class SpineTracker {
     /**
      * Follows narrative turns through a container. A turn runs through its messages and tool
      * calls, `inRound` telling those already grouped, and ends with the message that closes it or
-     * at anything else. A notice or a user message arriving mid-turn stays inside it, so the turn
-     * keeps one heading. `ends` tells the component a call's voice closed the turn at.
+     * at anything else. A notice, an entry, a compaction or a user message arriving mid-turn stays
+     * inside it, so the turn keeps one heading. `ends` tells the component a call's voice closed
+     * the turn at. Rows above the `opening` at `from` are left as they were followed before.
      */
     follow(
         parent: Container,
         inRound: (component: Component) => boolean,
         ends: (component: Component) => boolean = () => false,
+        from = 0,
     ): void {
-        let lead: ThoughtLead | undefined;
-        // Whether the turn still works, so a user message arriving now joins it.
-        let open = false;
-        // Whether Pi cut the last message short, so the calls it left behind go nowhere.
-        let cut = false;
-        // The skill just called, when Pi puts the words sent with it next.
-        let called: SkillInvocationMessageComponent | undefined;
-        parent.children.forEach((child, index) => {
-            this.places.set(child, { parent, index });
-            if (child instanceof UserMessageComponent) {
-                if (called) {
-                    this.skills.set(child, called);
-                    this.words.set(called, child);
-                } else this.skills.delete(child);
+        const turn: Turn = { lead: undefined, open: false, cut: false, called: undefined };
+        // Whether the turn ended at a voice that the next row can still show to go on.
+        let ended = false;
+        const { children } = parent;
+        for (let index = from; index < children.length; index++) {
+            const child = children[index]!;
+            this.step(turn, child, { parent, index }, inRound, ends);
+            if (ends(child)) ended = true;
+            else if (!(child instanceof Spacer || child instanceof CustomMessageComponent))
+                ended = false;
+        }
+        if (ended) this.trails.delete(parent);
+        else this.trails.set(parent, { turn, rows: children.length, newest: children.at(-1) });
+    }
+
+    /**
+     * Follows the turn on to the row just placed below the others, without looking at those again.
+     * `ended` tells whether a call's voice closed the turn above that row. False when the rows
+     * above it changed since, so all of them have to be followed.
+     */
+    followOn(
+        parent: Container,
+        inRound: (component: Component) => boolean,
+        ended: boolean,
+    ): boolean {
+        const { children } = parent;
+        const index = children.length - 1;
+        const trail = this.trails.get(parent);
+        if (!trail || trail.rows !== index || trail.newest !== children[index - 1]) return false;
+        const { turn } = trail;
+        if (ended) {
+            turn.lead = undefined;
+            turn.open = false;
+        }
+        trail.rows = children.length;
+        trail.newest = children[index];
+        this.step(turn, children[index]!, { parent, index }, inRound, () => false);
+        return true;
+    }
+
+    /** Follows a container's last turn from its opening again when the next row comes. */
+    retrace(parent: Container): void {
+        this.trails.delete(parent);
+    }
+
+    /** Takes the turn past one row. */
+    private step(
+        turn: Turn,
+        child: Component,
+        place: { parent: Container; index: number },
+        inRound: (component: Component) => boolean,
+        ends: (component: Component) => boolean,
+    ): void {
+        this.places.set(child, place);
+        if (child instanceof UserMessageComponent) {
+            if (turn.called) {
+                this.skills.set(child, turn.called);
+                this.words.set(turn.called, child);
+            } else this.skills.delete(child);
+        }
+        if (child instanceof SkillInvocationMessageComponent)
+            turn.called = calledSkill(child).userMessage ? child : undefined;
+        else if (!(child instanceof Spacer)) turn.called = undefined;
+        const notice = child instanceof CustomMessageComponent;
+        if (child instanceof AssistantMessageComponent) {
+            this.leads.set(child, turn.lead);
+            const message = (child as unknown as { lastMessage?: AssistantMessage }).lastMessage;
+            if (!message) return;
+            const closes = closesTurn(message);
+            turn.lead = closes ? undefined : carryLead(child, message, turn.lead);
+            turn.cut = message.stopReason === "aborted" || message.stopReason === "error";
+            turn.open = !turn.cut && !closes;
+        } else if (child instanceof ToolExecutionComponent || inRound(child)) {
+            turn.open = !turn.cut;
+        } else if (this.opensWork(child)) {
+            if (turn.open) this.joined.add(child);
+            else {
+                // It opens a turn of its own, in which nothing above has a say.
+                this.joined.delete(child);
+                turn.lead = undefined;
+                turn.cut = false;
             }
-            if (child instanceof SkillInvocationMessageComponent)
-                called = calledSkill(child).userMessage ? child : undefined;
-            else if (!(child instanceof Spacer)) called = undefined;
-            if (child instanceof AssistantMessageComponent) {
-                this.leads.set(child, lead);
-                const message = (child as unknown as { lastMessage?: AssistantMessage })
-                    .lastMessage;
-                if (!message) return;
-                lead = closesTurn(message) ? undefined : carryLead(child, message, lead);
-                cut = message.stopReason === "aborted" || message.stopReason === "error";
-                open = !cut && !closesTurn(message);
-            } else if (child instanceof ToolExecutionComponent || inRound(child)) {
-                open = !cut;
-            } else if (this.opensWork(child)) {
-                if (!open) lead = undefined;
-                if (this.joined.has(child) === open) return;
-                if (open) this.joined.add(child);
-                else this.joined.delete(child);
-                this.version++;
-            } else if (!(child instanceof Spacer) && !(child instanceof CustomMessageComponent)) {
-                lead = undefined;
-                if (isSummary(child)) open = false;
-            }
-            const notice = child instanceof CustomMessageComponent;
-            if (ends(child) || (notice && this.voiceOf(child)?.place === "closes")) {
-                lead = undefined;
-                open = false;
-            }
-        });
+        } else if (cutsOff(child)) {
+            turn.lead = undefined;
+            turn.open = false;
+        } else if (!(child instanceof Spacer || notice || isCompaction(child) || isEntry(child))) {
+            turn.lead = undefined;
+        }
+        if (ends(child) || (notice && this.voiceOf(child)?.place === "closes")) {
+            turn.lead = undefined;
+            turn.open = false;
+        }
     }
 
     /** What comes next in the turn of each component, if anything does before the turn ends. */
     private below(
         children: readonly Component[],
         isTool: (component: Component) => boolean,
+        from: number,
     ): (SpineWay | undefined)[] {
         const ways: (SpineWay | undefined)[] = [];
         let way: SpineWay | undefined;
-        for (let index = children.length - 1; index >= 0; index--) {
+        for (let index = children.length - 1; index >= from; index--) {
             const child = children[index]!;
             ways[index] = way;
             if (this.opensWork(child)) way = this.joins(child) ? "work" : undefined;
-            else if (isSummary(child)) way = undefined;
+            else if (cutsOff(child)) way = undefined;
             else if (this.voiceOf(child)?.place === "closes") way = "voice";
             else if (isTool(child)) way = "work";
             else if (child instanceof AssistantMessageComponent && shapeOf(child).draws)
@@ -547,21 +841,23 @@ export class SpineTracker {
     /**
      * Finds what each component is to the turn it stands in. A turn runs from the message or voice
      * that opens it to the next one: whatever the agent does in between goes on with it, in any
-     * order, and whatever else stands there is run past. Only a summary or a closing voice ends it
-     * earlier. Each row that goes on is linked to the one before it, and the line passes everything
-     * between the two.
+     * order, a compaction included, and whatever else stands there is run past. Only a branch
+     * summary or a closing voice ends it earlier. Each row that goes on is linked to the one before
+     * it, and the line passes everything between the two. Rows above the `opening` at `from` stay
+     * as they were found before.
      */
     sync(
         parent: Container,
         isToolGroup: (component: Component) => boolean,
         inRound: (component: Component) => boolean = () => false,
         ends: (component: Component) => boolean = () => false,
-    ): boolean {
-        this.follow(parent, (child) => isToolGroup(child) || inRound(child), ends);
+        from = 0,
+    ): void {
+        this.follow(parent, (child) => isToolGroup(child) || inRound(child), ends, from);
         const { children } = parent;
         const isTool = (child: Component) =>
             child instanceof ToolExecutionComponent || isToolGroup(child);
-        const below = this.below(children, isTool);
+        const below = this.below(children, isTool, from);
         // Whether the agent showed work since the turn opened, so what comes next goes on with it.
         let inTurn = false;
         // Whether the last turn row still waits on more.
@@ -570,22 +866,16 @@ export class SpineTracker {
         let asked: Component | undefined;
         // The messages since the last row that ended the turn, until another row shows they did not.
         let closers: Component[] = [];
+        // Whether the user stopped the last message in the middle of a call.
+        let stopped = false;
+        // The rows of calls stopped so, of which the last one ends its turn.
+        const cuts = new Set<Component>();
         // Where the last row of the turn stands.
         let last: number | undefined;
         const goesOn = new Map<Component, SpineWay>();
         const passes = new Map<Component, SpinePass>();
-        let changed = false;
-        const assign = (child: Component, continued: boolean, resumes = false) => {
-            const previous = this.roles.get(child);
-            if (
-                previous?.continued !== continued ||
-                previous.asked !== asked ||
-                !!previous.resumes !== resumes
-            ) {
-                this.roles.set(child, { continued, asked, resumes });
-                changed = true;
-            }
-        };
+        const assign = (child: Component, continued: boolean, resumes = false) =>
+            this.roles.set(child, { continued, asked, resumes });
         /** Makes a component the last row of the turn, on one line with the row before it. */
         const link = (index: number, way: SpineWay = "work") => {
             for (const message of closers) goesOn.set(message, way);
@@ -594,47 +884,67 @@ export class SpineTracker {
             last = index;
         };
         const end = () => {
-            inTurn = open = false;
+            inTurn = open = stopped = false;
             asked = last = undefined;
             closers = [];
         };
         /** Whether the turn has a last row that waits on the agent. */
         const waits = () => last !== undefined && !closers.length && (open || !inTurn);
-        for (const [index, child] of children.entries()) {
+        for (let index = from; index < children.length; index++) {
+            const child = children[index]!;
             if (this.opensWork(child)) {
+                const joins = this.joins(child);
+                // A call that opens work stands in the turn it was made in.
+                if (isTool(child)) {
+                    this.followed.set(child, this.tellsTurn(child));
+                    assign(child, inTurn);
+                }
+                this.headed.set(child, !joins && !isTool(child) && !this.skillOf(child));
                 // A message that joins a turn steers it instead of opening one.
-                if (!this.joins(child)) end();
+                if (!joins) end();
                 link(index);
                 asked = child;
                 continue;
             }
+            this.headed.delete(child);
             if (child instanceof AssistantMessageComponent) {
                 const shape = shapeOf(child);
-                this.followed.set(child, JSON.stringify(shape));
+                this.followed.set(child, this.tellsTurn(child));
                 assign(child, inTurn);
                 if (shape.draws) {
                     link(index);
                     inTurn = true;
                 }
                 open = shape.open;
+                stopped = shape.stopped;
+                if (stopped) cuts.add(child);
                 // With no row above it, there is no line for a message that draws none to go on.
                 if (!open && last !== undefined) closers.push(child);
                 // A message that says nothing draws nothing, so what follows comes right under
-                // the user message.
-                if (shape.thinks || shape.says) asked = undefined;
+                // the user message. Neither does a thought that the heading above a compaction
+                // tells, so what follows it comes right under the compaction.
+                const told = !!asked && isCompaction(asked) && !!this.lead(child);
+                if (shape.says || (shape.thinks && !told)) asked = undefined;
                 if (ends(child)) end();
                 continue;
             }
             if (isTool(child)) {
+                this.followed.set(child, this.tellsTurn(child));
                 assign(child, inTurn);
                 link(index);
                 passes.set(child, "row");
-                inTurn = open = true;
+                inTurn = true;
+                open = !stopped;
+                if (stopped) {
+                    cuts.add(child);
+                    closers.push(child);
+                }
                 asked = this.voiceOf(child) ? child : undefined;
                 if (ends(child)) end();
                 continue;
             }
-            if (child instanceof CustomMessageComponent) {
+            const compacted = isCompaction(child);
+            if (compacted || child instanceof CustomMessageComponent) {
                 const voice = this.voiceOf(child);
                 // A voice that tells why the work stopped still belongs to the turn that did.
                 if (voice?.place === "closes") {
@@ -648,7 +958,7 @@ export class SpineTracker {
                 const way = below[index];
                 const inside = waiting || (!!way && last !== undefined);
                 // A card that is no row of the turn only stands beside its line.
-                if (!voice && !this.tells(child)) {
+                if (!compacted && !voice && !this.steps(child)) {
                     assign(child, inside && inTurn);
                     continue;
                 }
@@ -661,23 +971,24 @@ export class SpineTracker {
                 if (inside || starts) link(index);
                 if (starts) goesOn.set(child, "work");
                 if (resumes) open = true;
-                asked = starts || (inside && (voice || !inTurn)) ? child : undefined;
+                asked = starts || (inside && (compacted || voice || !inTurn)) ? child : undefined;
                 continue;
             }
-            if (isSummary(child)) end();
+            if (cutsOff(child)) end();
         }
         if (waits()) for (const child of children.slice(last! + 1)) passes.set(child, "waiting");
-        for (const child of children) {
+        for (let index = from; index < children.length; index++) {
+            const child = children[index]!;
             const way = goesOn.get(child);
             const pass = passes.get(child);
-            if (this.runningOn.get(child) === way && this.passed.get(child) === pass) continue;
             if (way) this.runningOn.set(child, way);
             else this.runningOn.delete(child);
             if (pass) this.passed.set(child, pass);
             else this.passed.delete(child);
-            changed = true;
+            if (cuts.has(child) && !way) this.stops.add(child);
+            else this.stops.delete(child);
         }
-        if (changed) this.version++;
-        return changed;
+        // A row can also read what stands around it, which a new row changes in any case.
+        this.restamp(parent, from);
     }
 }
