@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import {
+    initTheme,
     InteractiveMode,
     SessionManager,
     type ExtensionAPI,
@@ -13,7 +15,11 @@ import { installSendNow } from "../../src/input/send-now.ts";
 import { scopedExtension } from "../../src/resources/scoped-extension.ts";
 import { coreSettings } from "../../src/core/settings.ts";
 import { createSettingsSandbox } from "../../src/testing/index.ts";
+import { createGate, openSession, say, textOf, until } from "../harness/delivery-session.ts";
 import { isolateExternalSessions } from "../harness/session-fixtures.ts";
+
+// Pi draws the queued messages with its theme.
+initTheme("dark");
 
 /** Alt+M as a terminal sends it. */
 const ALT_M = "\x1bm";
@@ -24,21 +30,30 @@ type Method = (this: unknown, ...args: unknown[]) => unknown;
 type Prototype = { setupExtensionShortcuts: Method };
 type Shortcut = { handler(ctx: ExtensionContext): Promise<void> | void };
 
+type Handler = (event?: unknown) => unknown;
+
 function fakePi() {
-    const handlers: (() => unknown)[] = [];
+    const handlers = new Map<string, Handler[]>();
     const shortcuts = new Map<string, Shortcut>();
     const pi = {
-        on(name: string, handler: () => unknown) {
-            if (name === "session_shutdown") handlers.push(handler);
+        on(name: string, handler: Handler) {
+            handlers.set(name, [...(handlers.get(name) ?? []), handler]);
             return () => undefined;
         },
         registerCommand: () => undefined,
         registerShortcut: (key: string, shortcut: Shortcut) => shortcuts.set(key, shortcut),
     } as unknown as ExtensionAPI;
-    const shutdown = async () => {
-        for (const handler of handlers.splice(0)) await handler();
+    /** Runs the handlers of an event and returns the first result that one of them gives. */
+    const emit = async (name: string, event: object = {}) => {
+        let result: unknown;
+        for (const handler of handlers.get(name) ?? []) result ??= await handler(event);
+        return result;
     };
-    return { pi, shortcuts, shutdown };
+    const shutdown = async () => {
+        await emit("session_shutdown");
+        handlers.clear();
+    };
+    return { pi, shortcuts, emit, shutdown };
 }
 
 /** Only the keys, loaded the way Core's entry loads them. Shut down after the test. */
@@ -60,22 +75,32 @@ function fakeSession(busy: boolean) {
         isStreaming: busy,
         isCompacting: false,
         aborts: 0,
+        /** Queued steering messages. */
         queued: [] as string[],
+        followUps: [] as string[],
+        /** Slash commands of extensions, which Pi runs at once instead of queueing. */
+        commands: new Set(["/deploy"]),
+        isBashRunning: false,
         /** Messages that reached a running turn instead of starting one. */
         steered: [] as string[],
         agent: {},
         sessionManager: SessionManager.inMemory("/tmp"),
         get pendingMessageCount() {
-            return session.queued.length;
+            return session.queued.length + session.followUps.length;
         },
         getSteeringMessages: () => session.queued,
-        getFollowUpMessages: () => [],
-        clearQueue: () => ({ steering: session.queued.splice(0), followUp: [] }),
+        getFollowUpMessages: () => session.followUps,
+        clearQueue: () => ({
+            steering: session.queued.splice(0),
+            followUp: session.followUps.splice(0),
+        }),
         abort: async () => {
             session.aborts += 1;
         },
-        prompt: async (text: string) => {
+        prompt: async (text: string, options?: { streamingBehavior?: string }) => {
             session.steered.push(text);
+            if (options?.streamingBehavior === "steer" && !session.commands.has(text))
+                session.queued.push(text);
         },
         waitForIdle: async () => {
             if (!session.isIdle) await idle;
@@ -100,6 +125,9 @@ async function piMode(t: TestContext, { busy, keys }: { busy: boolean; keys?: st
     const submitted: string[] = [];
     const warnings: string[] = [];
     const errors: string[] = [];
+    /** Info notifications, which Pi shows as status lines. */
+    const notices: string[] = [];
+    const bashed: string[] = [];
     const runs: (Promise<void> | void)[] = [];
     const editor = {
         text: "",
@@ -125,6 +153,9 @@ async function piMode(t: TestContext, { busy, keys }: { busy: boolean; keys?: st
         showWarning: (message: string) => warnings.push(message),
         showError: (message: string) => errors.push(message),
         getAppKeyDisplay: () => "key",
+        showStatus: (message: string) => notices.push(message),
+        handleBashCommand: async (command: string) => void bashed.push(command),
+        updateEditorBorderColor: () => undefined,
     });
     mode.setupEditorSubmitHandler();
     mode.setupExtensionShortcuts({
@@ -150,7 +181,43 @@ async function piMode(t: TestContext, { busy, keys }: { busy: boolean; keys?: st
         assert.equal(send(data), true);
         return runs.at(-1);
     };
-    return { mode, session, editor, submitted, warnings, errors, send, press };
+    /** A press that must not stop the agent. Fails at once, where awaiting it would never end. */
+    const pressWithoutAbort = async () => {
+        const before = session.aborts;
+        const run = press();
+        assert.equal(session.aborts, before, "the key stopped the agent");
+        await run;
+    };
+    /** A turn starts, so the model is replying. */
+    const startReply = () => core.emit("turn_start");
+    const endMessage = (role: string) => core.emit("message_end", { message: { role } });
+    /** What the extension answers when the reply's tool is about to run. */
+    const callTool = () =>
+        core.emit("tool_call", { toolName: "work" }) as Promise<
+            { block?: boolean; reason?: string } | undefined
+        >;
+    /** Pi takes a queued message out of the queue and then starts it. */
+    const deliver = async (text: string) => {
+        session.queued.splice(session.queued.indexOf(text), 1);
+        await core.emit("message_start", { message: { role: "user" } });
+    };
+    return {
+        mode,
+        session,
+        editor,
+        submitted,
+        warnings,
+        errors,
+        notices,
+        bashed,
+        send,
+        press,
+        pressWithoutAbort,
+        startReply,
+        endMessage,
+        callTool,
+        deliver,
+    };
 }
 
 test("while the agent works, the run is aborted and the message is submitted once when it is idle", async (t) => {
@@ -261,6 +328,249 @@ test("when another session takes over while stopping, nothing is submitted and t
 
     assert.deepEqual(pi.submitted, []);
     assert.equal(pi.editor.text, "for the old session");
+});
+
+test("while the model replies, the message is queued without an abort and the reply's tools are skipped", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    // Neither of these completes the model's reply.
+    await pi.endMessage("user");
+    await pi.endMessage("toolResult");
+    pi.editor.text = "read this first";
+
+    await pi.pressWithoutAbort();
+    await pi.endMessage("assistant");
+    const first = await pi.callTool();
+    const second = await pi.callTool();
+
+    assert.deepEqual(pi.session.queued, ["read this first"]);
+    assert.deepEqual([pi.session.aborts, pi.submitted, pi.editor.text], [0, [], ""]);
+    assert.equal(first?.block, true);
+    assert.ok(first.reason);
+    assert.equal(second?.block, true);
+    assert.equal(pi.notices.length, 1);
+    assert.deepEqual([...pi.warnings, ...pi.errors], []);
+});
+
+test("pressing again with an empty editor stops the reply and sends the waiting message as a new run", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    pi.editor.text = "urgent";
+    await pi.pressWithoutAbort();
+
+    const run = pi.press();
+    const whileStopping = { aborts: pi.session.aborts, submitted: [...pi.submitted] };
+    pi.session.finishRun();
+    await run;
+
+    assert.deepEqual(whileStopping, { aborts: 1, submitted: [] });
+    assert.deepEqual(pi.submitted, ["urgent"]);
+    assert.deepEqual(pi.session.queued, []);
+    assert.equal(pi.editor.text, "");
+});
+
+test("pressing again with new text joins it to the waiting message without an abort", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+
+    for (const text of ["older", "newer"]) {
+        pi.editor.text = text;
+        await pi.pressWithoutAbort();
+    }
+
+    assert.deepEqual(pi.session.queued, ["older\n\nnewer"]);
+    assert.equal(pi.session.aborts, 0);
+    assert.equal((await pi.callTool())?.block, true);
+});
+
+for (const { typed, expected } of [
+    { typed: "typed", expected: "steer me\n\nand later\n\ntyped" },
+    { typed: "", expected: "steer me\n\nand later" },
+]) {
+    test(`while the model replies, messages queued with Enter go along, with "${typed}" typed`, async (t) => {
+        const pi = await piMode(t, { busy: true });
+        await pi.startReply();
+        pi.session.queued.push("steer me");
+        pi.session.followUps.push("and later");
+        pi.editor.text = typed;
+
+        await pi.pressWithoutAbort();
+
+        assert.deepEqual(pi.session.queued, [expected]);
+        assert.deepEqual(pi.session.followUps, []);
+        assert.equal(pi.session.aborts, 0);
+        assert.equal((await pi.callTool())?.block, true);
+    });
+}
+
+for (const { text, commands, bashed } of [
+    { text: "/deploy", commands: ["/deploy"], bashed: [] },
+    { text: "!ls", commands: [], bashed: ["ls"] },
+]) {
+    test(`while the model replies, "${text}" is submitted alone and no tool is skipped`, async (t) => {
+        const pi = await piMode(t, { busy: true });
+        await pi.startReply();
+        pi.session.queued.push("steer me");
+        pi.session.followUps.push("and later");
+        pi.editor.text = text;
+
+        await pi.pressWithoutAbort();
+
+        assert.deepEqual(pi.session.steered, commands);
+        assert.deepEqual(pi.bashed, bashed);
+        assert.deepEqual(pi.session.queued, ["steer me"]);
+        assert.deepEqual(pi.session.followUps, ["and later"]);
+        assert.equal(await pi.callTool(), undefined);
+        assert.deepEqual(pi.notices, []);
+        assert.equal(pi.session.aborts, 0);
+    });
+}
+
+test("a message queued with Enter while the key's shell command runs is not urgent", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    const command = createGate();
+    pi.mode.handleBashCommand = () => command.opened;
+    await pi.startReply();
+    pi.editor.text = "!make";
+
+    const run = pi.press();
+    await pi.editor.onSubmit!("after the tools");
+    command.open();
+    await run;
+    // Lets Pi's submit handler finish, which the key does not wait for.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.equal(await pi.callTool(), undefined);
+    assert.deepEqual(pi.session.queued, ["after the tools"]);
+    assert.deepEqual(pi.notices, []);
+    assert.equal(pi.session.aborts, 0);
+});
+
+test("once the reply is complete, the key aborts the run", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    await pi.endMessage("assistant");
+    pi.editor.text = "stop that tool";
+
+    const run = pi.press();
+    pi.session.finishRun();
+    await run;
+
+    assert.equal(pi.session.aborts, 1);
+    assert.deepEqual(pi.submitted, ["stop that tool"]);
+});
+
+test("a message queued with Enter does not make tools be skipped", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    pi.session.queued.push("after the tools");
+
+    assert.equal(await pi.callTool(), undefined);
+});
+
+test("after the sent message is delivered, the same text queued with Enter waits for the tools", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    pi.editor.text = "again";
+    await pi.pressWithoutAbort();
+
+    await pi.deliver("again");
+    const afterDelivery = await pi.callTool();
+    pi.session.queued.push("again");
+    const queuedAgain = await pi.callTool();
+
+    assert.equal(afterDelivery, undefined);
+    assert.equal(queuedAgain, undefined);
+});
+
+test("once the sent message is taken out of the queue again, no tool is skipped", async (t) => {
+    const pi = await piMode(t, { busy: true });
+    await pi.startReply();
+    pi.editor.text = "never mind";
+    await pi.pressWithoutAbort();
+
+    // What Pi's key for editing the queued messages does.
+    pi.mode.restoreQueuedMessagesToEditor();
+
+    assert.equal(await pi.callTool(), undefined);
+    assert.equal(pi.editor.text, "never mind");
+});
+
+test("on a real session, the next request has the complete reply, the skipped tool's result and the message", async (t) => {
+    const sendNow = scopedExtension((pi, resources) => {
+        installSendNow(pi, resources, { interactiveMode: InteractiveMode, keys: "alt+m" });
+    });
+    const s = await openSession(t, { before: [sendNow] });
+    const editor = {
+        text: "",
+        getText: () => editor.text,
+        setText: (text: string) => void (editor.text = text),
+        addToHistory: () => undefined,
+        onSubmit: undefined as ((text: string) => void) | undefined,
+        onExtensionShortcut: undefined as ((data: string) => boolean) | undefined,
+    };
+    const notices: string[] = [];
+    const errors: string[] = [];
+    const mode = Object.assign(Object.create(InteractiveMode.prototype), {
+        runtimeHost: { session: s.session },
+        keybindings: { getEffectiveConfig: () => ({}) },
+        defaultEditor: editor,
+        editor,
+        compactionQueuedMessages: [],
+        pendingBashComponents: [],
+        pendingMessagesContainer: new Container(),
+        ui: { requestRender: () => undefined },
+        showStatus: (message: string) => notices.push(message),
+        showWarning: (message: string) => errors.push(message),
+        showError: (message: string) => errors.push(message),
+        getAppKeyDisplay: () => "key",
+    });
+    mode.setupEditorSubmitHandler();
+    mode.setupExtensionShortcuts(s.session.extensionRunner);
+    let toolRuns = 0;
+    s.onWork(() => void (toolRuns += 1));
+    const reply = createGate();
+    s.script(async (options) => {
+        // An abort ends the request too, so that a wrongly aborted run fails instead of hanging.
+        const aborted = new Promise<void>((resolve) =>
+            options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        await Promise.race([reply.opened, aborted]);
+        return fauxAssistantMessage(
+            [
+                fauxThinking("long thought"),
+                fauxText("complete reply"),
+                fauxToolCall("work", {} as never),
+            ],
+            { stopReason: "toolUse" },
+        );
+    }, say("read it"));
+
+    const done = s.session.prompt("work on it");
+    await until(() => s.requests.length === 1, "the request is open");
+    editor.text = "do this instead";
+    editor.onExtensionShortcut!(ALT_M);
+    await until(() => notices.length === 1, "the message is queued");
+    reply.open();
+    await done;
+    await s.settle(2);
+
+    const next = s.requests[1]!.slice(-3);
+    assert.deepEqual(
+        next.map(({ role }) => role),
+        ["assistant", "toolResult", "user"],
+    );
+    assert.equal(next[0]!.text.trim(), "complete reply");
+    assert.match(next[1]!.text, /Not run/);
+    assert.equal(next[2]!.text, "do this instead");
+    const stored = s.branch().flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
+    const replies = stored.filter((message) => message.role === "assistant");
+    assert.equal(replies[0]!.stopReason, "toolUse");
+    assert.equal(textOf(replies[0]!.content).trim(), "complete reply");
+    assert.ok(replies[0]!.content.some((part) => part.type === "thinking"));
+    assert.equal(stored.find((message) => message.role === "toolResult")?.isError, true);
+    assert.equal(toolRuns, 0);
+    assert.deepEqual(errors, []);
 });
 
 for (const { keys, sending, ignored } of [

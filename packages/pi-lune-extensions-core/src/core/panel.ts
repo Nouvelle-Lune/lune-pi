@@ -15,9 +15,10 @@ export const corePanel = defineSettingsPanel(coreSettings, {
         field("sendNowKeys", {
             label: "Send now keys",
             description:
-                "Keys that stop the agent and send your message at once, separated by spaces, " +
-                "such as super+enter alt+m. Super is Cmd and alt is Option on a Mac. Leave it " +
-                "empty to turn this off. A change applies after /reload.",
+                "Keys that send your message without waiting for tools, separated by spaces, such " +
+                "as super+enter alt+m. A reply is completed first; press again to stop it. Super " +
+                "is Cmd and alt is Option on a Mac. Leave it empty to turn this off. A change " +
+                "applies after /reload.",
             formatValue: (value) => value.trim() || "off",
         }),
         field(["mention", "cacheSizeMB"], {
