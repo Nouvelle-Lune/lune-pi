@@ -105,6 +105,35 @@ describe("pi-shell-inspector bash delegation", () => {
         );
     });
 
+    for (const [ms, expected] of [
+        [29_900, "sample"],
+        [30_000, "sample\n\n[Elapsed: 30 seconds]"],
+    ] as const) {
+        it(`at ${ms} ms the foreground time belongs only in the model request if long enough`, async (t) => {
+            let now = 0;
+            t.mock.method(performance, "now", () => now);
+            const result = requireResult(
+                await runBashCommand(session.tool, {
+                    command: "printf sample",
+                    ctx: session.ctx,
+                    onUpdate: (update) => {
+                        if (resultText(update) === "sample") now = ms;
+                    },
+                }),
+            );
+            assert.equal(resultText(result), "sample");
+            assert.deepEqual(result.structuredContent, {
+                output: "sample",
+                exit_code: 0,
+                truncated: false,
+                wall_time_seconds: ms / 1000,
+            });
+            const message = structuredClone({ role: "toolResult", toolName: "bash", ...result });
+            await session.host.emit("context", session.ctx, { messages: [message] });
+            assert.equal(resultText(message), expected);
+        });
+    }
+
     it("delegates unchanged when the caller spells out the foreground mode", async () => {
         // Contract: "foreground" is the same path as the omitted mode, and the extra param never
         // reaches the built-in command (the built-in tool reads only command and timeout).

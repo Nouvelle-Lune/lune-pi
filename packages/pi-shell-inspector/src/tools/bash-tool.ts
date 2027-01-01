@@ -25,6 +25,7 @@ import {
     createBashToolDefinition,
     defineTool,
     type BashToolDetails,
+    type ContextEvent,
     type AgentToolResult,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
@@ -85,6 +86,33 @@ function resultText(output: JobOutput, details: BashToolDetails | undefined): st
         preview.text +
         logReference(details?.fullOutputPath, details?.fullOutputError, preview.omitted)
     );
+}
+
+const LONG_COMMAND_SECONDS = 30;
+
+// Append the timing only to Pi's request copy. The transcript already has a timer and
+// a different duration alone must not turn repeated output into progress.
+export function includeShellTimings({ messages }: ContextEvent): void {
+    for (const message of messages) {
+        if (message.role !== "toolResult" || message.toolName !== "bash" || message.isError)
+            continue;
+        const details = message.details;
+        if (!details || typeof details !== "object" || !("luneShellElapsedSeconds" in details))
+            continue;
+        const seconds = details.luneShellElapsedSeconds;
+        const block = message.content[0];
+        if (
+            typeof seconds === "number" &&
+            Number.isFinite(seconds) &&
+            seconds >= LONG_COMMAND_SECONDS &&
+            message.content.length === 1 &&
+            block?.type === "text"
+        ) {
+            message.content = [
+                { ...block, text: block.text + `\n\n[Elapsed: ${seconds} seconds]` },
+            ];
+        }
+    }
 }
 
 export function BashTool(manager: ShellManager, runs: ForegroundRuns) {
@@ -205,7 +233,21 @@ export function BashTool(manager: ShellManager, runs: ForegroundRuns) {
                         result.isError && data && typeof data === "object" && "exit_code" in data
                             ? `\n\nCommand exited with code ${data.exit_code}`
                             : "";
-                    return { ...result, content: [{ type: "text" as const, text: text + status }] };
+                    const seconds =
+                        data && typeof data === "object" && "wall_time_seconds" in data
+                            ? data.wall_time_seconds
+                            : undefined;
+                    const details =
+                        !result.isError &&
+                        typeof seconds === "number" &&
+                        seconds >= LONG_COMMAND_SECONDS
+                            ? { ...result.details, luneShellElapsedSeconds: seconds }
+                            : result.details;
+                    return {
+                        ...result,
+                        details,
+                        content: [{ type: "text" as const, text: text + status }],
+                    };
                 } catch (error) {
                     if (error instanceof MovedToBackground) {
                         return movedToBackgroundResult(manager, error.jobId, params.command);

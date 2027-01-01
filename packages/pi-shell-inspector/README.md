@@ -151,6 +151,8 @@ Foreground is the default. Use `{"command":"npm test","mode":"background","timeo
 
 The foreground result and background completion notice preserve completed log lines, strip terminal escapes, and fold carriage-return redraws of the current line. They don't guess whether ordinary lines are progress, or replay cursor movement across earlier lines. Long logs keep the beginning and end and link to the raw log. A batch shares 2,000 lines and 50 KiB of output, separate from job status and log paths. Live updates and Codemode's structured results keep Pi's original data.
 
+For successful foreground calls lasting at least 30 seconds, the model also sees Pi’s elapsed wall time in seconds. This is a timing note, not part of the command output or a deadline.
+
 Jobs belong to the session. Closing it stops them, and `/tree` stops jobs outside the destination branch. An interactive agent can yield for a completion notice; an active goal requires an explicit wait. Use foreground for required work in one-shot runs, which can exit before a notice arrives.
 
 When you move a foreground call to the background, its result tells the agent the shell ID and includes the output printed before the move. With the Lune theme on, the row reads `↗ moved to background · /shell`, and `[+] more` shows that output.

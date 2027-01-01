@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The agent sees elapsed time for successful foreground commands lasting at least 30 seconds.** It can check a time budget without running the command again. The transcript, command output and Codemode data stay unchanged.
+
 ### Changed
 
 - **Shell results keep both ends of long logs.** Final replies fold terminal redraws without deleting earlier log lines. Background batches share a preview budget and point to full logs when text is omitted; live updates and Codemode data are unchanged.
