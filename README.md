@@ -29,7 +29,7 @@ Pi does the work. Lune for Pi keeps the session easy to read, tracks long-runnin
 
 ## Overview
 
-Lune for Pi is not another agent. Pi's agent loop, models and commands stay as they are, with ten small extensions around them. Install the full set or only the ones you like.
+Lune for Pi is not another agent. Pi's agent loop, models and commands stay as they are, with eleven small extensions around them. Install the full set or only the ones you like.
 
 A few principles run through all of them:
 
@@ -159,6 +159,7 @@ pi install npm:@lune_99/pi-core-theme
 pi install npm:@lune_99/pi-dock
 pi install npm:@lune_99/pi-ask-question
 pi install npm:@lune_99/pi-shell-inspector
+pi install npm:@lune_99/pi-file-tools
 pi install npm:@lune_99/pi-compaction
 pi install npm:@lune_99/pi-recap
 pi install npm:@lune_99/pi-subagent
@@ -209,6 +210,7 @@ Each package does one thing. Its README covers every setting and the exact behav
 | **[Dock](packages/pi-dock/README.md)**<br><sub>`@lune_99/pi-dock`</sub>                                  | Status row         | A keyboard-operated row for the other extensions, the model, the working directory and session statistics. Five styles.                                                                        |
 | **[Ask Question](packages/pi-ask-question/README.md)**<br><sub>`@lune_99/pi-ask-question`</sub>          | User questions     | Structured questions with options, Markdown previews, written answers, and a review step before you submit.                                                                                    |
 | **[Shell Inspector](packages/pi-shell-inspector/README.md)**<br><sub>`@lune_99/pi-shell-inspector`</sub> | Background jobs    | Background shell jobs, a live output inspector with job controls, and results sent back to the agent.                                                                                          |
+| **[File Tools](packages/pi-file-tools/README.md)**<br><sub>`@lune_99/pi-file-tools`</sub>                | File operations    | Reject unknown file options before execution and tell the agent how much it wrote and which lines changed.                                                                                     |
 | **[Subagent](packages/pi-subagent/README.md)**<br><sub>`@lune_99/pi-subagent`</sub>                      | Delegation         | Delegated tasks in separate Pi sessions with a fresh context, optional Git worktrees, reports, and the `/agents` inspector.                                                                    |
 | **[Goal](packages/pi-goal/README.md)**<br><sub>`@lune_99/pi-goal`</sub>                                  | Goals and wakeups  | A goal the agent works on until it is met or needs you, and one-shot wakeups to wait without model calls.                                                                                      |
 | **[Recap](packages/pi-recap/README.md)**<br><sub>`@lune_99/pi-recap`</sub>                               | Session reminders  | A short reminder above the editor with the goal, progress, blocker and next step.                                                                                                              |
@@ -249,7 +251,7 @@ Repeat the last line for each package you want. Pi loads the packages from the c
 
 Daily development targets the default `dev` branch. Create a topic branch from `origin/dev`, validate it, then merge locally into `dev` and push directly; CI runs after the push. PRs into `dev` are optional. Validated work reaches the stable `main` branch through a promotion PR, and every PR requires explicit prior user consent. See [CONTRIBUTING.md](CONTRIBUTING.md#branch-workflow) for merge methods, hotfixes and release synchronization.
 
-The nine packages in this repository share one npm workspace and lockfile, and each has its own version. Run the full check before you submit a change:
+The ten packages in this repository share one npm workspace and lockfile, and each has its own version. Run the full check before you submit a change:
 
 ```bash
 npm run check
@@ -267,7 +269,7 @@ npm run check
 | `npm run lint`         | Lint TypeScript and JavaScript with ESLint                   |
 | `npm run typecheck`    | Build dependencies and typecheck every package               |
 | `npm test`             | Build dependencies and run every package's tests             |
-| `npm run pack:check`   | Inspect all nine npm tarballs without publishing             |
+| `npm run pack:check`   | Inspect all ten npm tarballs without publishing              |
 | `npm run core:check`   | Compile every package against the lowest Core it accepts     |
 | `npm run check`        | Run all of the checks above                                  |
 

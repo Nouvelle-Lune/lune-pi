@@ -14,6 +14,7 @@
 - **Lint for imports from Pi.** ESLint rejects the modules of Pi that an installed extension does not get. In the workspace they are found, because Pi is a development dependency, so no test noticed that Recap 0.2.0 could not load on other machines.
 - **Map of the connections between packages.** `CONTRIBUTING.md` lists where the packages meet at run time, which following imports does not show.
 - **Native workspace recordings.** Add real Ghostty screenshots, a full Pi walkthrough and a GIF extracted from the recording, including all seven current themes. A repeatable capture script drives the actual plugin workflows with an offline model provider.
+- **File Tools joins the workspace.** The shared lockfile and repository checks now cover the optional `@lune_99/pi-file-tools` extension.
 
 ### Changed
 
