@@ -6,6 +6,7 @@
  * drives the shortcut and the tool events the way pi does.
  */
 import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
 import { after, afterEach, before, describe, it } from "node:test";
 
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
@@ -21,6 +22,7 @@ import {
     registerExtension,
     removeTempWorkDir,
     requireResult,
+    resultText,
     runBashCommand,
     waitFor,
     waitForJobSettled,
@@ -104,6 +106,97 @@ describe("moved foreground bash call (fake backend)", () => {
 
         assert.ok(isMovedToBackground(result.details));
         assert.equal(result.details.output, undefined);
+    });
+
+    it("cleans the moved receipt across chunks while the background job keeps the raw stream", async () => {
+        const tool = setup();
+        const { call } = await startCall(tool, "call-moved-clean");
+        const exec = backend.execs[0]!;
+        for (const chunk of [
+            "done\r",
+            "\n",
+            "\x1b[31mprogress 0%\x1b[0m\r\x1b[3",
+            "2mprogress 100%\x1b[0m\n",
+            "\x1b]0;window ti",
+            "tle\x07\x1b[1m日本語 🚀\x1b[0m\n",
+        ]) {
+            exec.print(chunk);
+        }
+
+        assert.equal(runs.move("call-moved-clean"), true);
+        const result = requireResult(await call);
+        const text = resultText(result);
+        const expectedOutput = "done\r\nprogress 100%\n日本語 🚀\n";
+
+        assert.ok(
+            text.includes(expectedOutput),
+            `the moved receipt must carry the cleaned log, got ${JSON.stringify(text)}`,
+        );
+        assert.ok(
+            (result.details as { output?: string }).output?.includes("日本語 🚀") ?? false,
+            "the moved output detail must carry the cleaned log",
+        );
+        assert.ok(
+            !((result.details as { output?: string }).output ?? "").includes("\x1b"),
+            "the moved output detail must not carry terminal sequences",
+        );
+        assert.deepEqual(result.structuredContent, {
+            background: true,
+            shell_job_id: "call-moved-clean",
+            command: "long task",
+        });
+
+        const raw = manager.getJob("call-moved-clean")!.output.content;
+        assert.equal(
+            raw,
+            "done\r\n\x1b[31mprogress 0%\x1b[0m\r\x1b[32mprogress 100%\x1b[0m\n\x1b]0;window title\x07\x1b[1m日本語 🚀\x1b[0m\n",
+            "the background job must keep the raw stream verbatim",
+        );
+        assert.equal(
+            manager.getJobOutput("call-moved-clean"),
+            raw,
+            "manager.getJobOutput must keep returning the raw log",
+        );
+    });
+
+    it("keeps the head and tail of a large moved log and points at the complete readable file", async () => {
+        const tool = setup();
+        const { call } = await startCall(tool, "call-moved-large");
+        const lines = Array.from(
+            { length: 2500 },
+            (_, index) => `M${String(index).padStart(4, "0")} ${"x".repeat(40)}`,
+        );
+        const full = `${lines.join("\n")}\n`;
+        backend.execs[0]!.print(full);
+
+        assert.equal(runs.move("call-moved-large"), true);
+        const result = requireResult(await call);
+        const job = manager.getJob("call-moved-large")!;
+        const path = job.output.fullOutputPath;
+        assert.ok(path, `guard: the large moved log must spill, got ${String(path)}`);
+        try {
+            const text = resultText(result);
+            assert.ok(text.includes("M0000 "), "the moved receipt must keep the head of the log");
+            assert.ok(text.includes("M2499 "), "the moved receipt must keep the tail of the log");
+            assert.ok(text.includes(path), "the moved receipt must name the complete log path");
+            assert.ok(
+                text.length < full.length,
+                `the moved receipt must stay bounded, reported ${text.length} vs full ${full.length}`,
+            );
+            assert.equal(
+                readFileSync(path, "utf8"),
+                full,
+                "the spill file must hold the complete moved log",
+            );
+            assert.ok(
+                manager
+                    .getJobOutput("call-moved-large")
+                    .startsWith(`[Output truncated. Full output: ${path}]\n`),
+                "manager.getJobOutput must keep its raw spill banner",
+            );
+        } finally {
+            rmSync(path, { force: true });
+        }
     });
 
     it("settles the moved job from the process' exit and reports it as a background shell", async () => {

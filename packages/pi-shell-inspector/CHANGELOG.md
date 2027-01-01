@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Shell results keep both ends of long logs.** Final replies fold terminal redraws without deleting earlier log lines. Background batches share a preview budget and point to full logs when text is omitted; live updates and Codemode data are unchanged.
+
+### Fixed
+
+- **Misspelled shell options no longer silently change execution.** Use `mode: "background"`, `timeout` in seconds, and `jobs` for inspection. Errors show the expected arguments, and the agent now knows when a background job will stop and how to recover from a timeout.
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

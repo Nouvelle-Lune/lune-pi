@@ -173,13 +173,17 @@ Issue separate `subagent_start` calls to start independent runs in parallel. Eac
 
 A run reports `done`, `blocked` or `needs_input`. Stopping it preserves its conversation. Closing
 the main session interrupts active runs; resume the session and use `subagent_send` to continue.
-Archiving a settled run hides it from the lists and removes its worktree if nothing in it changed.
+In print and JSON mode, Pi exits after the final reply, so delegate there only work that runs beside
+other work. Archiving a settled run hides it from the lists and removes its worktree if nothing in it changed.
 Its session, reports and any changed worktree stay, and a message to the run restores it.
 
 Runs start with Pi's native tools and its codemode, tool-search and MCP built-ins. Selected tools
 from user or trusted project extensions load their owning extensions. Runs cannot start other
-runs. A model supplied only by an unloaded extension is unavailable to a run. A worktree starts
-at committed `HEAD`, so it does not include uncommitted or untracked files.
+runs, and tools that work only in the main session, such as `ask_user_questions` and
+`background_shell`, cannot be selected. Shell commands have no default timeout; runs are told to
+set one for [long commands](docs/reference.md#long-commands). A model supplied only by an unloaded
+extension is unavailable to a run. A worktree starts at committed `HEAD`, so it does not include
+uncommitted or untracked files.
 
 See the [reference](docs/reference.md) for definition fields, tool parameters, project trust,
 extension-tool constraints, report delivery, worktrees and branch behavior.

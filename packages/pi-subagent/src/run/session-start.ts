@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import { nativeTools } from "../catalog.ts";
-import { isSyntheticPath, type ExtensionTool } from "../extension-tools.ts";
+import { isSyntheticPath, splitMainSessionTools, type ExtensionTool } from "../extension-tools.ts";
 import type { ModelRef } from "../models.ts";
 import { createReportTool, REPORT_TOOL_NAME } from "./report-tool.ts";
 import {
@@ -106,8 +106,21 @@ export async function startRunSession(options: StartSessionOptions): Promise<Liv
     const settingsManager = SettingsManager.create(options.cwd, options.agentDir, {
         projectTrusted: options.projectTrusted,
     });
-    const check =
-        options.check === "default" ? (settingsManager.getDefaultTools() ?? []) : options.check;
+    // A start refuses these names, so they come from `defaultTools`, which also serves the main
+    // session, or from a run that an earlier version started. Neither must fail over a tool that
+    // never worked in a run.
+    const { forRuns: check, mainOnly } = splitMainSessionTools(
+        options.check === "default" ? (settingsManager.getDefaultTools() ?? []) : options.check,
+    );
+
+    if (mainOnly.length > 0) {
+        options.sink.diagnostic({
+            level: "info",
+            message: `Left out ${mainOnly.join(", ")}: only the main session can use them.`,
+            at: Date.now(),
+        });
+    }
+
     const extensionTools = options.extensionTools.filter((tool) => check.includes(tool.name));
     const services = await createRunServices({
         cwd: options.cwd,
@@ -252,7 +265,7 @@ async function checkTools(
         throw new Error(
             `Not available in a run: ${other.join(", ")}. Runs have Pi's native tools, codemode, ` +
                 "tool_search, the MCP tools of the run's configured servers and the tools of your " +
-                "extensions, except the subagent tools.",
+                "extensions, except those that work only in the main session.",
         );
     }
 

@@ -16,7 +16,7 @@ import type { RunManager, StartParams } from "../run/run-manager.ts";
 import type { Run, SendOutcome, WorktreeRelease } from "../run/run.ts";
 import { ISOLATION_MODES, THINKING_LEVELS } from "../run/types.ts";
 import { stringEnum } from "../schema.ts";
-import { formatRunList, formatRunStatus, formatStarted } from "./format.ts";
+import { formatRunList, formatRunStatus, formatStarted, ONE_SHOT_OUTLOOK } from "./format.ts";
 import {
     archiveDetails,
     sendDetails,
@@ -38,6 +38,10 @@ export const SUBAGENT_TOOL_NAMES = [
 /** A catalog description keeps only the first sentence of each tool's own description. */
 const CATALOG_DESCRIPTION_CHARS = 100;
 
+const RUN_ID_DESCRIPTION =
+    "The run ID that subagent_start returned, such as 8416992c. Pass the ID, not the run's name or " +
+    "title.";
+
 const TASK_DESCRIPTION =
     "The run's first message; it does not inherit your conversation. Give the goal, relevant " +
     "context and paths, expected output, acceptance checks and action limits. For edits, assign " +
@@ -51,15 +55,40 @@ export interface SubagentToolsOptions {
     /** Auto mode only: the schema has no `model`, and inline runs use `model: auto`. */
     autoOnly: boolean;
     catalog: ToolCatalog;
+    /** Print or JSON mode: Pi exits after the main agent's final reply. False when left out. */
+    oneShot?: boolean;
 }
 
+/** An unknown field fails the call; an optional field sent as `null` counts as left out. */
+const CLOSED = { additionalProperties: false } as const;
+
 /**
- * The main agent's five tools. Only `subagent_start` depends on the session, through its schema
- * and the inline settings it names; it is rebuilt only when the allowed models or Auto mode only
- * change.
+ * Pi Goal continues the main agent at once after a turn that just ends, so its own rules for
+ * waiting, which it states with the objective, come first in every mode.
+ */
+const GOAL_WAIT_RULE = "An active goal's own rules for waiting always take precedence.";
+
+/** How the main agent gets reports in a session that stays open. */
+const WAIT_GUIDELINE =
+    "Reports arrive as messages when turns end; do not poll subagent_status. Continue other useful " +
+    `work, or end your turn to wait if none remains. ${GOAL_WAIT_RULE}`;
+
+/** Pi exits after the final reply, so the main agent cannot end its turn to wait for a report. */
+const ONE_SHOT_WAIT_GUIDELINE =
+    "This one-shot session exits after your final reply, which interrupts subagent runs that still " +
+    "work, and their reports may never reach you. Do not delegate required sequential work when you " +
+    "have no other useful work to do meanwhile; do it yourself. Do not poll subagent_status. If a " +
+    `report is missing when you finish, say so in your reply. ${GOAL_WAIT_RULE}`;
+
+/**
+ * The main agent's five tools. Only `subagent_start` depends on the session's settings, through its
+ * schema and the inline settings it names; it is rebuilt only when the allowed models or Auto mode
+ * only change. The mode changes how the tools tell the agent to wait, and it never changes within a
+ * session.
  */
 export function createSubagentTools(options: SubagentToolsOptions): ToolDefinition[] {
-    const { manager } = options;
+    const { manager, oneShot = false } = options;
+    const hasAgents = options.definitions.length > 0;
 
     const start = defineTool({
         name: "subagent_start",
@@ -67,27 +96,28 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         description:
             "Start a separate Pi session for a bounded task in the background. Delegate when " +
             "independent execution, isolated context or a fresh verification pass improves speed " +
-            "or quality. Handle quick tasks and tightly coupled steps directly. Use agent to " +
-            "run a listed role with its own settings; give only task and title with it. Omit " +
-            `agent for an inline run that sets ${inlineSettings(options.autoOnly)} in the call` +
+            "or quality. Handle quick tasks and tightly coupled steps directly. " +
+            (hasAgents
+                ? "Use agent to run a listed role with its own settings. Omit agent for an inline " +
+                  `run that sets ${inlineSettings(options.autoOnly)} in the call. `
+                : "") +
             (options.autoOnly
-                ? "; the user's auto settings choose its model and thinking. "
-                : ". ") +
+                ? "The user's auto settings choose the model and thinking of an inline run. "
+                : "") +
             'Use isolation "shared" to work in your current directory, including uncommitted ' +
             'changes; use "worktree" for a separate Git checkout at HEAD, without uncommitted or ' +
             "untracked files. Tool selection and worktrees are not a security sandbox. Call once " +
             "per run; independent starts can run in parallel. The call returns the run ID " +
-            "immediately; each turn's report arrives as a message.",
+            "immediately.",
         promptSnippet: "Delegate bounded work to a background session and receive its report.",
         promptGuidelines: [
-            "Give a run a brief title so the user can identify it in the /agents inspector and Dock.",
+            "Give a subagent run a brief title so the user can recognize it.",
             "Keep your work distinct from delegated work unless overlap is intentional verification. Coordinate shared-file edits so writers do not overlap.",
-            "Reports arrive when turns end; do not poll subagent_status. Continue other useful work, or end your turn if none remains.",
-            "When a run reports needs_input, answer with subagent_send if you can. Ask the user only when only the user can answer.",
-            "Pass a run's ID, never its name or title, to the other subagent tools.",
-            "Validate findings and changes you rely on. Worktree changes stay there until explicitly reviewed and integrated; nothing merges automatically.",
+            oneShot ? ONE_SHOT_WAIT_GUIDELINE : WAIT_GUIDELINE,
+            "When a subagent run reports needs_input, answer with subagent_send if you can. Ask the user only when only the user can answer.",
+            "Validate subagent findings and changes you rely on. Worktree changes stay there until explicitly reviewed and integrated; nothing merges automatically.",
         ],
-        parameters: Type.Object(startProperties(options), { additionalProperties: false }),
+        parameters: Type.Object(startProperties(options), CLOSED),
 
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             // The schema is built at runtime, so its static type is loose; Pi has validated the
@@ -100,7 +130,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             });
 
             return {
-                content: [{ type: "text", text: formatStarted(run) }],
+                content: [{ type: "text", text: formatStarted(run, oneShot) }],
                 details: startDetails(run, input.task),
             };
         },
@@ -125,17 +155,15 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             "a steer message in its current turn. An idle, failed or interrupted run starts a new " +
             "turn with it, in the same session and working directory. Use it to answer a " +
             "needs_input question, to correct a run, or to continue its work. Returns once the run " +
-            "accepted the message; a message arrives when the turn ends. A message to an archived " +
-            "run unarchives it.",
+            "accepted the message. A message to an archived run unarchives it.",
         promptSnippet: "Answer, steer or continue a subagent run.",
-        parameters: Type.Object({
-            runId: Type.String({
-                description:
-                    "The run ID that subagent_start returned, such as 8416992c. Pass the ID, not " +
-                    "the run's name or title.",
-            }),
-            message: Type.String({ description: "The message for the run." }),
-        }),
+        parameters: Type.Object(
+            {
+                runId: Type.String({ description: RUN_ID_DESCRIPTION }),
+                message: Type.String({ description: "The message for the run." }),
+            },
+            CLOSED,
+        ),
 
         async execute(_toolCallId, params, signal, onUpdate) {
             const run = manager.branchRun(params.runId);
@@ -146,7 +174,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             });
 
             return {
-                content: [{ type: "text", text: sendText(run.id, outcome) }],
+                content: [{ type: "text", text: sendText(run.id, outcome, oneShot) }],
                 details: sendDetails(run, outcome, params.message),
             };
         },
@@ -168,15 +196,18 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             "runs with a preview of each report; with runId it returns that run's whole report, " +
             "archived or not.",
         promptSnippet: "Read the state and last report of subagent runs.",
-        parameters: Type.Object({
-            runId: Type.Optional(
-                Type.String({
-                    description:
-                        "One run ID, such as 8416992c. Default: every unarchived run. Pass the " +
-                        "ID, not the run's name or title.",
-                }),
-            ),
-        }),
+        parameters: Type.Object(
+            {
+                runId: Type.Optional(
+                    Type.String({
+                        description:
+                            "One run ID, such as 8416992c. Default: every unarchived run. Pass " +
+                            "the ID, not the run's name or title.",
+                    }),
+                ),
+            },
+            CLOSED,
+        ),
 
         async execute(_toolCallId, params): Promise<AgentToolResult<SubagentToolDetails>> {
             if (params.runId === undefined) {
@@ -197,11 +228,7 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
                 content: [
                     { type: "text", text: formatRunStatus(run, archivedBy, createOutputTag()) },
                 ],
-                details: statusOneDetails(
-                    run,
-                    archivedBy !== undefined,
-                    formatRunStatus(run, archivedBy),
-                ),
+                details: statusOneDetails(run, archivedBy),
             };
         },
 
@@ -220,13 +247,10 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
             "interrupted; its session and worktree stay, and subagent_send continues it. You get " +
             "no turn-end message for a run you stop; this result holds its state.",
         promptSnippet: "Stop a running subagent run.",
-        parameters: Type.Object({
-            runId: Type.String({
-                description:
-                    "The run ID that subagent_start returned, such as 8416992c. Pass the ID, not " +
-                    "the run's name or title.",
-            }),
-        }),
+        parameters: Type.Object(
+            { runId: Type.String({ description: RUN_ID_DESCRIPTION }) },
+            CLOSED,
+        ),
 
         async execute(_toolCallId, params) {
             const run = manager.branchRun(params.runId);
@@ -257,12 +281,15 @@ export function createSubagentTools(options: SubagentToolsOptions): ToolDefiniti
         promptGuidelines: [
             "Archive runs with subagent_archive once you have used their reports and expect no follow-up. Keep runs with open questions or unintegrated worktree changes.",
         ],
-        parameters: Type.Object({
-            runIds: Type.Array(Type.String(), {
-                minItems: 1,
-                description: "Run IDs to archive, such as 8416992c, not names or titles.",
-            }),
-        }),
+        parameters: Type.Object(
+            {
+                runIds: Type.Array(Type.String(), {
+                    minItems: 1,
+                    description: "Run IDs to archive, such as 8416992c, not names or titles.",
+                }),
+            },
+            CLOSED,
+        ),
 
         async execute(_toolCallId, params) {
             const { archive: archivedBy } = manager.runsByBranch();
@@ -344,7 +371,7 @@ function startProperties(options: SubagentToolsOptions): Record<string, TSchema>
         Type.String({
             description:
                 "A brief one-line title for this run, shown in the /agents inspector, Dock and " +
-                "run notifications. The subagent tools take a run's ID, never its title.",
+                "run notifications.",
         }),
     );
     properties.task = Type.String({ description: TASK_DESCRIPTION });
@@ -418,10 +445,13 @@ function releaseText(run: Run, release: WorktreeRelease): string {
         : `Kept the worktree of ${run.id} at ${run.snapshot?.worktree?.path}: ${release.kept}.`;
 }
 
-function sendText(runId: string, outcome: SendOutcome): string {
+function sendText(runId: string, outcome: SendOutcome, oneShot: boolean): string {
     switch (outcome) {
         case "started":
-            return `Run ${runId} started a new turn with your message. A message arrives when the turn ends.`;
+            return (
+                `Run ${runId} started a new turn with your message. ` +
+                (oneShot ? ONE_SHOT_OUTLOOK : "A message arrives when the turn ends.")
+            );
         case "steered":
             return `Run ${runId} is running; your message steers its current turn.`;
         case "deferred":

@@ -304,6 +304,121 @@ test("without a goal, print mode refuses a wakeup that could never arrive", asyn
     assert.deepEqual(h.wakeups(), []);
 });
 
+for (const mode of ["print", "json"] as const) {
+    test(`without a goal, ${mode} mode refuses both set and wait explaining process exit`, async (t) => {
+        const h = await Harness.create(t, { mode });
+        h.script(setIn(1, "M"), wakeup({ action: "wait" }), say("ok"));
+        await h.prompt("remind me");
+        await h.settle(3);
+
+        assert.deepEqual(h.refused("wakeup"), [true, true]);
+        assert.deepEqual(h.wakeups(), []);
+        for (const result of h.toolResults("wakeup")) {
+            assert.match(result.text, /process exit/i);
+            assert.match(result.text, /without an active goal/i);
+        }
+    });
+}
+
+test("refusing wait with no pending wakeup tells the agent to use set", async (t) => {
+    const h = await Harness.create(t);
+    await start(h, wakeup({ action: "wait" }), blocked());
+    await h.settle(2);
+
+    assert.deepEqual(h.refused("wakeup"), [true]);
+    const [refusal] = h.toolResults("wakeup");
+    assert.match(refusal!.text, /action: "set"/);
+    assert.match(refusal!.text, /delay_minutes/);
+    assert.match(refusal!.text, /message/);
+});
+
+test("unknown arguments including aliases and null extras are rejected by goal and wakeup schemas", async (t) => {
+    const h = await Harness.create(t);
+    await start(
+        h,
+        goalCall({ action: "complete", evidence: ["e"], reason: "done" }),
+        goalCall({ action: "blocked", need: "n", extra: null }),
+        wakeup({ action: "set", delayMinutes: 5, message: "m" }),
+        wakeup({ action: "set", delay_minutes: 5, message: "m", extra: null }),
+        wakeup({ action: "wait", timeout: 10 }),
+        wakeup({ action: "wait", timeout: null }),
+        blocked(),
+    );
+    await h.settle(7);
+
+    assert.deepEqual(h.refused("goal"), [true, true, false]);
+    assert.deepEqual(h.refused("wakeup"), [true, true, true, true]);
+    assert.equal(h.goal()?.state, "active");
+    assert.equal(h.pendingWakeup(), undefined);
+});
+
+test("strict-provider null optionals succeed cleanly for goal and wakeup actions", async (t) => {
+    const h = await Harness.create(t);
+    h.script(
+        wakeup({
+            action: "set",
+            delay_minutes: 5,
+            message: "CHECK",
+            wait: null,
+            replace: null,
+        }),
+    );
+    await h.prompt("/goal OBJ-ALPHA");
+    await h.settle(1);
+    assert.equal(h.goal()?.stop?.kind, "waiting");
+
+    h.script(
+        wakeup({
+            action: "wait",
+            delay_minutes: null,
+            message: null,
+            wait: null,
+            replace: null,
+        }),
+    );
+    h.event();
+    await h.settle(2);
+    assert.equal(h.goal()?.stop?.kind, "waiting");
+
+    h.script(
+        goalCall({
+            action: "blocked",
+            need: "access",
+            evidence: null,
+            objective: null,
+            quote: null,
+        }),
+    );
+    await h.prompt("need status");
+    await h.settle(3);
+    assert.deepEqual(h.goal()?.stop, { kind: "blocked", need: "access" });
+
+    h.script(
+        goalCall({
+            action: "revise",
+            objective: "OBJ-BETA",
+            quote: "please switch to OBJ-BETA",
+            evidence: null,
+            need: null,
+        }),
+        goalCall({
+            action: "complete",
+            evidence: ["requirement: met"],
+            need: null,
+            objective: null,
+            quote: null,
+        }),
+        say("final reply"),
+    );
+    await h.prompt("please switch to OBJ-BETA");
+    await h.settle(6);
+
+    assert.deepEqual(h.refused("wakeup"), [false, false]);
+    assert.deepEqual(h.refused("goal"), [false, false, false]);
+    assert.equal(h.goal()?.objective, "OBJ-BETA");
+    assert.equal(h.goal()?.state, "finished");
+});
+
 test("the goal tool refuses every action when there is no goal", async (t) => {
     const h = await Harness.create(t);
     h.script(

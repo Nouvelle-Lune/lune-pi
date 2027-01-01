@@ -4,10 +4,10 @@
  * The extension replaces pi's built-in `bash` tool by registering another definition under the same
  * name, registers `background_shell` for reading the jobs that wrapper starts, and registers
  * `kill_background_shell` as the separate stop path for exactly one of those jobs. These tests
- * assert what pi receives at load time: the three tool definitions, the built-in metadata
- * (description base, constrained sampling) plus the wrapper's own optional `mode` parameter and
- * prompt metadata, `background_shell`'s jobs schema, `kill_background_shell`'s jobID schema, and
- * the renderer contract - pi's `withBuiltInRenderers` only fills renderers a definition does not
+ * assert what pi receives at load time: the three tool definitions, the built-in constrained
+ * sampling plus the wrapper's own description, optional `mode` parameter and prompt metadata,
+ * `background_shell`'s jobs schema, `kill_background_shell`'s jobID schema, Pi's actual JSON-schema
+ * validation, and the renderer contract - pi's `withBuiltInRenderers` only fills renderers a definition does not
  * supply, so the wrapper supplies its own: foreground rows delegate to the built-in bash renderers,
  * background rows render empty. Execution behaviour is covered by
  * `test/integration/bash-delegation.test.ts` (foreground),
@@ -18,6 +18,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { initTheme, keyHint, keyText, type Theme } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
@@ -76,6 +77,54 @@ function plainText(lines: readonly string[]): string {
     return lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+/** Parse arguments through Pi's own tool-call validator, not only the raw JSON schema. */
+function piValidate(
+    tool: BashToolDefinition,
+    args: Record<string, unknown>,
+): Record<string, unknown> {
+    return validateToolArguments(
+        { name: tool.name ?? "", description: tool.description ?? "", parameters: tool.parameters },
+        {
+            type: "toolCall",
+            id: "call-validate",
+            name: tool.name ?? "",
+            arguments: args as never,
+        },
+    ) as Record<string, unknown>;
+}
+
+/** Return the validation error Pi reports, failing the test if the arguments were accepted. */
+function piValidationError(tool: BashToolDefinition, args: Record<string, unknown>): string {
+    try {
+        piValidate(tool, args);
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    assert.fail(`expected Pi validation to reject ${JSON.stringify(args)}`);
+}
+
+/** Follow Pi's tool-call path: prepareArguments first, then validateToolArguments. */
+function piPrepareAndValidate(
+    tool: BashToolDefinition,
+    args: Record<string, unknown>,
+): Record<string, unknown> {
+    const prepared = tool.prepareArguments
+        ? tool.prepareArguments(structuredClone(args))
+        : structuredClone(args);
+    return piValidate(tool, prepared as Record<string, unknown>);
+}
+
+/** Catch either preparation or validation failure, without the echoed argument JSON. */
+function piPrepareDiagnostic(tool: BashToolDefinition, args: Record<string, unknown>): string {
+    try {
+        piPrepareAndValidate(tool, args);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return (message.split("Received arguments:")[0] ?? message).trim();
+    }
+    assert.fail(`expected Pi to reject ${JSON.stringify(args)}`);
+}
+
 describe("pi-shell-inspector registration", () => {
     let workDir: string;
     let tool: BashToolDefinition;
@@ -98,8 +147,8 @@ describe("pi-shell-inspector registration", () => {
         // Contract: the wrapper replaces the built-in tool under the same name, so pi uses it
         // instead of the built-in one, `background_shell` reads the jobs that wrapper starts, and
         // `kill_background_shell` stops exactly one of those jobs. All three come from one
-        // extension because they share the shell manager of the load. The description is the
-        // built-in one plus the wrapper's own guidance for background mode.
+        // extension because they share the shell manager of the load. The wrapper owns its
+        // description rather than inheriting the built-in tail-only claim.
         const registered = registerExtension(workDir).registeredTools;
         assert.deepEqual(
             registered.map((entry) => entry.name),
@@ -115,12 +164,19 @@ describe("pi-shell-inspector registration", () => {
         const builtIn = createBuiltInBash(workDir);
 
         assert.equal(registeredTool.label, "bash", "the wrapper must keep the built-in label");
-        assert.ok(
-            (registeredTool.description ?? "").startsWith(builtIn.description ?? ""),
-            `the description must extend the built-in one, got ${JSON.stringify(registeredTool.description ?? "")}`,
+        const description = registeredTool.description ?? "";
+        assert.doesNotMatch(
+            description,
+            /truncated to (?:the )?last\b/i,
+            `the description must no longer promise only the tail of the output: ${description}`,
         );
         assert.match(
-            registeredTool.description ?? "",
+            description,
+            /(?:start|beginning|head|first)[\s\S]*(?:end|tail|last)|(?:end|tail|last)[\s\S]*(?:start|beginning|head|first)/i,
+            `the description must state that long logs keep both ends: ${description}`,
+        );
+        assert.match(
+            description,
             /Background mode runs the command asynchronously and returns immediately/,
             "the wrapper must document its own background mode",
         );
@@ -145,6 +201,29 @@ describe("pi-shell-inspector registration", () => {
         assert.ok(
             guidelines.some((line) => /foreground/i.test(line)),
             `the wrapper's prompt guidelines must cover foreground mode, got ${JSON.stringify(guidelines)}`,
+        );
+        const promptText = [description, registeredTool.promptSnippet ?? "", ...guidelines].join(
+            "\n",
+        );
+        assert.match(
+            promptText,
+            /session[\s\S]{0,200}(?:shut\s*down|shutdown|stops?|ends?|clos(?:ed|es)|tree|branch|outliv|lifecycle)|(?:shut\s*down|shutdown|stops?|ends?|clos(?:ed|es)|tree|branch|outliv|lifecycle)[\s\S]{0,200}session/i,
+            `the system prompt must explain the session lifecycle of background jobs: ${promptText}`,
+        );
+        assert.match(
+            promptText,
+            /one-shot[^\n]{0,200}(?:finish|wait|before returning|complete|exit|end)|(?:finish|wait|before returning|complete|exit|end)[^\n]{0,200}one-shot/i,
+            `the system prompt must state the one-shot waiting constraint: ${promptText}`,
+        );
+        assert.match(
+            promptText,
+            /goal[^\n]{0,200}wait|wait[^\n]{0,200}goal/i,
+            `the system prompt must state the Goal waiting constraint: ${promptText}`,
+        );
+        assert.match(
+            promptText,
+            /progress[^\n]{0,200}(?:pipe|flush|live|periodic|stage|count)|(?:pipe|flush|live|periodic|stage|count)[^\n]{0,200}progress/i,
+            `the system prompt must require observable runtime progress: ${promptText}`,
         );
 
         assert.deepEqual(
@@ -194,6 +273,22 @@ describe("pi-shell-inspector registration", () => {
             "an entry without jobID must be rejected",
         );
         assert.equal(Value.Check(schema, { jobs: "call-1" }), false, "jobs must be an array");
+
+        assert.deepEqual(
+            piValidate(tool, { jobs: [{ jobID: "call-1", includeOutput: true }] }),
+            { jobs: [{ jobID: "call-1", includeOutput: true }] },
+            "Pi validation must keep accepting valid inspector arguments",
+        );
+        assert.match(
+            piValidationError(tool, { jobID: "call-1" }),
+            /jobID/,
+            "Pi validation must reject a top-level jobID on background_shell",
+        );
+        assert.match(
+            piValidationError(tool, { jobs: [{ jobID: "call-1", jobId: "call-1" }] }),
+            /jobId/,
+            "Pi validation must reject an unknown nested jobId field",
+        );
 
         assert.match(
             tool.description,
@@ -245,6 +340,65 @@ describe("pi-shell-inspector registration", () => {
             false,
             "the kill tool must not accept background_shell's jobs shape",
         );
+
+        assert.deepEqual(
+            piValidate(killTool, { jobID: "call-123" }),
+            { jobID: "call-123" },
+            "Pi validation must keep accepting a valid kill argument",
+        );
+        assert.match(
+            piValidationError(killTool, { jobID: "call-123", timeout: 5 }),
+            /timeout/,
+            "Pi validation must reject unknown fields on kill_background_shell",
+        );
+    });
+
+    it("explains the valid signature when prepareArguments and validation reject unknown fields", () => {
+        const inspector = loadRegisteredTool(workDir, "background_shell");
+        const killer = loadRegisteredTool(workDir, "kill_background_shell");
+
+        assert.deepEqual(
+            piPrepareAndValidate(tool, { command: "echo hi", mode: "background", timeout: 5 }),
+            { command: "echo hi", mode: "background", timeout: 5 },
+        );
+        assert.deepEqual(piPrepareAndValidate(inspector, { jobs: [{ jobID: "call-1" }] }), {
+            jobs: [{ jobID: "call-1" }],
+        });
+        assert.deepEqual(piPrepareAndValidate(killer, { jobID: "call-1" }), {
+            jobID: "call-1",
+        });
+
+        const timeoutDiagnostic = piPrepareDiagnostic(tool, {
+            command: "echo hi",
+            timeoutSeconds: 5,
+        }).replaceAll("timeoutSeconds", "");
+        assert.match(timeoutDiagnostic, /\btimeout\b/i, "must name timeout");
+        assert.match(timeoutDiagnostic, /\bseconds?\b/i, "must say timeout uses seconds");
+
+        const backgroundDiagnostic = piPrepareDiagnostic(tool, {
+            command: "echo hi",
+            background: true,
+        });
+        assert.match(
+            backgroundDiagnostic,
+            /\bmode\b[\s\S]{0,100}\bbackground\b|\bbackground\b[\s\S]{0,100}\bmode\b/i,
+            "must point background at mode: background",
+        );
+
+        for (const args of [
+            { jobID: "call-1" },
+            { jobs: [{ jobID: "call-1", jobId: "call-1" }] },
+        ]) {
+            const diagnostic = piPrepareDiagnostic(inspector, args);
+            assert.match(
+                diagnostic,
+                /\bjobs\b[\s\S]{0,100}jobID|jobID[\s\S]{0,100}\bjobs\b/,
+                `must point background_shell at jobs[].jobID: ${diagnostic}`,
+            );
+        }
+
+        const killDiagnostic = piPrepareDiagnostic(killer, { jobID: "call-1", timeout: 5 });
+        assert.match(killDiagnostic, /\bjobID\b/, "must name the kill tool's jobID signature");
     });
 
     it("delegates foreground rows to the built-in bash renderers", () => {
@@ -403,6 +557,27 @@ describe("pi-shell-inspector registration", () => {
             Value.Check(schema, { command: "sleep 1", label: 5 }),
             false,
             "a label must be a string",
+        );
+
+        assert.deepEqual(
+            piValidate(tool, {
+                command: "sleep 1",
+                timeout: 5,
+                mode: "background",
+                label: "npm test",
+            }),
+            { command: "sleep 1", timeout: 5, mode: "background", label: "npm test" },
+            "Pi validation must keep accepting every valid bash argument",
+        );
+        assert.match(
+            piValidationError(tool, { command: "echo hi", timeoutSeconds: 5 }),
+            /timeoutSeconds/,
+            "Pi validation must reject the unknown timeoutSeconds field",
+        );
+        assert.match(
+            piValidationError(tool, { command: "echo hi", background: true }),
+            /background/,
+            "Pi validation must reject the unknown background field",
         );
     });
 });

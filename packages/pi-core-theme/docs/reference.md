@@ -170,8 +170,14 @@ The following are enabled automatically with Core theme and have no separate set
 - **Context:** `/context` shows Pi context usage separately from estimated category
   sizes, with browsable System prompt, Memory, Skills, Tool definitions, Tool results
   and Messages categories. Memory holds the project instruction files and the recall that
-  lune-memory adds to the prompt. A persistent usage meter, category token counts and an
-  overview chart use the active theme's colors and update when the palette changes.
+  lune-memory adds to the prompt. The overview and category documents also show per-tool
+  token estimates (covering active tool definitions, assistant tool calls in Messages,
+  and Tool results) and a custom message type breakdown (including shell notifications
+  such as `background-shell-notification`, inside Messages), explicitly labeled as
+  non-overlapping subsets that are not double-counted, alongside a short note explaining
+  how local estimates relate to Pi's reported usage. A persistent usage meter, category
+  token counts and an overview chart use the active theme's colors and update when the
+  palette changes.
   The centered panel is capped at 100 columns and 24 rows and adapts to smaller terminals.
   Header usage, percentage and available capacity come directly from Pi, matching Dock.
   The colored bar spans the full context window, with remaining capacity calculated

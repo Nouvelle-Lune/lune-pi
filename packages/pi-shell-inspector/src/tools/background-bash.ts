@@ -6,6 +6,7 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
+import { commandPreview } from "../shell/shell-command.ts";
 import type { ShellManager } from "../shell/shell-manager.ts";
 
 export const backgroundStartOutputSchema = Type.Object({
@@ -88,7 +89,7 @@ export function startBackgroundShell(input: {
         content: [
             {
                 type: "text" as const,
-                text: `Background shell started with ID ${toolCallId}: ${command}`,
+                text: `Background shell started with ID ${toolCallId}: ${commandPreview(command)}`,
             },
         ],
         details: {

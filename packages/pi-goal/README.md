@@ -41,13 +41,13 @@ There is one goal at a time.
 
 ## When the goal stops
 
-| State         | Meaning                                                              | What continues it                   |
-| ------------- | -------------------------------------------------------------------- | ----------------------------------- |
-| **Waiting**   | The agent waits for a wakeup, a background command or a subagent     | The next message of any kind        |
-| **Needs you** | Only you can unblock it. You are told what the agent needs           | The next message of any kind        |
-| **Stalled**   | A limit was reached, see [Limits](#limits)                           | Your message, or `/goal resume`     |
-| **Paused**    | You stopped it, a run failed, or the session was reopened            | Only `/goal resume` or `/goal edit` |
-| **Finished**  | The agent reported evidence for every requirement, or you cleared it | Nothing. Set a new goal             |
+| State         | Meaning                                                                                             | What continues it                   |
+| ------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| **Waiting**   | The agent explicitly declared a wait with `wakeup` (including for background commands or subagents) | The next message of any kind        |
+| **Needs you** | Only you can unblock it. You are told what the agent needs                                          | The next message of any kind        |
+| **Stalled**   | A limit was reached, see [Limits](#limits)                                                          | Your message, or `/goal resume`     |
+| **Paused**    | You stopped it, a run failed, or the session was reopened                                           | Only `/goal resume` or `/goal edit` |
+| **Finished**  | The agent reported evidence for every requirement, or you cleared it                                | Nothing. Set a new goal             |
 
 `Esc` pauses the goal. You can then talk to the agent as usual, and nothing resumes the goal until you do.
 
@@ -125,10 +125,13 @@ The quote proves that you wrote the words, not that the change follows from them
 The agent sets a wakeup itself, for example to check on a deployment in 20 minutes. It also works without a goal: ask the agent to remind you or to look at something later.
 
 - A session has one wakeup. A new one replaces it.
+- During an active goal, the agent must explicitly declare a wait with `wakeup` even when waiting on background commands or subagents; simply ending the turn continues the goal. Completion notifications still wake the agent early.
+- `wakeup` with `action: "wait"` requires an existing pending wakeup; if none is set, the agent must schedule one with `action: "set"`.
 - A wakeup arrives at most once. A cancelled or replaced one never arrives.
 - If it comes due during a run or during `/compact`, it arrives right after that.
 - Pausing or finishing a goal cancels a wakeup that the agent set for that goal. Other wakeups stay.
 - Wakeups run only while Pi is open. If you close Pi and open the session again before the time, the wakeup is still set. If the time has passed, you are told that it was missed.
+- In one-shot modes (`print` or `json`) without an active goal, Pi exits when the turn ends, so `wakeup` refuses to schedule or wait beyond process exit.
 
 If the same session is open in two Pi windows, each has its own timer.
 
@@ -142,6 +145,8 @@ Open `/lune-core-settings goal` to change them.
 | **Automatic runs**  | 50           | Continuations and wakeups since you last typed, resumed or edited      |
 | **Shortest wakeup** | 1 minute     | The agent cannot set a sooner one                                      |
 | **Longest wakeup**  | 1440 minutes | The agent cannot set a later one                                       |
+
+Repeated calls with the same input and result do not count as progress. The guard ignores metadata such as temporary log paths and the changing clock and safety tags in `subagent_status`. It does not guess which numbers, timestamps or ordinary log lines are meaningful.
 
 A goal uses your model quota for as long as it runs. There is no token budget, so set a lower limit for automatic runs if you want a tighter bound.
 

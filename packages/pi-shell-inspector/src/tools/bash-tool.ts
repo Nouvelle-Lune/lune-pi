@@ -24,12 +24,12 @@ import {
     createBashTool,
     createBashToolDefinition,
     defineTool,
-    truncateTail,
+    type BashToolDetails,
     type AgentToolResult,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 
-import Type from "typebox";
+import { Type, type Static, type TObject } from "typebox";
 
 import {
     backgroundStartOutputSchema,
@@ -37,6 +37,9 @@ import {
     startBackgroundShell,
 } from "./background-bash.ts";
 
+import { jobExcerpt, modelLog, type JobOutput } from "../shell/job-output.ts";
+import { commandPreview } from "../shell/shell-command.ts";
+import { excerpt, logReference } from "../shell/log-preview.ts";
 import { MovedToBackground, type ForegroundRuns } from "../shell/foreground-runs.ts";
 import { formatDuration } from "../shell/inspector/job-format.ts";
 import type { ShellJob, ShellJobStatus, ShellManager } from "../shell/shell-manager.ts";
@@ -46,7 +49,7 @@ export interface MovedToBackgroundDetails {
     shellJobId: string;
     background: true;
     movedToBackground: true;
-    /** The job's screen when the call answered; absent when nothing was printed yet. */
+    /** The log preview when the call answered; absent when nothing was printed yet. */
     output?: string;
 }
 
@@ -57,60 +60,77 @@ export function isMovedToBackground(details: unknown): details is MovedToBackgro
         (details as { movedToBackground?: unknown }).movedToBackground === true
     );
 }
-/**
- * Build the wrapper definition for one extension load.
- *
- * A factory rather than a module-level constant: the built-in definition binds its working
- * directory at construction time, so the definition must be built where the load-time cwd is known
- * and can later take extension-level configuration. Without `runs` a foreground call cannot move.
- */
-export function BashTool(manager: ShellManager, runs?: ForegroundRuns) {
-    // Reuse the built-in definition and extend its schema with `mode`, so the rest of the tool
-    // contract the model sees cannot drift from the built-in one.
+
+// Pi's unknown-field error names the rejected key but not the fields that preserve the intent.
+// Check names only; Pi still validates values and removes optional nulls after prepareArguments.
+function checkFields<T extends TObject>(
+    args: unknown,
+    schema: T,
+    usage: string,
+    prefix = "",
+): Static<T> {
+    if (args && typeof args === "object" && !Array.isArray(args)) {
+        const unknown = Object.keys(args).filter((key) => !Object.hasOwn(schema.properties, key));
+        if (unknown.length) {
+            const fields = unknown.map((key) => prefix + key).join(", ");
+            throw new Error(`Unknown field(s): ${fields}. Expected: ${usage}`);
+        }
+    }
+    return args as Static<T>;
+}
+
+function resultText(output: JobOutput, details: BashToolDetails | undefined): string {
+    const preview = excerpt(modelLog(output));
+    return (
+        preview.text +
+        logReference(details?.fullOutputPath, details?.fullOutputError, preview.omitted)
+    );
+}
+
+export function BashTool(manager: ShellManager, runs: ForegroundRuns) {
     const baseBash = createBashToolDefinition(process.cwd());
-
     const description =
-        baseBash.description +
-        ` Background mode runs the command asynchronously and returns immediately. ` +
-        `Its stdout/stderr remains observable while it runs, and its final status and output are delivered back to the agent when it finishes.`;
+        "Run bash in the current directory. Long logs keep the start and end (2,000 lines / 50 KiB) with a full log path. " +
+        "Background mode runs the command asynchronously and returns immediately. Managed jobs report completion while this session is open; session shutdown stops them, and /tree stops jobs outside the destination branch.";
 
-    const parameters = Type.Object({
-        ...baseBash.parameters.properties,
-        mode: Type.Optional(
-            Type.Union([Type.Literal("foreground"), Type.Literal("background")], {
-                description:
-                    `"foreground" waits for completion. ` +
-                    `"background" returns immediately while the command continues running independently.`,
-                default: "foreground",
-            }),
-        ),
-        label: Type.Optional(
-            Type.String({
-                description:
-                    "A short human-readable label for a background command, shown in the /shell inspector; ignored in foreground mode.",
-            }),
-        ),
-    });
+    const parameters = Type.Object(
+        {
+            ...baseBash.parameters.properties,
+            mode: Type.Optional(
+                Type.Union([Type.Literal("foreground"), Type.Literal("background")], {
+                    description: '"foreground" waits for completion.',
+                    default: "foreground",
+                }),
+            ),
+            label: Type.Optional(
+                Type.String({
+                    description: "Short label for /shell; ignored in foreground mode.",
+                }),
+            ),
+        },
+        { additionalProperties: false },
+    );
 
     return defineTool({
         ...baseBash,
         description,
         parameters,
+        prepareArguments: (args) =>
+            checkFields(
+                args,
+                parameters,
+                'bash({command: string, mode?: "foreground" | "background", timeout?: seconds, label?: string})',
+            ),
 
         outputSchema: baseBash.outputSchema
             ? Type.Union([baseBash.outputSchema, backgroundStartOutputSchema])
             : undefined,
 
-        promptSnippet:
-            "Run shell commands in foreground or background; background work remains observable, and long-running code should emit live human-readable runtime progress.",
+        promptSnippet: "Run shell commands in the foreground or as managed background jobs.",
         promptGuidelines: [
-            "Use foreground mode when no useful work can proceed until the command finishes.",
-            "Use background mode for independent long-running work so you can continue with other useful work while it runs.",
-            "Provide a human-readable label for background commands when it helps the user identify them in the /shell inspector.",
-            "Never use foreground sleep commands, polling loops, or repeated status checks solely to wait for a background shell to finish.",
-            "If no useful independent work remains, end the current turn and rely on the background shell's completion notification to resume work.",
-            "Use background_shell only when you genuinely need intermediate status or output before completion, not to poll for completion.",
-            "Treat runtime observability as a requirement for non-trivial executable code. Any operation that may take noticeable time, performs repeated or batched work, or has multiple long-running stages MUST expose live human-readable progress while it runs. A start message followed only by a completion message is not sufficient. Report the current stage and quantitative progress when available (completed/total, percentage, epoch/step, files/items processed, throughput, etc.); otherwise emit periodic status updates. Use appropriate progress facilities such as tqdm or explicit logging, and make sure updates are flushed promptly and remain observable when the process runs non-interactively with its output connected to a pipe.",
+            "Use foreground when you need the result to proceed. Set timeout in seconds for commands that might hang.",
+            "Use background for independent work. Do not poll or sleep to wait. Follow an active goal's wait instructions. Otherwise yield for notifications in interactive sessions; in one-shot runs, finish required work before returning.",
+            "Long or batched code must emit live human-readable progress to a pipe: flush stage and counts or periodic updates throughout, not just start and finish.",
         ],
 
         renderCall(args, theme, context) {
@@ -155,7 +175,7 @@ export function BashTool(manager: ShellManager, runs?: ForegroundRuns) {
                 // and `label` are wrapper-only.
                 const builtInParams = { command: params.command, timeout: params.timeout };
 
-                if (!runs || runs.isNested(toolCallId)) {
+                if (runs.isNested(toolCallId)) {
                     return createBashTool(ctx.cwd).execute(
                         toolCallId,
                         builtInParams,
@@ -171,16 +191,54 @@ export function BashTool(manager: ShellManager, runs?: ForegroundRuns) {
                     anchorEntryId: findToolRoundEntryId(ctx),
                     signal,
                 });
+                let lastUpdate: BashToolDetails | undefined;
                 try {
-                    return await createBashTool(ctx.cwd, { operations: run.operations }).execute(
-                        toolCallId,
-                        builtInParams,
-                        signal,
-                        onUpdate,
-                    );
+                    const result = await createBashTool(ctx.cwd, {
+                        operations: run.operations,
+                    }).execute(toolCallId, builtInParams, signal, (update) => {
+                        lastUpdate = update.details;
+                        onUpdate?.(update);
+                    });
+                    const data = result.structuredContent;
+                    const text = resultText(run.output, result.details) || "(no output)";
+                    const status =
+                        result.isError && data && typeof data === "object" && "exit_code" in data
+                            ? `\n\nCommand exited with code ${data.exit_code}`
+                            : "";
+                    return { ...result, content: [{ type: "text" as const, text: text + status }] };
                 } catch (error) {
                     if (error instanceof MovedToBackground) {
                         return movedToBackgroundResult(manager, error.jobId, params.command);
+                    }
+                    // Pi throws cancellations and timeouts with a separate final status paragraph.
+                    // Keep it intact, including any diagnosis about inherited pipes.
+                    if (error instanceof Error) {
+                        const status = error.message.split("\n\n").at(-1)!;
+                        const timeout = status.startsWith("Command timed out after ");
+                        if (
+                            timeout ||
+                            status === "Command aborted" ||
+                            status === "Command terminated without an exit code"
+                        ) {
+                            const log = resultText(run.output, lastUpdate);
+                            const hint = timeout
+                                ? "\nCheck partial work before retrying with a larger timeout (seconds)."
+                                : "";
+                            const text = (log ? log + "\n\n" : "") + status + hint;
+                            // Pi discards details on throw. Keep a spilled timeout's log identifiable
+                            // to both the renderer and consumers comparing repeated failures.
+                            if (
+                                timeout &&
+                                (lastUpdate?.fullOutputPath || lastUpdate?.fullOutputError)
+                            ) {
+                                return {
+                                    isError: true,
+                                    content: [{ type: "text" as const, text }],
+                                    details: lastUpdate,
+                                };
+                            }
+                            throw new Error(text, { cause: error });
+                        }
                     }
                     throw error;
                 } finally {
@@ -201,28 +259,32 @@ export function BashTool(manager: ShellManager, runs?: ForegroundRuns) {
     });
 }
 
-const backgroundJobsSchema = Type.Object({
-    jobs: Type.Optional(
-        Type.Array(
-            Type.Object({
-                jobID: Type.String({
-                    description: "Background shell ID to inspect.",
-                }),
-                includeOutput: Type.Optional(
-                    Type.Boolean({
-                        description:
-                            "Include the shell's output as it currently shows on its terminal screen.",
-                        default: false,
-                    }),
+const backgroundJobsSchema = Type.Object(
+    {
+        jobs: Type.Optional(
+            Type.Array(
+                Type.Object(
+                    {
+                        jobID: Type.String({
+                            description: "Background shell ID to inspect.",
+                        }),
+                        includeOutput: Type.Optional(
+                            Type.Boolean({
+                                description: "Include a bounded preview of the current screen.",
+                                default: false,
+                            }),
+                        ),
+                    },
+                    { additionalProperties: false },
                 ),
-            }),
-            {
-                description:
-                    "Background shells to inspect. Omit the parameter or pass an empty array to list every shell instead.",
-            },
+                {
+                    description: "Omit jobs or pass [] to list all shells.",
+                },
+            ),
         ),
-    ),
-});
+    },
+    { additionalProperties: false },
+);
 
 /** One job as both inspection tools report it; the command and label are what a presenter shows. */
 export interface BackgroundShellJobDetails {
@@ -282,7 +344,7 @@ function shellToolResult<TDetails>(text: string, details: TDetails): AgentToolRe
 
 /** One job summary line, the shape both the list and the inspect path report. */
 function formatJobLine(job: Readonly<ShellJob>): string {
-    return `${job.id}: ${job.status} - ${job.command}`;
+    return `${job.id}: ${job.status} - ${commandPreview(job.command)}`;
 }
 
 /**
@@ -302,21 +364,20 @@ async function readJobScreen(manager: ShellManager, job: Readonly<ShellJob>): Pr
  * The answer of a foreground call whose command the user moved to background shell `id`.
  *
  * The built-in tool would have answered with the command's output, so the output printed so far is
- * part of the answer, read as the job's screen like `background_shell` reports it.
+ * part of the answer. Use the accumulated log even when the screen has scrolled past its start.
  */
-async function movedToBackgroundResult(
+function movedToBackgroundResult(
     manager: ShellManager,
     id: string,
     command: string,
-): Promise<AgentToolResult<MovedToBackgroundDetails>> {
+): AgentToolResult<MovedToBackgroundDetails> {
     // The move started the job just before the built-in tool rejected, and nothing in between
     // can clear it.
     const job = manager.getJob(id);
     if (!job) {
         throw new Error(`Background shell ${id} is gone right after the move`);
     }
-    const screen = await readJobScreen(manager, job);
-    const output = truncateTail(screen.join("\n")).content;
+    const output = excerpt(modelLog(job.output)).text;
     const elapsed = formatDuration(Date.now() - job.startedAt);
 
     const lines = [
@@ -374,12 +435,27 @@ export function BackgroundShellTool(manager: ShellManager) {
         description:
             "List background shells, or inspect selected background shells and optionally read their current output.",
         parameters: backgroundJobsSchema,
+        prepareArguments(args) {
+            const usage =
+                "background_shell({jobs: [{jobID: string, includeOutput?: boolean}]}) or {} to list";
+            const input = checkFields(args, backgroundJobsSchema, usage);
+            if (Array.isArray(input?.jobs)) {
+                input.jobs.forEach((job, index) =>
+                    checkFields(
+                        job,
+                        backgroundJobsSchema.properties.jobs.items,
+                        usage,
+                        `jobs[${index}].`,
+                    ),
+                );
+            }
+            return input;
+        },
 
         promptSnippet:
             "Check background shells started by bash mode=background: their status and current output.",
         promptGuidelines: [
-            "Use background_shell when you need the current status or intermediate output of a background command before its completion notification arrives.",
-            "When checking multiple background shells, query them together in one call when practical; request output only for shells whose output you actually need.",
+            "Use background_shell for needed intermediate output, not polling. Batch checks; omit jobs to list IDs.",
         ],
 
         async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
@@ -404,6 +480,7 @@ export function BackgroundShellTool(manager: ShellManager) {
 
             // One block per requested shell, in the order asked for. An unknown id is answered
             // inline instead of thrown, so one stale id cannot fail the whole query.
+            const count = jobs.filter((job) => job.includeOutput).length;
             const inspected = await Promise.all(
                 jobs.map(async (job): Promise<InspectedJob> => {
                     const jobInfo = manager.getJob(job.jobID);
@@ -426,11 +503,13 @@ export function BackgroundShellTool(manager: ShellManager) {
                     }
 
                     const screen = await readJobScreen(manager, jobInfo);
-                    const output = screen.join("\n");
+                    const output = jobExcerpt(jobInfo.output, count, {
+                        text: screen.join("\n"),
+                        lines: screen.length,
+                    }).text;
                     return {
-                        text:
-                            screen.length === 0 ? `${line}\n(no output yet)` : `${line}\n${output}`,
-                        entry: screen.length === 0 ? entry : { ...entry, output },
+                        text: `${line}\n${output || "(no output yet)"}`,
+                        entry: output ? { ...entry, output } : entry,
                     };
                 }),
             );
@@ -448,11 +527,14 @@ export function BackgroundShellTool(manager: ShellManager) {
     });
 }
 
-const killBackgroundShellSchema = Type.Object({
-    jobID: Type.String({
-        description: "Background shell ID to kill.",
-    }),
-});
+const killBackgroundShellSchema = Type.Object(
+    {
+        jobID: Type.String({
+            description: "Background shell ID to kill.",
+        }),
+    },
+    { additionalProperties: false },
+);
 
 /**
  * Build the `kill_background_shell` tool definition.
@@ -468,11 +550,12 @@ export function KillBackgroundShellTool(manager: ShellManager) {
         label: "Kill Background Shell",
         description: "Stop one managed background shell and abort its process tree.",
         parameters: killBackgroundShellSchema,
+        prepareArguments: (args) =>
+            checkFields(args, killBackgroundShellSchema, "kill_background_shell({jobID: string})"),
 
         promptSnippet: "Stop a managed background shell started by bash mode=background.",
         promptGuidelines: [
-            "Kill a background shell only when its running work is no longer wanted, not merely because no other useful work remains.",
-            "Identify the shell by the job ID reported by bash mode=background or background_shell; the job ID is the only handle, and a killed shell stays inspectable until it is cleared.",
+            "Stop only unwanted work, using the job ID from bash or background_shell. Stopped jobs stay inspectable until cleared.",
         ],
 
         async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {

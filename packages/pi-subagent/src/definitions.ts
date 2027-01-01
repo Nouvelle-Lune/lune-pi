@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
+import { mainSessionToolsProblem } from "./extension-tools.ts";
 import { AUTO_MODEL, parseModelRef } from "./models.ts";
 import { definitionsDir, projectDefinitionsDir } from "./paths.ts";
 import { ISOLATION_MODES, THINKING_LEVELS, type Isolation } from "./run/types.ts";
@@ -360,6 +361,12 @@ function parseTools(value: unknown): string[] {
         if (!TOOL_NAME_PATTERN.test(name)) {
             throw new Error(`Invalid tool name "${name}".`);
         }
+    }
+
+    const problem = mainSessionToolsProblem(tools);
+
+    if (problem) {
+        throw new Error(problem);
     }
 
     return tools;

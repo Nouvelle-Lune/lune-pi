@@ -18,7 +18,7 @@ import {
     type AutoModelSettings,
 } from "../auto-model.ts";
 import type { AgentDefinition } from "../definitions.ts";
-import type { ExtensionTool } from "../extension-tools.ts";
+import { mainSessionToolsProblem, type ExtensionTool } from "../extension-tools.ts";
 import {
     AUTO_MODEL,
     allowedModelRefs,
@@ -458,6 +458,13 @@ export class RunManager implements RunHost {
 
         const definition = this.resolveDefinition(params.agent);
         const taskTools = params.tools ?? definition?.tools;
+        const toolsProblem = mainSessionToolsProblem(taskTools ?? []);
+
+        // Before the classifier is asked and a worktree is created.
+        if (toolsProblem) {
+            throw new Error(toolsProblem);
+        }
+
         const toolsSource: ValueSource =
             params.tools !== undefined
                 ? "call"

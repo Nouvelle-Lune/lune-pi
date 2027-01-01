@@ -6,26 +6,31 @@ import { REPORT_STATUSES, type RunReport } from "./types.ts";
 
 export const REPORT_TOOL_NAME = "report";
 
-const reportParameters = Type.Object({
-    status: stringEnum(REPORT_STATUSES, {
-        description:
-            '"done": the task is complete. "blocked": you cannot finish, for example because you ' +
-            'decline the task or finish only part of it. "needs_input": you need something before ' +
-            "you can continue.",
-    }),
-    summary: Type.String({
-        description:
-            "Concise result with relevant evidence (file references, sources or artifacts), " +
-            "checks actually run and their outcomes, and important limitations or unverified " +
-            "work. For blocked, include what you completed.",
-    }),
-    reason: Type.Optional(
-        Type.String({ description: "Required for blocked: why you cannot finish." }),
-    ),
-    question: Type.Optional(
-        Type.String({ description: "Required for needs_input: what you need to continue." }),
-    ),
-});
+const reportParameters = Type.Object(
+    {
+        status: stringEnum(REPORT_STATUSES, {
+            description:
+                '"done": the task is complete. "blocked": you cannot finish, for example because ' +
+                'you decline the task or finish only part of it. "needs_input": you need something ' +
+                "before you can continue, such as a clarification, a decision or missing " +
+                "configuration.",
+        }),
+        summary: Type.String({
+            description:
+                "Concise result with relevant evidence (file references, sources or artifacts), " +
+                "checks actually run and their outcomes, and important limitations or unverified " +
+                "work. For blocked, include what you completed.",
+        }),
+        reason: Type.Optional(
+            Type.String({ description: "Required for blocked: why you cannot finish." }),
+        ),
+        question: Type.Optional(
+            Type.String({ description: "Required for needs_input: what you need to continue." }),
+        ),
+    },
+    // A field that is not read would be lost without a word, and the report is all the main agent gets.
+    { additionalProperties: false },
+);
 
 /**
  * The run's only own tool, given to the SDK as a plain custom tool. `terminate` ends the turn when

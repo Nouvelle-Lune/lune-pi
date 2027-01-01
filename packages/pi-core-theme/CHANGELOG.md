@@ -15,6 +15,12 @@ All notable changes are documented here using
   passing for any other command or file read. Pages read and notes saved, updated or retracted get
   such rows too. A command that also does other work keeps its own row and shows `❖ memory` on the
   right. Without Lune Memory nothing changes.
+- **`/context` per-tool and custom-message token breakdowns.** `/context` now shows per-tool token
+  estimates across active declarations, assistant tool calls, and tool results, plus a per-type
+  breakdown for custom messages (including `background-shell-notification`), in both the TUI browser
+  and headless output. Sub-breakdowns are labeled as subsets of the six top-level categories to avoid
+  double-counting, retain existing previews, and explain how local heuristic estimates relate to Pi's
+  reported context usage.
 
 ### Changed
 

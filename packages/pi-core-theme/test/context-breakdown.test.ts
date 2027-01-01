@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getCurrentSystemMessage, type Tool } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import { estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { collectContextBreakdown } from "../src/feature/context.ts";
@@ -285,4 +285,242 @@ test("a projection without system state has empty prompt categories instead of r
     assert.match(result.previews.systemPrompt, /No system prompt/);
     assert.match(result.previews.tools, /No active tool definitions/);
     assert.match(result.previews.contextFiles, /only-user/);
+});
+
+function assistantToolCalls(
+    timestamp: number,
+    calls: { id: string; name: string; arguments: ToolCall["arguments"] }[],
+) {
+    return {
+        role: "assistant" as const,
+        timestamp,
+        api: "openai-responses" as const,
+        provider: "openai",
+        model: "test",
+        content: calls.map((call) => ({ type: "toolCall" as const, ...call })),
+        stopReason: "toolUse" as const,
+        usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+    };
+}
+
+test("per-tool breakdown aggregates definitions, calls, and results without double-counting and orders descending", () => {
+    const sessionManager = SessionManager.inMemory();
+    const bigTool: Tool = {
+        name: "big_tool",
+        description: "b".repeat(800),
+        parameters: Type.Object({ query: Type.String() }),
+    };
+    const defOnlyTool: Tool = {
+        name: "def_only",
+        description: "d".repeat(200),
+        parameters: Type.Object({ path: Type.String() }),
+    };
+    const replacedTool: Tool = {
+        name: "replaced_tool",
+        description: "old".repeat(200),
+        parameters: Type.Object({}),
+    };
+    const removedTool: Tool = {
+        name: "removed_tool",
+        description: "gone".repeat(100),
+        parameters: Type.Object({}),
+    };
+
+    sessionManager.appendMessage({
+        role: "system",
+        content: "base",
+        timestamp: 0,
+        toolsAdded: [bigTool, defOnlyTool, replacedTool, removedTool],
+    });
+    sessionManager.appendMessage({
+        role: "system",
+        content: "",
+        timestamp: 1,
+        toolsRemoved: [{ name: "removed_tool" }],
+        toolsAdded: [
+            {
+                name: "replaced_tool",
+                description: "new",
+                parameters: Type.Object({}),
+            },
+        ],
+    });
+    sessionManager.appendMessage(
+        assistantToolCalls(2, [
+            { id: "c1", name: "big_tool", arguments: { query: "q".repeat(80) } },
+        ]),
+    );
+    sessionManager.appendMessage({
+        role: "toolResult",
+        toolCallId: "c1",
+        toolName: "big_tool",
+        isError: false,
+        content: [{ type: "text", text: "r".repeat(400) }],
+        timestamp: 3,
+    });
+    sessionManager.appendMessage({
+        role: "toolResult",
+        toolCallId: "orphan-1",
+        toolName: "result_only",
+        isError: false,
+        content: [{ type: "text", text: "o".repeat(1200) }],
+        timestamp: 4,
+    });
+
+    const result = assertPiEstimate(sessionManager);
+    const tools = result.details.tools;
+    assert.deepEqual(
+        tools.map((tool) => tool.name),
+        ["big_tool", "result_only", "def_only", "replaced_tool"],
+    );
+    assert.ok(
+        tools.every(
+            (tool, index) => index === 0 || tools[index - 1]!.totalTokens >= tool.totalTokens,
+        ),
+    );
+
+    const big = tools.find((tool) => tool.name === "big_tool")!;
+    assert.ok(big.definitionTokens > 0);
+    assert.equal(big.callCount, 1);
+    assert.ok(big.callTokens > 0);
+    assert.equal(big.resultCount, 1);
+    assert.ok(big.resultTokens > 0);
+    assert.equal(big.totalTokens, big.definitionTokens + big.callTokens + big.resultTokens);
+
+    const defOnly = tools.find((tool) => tool.name === "def_only")!;
+    assert.ok(defOnly.definitionTokens > 0);
+    assert.equal(defOnly.callCount, 0);
+    assert.equal(defOnly.resultCount, 0);
+
+    const resultOnly = tools.find((tool) => tool.name === "result_only")!;
+    assert.equal(resultOnly.definitionTokens, 0);
+    assert.equal(resultOnly.callCount, 0);
+    assert.equal(resultOnly.resultCount, 1);
+
+    assert.equal(
+        tools.reduce((sum, tool) => sum + tool.resultTokens, 0),
+        part(result, "Tool results"),
+    );
+
+    assert.match(
+        result.previews.tools,
+        /^## Per-tool definition estimates[\s\S]*## Definition: big_tool/,
+    );
+    assert.doesNotMatch(result.previews.tools, /removed_tool/);
+    assert.match(
+        result.previews.toolResults,
+        /^## Per-tool result estimates[\s\S]*- result_only:[\s\S]*- big_tool:[\s\S]*## Result: big_tool/,
+    );
+});
+
+test("custom message breakdown groups by customType, counts once in Messages, and prepends previews", () => {
+    const sessionManager = SessionManager.inMemory();
+    sessionManager.appendMessage({ role: "user", content: "hello", timestamp: 0 });
+    sessionManager.appendCustomMessageEntry(
+        "background-shell-notification",
+        "shell-1 finished: " + "x".repeat(400),
+        true,
+    );
+    sessionManager.appendCustomMessageEntry(
+        "background-shell-notification",
+        "shell-2 finished: " + "y".repeat(400),
+        true,
+    );
+    sessionManager.appendCustomMessageEntry("pi-goal:objective", "OBJ-ALPHA", true);
+
+    const result = assertPiEstimate(sessionManager);
+    const messages = sessionManager.buildSessionProjection().messages;
+    const expectedMessagesTokens = messages
+        .filter((message) => message.role !== "system" && message.role !== "toolResult")
+        .reduce((sum, message) => sum + estimateTokens(message), 0);
+
+    assert.equal(part(result, "Messages"), expectedMessagesTokens);
+    assert.deepEqual(
+        result.details.customMessages.map((entry) => [entry.customType, entry.count]),
+        [
+            ["background-shell-notification", 2],
+            ["pi-goal:objective", 1],
+        ],
+    );
+    assert.ok(result.details.customMessages[0]!.tokens > result.details.customMessages[1]!.tokens);
+
+    assert.match(
+        result.previews.contextFiles,
+        /^## Custom message types \(subset of Messages\)[\s\S]*- background-shell-notification: .* \(2 messages\)[\s\S]*- pi-goal:objective: .* \(1 message\)[\s\S]*## custom \(background-shell-notification\)[\s\S]*## custom \(pi-goal:objective\)/,
+    );
+});
+
+test("per-tool and custom message breakdowns respect context_edit and compaction", () => {
+    const sessionManager = SessionManager.inMemory();
+    const activeTool: Tool = {
+        name: "read",
+        description: "read a file",
+        parameters: Type.Object({ path: Type.String() }),
+    };
+    sessionManager.appendMessage({
+        role: "system",
+        content: "base",
+        timestamp: 0,
+        toolsAdded: [activeTool],
+    });
+    const editedCall = sessionManager.appendMessage(
+        assistantToolCalls(1, [{ id: "r1", name: "read", arguments: { path: "a.ts" } }]),
+    );
+    const editedResult = sessionManager.appendMessage({
+        role: "toolResult",
+        toolCallId: "r1",
+        toolName: "read",
+        isError: false,
+        content: [{ type: "text", text: "z".repeat(800) }],
+        timestamp: 2,
+    });
+    const omittedShell = sessionManager.appendCustomMessageEntry(
+        "background-shell-notification",
+        "discarded-shell-output".repeat(40),
+        true,
+    );
+    const keptShell = sessionManager.appendCustomMessageEntry(
+        "background-shell-notification",
+        "kept-shell-output",
+        true,
+    );
+
+    sessionManager.appendContextEdit(editedCall, null);
+    sessionManager.appendContextEdit(editedResult, {
+        content: [{ type: "text", text: "short" }],
+    });
+    sessionManager.appendContextEdit(omittedShell, null);
+
+    const afterEdit = assertPiEstimate(sessionManager);
+    const readAfterEdit = afterEdit.details.tools.find((tool) => tool.name === "read")!;
+    assert.equal(readAfterEdit.callCount, 0);
+    assert.equal(readAfterEdit.resultCount, 1);
+    assert.equal(readAfterEdit.resultTokens, part(afterEdit, "Tool results"));
+    assert.deepEqual(
+        afterEdit.details.customMessages.map((entry) => [entry.customType, entry.count]),
+        [["background-shell-notification", 1]],
+    );
+    assert.doesNotMatch(afterEdit.previews.contextFiles, /discarded-shell-output/);
+
+    const keptGoal = sessionManager.appendCustomMessageEntry("pi-goal:objective", "KEEP-ME", true);
+    sessionManager.appendCompaction("summary", keptGoal, 500);
+    assert.ok(keptShell);
+
+    const afterCompact = assertPiEstimate(sessionManager);
+    const readAfterCompact = afterCompact.details.tools.find((tool) => tool.name === "read")!;
+    assert.equal(readAfterCompact.callCount, 0);
+    assert.equal(readAfterCompact.resultCount, 0);
+    assert.ok(readAfterCompact.definitionTokens > 0);
+    assert.deepEqual(
+        afterCompact.details.customMessages.map((entry) => [entry.customType, entry.count]),
+        [["pi-goal:objective", 1]],
+    );
+    assert.doesNotMatch(afterCompact.previews.contextFiles, /kept-shell-output/);
 });

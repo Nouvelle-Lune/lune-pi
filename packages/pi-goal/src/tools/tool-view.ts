@@ -48,7 +48,10 @@ export function renderReply(
     result: { content: readonly { type: string; text?: string }[]; details?: unknown },
     theme: Theme,
 ): Text {
-    const { ok, change } = result.details as ToolDetails;
+    // Schema validation failures arrive before execute() runs and carry no ToolDetails.
+    const details = result.details as Partial<ToolDetails> | undefined;
+    const ok = details?.ok === true;
+    const change = details?.change;
     const reply = theme.fg(ok ? "muted" : "error", result.content[0]?.text ?? "");
     const lines = change ? [reply, ...describeChange(change.from, change.to, theme)] : [reply];
     return new Text(lines.join("\n"), 0, 0);

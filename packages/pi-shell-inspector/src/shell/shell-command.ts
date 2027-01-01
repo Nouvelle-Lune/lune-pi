@@ -8,6 +8,11 @@ export function collapseShellCommand(command: string): string {
         .trim();
 }
 
+/** Model-facing receipts refer back to the call; do not repeat a whole script in each one. */
+export function commandPreview(command: string): string {
+    return formatShellCommand(command, 256);
+}
+
 /** Keep command previews on one terminal row before applying a column budget. */
 export function formatShellCommand(command: string, maxWidth: number): string {
     return fitShellCommand(collapseShellCommand(command), maxWidth);

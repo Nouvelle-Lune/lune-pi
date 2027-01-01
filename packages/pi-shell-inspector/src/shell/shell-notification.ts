@@ -1,6 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MessageDelivery } from "@lune_99/pi-lune-extensions-core/delivery";
 
+import { jobExcerpt, type JobOutput } from "./job-output.ts";
+import { commandPreview } from "./shell-command.ts";
 import type { ShellManager } from "./shell-manager.ts";
 
 /** Custom message type of a settled-shell batch; the transcript box is registered for it. */
@@ -17,7 +19,7 @@ export interface BackgroundShellNotification {
     jobExitCode: number | undefined;
     jobError: string | undefined;
     jobOutput: string;
-    /** The complete log once `jobOutput` is only pi's retained tail. */
+    /** The raw log if the agent received only a preview. */
     jobFullOutputPath: string | undefined;
     /** Wall-clock runtime, absent while the manager has no finish timestamp to subtract from. */
     jobDurationMs: number | undefined;
@@ -38,7 +40,7 @@ export interface BackgroundShellNotificationJobDetails {
      * pi's whole 50KB tail, and details are persisted next to the content they would duplicate.
      */
     output: { start: number; end: number };
-    /** The complete log once the output is only pi's retained tail; absent in older entries. */
+    /** The complete log when the batch omitted output. */
     fullOutputPath?: string;
 }
 
@@ -63,9 +65,12 @@ export function buildBackgroundShellNotification(batch: readonly BackgroundShell
     for (const item of batch) {
         const section = [
             `Background shell ${item.jobId} ${item.jobStatus}.`,
-            `Command: ${item.jobCommand}`,
+            `Command: ${commandPreview(item.jobCommand)}`,
             item.jobExitCode === undefined ? undefined : `Exit code: ${item.jobExitCode}`,
             item.jobError ? `Error: ${item.jobError}` : undefined,
+            item.jobError?.startsWith("timeout:")
+                ? "The command timed out. Check for partial work before retrying with a larger timeout (seconds)."
+                : undefined,
             "",
             "Output:",
             item.jobOutput,
@@ -94,6 +99,19 @@ export function buildBackgroundShellNotification(batch: readonly BackgroundShell
     return { content: sections.join(SECTION_SEPARATOR), details: { jobs } };
 }
 
+type PendingNotification = Omit<BackgroundShellNotification, "jobOutput" | "jobFullOutputPath"> & {
+    output: JobOutput;
+    anchorEntryId: string | undefined;
+};
+
+function prepareNotification(
+    item: PendingNotification,
+    count: number,
+): BackgroundShellNotification {
+    const { text, path } = jobExcerpt(item.output, count);
+    return { ...item, jobOutput: text, jobFullOutputPath: path };
+}
+
 /**
  * Tell the agent about every shell that ends, except the ones it stopped itself. Returns a function
  * that stops it and drops what still waits.
@@ -103,7 +121,7 @@ export function registerBackgroundShellNotifications(
     manager: ShellManager,
     ctx: ExtensionContext,
 ): () => void {
-    const waiting: (BackgroundShellNotification & { anchorEntryId: string | undefined })[] = [];
+    const waiting: PendingNotification[] = [];
 
     const delivery = new MessageDelivery(pi, ctx, {
         take: () => {
@@ -120,7 +138,9 @@ export function registerBackgroundShellNotifications(
                 return [];
             }
 
-            const { content, details } = buildBackgroundShellNotification(batch);
+            const { content, details } = buildBackgroundShellNotification(
+                batch.map((item) => prepareNotification(item, batch.length)),
+            );
 
             return [
                 {
@@ -162,8 +182,7 @@ export function registerBackgroundShellNotifications(
             jobStatus: job.status,
             jobExitCode: job.exitCode,
             jobError: job.error,
-            jobOutput: manager.getJobOutput(event.id),
-            jobFullOutputPath: job.output.fullOutputPath,
+            output: job.output,
             jobDurationMs:
                 job.finishedAt === undefined ? undefined : job.finishedAt - job.startedAt,
             anchorEntryId: job.anchorEntryId,

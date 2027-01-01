@@ -126,6 +126,11 @@ const invalid: Array<[string, string, RegExp]> = [
         "---\nname: a\ndescription: D.\nisolation: docker\n---\n",
         /must be one of/,
     ],
+    [
+        "a tool that only the main session has",
+        "---\nname: a\ndescription: D.\ntools: read, background_shell, kill_background_shell\n---\n",
+        /Not available in a run: background_shell, kill_background_shell\./,
+    ],
     ["no frontmatter at all", "Just text.\n", /Missing required field|frontmatter/],
 ];
 

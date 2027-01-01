@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -9,6 +9,7 @@ import type { ExtensionTool } from "../../src/extension-tools.ts";
 import { RUN_ENTRY_TYPE } from "../../src/run/types.ts";
 import {
     createFixture,
+    definition,
     liveSessionOf,
     reportResponse,
     waitForTurns,
@@ -249,6 +250,107 @@ test("a name that no extension offers still fails with Not available in a run", 
 
     assert.equal(spawnCount(fx), 0);
     assert.deepEqual(runFiles(fx), []);
+});
+
+/** Tools of Ask Question and Shell Inspector; the parent offers them here as an older version did. */
+const MAIN_ONLY = ["ask_user_questions", "background_shell"];
+
+function writeMainOnlyExtension(fx: Fixture): string {
+    return writeExtension(
+        fx,
+        MAIN_ONLY.map(
+            (name) => `
+    pi.registerTool({
+        name: ${JSON.stringify(name)},
+        label: ${JSON.stringify(name)},
+        description: "Works only in the main session.",
+        parameters: { type: "object", properties: {} },
+        async execute() { return { content: [], details: {} }; },
+    });`,
+        ).join(""),
+    );
+}
+
+test("a start that selects main-session tools fails first, in the call or in a definition", async (t) => {
+    const fx = await createFixture(t);
+    const path = writeMainOnlyExtension(fx);
+    const agent = definition({ name: "worker", tools: ["bash", ...MAIN_ONLY] });
+    const manager = fx.createManager([agent], fx.ctx, offered(path, MAIN_ONLY));
+    const expected = /^Error: Not available in a run: ask_user_questions, background_shell\./;
+
+    // The folder is no Git repository, so a start that got as far as the worktree would say that.
+    await assert.rejects(
+        manager.start({ task: "work", tools: MAIN_ONLY, isolation: "worktree" }, fx.ctx),
+        expected,
+    );
+    await assert.rejects(manager.start({ task: "work", agent: "worker" }, fx.ctx), expected);
+
+    assert.equal(spawnCount(fx), 0);
+    assert.deepEqual(runFiles(fx), []);
+});
+
+test("main-session tools in defaultTools are left out of a run with a diagnostic", async (t) => {
+    const fx = await createFixture(t);
+    const path = writeMainOnlyExtension(fx);
+    const manager = fx.createManager([], fx.ctx, offered(path, [...MAIN_ONLY, "ext_tool"]));
+
+    writeFileSync(
+        join(fx.agentDir, "settings.json"),
+        JSON.stringify({ defaultTools: ["bash", "ext_tool", ...MAIN_ONLY] }),
+    );
+
+    fx.faux.setResponses([reportResponse("done", "ok")]);
+    const run = await manager.start({ task: "work" }, fx.ctx);
+    await waitForTurns(manager, run, 1);
+
+    const { all, active } = toolNames(run);
+    const leftOut = run.diagnostics.filter(({ message }) => message.startsWith("Left out"));
+
+    assert.deepEqual(active.sort(), ["bash", "ext_tool", "report"]);
+    assert.deepEqual(
+        all.filter((name) => MAIN_ONLY.includes(name)),
+        [],
+    );
+    assert.deepEqual(
+        leftOut.map(({ level, message }) => ({ level, message })),
+        [
+            {
+                level: "info",
+                message:
+                    "Left out ask_user_questions, background_shell: only the main session can use them.",
+            },
+        ],
+    );
+});
+
+test("a run that an earlier version started with a main-session tool continues without it", async (t) => {
+    const fx = await createFixture(t);
+    const path = writeMainOnlyExtension(fx);
+    const first = fx.createManager([], fx.ctx, offered(path));
+
+    fx.faux.setResponses([reportResponse("done", "first")]);
+    const original = await first.start({ task: "work", tools: ["ext_tool"] }, fx.ctx);
+    await waitForTurns(first, original, 1);
+    await first.shutdown();
+
+    const recorded = readFileSync(original.file, "utf8");
+    const older = recorded.replace('"tools":["ext_tool"', '"tools":["ext_tool","background_shell"');
+    assert.notEqual(older, recorded, "the run file records the selected tools");
+    writeFileSync(original.file, older);
+
+    const second = fx.createManager([], fx.ctx, offered(path, ["ext_tool", "background_shell"]));
+    second.restore();
+    const run = second.branchRun(original.id);
+
+    fx.faux.setResponses([reportResponse("done", "second")]);
+    await second.send(run, "go on", "main-agent");
+    await waitForTurns(second, run, 2);
+
+    const { all, active } = toolNames(run);
+
+    assert.equal(run.lastTurn?.report?.summary, "second");
+    assert.deepEqual(active.sort(), ["ext_tool", "report"]);
+    assert.ok(!all.includes("background_shell"));
 });
 
 test("the defaultTools setting can name an extension tool: a run started without tools gets it", async (t) => {

@@ -4,6 +4,18 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.0.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: Definitions cannot name main-session tools.** A run never had working `goal`, `wakeup`, `ask_user_questions`, `withdraw_user_questions`, `background_shell` or `kill_background_shell` tools, yet some could be selected. A definition that names one of them or a subagent tool is now reported as not loaded, and a start that selects one fails at once. Remove these names from `tools`: a run asks with a `needs_input` report and keeps Pi's own `bash`. Names in `defaultTools` need no change; runs leave them out.
+- **Unknown fields are rejected.** The subagent tools and the run's `report` tool used to drop a misspelled or invented field without a word; only `subagent_start` rejected it. The call now fails and names the field. An optional field sent as `null` still counts as left out.
+- **Runs are prompted to set a timeout for long commands.** Pi's `bash` has no default timeout, so a command that never ended kept a run from reporting. The guide that every run gets now asks for a `timeout` that fits the command. Nothing is ended by default; see [Long commands](docs/reference.md#long-commands).
+- **Shorter tool texts.** Instructions that the subagent tools and the run's guide gave twice are now given once, and the agent settings are described only when agents exist.
+
+### Fixed
+
+- **Checking an unchanged run no longer looks like progress to Goal.** `subagent_status` still shows elapsed time and marks untrusted reports with fresh tags. Neither change by itself resets the stalled-round counter.
+- **Waiting no longer conflicts with a goal or a one-shot session.** The main agent was always told to end its turn to wait for a report. With an active goal that made the goal continue at once, and in print or JSON mode it ended Pi and lost the report. The goal's own rules for waiting now take precedence, and a one-shot session is told not to delegate work that it would only wait for.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

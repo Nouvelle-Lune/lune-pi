@@ -10,7 +10,7 @@
  * lifecycle around both paths by `test/integration/extension-lifecycle.test.ts`.
  */
 import assert from "node:assert/strict";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 
 import {
@@ -163,9 +163,10 @@ describe("pi-shell-inspector bash delegation", () => {
         }
     });
 
-    it("applies params.timeout so a command that outlives it fails as timed out", async () => {
+    it("applies params.timeout so a command that outlives it fails with the fact and recovery guidance", async () => {
         // Contract: params.timeout is forwarded to the built-in tool, which kills the command and
-        // reports "Command timed out after N seconds" instead of waiting for it.
+        // reports "Command timed out after N seconds" instead of waiting for it. The timeout fact
+        // stays at the start and recovery guidance says to retry with a timeout in seconds.
         const run = await runBashCommand(session.tool, {
             command: "sleep 5",
             timeout: 1,
@@ -173,15 +174,142 @@ describe("pi-shell-inspector bash delegation", () => {
             toolCallId: "call-timeout",
         });
         const error = requireError(run);
+        const fact = "Command timed out after 1 seconds";
 
-        assert.equal(
-            error.message,
-            "Command timed out after 1 seconds",
-            "the built-in timeout message must pass through unchanged",
+        assert.ok(
+            error.message.startsWith(fact),
+            `the timeout fact must stay at the start, got ${JSON.stringify(error.message)}`,
         );
+        const recovery = error.message.slice(fact.length).trim();
+        assert.ok(recovery.length > 0, "a timeout error must attach recovery guidance");
+        assert.match(
+            recovery,
+            /retry|rerun|re-run/i,
+            `recovery must mention retrying: ${recovery}`,
+        );
+        assert.match(
+            recovery,
+            /timeout/i,
+            `recovery must mention the timeout setting: ${recovery}`,
+        );
+        assert.match(recovery, /seconds?/i, `recovery must mention seconds: ${recovery}`);
         assert.ok(
             run.durationMs < 4000,
             `the timeout must cut the 5s sleep short, took ${run.durationMs}ms`,
+        );
+    });
+
+    it("returns a spilled timeout as an error result with fullOutputPath details", async () => {
+        const lineCount = 1200;
+        const command = `node -e 'for (let i = 0; i < ${lineCount}; i++) console.log("timeout line " + String(i).padStart(4, "0") + " " + "y".repeat(80)); setTimeout(() => {}, 5000)'`;
+        const run = await runBashCommand(session.tool, {
+            command,
+            timeout: 1,
+            ctx: session.ctx,
+            toolCallId: "call-timeout-spilled",
+        });
+        const result = requireResult(run);
+        const text = resultText(result);
+        const path = result.details?.fullOutputPath;
+        assert.ok(
+            path,
+            `expected details.fullOutputPath on a spilled timeout, got ${JSON.stringify(result.details)}`,
+        );
+
+        try {
+            assert.equal(
+                result.isError,
+                true,
+                "a spilled timeout must be returned as an error result",
+            );
+            const firstLine = `timeout line 0000 ${"y".repeat(80)}`;
+            const lastLine = `timeout line ${String(lineCount - 1).padStart(4, "0")} ${"y".repeat(80)}`;
+            assert.ok(text.includes(firstLine), "the error text must keep the head of the log");
+            assert.ok(text.includes(lastLine), "the error text must keep the tail of the log");
+            assert.ok(text.includes(path), "the error text must name the complete log path");
+            assert.ok(
+                text.includes("Command timed out after 1 seconds"),
+                "the timeout fact must be kept",
+            );
+            assert.match(
+                text,
+                /retry|rerun|re-run/i,
+                "the text must carry timeout recovery guidance",
+            );
+            assert.match(text, /seconds?/i, "the recovery guidance must mention seconds");
+
+            const persisted = readFileSync(path, "utf8");
+            assert.ok(persisted.includes(firstLine), "the complete log must keep the first line");
+            assert.ok(persisted.includes(lastLine), "the complete log must keep the last line");
+        } finally {
+            rmSync(path, { force: true });
+        }
+    });
+
+    it("cleans the final foreground log while raw streaming and structured content stay unchanged", async () => {
+        const run = await runBashCommand(session.tool, {
+            command:
+                "printf 'done\\r\\n'; " +
+                "printf 'step 1\\n'; " +
+                "printf '\\033[31mprogress 0%%\\033[0m\\r\\033[32mprogress 100%%\\033[0m\\n'; " +
+                "printf '\\033]0;window title\\007\\033[1m日本語 🚀\\033[0m\\n'; " +
+                "sleep 0.4; " +
+                "printf 'tail\\r\\n'",
+            ctx: session.ctx,
+            toolCallId: "call-clean-foreground",
+        });
+        const result = requireResult(run);
+        const actual = resultText(result);
+        const expected = "done\r\nstep 1\nprogress 100%\n日本語 🚀\ntail\r\n";
+
+        assert.equal(actual, expected, "the final model text must be the cleaned terminal log");
+
+        const rawUpdates = run.updates.map(resultText).filter((text) => text.length > 0);
+        assert.ok(
+            rawUpdates.some((text) => text.includes("\x1b[31m") || text.includes("\x1b[32m")),
+            "streamed onUpdate snapshots must keep the raw ANSI stream",
+        );
+        assert.ok(
+            rawUpdates.some((text) => text.includes("\r")),
+            "streamed onUpdate snapshots must keep raw carriage returns",
+        );
+
+        const structured = result.structuredContent as Record<string, unknown>;
+        assert.equal(typeof structured.output, "string");
+        assert.ok(
+            String(structured.output).includes("\x1b[31mprogress 0%"),
+            "structuredContent.output must remain the raw built-in output",
+        );
+        assert.ok(
+            String(structured.output).includes("\r"),
+            "structuredContent.output must keep raw carriage returns",
+        );
+    });
+
+    it("cleans a failed foreground log without hiding its exit status", async () => {
+        const run = await runBashCommand(session.tool, {
+            command: "printf '\\033[31mboom\\033[0m\\r\\033[32mfinal failure\\033[0m\\n'; exit 7",
+            ctx: session.ctx,
+            toolCallId: "call-clean-failed",
+        });
+        const result = requireResult(run);
+        const actual = resultText(result);
+
+        assert.equal(result.isError, true, "a non-zero exit must stay an error result");
+        assert.ok(
+            actual.includes("final failure\n"),
+            `cleaned output must be kept: ${JSON.stringify(actual)}`,
+        );
+        assert.ok(!actual.includes("\x1b"), "a failed result must still drop ANSI sequences");
+        assert.ok(
+            actual.includes("Command exited with code 7"),
+            "the exit status must stay visible",
+        );
+        const structured = result.structuredContent as Record<string, unknown>;
+        assert.equal(structured.exit_code, 7, "structuredContent must keep the exit code");
+        assert.ok(
+            String(structured.output).includes("\x1b[31mboom"),
+            "structuredContent.output must remain raw on failure",
         );
     });
 

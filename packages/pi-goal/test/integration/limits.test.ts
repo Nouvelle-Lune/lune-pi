@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { blocked, Harness, say, setWakeup, wakeup, work, type Step } from "../harness.ts";
+import { blocked, calls, Harness, say, setWakeup, wakeup, work, type Step } from "../harness.ts";
 
 async function stallingGoal(
     t: TestContext,
@@ -123,4 +126,59 @@ test("a round that ends with a declared wait does not count as stalled", async (
 
     assert.equal(h.goal()?.stop?.kind, "waiting");
     assert.equal(h.counts().stalledRounds, 1);
+});
+
+test("repeated identical truncated output from Pi bash tool does not reset stalledRounds while different output does", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-goal-bash-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const ext = join(dir, "bash-ext.ts");
+    const piCodingAgent = import.meta.resolve("@earendil-works/pi-coding-agent");
+    writeFileSync(
+        ext,
+        [
+            `import { createBashToolDefinition } from ${JSON.stringify(piCodingAgent)};`,
+            "export default (pi) => {",
+            "    pi.registerTool(createBashToolDefinition(process.cwd()));",
+            "};",
+        ].join("\n"),
+    );
+
+    const h = await Harness.create(t, {
+        goalSettings: { stalledRoundLimit: 2 },
+        extensionsBefore: [ext],
+    });
+    t.after(() => {
+        for (const result of h.toolResults("bash")) {
+            const path = (result.details as { fullOutputPath?: string } | undefined)
+                ?.fullOutputPath;
+            if (path) rmSync(path, { force: true });
+        }
+    });
+
+    const sameCmd = "node -e 'for (let i = 1; i <= 2100; i++) console.log(\"same-\" + i)'";
+    const diffCmd = "node -e 'for (let i = 1; i <= 2100; i++) console.log(\"diff-\" + i)'";
+    const bash = (command: string) => calls(["bash", { command }]);
+
+    h.script(
+        bash(sameCmd),
+        say("first"),
+        bash(diffCmd),
+        say("second"),
+        bash(sameCmd),
+        say("third-repeat"),
+        bash(sameCmd),
+        say("fourth-repeat"),
+    );
+    await h.prompt("/goal OBJ-ALPHA");
+    await h.settle(8, 300);
+
+    const bashResults = h.toolResults("bash");
+    assert.equal(bashResults.length, 4);
+    const paths = bashResults.map(
+        (result) => (result.details as { fullOutputPath?: string } | undefined)?.fullOutputPath,
+    );
+    assert.ok(paths.every(Boolean), "every truncated bash run recorded a fullOutputPath");
+    assert.equal(new Set(paths).size, 4, "each truncated bash run spilled to a distinct temp file");
+    assert.equal(h.goal()?.stop?.kind, "stalled");
+    assert.equal(h.counts().stalledRounds, 2);
 });

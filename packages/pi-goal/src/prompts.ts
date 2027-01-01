@@ -26,9 +26,9 @@ export const goalToolText = {
 
 export const wakeupToolText = {
     description:
-        "Schedule one message to yourself in this session. At the set time you receive it and continue. Write it so that it makes sense on its own. `set` stops this run and waits, unless you pass `wait: false` to keep working. While you wait, results from background commands and subagents still arrive as soon as they are ready, and the wakeup stays set until it fires or you change it. `wait` waits for the wakeup already set. `cancel` removes it. There is one wakeup per session, and setting another replaces it. Waiting uses no model calls, so do not poll.",
+        "Schedule one self-contained wakeup message to yourself in this session (setting another replaces it). `set` stops and waits unless `wait: false`; `wait` requires an existing wakeup; `cancel` removes it. During a goal, explicitly declare a wait even for background shells or subagents—their results still arrive early while the wakeup stays set. Without a goal in one-shot modes (`print`/`json`), `wakeup` cannot wait beyond process exit. Waiting uses no model calls; do not poll.",
     snippet: "Wait without polling: stop now and receive a message from yourself at a set time.",
-    action: "`set` schedules a wakeup, `wait` stops now and waits for the one already set, `cancel` removes it.",
+    action: "`set` schedules a wakeup, `wait` waits for an existing wakeup, `cancel` removes it.",
     delayMinutes: `For \`set\`: minutes from now, normally ${DEFAULT_MIN_DELAY_MINUTES} minute to ${DEFAULT_MAX_DELAY_MINUTES / MINUTES_PER_HOUR} hours. When you wait for background work, use the latest time at which you want to check on it.`,
     message: "For `set`: what you should know and do when it arrives.",
     wait: "For `set`: true, the default, ends this run now and waits. false only schedules the wakeup, and you keep working.",
@@ -40,19 +40,14 @@ export function objectiveText(goal: Goal): string {
     return [
         `The user's goal, revision ${goal.revision}. It replaces any earlier version, including one in a summary.`,
         `<objective>\n${goal.objective}\n</objective>`,
-        "Work until it is met. You choose the plan. Ending your turn does not end the goal: you will be asked to continue unless you called `goal` with `complete` or `blocked`, or declared a wait with `wakeup`. Declare a wait for background commands and subagents too. The goal does not widen what you are allowed to do.",
+        "Work until it is met. You choose the plan. Ending your turn does not end or pause the goal: you will be asked to continue unless you called `goal` with `complete` or `blocked`, or declared a wait with `wakeup`. Declare a wait with `wakeup` even for background shells or subagents (`set` if none is pending, `wait` if one is); their results still wake you early. The goal does not widen what you are allowed to do.",
     ].join("\n\n");
 }
 
 export function continuationText(pending: Wakeup | undefined, now: number): string {
-    return [
-        "The goal is still open and you stopped without saying why. Take the next step. If you are waiting, declare it with `wakeup`. If only the user can unblock you, call `goal` with `blocked`.",
-        ...(pending
-            ? [
-                  `A wakeup is set for ${formatClock(pending.dueAt, now)}. It does not count as waiting until you call \`wakeup\` with \`wait\`.`,
-              ]
-            : []),
-    ].join(" ");
+    return pending
+        ? `The goal is still open and you stopped without saying why. Take the next step, call \`goal\` with \`blocked\` if only the user can unblock you, or call \`wakeup\` with \`action: "wait"\` to wait for the ${formatClock(pending.dueAt, now)} wakeup (and any background shells or subagents).`
+        : 'The goal is still open and you stopped without saying why. Take the next step, call `goal` with `blocked` if only the user can unblock you, or call `wakeup` with `action: "set"` to wait for time, background shells, or subagents (`action: "wait"` requires an existing wakeup).';
 }
 
 export type RestartReason = "set" | "edited" | "resumed" | "compacted" | "reloaded";
@@ -118,10 +113,19 @@ export const wakeupReplies = {
     waiting: (wakeup: Wakeup, now: number) =>
         `You are waiting for the wakeup at ${formatClock(wakeup.dueAt, now)}.`,
     cancelled: (wakeup: Wakeup, now: number) => `Wakeup cancelled. ${describeWakeup(wakeup, now)}`,
-    nothingPending: (last: ClosedWakeup | undefined, now: number) =>
-        last
-            ? `No wakeup is set. The last one was ${last.outcome} at ${formatClock(last.at, now)}. ${describeWakeup(last.wakeup, now)}`
-            : "No wakeup is set.",
+    nothingPending: (
+        last: ClosedWakeup | undefined,
+        now: number,
+        action: "wait" | "cancel" = "cancel",
+    ) => {
+        const base =
+            action === "wait"
+                ? 'No wakeup is set; call `wakeup` with `action: "set"`, `delay_minutes`, and `message` to schedule one.'
+                : "No wakeup is set.";
+        return last
+            ? `${base} The last one was ${last.outcome} at ${formatClock(last.at, now)}. ${describeWakeup(last.wakeup, now)}`
+            : base;
+    },
     delayOutOfRange: (min: number, max: number) =>
         `\`delay_minutes\` must be between ${min} and ${max}.`,
     limitReached: (limit: number) =>
@@ -129,7 +133,7 @@ export const wakeupReplies = {
     wouldReplaceStandalone: (wakeup: Wakeup, now: number) =>
         `No wakeup was set, because one from outside this goal is pending. ${describeWakeup(wakeup, now)} Wait for it with \`wait\`, or pass \`replace: true\` and carry over what still matters in its message.`,
     oneShotSession:
-        "No wakeup was set: Pi exits when this run ends, so it would never arrive. Do the waiting inside this run, for example with a command that waits.",
+        "No wakeup was set: in a one-shot session without an active goal, Pi exits when this run ends, so a wakeup cannot wait beyond process exit. Finish what can be completed in this run, or report what remains.",
 };
 
 function describeWakeup(wakeup: Wakeup, now: number): string {
