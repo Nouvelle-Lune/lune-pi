@@ -976,7 +976,11 @@ export class SpineTracker {
             }
             if (cutsOff(child)) end();
         }
-        if (waits()) for (const child of children.slice(last! + 1)) passes.set(child, "waiting");
+        // The last row waits too, as the gutter below its mark is blank. A call keeps `row`, which
+        // holds its line whether or not the agent still works.
+        if (waits())
+            for (const child of children.slice(last))
+                if (!passes.has(child)) passes.set(child, "waiting");
         for (let index = from; index < children.length; index++) {
             const child = children[index]!;
             const way = goesOn.get(child);
