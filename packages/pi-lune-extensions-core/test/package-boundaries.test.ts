@@ -54,8 +54,8 @@ const source = panel.modelChoices({ scopes: ["all"], specialChoices: [{ value: n
 const choices = await source.load({ scope: "global", values: {}, signal: new AbortController().signal, context: { scopedModels: [], modelRegistry: { getAvailable: () => [] } } });
 assert.deepEqual(choices, [{ value: null, label: "Automatic" }]);
 assert.deepEqual(Object.keys(delivery).sort(), ["MessageDelivery", "StartGate"]);
-assert.deepEqual(Object.keys(theme).sort(), ["ComposerBanner", "ThemedCard", "composerFrame", "luneThemeRenderer", "luneThemeTokens", "publishComposerDock", "registerComposerLabel", "registerToolPresenters"]);
-assert.deepEqual(Object.keys(themeHost).sort(), ["composerDock", "composerLabels", "lookupToolPresenter", "publishComposerFrame", "publishThemeRenderer"]);
+assert.deepEqual(Object.keys(theme).sort(), ["ComposerBanner", "ThemedCard", "composerFrame", "luneThemeRenderer", "luneThemeTokens", "publishCompactionProgress", "publishComposerDock", "registerComposerLabel", "registerToolPresenters"]);
+assert.deepEqual(Object.keys(themeHost).sort(), ["compactionProgress", "composerDock", "composerLabels", "lookupToolPresenter", "publishComposerFrame", "publishThemeRenderer"]);
 const resources = new core.ResourceScope();
 let released = false;
 resources.defer(() => { released = true; });

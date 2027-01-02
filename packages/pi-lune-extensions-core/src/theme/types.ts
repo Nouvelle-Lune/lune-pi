@@ -263,6 +263,26 @@ export interface ComposerFrameHost {
     renderAboveBanner?(width: number, theme: Theme, banner: ComposerBannerContent): string[];
     /** The bottom edge carries the registered labels. */
     readonly drawsLabels?: boolean;
+    /** The top edge tells a compaction, with what was published as its `CompactionProgress`. */
+    readonly drawsCompaction?: boolean;
+}
+
+/**
+ * How far an extension is with its part of a compaction. Pi tells that a compaction runs, but knows
+ * nothing of what an extension does in it.
+ */
+export interface CompactionProgress {
+    readonly version: 1;
+    /** Work with a known end. Without it the summary is being written, which has none. */
+    readonly task?: {
+        /** Such as `Reviewing 53 calls`; the input box adds the ellipsis. */
+        readonly label: string;
+        readonly completed: number;
+        /** 0 until it is known. */
+        readonly total: number;
+    };
+    /** A short remark beside it, such as `retry 1/3`. */
+    readonly note?: string;
 }
 
 /**

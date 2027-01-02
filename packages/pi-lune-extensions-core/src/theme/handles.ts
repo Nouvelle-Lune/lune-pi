@@ -5,6 +5,7 @@
  * on `globalThis` and not in this module. The names and shapes are part of the contract in types.ts.
  */
 import type {
+    CompactionProgress,
     ComposerDockHost,
     ComposerFrameHost,
     ComposerLabel,
@@ -106,6 +107,9 @@ export const composerFrameHost = new Handle<ComposerFrameHost>(
     "@lune_99/pi-core-theme/composer-frame/v1",
 );
 export const composerDockHost = new Handle<ComposerDockHost>("@lune_99/pi-dock/composer-dock/v1");
+export const compactionStatus = new Handle<CompactionProgress>(
+    "@lune_99/pi-core-theme/compaction-progress/v1",
+);
 
 export const toolPresenters = new Registry<LuneToolPresenter>(
     "@lune_99/pi-core-theme/tool-presenter/v1",

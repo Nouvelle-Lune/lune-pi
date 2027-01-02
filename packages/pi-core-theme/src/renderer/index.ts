@@ -209,6 +209,7 @@ export function createThemeRendererHost(
                 hover,
                 expansion,
                 spine,
+                repaint,
             });
             const plainMessages = installPlainMessages(current, () => tui, interaction);
             const pinnedMessage = installPinnedMessage(() => tui, {

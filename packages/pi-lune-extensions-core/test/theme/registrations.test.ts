@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import {
+    compactionProgress,
     composerDock,
     composerLabels,
     lookupToolPresenter,
@@ -16,6 +17,7 @@ import {
     composerFrame,
     luneThemeRenderer,
     luneThemeTokens,
+    publishCompactionProgress,
     publishComposerDock,
     registerComposerLabel,
     registerToolPresenters,
@@ -211,6 +213,18 @@ test("returns the theme published now, which an earlier release does not take aw
     assert.equal(luneThemeRenderer(), undefined);
 });
 
+test("gives the compaction progress published now, which an earlier release does not take away", () => {
+    assert.equal(compactionProgress(), undefined);
+    const releaseFirst = publishCompactionProgress({ version: 1, note: "retry 1/3" });
+    const second = { version: 1 as const, task: { label: "Reviewing", completed: 1, total: 2 } };
+    const releaseSecond = publishCompactionProgress(second);
+
+    releaseFirst();
+    assert.equal(compactionProgress(), second);
+    releaseSecond();
+    assert.equal(compactionProgress(), undefined);
+});
+
 test("gives the theme's colors for Pi's theme, and none when the theme cannot", () => {
     assert.equal(luneThemeTokens(piTheme), undefined);
 
@@ -245,6 +259,8 @@ test("publishes and registers under the global names of the guide", () => {
     publishThemeRenderer(theme);
     publishComposerFrame(frame);
     publishComposerDock(dock);
+    const progress = { version: 1 as const };
+    publishCompactionProgress(progress);
     const search = presenter();
     const goal = label("GOAL");
     registerToolPresenters({ search });
@@ -254,6 +270,7 @@ test("publishes and registers under the global names of the guide", () => {
     assert.equal(at(NAMES.renderer), theme);
     assert.equal(at(NAMES.frame), frame);
     assert.equal(at(NAMES.dock), dock);
+    assert.equal(at(NAMES.compaction), progress);
     const presenters = at(NAMES.presenters) as {
         version: number;
         presenters: Map<string, unknown>;

@@ -134,6 +134,27 @@ A label is a short text at the right end of the bottom edge, as in `╰───
 labels while `composerFrame()?.drawsLabels` is true, and `onFrameChange()` says that this may have
 changed, so you can show the text elsewhere. A Dock on the input box takes this edge.
 
+## Work before a compaction
+
+If your extension works through something before Pi's summary, the theme can show it where it shows
+the compaction, on the top edge of the input box:
+
+```ts
+const release = publishCompactionProgress({
+    version: 1,
+    task: { label: "Reviewing 53 calls", completed: 29, total: 61 },
+    note: "retry 1/3",
+});
+```
+
+The edge fills as `completed` nears `total`; give 0 as the `total` until you know it. `note` is a
+short remark for the moment. Leave `task` out once the summary is being written. Publish again for
+every change, and call the release of the one before.
+
+The theme does this while `composerFrame()?.drawsCompaction` is true. Ask on every frame, and show
+the progress in a `ComposerBanner` otherwise. Publish from the widget that Pi mounts, not from your
+run: a subagent in the same process may compact too, and its widgets are never mounted.
+
 ## Colors for your own panel
 
 `luneThemeTokens(theme)` gives you the theme's colors, or `undefined` while it is off. Ask on every
@@ -148,21 +169,22 @@ const row = tokens ? tokens.paintRow(line, "surfaceActive") : theme.bg("selected
 ## Writing a theme or a Dock
 
 `/theme/host` is the theme's side. `publishThemeRenderer` and `publishComposerFrame` offer what the
-theme draws, only while it does so. `lookupToolPresenter`, `composerLabels` and `composerDock` read
-what others registered, so call them on every frame. A Dock that continues the frame of the input
+theme draws, only while it does so. `lookupToolPresenter`, `composerLabels`, `composerDock` and
+`compactionProgress` read what others registered, so call them on every frame. A Dock that continues the frame of the input
 box offers itself with `publishComposerDock` from `/theme`.
 
 ## Without Core
 
 Both sides meet under global names, so an extension can also take part without Core:
 
-| `globalThis[Symbol.for(name)]`              | Value                                                           | Set by                                   |
-| ------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------- |
-| `@lune_99/pi-core-theme/renderer/v1`        | `LuneThemeRenderer`                                             | The theme, while it draws the transcript |
-| `@lune_99/pi-core-theme/composer-frame/v1`  | `ComposerFrameHost`                                             | The theme, while it draws the input box  |
-| `@lune_99/pi-core-theme/tool-presenter/v1`  | `{ version: 1, presenters: Map<tool name, LuneToolPresenter> }` | Whoever comes first                      |
-| `@lune_99/pi-core-theme/composer-labels/v1` | `{ version: 1, labels: Map<id, ComposerLabel> }`                | Whoever comes first                      |
-| `@lune_99/pi-dock/composer-dock/v1`         | `ComposerDockHost`                                              | The Dock                                 |
+| `globalThis[Symbol.for(name)]`                  | Value                                                           | Set by                                   |
+| ----------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------- |
+| `@lune_99/pi-core-theme/renderer/v1`            | `LuneThemeRenderer`                                             | The theme, while it draws the transcript |
+| `@lune_99/pi-core-theme/composer-frame/v1`      | `ComposerFrameHost`                                             | The theme, while it draws the input box  |
+| `@lune_99/pi-core-theme/tool-presenter/v1`      | `{ version: 1, presenters: Map<tool name, LuneToolPresenter> }` | Whoever comes first                      |
+| `@lune_99/pi-core-theme/composer-labels/v1`     | `{ version: 1, labels: Map<id, ComposerLabel> }`                | Whoever comes first                      |
+| `@lune_99/pi-core-theme/compaction-progress/v1` | `CompactionProgress`                                            | Whoever works before the summary         |
+| `@lune_99/pi-dock/composer-dock/v1`             | `ComposerDockHost`                                              | The Dock                                 |
 
 The types of `/theme` describe the values. Look them up on every use, and ignore one whose `version`
 is not `1`. Version 1 only ever gains optional members; anything else needs a new name.

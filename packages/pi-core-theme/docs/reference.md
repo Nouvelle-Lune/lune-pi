@@ -261,6 +261,12 @@ described in Core's
 - **Voices.** In the `narrative` tool display a message or a finished call can speak on the spine, as
   `├─ NAME ✧ what it says`. One that heads the work below it stays at the top of the screen in
   fullscreen, like a message of yours. One that ends the work above it closes the turn with its totals.
+- **Compaction.** While Pi compacts, the whole top edge of the input box shows it:
+  `◇ Compacting… 241k tokens · 8.1s · Esc cancel` in the middle, with light running into the `◇` from
+  both corners. When Compaction's Tool Review goes first, the edge reads
+  `◐ Reviewing 53 calls… 29/61 · 3.0s · Esc cancel` and fills from both corners as the requests are
+  answered. The time covers both, and a retry adds `retry 1/3`. A narrow terminal leaves out the
+  tokens first, then the key and the time.
 - **Labels.** The input box carries short labels at the right end of its bottom edge, such as
   `╰──── GOAL ✧ waiting until 14:32 ──╯`. A Dock attached to the box takes this edge.
 

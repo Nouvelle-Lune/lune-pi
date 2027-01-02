@@ -8055,7 +8055,7 @@ const COMPACTED_ROW = /^ ◇ Compacted 241k tokens\b/;
 const RECORD_ROW = /^ ● Tool review\b/;
 const RAIL_ONLY = /^ │ *$/;
 /** A compaction as Pi mounts it, below its own blank row. */
-const addCompaction = (runtime: TurnFixture) => {
+const addCompaction = (runtime: TurnFixture, timestamp = 1) => {
     runtime.chat.addChild(new Spacer(1));
     return add(
         runtime,
@@ -8064,7 +8064,7 @@ const addCompaction = (runtime: TurnFixture) => {
                 role: "compactionSummary",
                 summary: "## Goal\n\nKeep one timeline.",
                 tokensBefore: 241_405,
-                timestamp: 1,
+                timestamp,
             },
             getMarkdownTheme(),
         ),
@@ -8234,6 +8234,51 @@ test("an entry that draws no Lune record keeps Pi's own look beside the rail", (
     assert.match(rows[at + 1]!, /^ │ +second line$/);
     // Only a record belongs to the compaction, so the gap between these two stays.
     assert.match(rows[onlyRow(rows, COMPACTED_ROW) - 1]!, RAIL_ONLY, rows.join("\n"));
+});
+
+/** The color of the row's mark, as the sum of its channels. */
+const markLightness = (line: string) => {
+    const colors = [...line.slice(0, line.indexOf("◇")).matchAll(/38;2;(\d+);(\d+);(\d+)/g)];
+    const [, ...channels] = colors.at(-1)!;
+    return channels.reduce((sum, channel) => sum + Number(channel), 0);
+};
+
+test("a compaction row that just landed is lighter, settles to violet and then rests", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 10_000 });
+    const runtime = fixture(t, "narrative");
+    t.mock.timers.tick(1); // The mount replays the session once.
+    const compaction = addCompaction(runtime, Date.now());
+    lines(runtime.chat);
+    const violet = markLightness(runtime.theme.fg("customMessageLabel", "◇"));
+    const landed = markLightness(compaction.render(120)[0]!);
+    const requestsBefore = runtime.requests();
+
+    t.mock.timers.tick(THINKING_FRAME_MS);
+    const requestedWhileSettling = runtime.requests() - requestsBefore;
+    t.mock.timers.tick(1200);
+    const settled = markLightness(compaction.render(120)[0]!);
+    const requestsAtRest = runtime.requests();
+    t.mock.timers.tick(1000);
+
+    assert.ok(landed > violet, `${landed} > ${violet}`);
+    assert.equal(requestedWhileSettling, 1);
+    assert.equal(settled, violet);
+    assert.equal(runtime.requests(), requestsAtRest);
+});
+
+test("the compaction row of a session loaded later does not glow or ask for repaints", (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 10_000 });
+    const runtime = fixture(t, "narrative");
+    t.mock.timers.tick(1); // The mount replays the session once.
+    const compaction = addCompaction(runtime, Date.now() - 60_000);
+    lines(runtime.chat);
+
+    const actual = markLightness(compaction.render(120)[0]!);
+    const requestsBefore = runtime.requests();
+    t.mock.timers.tick(1000);
+
+    assert.equal(actual, markLightness(runtime.theme.fg("customMessageLabel", "◇")));
+    assert.equal(runtime.requests(), requestsBefore);
 });
 
 test("a compaction row opens at its hint, closes anywhere and follows Pi's toggle", (t) => {
