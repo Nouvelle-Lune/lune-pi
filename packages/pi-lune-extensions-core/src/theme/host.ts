@@ -4,6 +4,7 @@
  * Only a theme needs this entry. The registries change at any time, so read them on every frame.
  */
 import {
+    compactionStatus,
     composerDockHost,
     composerFrameHost,
     labels,
@@ -11,6 +12,7 @@ import {
     toolPresenters,
 } from "./handles.ts";
 import type {
+    CompactionProgress,
     ComposerDockHost,
     ComposerFrameHost,
     ComposerLabel,
@@ -50,4 +52,9 @@ export function composerLabels(): readonly ComposerLabel[] {
 export function composerDock(): ComposerDockHost | undefined {
     const dock = composerDockHost.read();
     return dock?.attachesToComposer() ? dock : undefined;
+}
+
+/** What an extension tells of the compaction under way. */
+export function compactionProgress(): CompactionProgress | undefined {
+    return compactionStatus.read();
 }

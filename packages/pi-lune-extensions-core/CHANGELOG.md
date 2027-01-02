@@ -16,6 +16,11 @@ All notable changes are documented here using
   stopped, and a reply is completed first but its tools are skipped, so no thinking is wasted. Press
   again to stop the reply too. Choose other keys with **Send now keys** in `/lune-core-settings` under
   **Core**. See [the guide](README.md#send-now).
+- **Extensions can show work before a compaction on the input box.** `publishCompactionProgress` from
+  `/theme` takes a label, a count and a remark, which Core Theme draws on the top edge of the input
+  box. A theme that does so sets `drawsCompaction` on its frame, and reads the progress with
+  `compactionProgress` from `/theme/host`. See
+  [the guide](docs/theme.md#work-before-a-compaction).
 
 ### Changed
 

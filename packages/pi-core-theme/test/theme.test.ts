@@ -9,11 +9,15 @@ import {
     type ExtensionAPI,
     type ExtensionContext,
     type ExtensionUIContext,
+    initTheme,
 } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { getThemeByName } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { CompactionStatusIndicator } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/status-indicator.js";
 import { createThemeExtension } from "../src/extension.ts";
 import { getSettingsPanelRegistry } from "@lune_99/pi-lune-extensions-core/panel/host";
 import { createSettingsFixture } from "./harness/settings.ts";
-import { themeRegistrations } from "./harness/pi.ts";
+import { fakeEditorSlot, themeRegistrations } from "./harness/pi.ts";
 
 const luneTheme = createThemeExtension({ piVersion: VERSION, keyText });
 
@@ -257,6 +261,46 @@ test("Core theme restores the previous session and releases all hooks on shutdow
     );
     await runtime.emit("session_shutdown", next);
     assert.equal(runtime.calls.length, 4);
+});
+
+test("the installed input box tells a compaction the size of Pi's context", async (t) => {
+    const runtime = await runtimeFixture(t);
+    await runtime.writeScope("global", { enabled: true });
+    initTheme("dark");
+    const slot = fakeEditorSlot();
+    Object.assign(runtime.ctx.ui, slot.hooks, {
+        theme: getThemeByName("dark"),
+        setWidget() {},
+        notify() {},
+        onTerminalInput: () => () => {},
+        setWorkingMessage() {},
+        setWorkingIndicator() {},
+    });
+    Object.assign(runtime.ctx, {
+        hasUI: true,
+        getContextUsage: () => ({ tokens: 241_000 }),
+    });
+    await runtime.emit("session_start");
+    const id = (text: string) => text;
+    const tui = { terminal: { rows: 40 }, requestRender() {} };
+    const factory = slot.current() as NonNullable<
+        ReturnType<ExtensionUIContext["getEditorComponent"]>
+    >;
+    const editor = factory(
+        tui as never,
+        { borderColor: id, selectList: {} } as never,
+        new KeybindingsManager({}) as never,
+    ) as unknown as {
+        setWorkingStatusIndicator(indicator: unknown): void;
+        render(width: number): string[];
+    };
+    const indicator = new CompactionStatusIndicator(tui as never, "manual");
+    t.after(() => indicator.dispose());
+
+    editor.setWorkingStatusIndicator(indicator);
+    const actual = stripTerminalSequences(editor.render(100)[0]!);
+
+    assert.match(actual, /◇ Compacting… 241k tokens · /);
 });
 
 for (const mode of ["print", "rpc"] as const) {

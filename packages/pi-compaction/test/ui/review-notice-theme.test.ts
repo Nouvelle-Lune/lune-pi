@@ -12,6 +12,7 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import type { Component } from "@earendil-works/pi-tui";
 import type { ComposerFrameHost, LuneThemeRenderer } from "@lune_99/pi-lune-extensions-core/theme";
 import {
+    compactionProgress,
     publishComposerFrame,
     publishThemeRenderer,
 } from "@lune_99/pi-lune-extensions-core/theme/host";
@@ -476,4 +477,106 @@ test("soft compaction entry: draws the saved result as the theme's record card",
     const actual = component.render(100);
     const expected = softCompactionEntryLines(record, 99, theme, false).map((line) => ` ${line}`);
     assert.deepEqual(actual, expected);
+});
+
+const CHUNKS = {
+    candidateTools: 2,
+    protectedTools: 1,
+    completedBatches: 3,
+    totalBatches: 4,
+} as const;
+
+test("edge: the mounted widget publishes the review and retracts it when the run settles", (t) => {
+    const widgets = recordWidgets();
+    const listener = createReviewNotice(stubPi().pi);
+    const ctx = context(widgets);
+    t.after(() => listener(update("cancelled"), ctx));
+    const published = (run: CompactionRunUpdate) => {
+        listener(run, ctx);
+        return compactionProgress();
+    };
+
+    assert.deepEqual(published(update("preparing")), {
+        version: 1,
+        task: { label: "Reviewing tool calls", completed: 0, total: 0 },
+    });
+    assert.deepEqual(published(update("chunks", CHUNKS)), {
+        version: 1,
+        task: { label: "Reviewing 2 calls", completed: 3, total: 4 },
+    });
+    assert.deepEqual(
+        published(update("chunks", { ...CHUNKS, retryAttempt: 1, retryMaxAttempts: 3 })),
+        {
+            version: 1,
+            task: { label: "Reviewing 2 calls", completed: 3, total: 4 },
+            note: "retry 1/3",
+        },
+    );
+    assert.equal(published(update("summarizing")), undefined);
+    assert.deepEqual(published(update("summarizing", { retryAttempt: 2, retryMaxAttempts: 3 })), {
+        version: 1,
+        note: "retry 2/3",
+    });
+    assert.equal(published(update("complete")), undefined);
+});
+
+test("edge: disposing the widget retracts what it published", () => {
+    const widgets = recordWidgets();
+    createReviewNotice(stubPi().pi)(update("chunks", CHUNKS), context(widgets));
+    assert.ok(compactionProgress());
+
+    widgets.component()!.dispose!();
+
+    assert.equal(compactionProgress(), undefined);
+});
+
+test("edge: no banner is drawn while the frame draws the compaction, asked on each frame", (t) => {
+    const theme = plainTheme();
+    const widgets = recordWidgets(theme);
+    const listener = createReviewNotice(stubPi().pi);
+    const ctx = context(widgets);
+    t.after(() => listener(update("cancelled"), ctx));
+    const run = update("chunks", CHUNKS);
+    listener(run, ctx);
+    const component = widgets.component()!;
+    const row = [reviewProgressLine(reviewProgressView(run)!, 100, theme)];
+    const renderAboveBanner = () => ["<banner>"];
+    const drawn = (drawsCompaction?: boolean) => {
+        const release = publishComposerFrame({
+            version: 1,
+            active: true,
+            renderAboveBanner,
+            ...(drawsCompaction && { drawsCompaction }),
+        });
+        try {
+            return component.render(100);
+        } finally {
+            release();
+        }
+    };
+
+    assert.deepEqual(drawn(true), []);
+    assert.deepEqual(drawn(), ["<banner>"], "a theme without the flag keeps the banner");
+    assert.deepEqual(drawn(true), []);
+    assert.deepEqual(component.render(100), row, "without the theme the row is back");
+});
+
+test("edge: a subagent's review, whose UI ignores widgets, publishes nothing", (t) => {
+    const widgets = recordWidgets();
+    const main = createReviewNotice(stubPi().pi);
+    const mainContext = context(widgets);
+    t.after(() => main(update("cancelled"), mainContext));
+    const subagent = createReviewNotice(stubPi().pi);
+    const subagentContext = context({ setWidget() {} });
+    t.after(() => subagent(update("cancelled"), subagentContext));
+
+    subagent(update("chunks", CHUNKS), subagentContext);
+    assert.equal(compactionProgress(), undefined);
+
+    main(update("preparing"), mainContext);
+    const expected = compactionProgress();
+    subagent(update("chunks", CHUNKS), subagentContext);
+    subagent(update("complete"), subagentContext);
+
+    assert.equal(compactionProgress(), expected);
 });

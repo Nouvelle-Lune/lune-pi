@@ -7,6 +7,7 @@
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
+    compactionStatus,
     composerDockHost,
     composerFrameHost,
     labels,
@@ -14,6 +15,7 @@ import {
     toolPresenters,
 } from "./handles.ts";
 import type {
+    CompactionProgress,
     ComposerDockHost,
     ComposerFrameHost,
     ComposerLabel,
@@ -69,4 +71,13 @@ export function registerComposerLabel(id: string, label: ComposerLabel): () => v
 /** Offers a Dock to the input box, which then leaves its bottom edge to it. */
 export function publishComposerDock(dock: ComposerDockHost): () => void {
     return composerDockHost.publish(dock);
+}
+
+/**
+ * Tells the input box how far a compaction is. Publish again whenever that changes, and release it when
+ * the compaction ends. A subagent compacts in the same process, so publish only for the session on
+ * screen: from a mounted widget, for example.
+ */
+export function publishCompactionProgress(progress: CompactionProgress): () => void {
+    return compactionStatus.publish(progress);
 }

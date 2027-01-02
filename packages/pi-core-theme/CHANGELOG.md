@@ -40,6 +40,12 @@ All notable changes are documented here using
   one closing row with the totals of all its work. Before, Pi's `[compaction]` box cut the turn in
   two. `[+] more` opens the summary. Records that extensions leave in the transcript, such as
   `Tool review` and `Soft compact`, sit on the spine as rows too.
+- **Compactions light up the input box.** While Pi compacts, the whole top edge of the input box
+  shows it, as `◇ Compacting… 241k tokens · 8.1s · Esc cancel`, with light running into the `◇` from
+  both corners. Compaction's Tool Review shows there too, in place of its banner above the box: the
+  edge fills as the requests are answered. In the `narrative` display the new `◇ Compacted` row
+  glows for a moment. This needs Core 0.3.1, and Tool Review needs the Compaction release that
+  comes with it.
 - **Extension messages stay on the timeline.** In the `narrative` display a message that an extension
   draws as a Lune record, such as `Questions answered`, is now a row of the turn; before, it stood
   beside the line. A message from an extension that brings no look of its own is a row with the

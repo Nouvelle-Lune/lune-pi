@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Tool Review shows on the input box with Core Theme.** Its progress is now part of the theme's
+  compaction display on the top edge, as `◐ Reviewing 53 calls… 29/61`, where the count is of
+  classifier requests. Before, a `◐ TOOL REVIEW` banner stood above the box. Without the theme, or
+  with an older one, the progress row stays as it was. This needs Core 0.3.1.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -26,10 +26,12 @@ export const THINKING_MARK = "✻";
 /** Hangs a call's result under its row, as in `⎿  Added 3 lines`. */
 export const RESULT_MARK = "⎿";
 // A running call waxes through the moon; settled calls are full or new moons.
-const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
+export const MOON_PHASES = ["◐", "◓", "◑", "◒"] as const;
 /** The moon of work under way, a phase further with each animation frame. */
 export const turningMoon = () => MOON_PHASES[animationFrame() % MOON_PHASES.length]!;
 const DONE_MARK = "●";
+/** A compaction, under way on the input box and then as a row of its turn, where it is none of the calls. */
+export const COMPACTION_MARK = "◇";
 export const FAILED_NODE = "✕";
 
 // Running is neutral: stage hues name the action, and only outcomes get semantic color.

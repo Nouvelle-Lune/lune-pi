@@ -2,7 +2,10 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import {
     ComposerBanner,
+    composerFrame,
+    publishCompactionProgress,
     ThemedCard,
+    type CompactionProgress,
     type ComposerBannerContent,
     type LuneRecord,
     type LuneToolFieldItem,
@@ -480,6 +483,22 @@ function softCompactionCard(record: SoftCompactionRecord): LuneRecord {
     };
 }
 
+/** The same progress for a theme that tells the compaction on the input box, where a row would repeat it. */
+export function compactionProgress(view: ReviewProgressView): CompactionProgress | undefined {
+    const { state, calls, batches, retry } = view;
+    const note = retry && `retry ${retry.attempt}/${retry.maxAttempts}`;
+    if (state === "summarizing") return note ? { version: 1, note } : undefined;
+    return {
+        version: 1,
+        task: {
+            label: `Reviewing ${calls?.reviewed ? count(calls.reviewed, "call") : "tool calls"}`,
+            completed: batches?.completed ?? 0,
+            total: batches?.total ?? 0,
+        },
+        ...(note && { note }),
+    };
+}
+
 /** The banner body: the current state, then the call review or the result it applied. */
 function progressBody(view: ReviewProgressView): string {
     const parts: string[] = [];
@@ -504,9 +523,14 @@ function progressBanner(view: ReviewProgressView): ComposerBannerContent {
     };
 }
 
+/**
+ * Publishes the progress as long as it is mounted. Only the session on screen mounts widgets, while a
+ * subagent in the same process has a UI that ignores them, so its review never shows on the input box.
+ */
 class ReviewProgressComponent implements Component {
     private view: ReviewProgressView;
     private broken = false;
+    private retract: (() => void) | undefined;
     private readonly row: Component;
     private readonly onRenderError: (error: unknown) => void;
     private readonly onDispose: () => void;
@@ -527,14 +551,23 @@ class ReviewProgressComponent implements Component {
         });
         this.onRenderError = onRenderError;
         this.onDispose = onDispose;
+        this.publish();
     }
 
     setView(view: ReviewProgressView): void {
         this.view = view;
+        this.publish();
+    }
+
+    private publish(): void {
+        this.retract?.();
+        const progress = compactionProgress(this.view);
+        this.retract = progress && publishCompactionProgress(progress);
     }
 
     render(width: number): readonly string[] {
-        if (this.broken) return [];
+        // Asked on every frame, as the user can switch the theme while the review runs.
+        if (this.broken || composerFrame()?.drawsCompaction) return [];
         try {
             return this.row.render(width);
         } catch (error) {
@@ -547,6 +580,8 @@ class ReviewProgressComponent implements Component {
     invalidate(): void {}
 
     dispose(): void {
+        this.retract?.();
+        this.retract = undefined;
         this.onDispose();
     }
 }

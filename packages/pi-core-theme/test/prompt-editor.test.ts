@@ -256,6 +256,7 @@ test("installPromptEditor installs a factory, publishes composer-frame/v1 with l
     assert.ok(frame?.borderColor);
     assert.equal(frame.version, 1);
     assert.equal(frame.active, true);
+    assert.equal(frame.drawsCompaction, true);
     assert.equal(
         frame.borderColor("│"),
         piTheme.fg("border", "│"),
