@@ -8507,6 +8507,43 @@ test("a message's longer text stands below its name from column 3, beside the ra
     ]);
 });
 
+for (const [what, addMessage, mark, below] of [
+    ["a record", addRecordMessage, ANSWER_ROW, ["›  SQLite"]],
+    [
+        "a message's text",
+        (runtime: TurnFixture) => addPlain(runtime, "first line\nsecond line"),
+        PLAIN_ROW,
+        ["first line", "second line"],
+    ],
+] as const) {
+    test(`the rail runs beside ${what} that is the newest row only while the agent works`, (t) => {
+        const { runtime, work } = openTurn(t);
+        startTurn(runtime);
+        const message = addMessage(runtime);
+        const shown = () => {
+            lines(runtime.chat);
+            return trimmedLines(message);
+        };
+        const railed = below.map((line) => ` │ ${line}`);
+
+        const working = shown();
+        assert.match(working[0]!, mark);
+        assert.deepEqual(working.slice(1), railed);
+
+        runtime.emit("agent_end", { messages: [] });
+        assert.deepEqual(
+            shown().slice(1),
+            below.map((line) => `   ${line}`),
+        );
+
+        startTurn(runtime);
+        assert.deepEqual(shown(), working);
+
+        work("b");
+        assert.deepEqual(shown(), working);
+    });
+}
+
 /** The most lines a message shows unfolded, and how many a longer one keeps. */
 const MESSAGE_FOLD_OVER = 12;
 const MESSAGE_FOLDED_LINES = 8;
